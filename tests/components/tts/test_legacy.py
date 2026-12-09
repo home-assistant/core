@@ -13,7 +13,7 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
 )
 from homeassistant.components.tts import DOMAIN, Provider, TextToSpeechServiceArgument
 from homeassistant.const import CommonServiceArgument
@@ -143,7 +143,7 @@ async def test_service_without_cache_config(
     hass: HomeAssistant, mock_tts_cache_dir: Path, mock_tts
 ) -> None:
     """Set up a TTS platform without cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     config = {DOMAIN: {"platform": "test", "cache": False}}
 

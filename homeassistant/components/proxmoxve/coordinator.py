@@ -1,6 +1,7 @@
 """Data Update Coordinator for Proxmox VE integration."""
 
-from collections.abc import Callable, Generator
+import asyncio
+from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -102,6 +103,42 @@ class ProxmoxRuntimeData:
     software: ProxmoxSoftwareCoordinator
 
 
+async def _gather_per_node[_T](
+    coros: dict[str, Coroutine[Any, Any, _T]],
+) -> tuple[dict[str, _T], dict[str, ProxmoxAPIError]]:
+    """Run a fetch per node in parallel, collecting the API errors of failed nodes.
+
+    Other errors concern the connection to the API host, so they fail the refresh,
+    as does every node failing.
+    """
+    results = await asyncio.gather(*coros.values(), return_exceptions=True)
+    data: dict[str, _T] = {}
+    failed: dict[str, ProxmoxAPIError] = {}
+    for node, result in zip(coros, results, strict=True):
+        if isinstance(result, ProxmoxAPIError):
+            failed[node] = result
+        elif isinstance(result, BaseException):
+            raise result
+        else:
+            data[node] = result
+    if failed and not data:
+        raise next(iter(failed.values()))
+    return data, failed
+
+
+def _log_failed_nodes(
+    what: str,
+    previous: set[str],
+    failed: dict[str, ProxmoxAPIError],
+    succeeded: set[str],
+) -> None:
+    """Log nodes that started failing or recovered."""
+    for node in failed.keys() - previous:
+        _LOGGER.info("Failed to fetch the %s of node %s: %s", what, node, failed[node])
+    for node in previous & succeeded:
+        _LOGGER.info("Fetching the %s of node %s works again", what, node)
+
+
 @contextmanager
 def _translate_update_errors() -> Generator[None]:
     """Translate aioproxmox errors raised during a coordinator update."""
@@ -159,6 +196,8 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         self.known_containers: set[tuple[str, int]] = set()
         self.known_storages: set[tuple[str, str]] = set()
         self.permissions = PVEPermissions()
+        # Online nodes whose resources could not be fetched in the last refresh
+        self.failed_nodes: set[str] = set()
 
         self.new_nodes_callbacks: list[Callable[[list[ProxmoxNodeData]], None]] = []
         self.new_vms_callbacks: list[
@@ -210,10 +249,25 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     async def _async_update_data(self) -> dict[str, ProxmoxNodeData]:
         """Fetch data from Proxmox VE API."""
         with _translate_update_errors():
-            node_pairs = await self._fetch_all_nodes()
+            nodes, node_resources, failed = await self._fetch_all_nodes()
 
+        fetched = {
+            node.node for node in nodes if node.status == OperationalStatus.ONLINE
+        } - failed.keys()
+        _log_failed_nodes("resources", self.failed_nodes, failed, fetched)
+        self.failed_nodes = set(failed)
+        previous_data = self.data or {}
         data: dict[str, ProxmoxNodeData] = {}
-        for node, resources in node_pairs:
+        for node in nodes:
+            if (resources := node_resources.get(node.node)) is None:
+                # Keep the last known guests, so they are not added again on recovery
+                previous = previous_data.get(node.node)
+                data[node.node] = (
+                    replace(previous, node=node)
+                    if previous is not None
+                    else ProxmoxNodeData(node=node)
+                )
+                continue
             data[node.node] = ProxmoxNodeData(
                 node=node,
                 vms={vm.vmid: vm for vm in resources.vms},
@@ -258,16 +312,39 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         await self.proxmox.connect()
         self.permissions = await self.proxmox.access.permissions()
 
-    async def _fetch_all_nodes(self) -> list[tuple[ClusterNodeResource, NodeResources]]:
+    async def _fetch_all_nodes(
+        self,
+    ) -> tuple[
+        list[ClusterNodeResource],
+        dict[str, NodeResources],
+        dict[str, ProxmoxAPIError],
+    ]:
         """Fetch all nodes with their VMs, containers, storages, etc."""
         cluster_resources = await self.proxmox.cluster.resources()
         # The node VM list reports host memory; cluster resources carry the
         # guest memory that pvestatd reads from the balloon driver.
         guest_memory = {vm.vmid: vm.mem for vm in cluster_resources.qemu}
-        return [
-            (node, await self._get_node_data(node, guest_memory))
-            for node in cluster_resources.nodes
-        ]
+        # Offline nodes are not fetched, so they don't count towards every node failing
+        node_resources, failed = await _gather_per_node(
+            {
+                node.node: self._get_node_data(node, guest_memory)
+                for node in cluster_resources.nodes
+                if node.status == OperationalStatus.ONLINE
+            }
+        )
+        for node in cluster_resources.nodes:
+            if node.status != OperationalStatus.ONLINE:
+                _LOGGER.debug(
+                    "Node %s is offline, skipping VM/container/storage fetch",
+                    node.node,
+                )
+                node_resources[node.node] = NodeResources(
+                    vms=[],
+                    containers=[],
+                    storages=[],
+                    backups=[],
+                )
+        return cluster_resources.nodes, node_resources, failed
 
     async def _get_node_data(
         self,
@@ -275,16 +352,6 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         guest_memory: dict[int, int],
     ) -> NodeResources:
         """Get vms, containers, storages, etc. for a node."""
-        if node.status != OperationalStatus.ONLINE:
-            _LOGGER.debug(
-                "Node %s is offline, skipping VM/container/storage fetch", node.node
-            )
-            return NodeResources(
-                vms=[],
-                containers=[],
-                storages=[],
-                backups=[],
-            )
 
         node_endpoint = self.proxmox.nodes(node.node)
         vms = [
@@ -379,6 +446,18 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     @callback
     def _async_remove_stale_devices(self, data: dict[str, ProxmoxNodeData]) -> None:
         """Remove devices for nodes/VMs/containers/storages no longer present."""
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        # Without previous data (after a reload) a failed node lists nothing
+        failed_node_device_ids = {
+            device.id
+            for node in self.failed_nodes
+            if (
+                device := registry.async_get_device_by_identifier(
+                    (DOMAIN, f"{entry_id}_node_{data[node].node.id}"), entry_id
+                )
+            )
+        }
         valid_identifiers: set[str] = set()
         for node_data in data.values():
             valid_identifiers.add(
@@ -396,10 +475,11 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 for storage in node_data.storages
             )
 
-        registry = dr.async_get(self.hass)
         for device in dr.async_entries_for_config_entry(
             registry, self.config_entry.entry_id
         ):
+            if failed_node_device_ids & {device.id, device.via_device_id}:
+                continue
             if not any(
                 identifier[0] == DOMAIN and identifier[1] in valid_identifiers
                 for identifier in device.identifiers
@@ -428,6 +508,8 @@ class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoft
             update_interval=SOFTWARE_UPDATE_INTERVAL,
         )
         self.status = status
+        # Online nodes whose software could not be fetched in the last refresh
+        self.failed_nodes: set[str] = set()
         config_entry.async_on_unload(
             status.async_add_listener(self._async_status_updated)
         )
@@ -436,10 +518,12 @@ class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoft
     async def _async_update_data(self) -> dict[str, ProxmoxNodeSoftware]:
         """Fetch version and pending updates of the online nodes."""
         with _translate_update_errors():
-            return {
-                node: await self._get_node_software(node)
-                for node in self._online_nodes()
-            }
+            data, failed = await _gather_per_node(
+                {node: self._get_node_software(node) for node in self._online_nodes()}
+            )
+        _log_failed_nodes("software", self.failed_nodes, failed, set(data))
+        self.failed_nodes = set(failed)
+        return data
 
     def _online_nodes(self) -> set[str]:
         """Return the names of the online nodes."""
@@ -463,7 +547,7 @@ class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoft
         if (
             self.data is not None
             and self.last_update_success
-            and self._online_nodes() - self.data.keys()
+            and self._online_nodes() - self.data.keys() - self.failed_nodes
         ):
             self.config_entry.async_create_background_task(
                 self.hass, self.async_request_refresh(), "proxmoxve_software"

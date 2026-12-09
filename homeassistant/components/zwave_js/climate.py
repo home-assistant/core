@@ -21,12 +21,13 @@ from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_NONE,
     ClimateEntity,
+    ClimateEntityDescription,
     ClimateEntityFeature,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.const import PRECISION_TENTHS, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -34,9 +35,16 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import DOMAIN
 from .discovery_data_template import DynamicCurrentTempClimateDataTemplate
-from .entity import ZWaveBaseEntity
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import get_value_of_zwave_value
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .models import (
+    FirmwareVersionRange,
+    NewZWaveDiscoverySchema,
+    ValueType,
+    ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
+    ZwaveValueID,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -97,16 +105,13 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_climate(info: ZwaveDiscoveryInfo) -> None:
+    def async_add_climate(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Climate."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if info.platform_hint == "dynamic_current_temp":
-            entities.append(DynamicCurrentTempClimate(config_entry, driver, info))
-        else:
-            entities.append(ZWaveClimate(config_entry, driver, info))
-
+        entities: list[ZWaveBaseEntity] = [
+            info.entity_class(config_entry, driver, info)
+        ]
         async_add_entities(entities)
 
     config_entry.async_on_unload(
@@ -124,7 +129,10 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
     _attr_precision = PRECISION_TENTHS
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -614,7 +622,10 @@ class DynamicCurrentTempClimate(ZWaveClimate):
     """Thermostat that dynamically uses a different Zwave Value for current temp."""
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -631,3 +642,179 @@ class DynamicCurrentTempClimate(ZWaveClimate):
             self.data_template.current_temperature_value(self.info.platform_data)
         )
         return val if val is not None else super().native_current_temperature
+
+
+THERMOSTAT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.THERMOSTAT_MODE},
+    property={THERMOSTAT_MODE_PROPERTY},
+    type={ValueType.NUMBER},
+)
+
+DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION = ClimateEntityDescription(
+    key="dynamic_current_temp"
+)
+
+# The device-specific schemas must come before the generic ones, since the
+# generic thermostat mode schema also matches their primary value.
+DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Heatit Z-TRM6 / Z-TRM7 (same sensor-mode / endpoint mapping)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x019B},
+        product_id={0x3001, 0x3006},
+        product_type={0x0030},
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                # Floor sensor
+                "Floor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=4,
+                ),
+                # Internal sensor
+                "Internal": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # Internal with limit by floor sensor
+                "Internal with floor limit": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # External sensor (connected to device)
+                "External": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+                # External sensor (connected to device) with
+                # limit by floor sensor (2x sensors)
+                "External with floor limit": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+                # PWER - Power regulator mode (no sensor used).
+                # This mode is not supported by the climate entity.
+                # Heating is set by adjusting parameter 25.
+                # P25: Set % of time the relay should be active when using PWER mode.
+                # (30-minute duty cycle)
+                # Use the air temperature as current temperature in the climate entity
+                # as we have nothing else.
+                "Power regulator": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
+    # Heatit Z-TRM3
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x019B},
+        product_id={0x0203},
+        product_type={0x0003},
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                # Internal Sensor
+                "A": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                "AF": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # External Sensor
+                "A2": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+                "A2F": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+                # Floor sensor
+                "F": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=4,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
+    # Heatit Z-TRM2fx
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x019B},
+        product_id={0x0202},
+        product_type={0x0003},
+        firmware_version_range=FirmwareVersionRange(min="3.0"),
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                # External Sensor
+                "A2": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                "A2F": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # Floor sensor
+                "F": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=3,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
+    # thermostats supporting mode (and optional setpoint)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        entity_description=ClimateEntityDescription(key="thermostat_mode"),
+        entity_class=ZWaveClimate,
+    ),
+    # thermostats supporting setpoint only (and thus not mode)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.THERMOSTAT_SETPOINT},
+            property={THERMOSTAT_SETPOINT_PROPERTY},
+            type={ValueType.NUMBER},
+        ),
+        # mode must not be present to prevent dupes
+        absent_values=[THERMOSTAT_MODE_SCHEMA],
+        entity_description=ClimateEntityDescription(key="thermostat_setpoint"),
+        entity_class=ZWaveClimate,
+    ),
+]

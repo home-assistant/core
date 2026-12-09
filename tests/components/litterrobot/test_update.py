@@ -8,18 +8,16 @@ import pytest
 
 from homeassistant.components.litterrobot.update import RELEASE_URL
 from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_URL,
     DOMAIN as UPDATE_DOMAIN,
     UpdateDeviceClass,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -47,10 +45,15 @@ async def test_robot_with_no_update(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
-    assert state.attributes[ATTR_INSTALLED_VERSION] == OLD_FIRMWARE
-    assert state.attributes[ATTR_LATEST_VERSION] == OLD_FIRMWARE
-    assert state.attributes[ATTR_RELEASE_URL] == RELEASE_URL
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == OLD_FIRMWARE
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == OLD_FIRMWARE
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] == RELEASE_URL
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -69,10 +72,15 @@ async def test_robot_with_update(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
-    assert state.attributes[ATTR_INSTALLED_VERSION] == OLD_FIRMWARE
-    assert state.attributes[ATTR_LATEST_VERSION] == NEW_FIRMWARE
-    assert state.attributes[ATTR_RELEASE_URL] == RELEASE_URL
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == OLD_FIRMWARE
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == NEW_FIRMWARE
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] == RELEASE_URL
 
     robot.update_firmware = AsyncMock(return_value=False)
 
@@ -111,10 +119,15 @@ async def test_robot_with_update_already_in_progress(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
-    assert state.attributes[ATTR_INSTALLED_VERSION] == OLD_FIRMWARE
-    assert state.attributes[ATTR_LATEST_VERSION] is None
-    assert state.attributes[ATTR_RELEASE_URL] == RELEASE_URL
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == OLD_FIRMWARE
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] == RELEASE_URL
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
