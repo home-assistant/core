@@ -1439,3 +1439,17 @@ async def test_get_user_friends_pro_required(default_user: MockUser) -> None:
         mock_network.return_value.get_user.return_value = default_user
 
         assert get_user_friends(API_KEY, USERNAME_1) == []
+
+
+async def test_get_lastfm_user_pro_required_with_private_history() -> None:
+    """Test private listening history is still checked after a Pro error."""
+    user = MockUser(
+        thrown_error=WSError("network", "33", "Pro subscription required"),
+        recent_tracks_error=WSError("network", "17", "Login required"),
+    )
+
+    with patch("pylast.User", return_value=user):
+        result_user, errors = get_lastfm_user(API_KEY, USERNAME_1)
+
+    assert result_user is user
+    assert errors == {"base": "hidden_recent_tracks"}

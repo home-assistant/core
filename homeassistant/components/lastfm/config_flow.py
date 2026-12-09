@@ -130,7 +130,12 @@ def get_lastfm_user(
     ).get_user(username)
     errors = {}
     try:
-        user.get_playcount()
+        try:
+            user.get_playcount()
+        except WSError as error:
+            if error.status != ERROR_CODE_PRO_REQUIRED:
+                raise
+
         if check_recent_tracks:
             user.get_recent_tracks(limit=1)
     except WSError as error:
