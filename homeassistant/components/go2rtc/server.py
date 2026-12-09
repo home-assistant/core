@@ -20,6 +20,8 @@ from .util import get_go2rtc_unix_socket_path
 
 _LOGGER = logging.getLogger(__name__)
 _TERMINATE_TIMEOUT = 5
+# Shorter for a cancelled start, which may have to finish within the final shutdown
+_CANCELLED_START_TERMINATE_TIMEOUT = 1
 _SETUP_TIMEOUT = 30
 _SUCCESSFUL_BOOT_MESSAGE = "INF [api] listen addr="
 _LOG_BUFFER_SIZE = 512
@@ -267,7 +269,12 @@ class Server:
             # stop to complete it. The cancellation is raised once the cleanup
             # is done.
             cleanup = asyncio.create_task(
-                self._clean_up_failed_start(write_config_file)
+                self._clean_up_failed_start(
+                    write_config_file,
+                    _CANCELLED_START_TERMINATE_TIMEOUT
+                    if isinstance(err, asyncio.CancelledError)
+                    else _TERMINATE_TIMEOUT,
+                )
             )
             cancelled = False
             while not cleanup.done():
@@ -290,14 +297,14 @@ class Server:
             raise
 
     async def _clean_up_failed_start(
-        self, write_config_file: asyncio.Future[None]
+        self, write_config_file: asyncio.Future[None], timeout: float
     ) -> None:
         """Stop the server and remove its config after a failed start."""
         # The config is written even if the start is cancelled, so wait for
         # it before removing it
         await asyncio.wait([write_config_file])
         try:
-            await self._stop()
+            await self._stop(timeout)
         except Exception:
             _LOGGER.exception("Could not clean up the go2rtc server")
 
@@ -416,8 +423,10 @@ class Server:
             with suppress(ProcessLookupError):
                 process.kill()
 
-    async def _stop(self) -> None:
+    async def _stop(self, timeout: float | None = None) -> None:
         """Stop the server."""
+        if timeout is None:
+            timeout = _TERMINATE_TIMEOUT
         # The process is only forgotten once it is gone, so a stop that is
         # cancelled halfway is completed by the next
         if process := self._process:
@@ -425,7 +434,7 @@ class Server:
             with suppress(ProcessLookupError):
                 process.terminate()
             try:
-                await asyncio.wait_for(process.wait(), timeout=_TERMINATE_TIMEOUT)
+                await asyncio.wait_for(process.wait(), timeout=timeout)
             except TimeoutError:
                 _LOGGER.warning("Go2rtc server didn't terminate gracefully. Killing it")
                 with suppress(ProcessLookupError):
@@ -434,7 +443,7 @@ class Server:
                 # closed, which is not seen once the log output task is cancelled and
                 # its buffer is full
                 try:
-                    await asyncio.wait_for(process.wait(), timeout=_TERMINATE_TIMEOUT)
+                    await asyncio.wait_for(process.wait(), timeout=timeout)
                 except TimeoutError:
                     _LOGGER.warning("Could not wait for the killed go2rtc server")
             except asyncio.CancelledError:

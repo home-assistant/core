@@ -758,6 +758,72 @@ async def test_server_start_cancelled_kills_server(
     mock_remove_config_file.assert_called_once_with(config_file)
 
 
+@pytest.mark.usefixtures("mock_write_config_file")
+async def test_server_start_cancelled_waits_briefly_for_server(
+    mock_create_subprocess: MagicMock,
+    rest_client: AsyncMock,
+    server: Server,
+    mock_remove_config_file: Mock,
+    config_file: str,
+) -> None:
+    """Test a cancelled start doesn't wait long for a server that doesn't exit.
+
+    Before Python 3.14.7, waiting for the killed server can block on a full
+    output pipe, so a cancelled start waits only briefly and still removes the
+    config within the final shutdown.
+    """
+    validating = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+    process = mock_create_subprocess.return_value
+    process.wait.side_effect = asyncio.Event().wait
+
+    with patch(
+        "homeassistant.components.go2rtc.server._CANCELLED_START_TERMINATE_TIMEOUT",
+        0.01,
+    ):
+        start = asyncio.create_task(server.start())
+        await validating.wait()
+        start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(1):
+                await start
+
+    mock_remove_config_file.assert_called_once_with(config_file)
+
+
+@pytest.mark.usefixtures("mock_write_config_file")
+async def test_server_start_error_waits_for_graceful_stop(
+    mock_create_subprocess: MagicMock,
+    rest_client: AsyncMock,
+    server: Server,
+) -> None:
+    """Test a failed start that isn't cancelled keeps the full termination wait."""
+    rest_client.validate_server_version.side_effect = Exception("unsupported")
+    process = mock_create_subprocess.return_value
+
+    async def wait() -> None:
+        await asyncio.sleep(0.1)
+
+    process.wait.side_effect = wait
+
+    with (
+        patch(
+            "homeassistant.components.go2rtc.server._CANCELLED_START_TERMINATE_TIMEOUT",
+            0.01,
+        ),
+        pytest.raises(Exception, match="unsupported"),
+    ):
+        await server.start()
+
+    process.terminate.assert_called_once()
+    process.kill.assert_not_called()
+
+
 @pytest.mark.usefixtures("mock_create_subprocess", "mock_write_config_file")
 async def test_server_start_cancelled_cleanup_error_keeps_cancellation(
     rest_client: AsyncMock,
