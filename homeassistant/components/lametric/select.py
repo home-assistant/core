@@ -65,23 +65,22 @@ async def async_setup_entry(
 ) -> None:
     """Set up LaMetric select based on a config entry."""
     runtime_data = entry.runtime_data
-    async_add_entities(
-        [
-            *(
-                LaMetricSelectEntity(
-                    coordinator=runtime_data.device,
-                    description=description,
-                )
-                for description in SELECTS
-            ),
-            LaMetricAppsSelectEntity(runtime_data.device, runtime_data.apps),
-        ]
-    )
+    entities: list[SelectEntity] = [
+        LaMetricSelectEntity(
+            coordinator=runtime_data.device,
+            description=description,
+        )
+        for description in SELECTS
+    ]
 
     # Like its schedule, the SKY is not known to support the screensaver.
     screensaver = runtime_data.device.data.display.screensaver
     if runtime_data.device.data.model != "sa5" and screensaver and screensaver.modes:
-        async_add_entities([LaMetricScreensaverModeSelect(runtime_data.device)])
+        entities.append(LaMetricScreensaverModeSelect(runtime_data.device))
+
+    entities.append(LaMetricAppsSelectEntity(runtime_data.device, runtime_data.apps))
+
+    async_add_entities(entities)
 
 
 class LaMetricSelectEntity(LaMetricEntity, SelectEntity):

@@ -2,6 +2,7 @@
 
 import json
 from logging import WARNING
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -15,16 +16,16 @@ from homeassistant.components.bayesian.const import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     SERVICE_RELOAD,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
 )
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
@@ -1207,6 +1208,7 @@ async def test_mirrored_observations(
     for issue in issue_registry.issues.values():
         assert issue.config_entry_id is None
         assert issue.translation_key == "manual_migration"
+        assert issue.breaks_in_ha_version is None
 
 
 MIRRORED_OBSERVATION_SUBENTRIES = [
@@ -1472,50 +1474,45 @@ async def _test_mirrored_observations(
         assert (DOMAIN, f"{issue_id_prefix}/{entity_id}") in issue_registry.issues
 
 
+@pytest.mark.parametrize(
+    "observation",
+    [
+        {
+            "platform": "state",
+            "entity_id": "binary_sensor.test_monitored",
+            "to_state": "on",
+            "prob_given_true": 0.8,
+        },
+        {
+            "platform": "template",
+            "value_template": "{{states('sensor.test_monitored2') == 'off'}}",
+            "prob_given_true": 0.79,
+        },
+        {
+            "platform": "numeric_state",
+            "entity_id": "sensor.test_monitored1",
+            "above": 5,
+            "prob_given_true": 0.7,
+        },
+    ],
+    ids=["state", "template", "numeric_state"],
+)
 async def test_missing_prob_given_false(
-    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+    hass: HomeAssistant, observation: dict[str, Any]
 ) -> None:
-    """Test missing prob_given_false detection in YAML."""
-
+    """Test that prob_given_false is required in YAML."""
     config = {
         "binary_sensor": {
             "platform": "bayesian",
             "name": "missingpgf",
-            "observations": [
-                {
-                    "platform": "state",
-                    "entity_id": "binary_sensor.test_monitored",
-                    "to_state": "on",
-                    "prob_given_true": 0.8,
-                },
-                {
-                    "platform": "template",
-                    "value_template": "{{states('sensor.test_monitored2') == 'off'}}",
-                    "prob_given_true": 0.79,
-                },
-                {
-                    "platform": "numeric_state",
-                    "entity_id": "sensor.test_monitored1",
-                    "above": 5,
-                    "prob_given_true": 0.7,
-                },
-            ],
+            "observations": [observation],
             "prior": 0.1,
         }
     }
-    assert len(issue_registry.issues) == 0
     assert await async_setup_component(hass, "binary_sensor", config)
     await hass.async_block_till_done()
-    hass.states.async_set("sensor.test_monitored2", "on")
-    await hass.async_block_till_done()
 
-    assert len(issue_registry.issues) == 3
-    assert (
-        issue_registry.issues[
-            ("bayesian", "no_prob_given_false/missingpgf/sensor.test_monitored1")
-        ]
-        is not None
-    )
+    assert hass.states.get("binary_sensor.missingpgf") is None
 
 
 async def test_bad_multi_numeric(
@@ -1996,8 +1993,8 @@ async def _test_update_request_with_template(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "binary_sensor.test_binary"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "binary_sensor.test_binary"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -2078,8 +2075,8 @@ async def _test_update_request_without_template(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "binary_sensor.test_binary"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "binary_sensor.test_binary"},
         blocking=True,
     )
     await hass.async_block_till_done()

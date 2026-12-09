@@ -125,6 +125,27 @@ from .typing import (
     WebSocketGenerator,
 )
 
+pytest.register_assert_rewrite("pytest_homeassistant.common")
+
+from .common import (  # noqa: E402, isort:skip
+    CLIENT_ID,
+    INSTANCES,
+    MockConfigEntry,
+    MockMqttReasonCode,
+    MockUser,
+    async_fire_mqtt_message,
+    async_test_home_assistant,
+    get_test_config_dir,
+    mock_storage,
+    _patch_entity_registry_enabled_default,
+    patch_yaml_files,
+    extract_stack_to_frame,
+)
+from .test_util.aiohttp import (  # noqa: E402, isort:skip
+    AiohttpClientMocker,
+    mock_aiohttp_client,
+)
+
 if TYPE_CHECKING:
     # Local import to avoid processing recorder and SQLite modules when running a
     # testcase which does not use the recorder.
@@ -138,27 +159,6 @@ if TYPE_CHECKING:
         MockRadioFrequencyEntity,
         MockRadioFrequencyReceiverEntity,
     )
-
-
-pytest.register_assert_rewrite("pytest_homeassistant.common")
-
-from .common import (  # noqa: E402, isort:skip
-    CLIENT_ID,
-    INSTANCES,
-    MockConfigEntry,
-    MockMqttReasonCode,
-    MockUser,
-    async_fire_mqtt_message,
-    async_test_home_assistant,
-    get_test_config_dir,
-    mock_storage,
-    patch_yaml_files,
-    extract_stack_to_frame,
-)
-from .test_util.aiohttp import (  # noqa: E402, isort:skip
-    AiohttpClientMocker,
-    mock_aiohttp_client,
-)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -539,6 +539,7 @@ def reset_globals() -> Generator[None]:
     # Reset the frame helper globals
     frame.async_setup(None)
     frame._REPORTED_INTEGRATIONS.clear()
+    deprecation._REPORTED_DEPRECATED_CONSTANTS.clear()
     deprecation._REPORTED_DEPRECATED_ENTITY_USAGE.clear()
 
     # Reset patch_json
@@ -715,16 +716,7 @@ def hass_config_dir() -> str:
 @pytest.fixture
 def entity_registry_enabled_by_default() -> Generator[None]:
     """Test fixture that ensures all entities are enabled in the registry."""
-    with (
-        patch(
-            "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
-            return_value=True,
-        ),
-        patch(
-            "homeassistant.components.device_tracker.config_entry.ScannerEntity.entity_registry_enabled_default",
-            return_value=True,
-        ),
-    ):
+    with _patch_entity_registry_enabled_default():
         yield
 
 
@@ -1248,10 +1240,7 @@ async def _mqtt_mock_entry(
     from homeassistant.components import mqtt  # noqa: PLC0415
 
     if mqtt_config_entry_data is None:
-        mqtt_config_entry_data = {
-            mqtt.CONF_BROKER: "mock-broker",
-            mqtt.CONF_PROTOCOL: "5",
-        }
+        mqtt_config_entry_data = {mqtt.CONF_BROKER: "mock-broker"}
     if mqtt_config_entry_options is None:
         mqtt_config_entry_options = {mqtt.CONF_BIRTH_MESSAGE: {}}
 

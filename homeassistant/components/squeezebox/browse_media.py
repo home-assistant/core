@@ -430,6 +430,8 @@ async def library_payload(
         "media_content_type": "library",
         "can_play": False,
         "can_expand": True,
+        # search only covers the music server, not the media sources listed here
+        "can_search": True,
         "children": [],
     }
 
@@ -445,6 +447,7 @@ async def library_payload(
             library_info["children"].append(
                 BrowseMedia(
                     title=item.title(),
+                    thumbnail="/api/brands/integration/squeezebox/logo.png",
                     media_class=media_class["children"],
                     media_content_id=item,
                     media_content_type=item,

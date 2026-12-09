@@ -16,10 +16,13 @@ from pytest_homeassistant.components.common import (
     target_entities,
 )
 
-from homeassistant.components.event import DOMAIN, EventEntity
-from homeassistant.components.event.const import ATTR_EVENT_TYPE
+from homeassistant.components.event import (
+    DOMAIN,
+    EventEntity,
+    EventEntityStateAttribute,
+)
 from homeassistant.components.event.trigger import TRIGGERS
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -99,14 +102,18 @@ def test_trigger_target_support() -> None:
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:00.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 0,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:01.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
@@ -121,14 +128,18 @@ def test_trigger_target_support() -> None:
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:00.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "other_event"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "other_event"
+                        },
                     },
                     "count": 0,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:01.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
@@ -142,28 +153,36 @@ def test_trigger_target_support() -> None:
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:00.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 0,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:01.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_long_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_long_press"
+                        },
                     },
                     "count": 1,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:02.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "other_event"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "other_event"
+                        },
                     },
                     "count": 0,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:03.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
@@ -184,14 +203,18 @@ def test_trigger_target_support() -> None:
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:00.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 0,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:01.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
@@ -212,14 +235,18 @@ def test_trigger_target_support() -> None:
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:00.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:01.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
@@ -240,21 +267,27 @@ def test_trigger_target_support() -> None:
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:00.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 0,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:01.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:02.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
@@ -269,7 +302,9 @@ def test_trigger_target_support() -> None:
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:00.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 0,
                 },
@@ -283,14 +318,18 @@ def test_trigger_target_support() -> None:
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:01.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 0,
                 },
                 {
                     "included_state": {
                         "state": "2026-01-01T00:00:02.000+00:00",
-                        "attributes": {ATTR_EVENT_TYPE: "button_press"},
+                        "attributes": {
+                            EventEntityStateAttribute.EVENT_TYPE: "button_press"
+                        },
                     },
                     "count": 1,
                 },
@@ -390,7 +429,7 @@ async def test_attribute_only_change_does_not_fire(hass: HomeAssistant) -> None:
     hass.states.async_set(
         entity.entity_id,
         current.state,
-        {**current.attributes, ATTR_FRIENDLY_NAME: "Renamed"},
+        {**current.attributes, EntityStateAttribute.FRIENDLY_NAME: "Renamed"},
     )
     await hass.async_block_till_done()
 
