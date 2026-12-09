@@ -49,8 +49,10 @@ from .const import (
     CONF_TOP_K,
     CONF_TOP_P,
     CONF_USE_GOOGLE_SEARCH_TOOL,
+    CONF_VOICE,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_STT_PROMPT,
     DEFAULT_TITLE,
@@ -60,6 +62,8 @@ from .const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
+    RECOMMENDED_LIVE_MODEL,
+    RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_STT_MODEL,
     RECOMMENDED_STT_OPTIONS,
@@ -71,10 +75,15 @@ from .const import (
     RECOMMENDED_TTS_MODEL,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_USE_GOOGLE_SEARCH_TOOL,
+    RECOMMENDED_VOICE,
     TIMEOUT_MILLIS,
+    VOICES,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Live models that only transcribe, translate or control robots
+LIVE_MODELS_EXCLUDED_WORDS = ("transcribe", "translate", "robotics")
 
 STEP_API_DATA_SCHEMA = probatio.Schema(
     {
@@ -213,6 +222,7 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
             "stt": LLMSubentryFlowHandler,
             "tts": LLMSubentryFlowHandler,
             "ai_task_data": LLMSubentryFlowHandler,
+            "live": LLMSubentryFlowHandler,
         }
 
 
@@ -248,6 +258,8 @@ class LLMSubentryFlowHandler(ConfigSubentryFlow):
                     options = RECOMMENDED_AI_TASK_OPTIONS.copy()
                 elif self._subentry_type == "stt":
                     options = RECOMMENDED_STT_OPTIONS.copy()
+                elif self._subentry_type == "live":
+                    options = RECOMMENDED_LIVE_OPTIONS.copy()
                 else:
                     options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
             else:
@@ -319,6 +331,8 @@ async def google_generative_ai_config_option_schema(
             default_name = DEFAULT_AI_TASK_NAME
         elif subentry_type == "stt":
             default_name = DEFAULT_STT_NAME
+        elif subentry_type == "live":
+            default_name = DEFAULT_LIVE_NAME
         else:
             default_name = DEFAULT_CONVERSATION_NAME
         schema: dict[probatio.Required | probatio.Optional, Any] = {
@@ -329,7 +343,7 @@ async def google_generative_ai_config_option_schema(
     else:
         schema = {}
 
-    if subentry_type == "conversation":
+    if subentry_type in ("conversation", "live"):
         schema.update(
             {
                 probatio.Optional(
@@ -362,6 +376,21 @@ async def google_generative_ai_config_option_schema(
             }
         )
 
+    if subentry_type == "live":
+        schema[
+            probatio.Required(
+                CONF_VOICE, default=options.get(CONF_VOICE, RECOMMENDED_VOICE)
+            )
+        ] = SelectSelector(
+            SelectSelectorConfig(
+                mode=SelectSelectorMode.DROPDOWN,
+                options=[
+                    SelectOptionDict(label=voice, value=voice.split(" ", 1)[0].lower())
+                    for voice in VOICES
+                ],
+            )
+        )
+
     schema.update(
         {
             probatio.Required(
@@ -382,10 +411,10 @@ async def google_generative_ai_config_option_schema(
         )
         if (
             api_model.name
-            and ("tts" in api_model.name) == (subentry_type == "tts")
-            and "vision" not in api_model.name
             and api_model.supported_actions
-            and "generateContent" in api_model.supported_actions
+            and _supports_subentry_type(
+                api_model.name, api_model.supported_actions, subentry_type
+            )
         )
     ]
 
@@ -417,6 +446,8 @@ async def google_generative_ai_config_option_schema(
         default_model = RECOMMENDED_TTS_MODEL
     elif subentry_type == "stt":
         default_model = RECOMMENDED_STT_MODEL
+    elif subentry_type == "live":
+        default_model = RECOMMENDED_LIVE_MODEL
     else:
         default_model = RECOMMENDED_CHAT_MODEL
 
@@ -434,6 +465,13 @@ async def google_generative_ai_config_option_schema(
             ): SelectSelector(
                 SelectSelectorConfig(mode=SelectSelectorMode.DROPDOWN, options=models)
             ),
+        }
+    )
+    if subentry_type == "live":
+        return schema
+
+    schema.update(
+        {
             data_entry_flow.Optional(
                 CONF_TEMPERATURE,
                 description={"suggested_value": options.get(CONF_TEMPERATURE)},
@@ -544,3 +582,18 @@ async def google_generative_ai_config_option_schema(
         )
 
     return schema
+
+
+def _supports_subentry_type(
+    model: str, supported_actions: list[str], subentry_type: str
+) -> bool:
+    """Return whether a model can be used for a subentry type."""
+    if subentry_type == "live":
+        return "bidiGenerateContent" in supported_actions and not any(
+            word in model for word in LIVE_MODELS_EXCLUDED_WORDS
+        )
+    return (
+        ("tts" in model) == (subentry_type == "tts")
+        and "vision" not in model
+        and "generateContent" in supported_actions
+    )
