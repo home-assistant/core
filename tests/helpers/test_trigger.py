@@ -1290,6 +1290,124 @@ async def test_legacy_trigger_new_style_config_base_keys(
     )
 
 
+@pytest.mark.parametrize(
+    "trigger_config",
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"entity_id": "light.test"}}, id="state"
+        ),
+        pytest.param({"trigger": "time", "options": {"at": "10:00:00"}}, id="time"),
+        pytest.param({"trigger": "sun", "options": {"event": "sunset"}}, id="sun"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("top_level", "options", "expected_paths"),
+    [
+        pytest.param({}, {"alias": "inner"}, [[0, "options", "alias"]], id="alias"),
+        pytest.param({}, {"enabled": False}, [[0, "options", "enabled"]], id="enabled"),
+        pytest.param({}, {"id": "inner"}, [[0, "options", "id"]], id="id"),
+        pytest.param(
+            {},
+            {"variables": {"name": "inner"}},
+            [[0, "options", "variables"]],
+            id="variables",
+        ),
+        pytest.param({}, {"note": "inner"}, [[0, "options", "note"]], id="note"),
+        pytest.param({}, {"alias": 5}, [[0, "options", "alias"]], id="invalid_alias"),
+        pytest.param(
+            {"alias": "outer", "id": "outer", "enabled": True},
+            {"alias": "inner", "id": "inner", "enabled": False},
+            [[0, "options", "alias"], [0, "options", "id"], [0, "options", "enabled"]],
+            id="also_at_top_level",
+        ),
+    ],
+)
+async def test_base_key_not_valid_in_options(
+    hass: HomeAssistant,
+    trigger_config: ConfigType,
+    top_level: ConfigType,
+    options: ConfigType,
+    expected_paths: list[list[str | int]],
+) -> None:
+    """Test old-style and new-style triggers reject the base keys in options."""
+    config = {
+        **trigger_config,
+        **top_level,
+        "options": {**trigger_config["options"], **options},
+    }
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, cv.TRIGGER_SCHEMA([config]))
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == [
+        (probatio.ExtraKeysInvalid, path, "not a valid option")
+        for path in expected_paths
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"platform": "time", "at": "10:00:00"}},
+            [
+                (probatio.ExtraKeysInvalid, [0, "options", "at"], "not a valid option"),
+                (
+                    probatio.RequiredFieldInvalid,
+                    [0, "options", "entity_id"],
+                    "required key not provided",
+                ),
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                ),
+            ],
+            id="state_with_fields_of_time",
+        ),
+        pytest.param(
+            {
+                "trigger": "state",
+                "options": {"platform": "time", "entity_id": "light.test"},
+            },
+            [
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                )
+            ],
+            id="state",
+        ),
+        pytest.param(
+            {"trigger": "sun", "options": {"platform": "time", "event": "sunset"}},
+            [
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                )
+            ],
+            id="sun",
+        ),
+    ],
+)
+async def test_platform_not_valid_in_options(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[type[probatio.Invalid], list[str | int], str]],
+) -> None:
+    """Test platform in options does not change the trigger which is validated."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, cv.TRIGGER_SCHEMA([config]))
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == expected_errors
+
+
 class _MockLegacySchemaTriggerPlatform:
     """Mock legacy trigger platform with a schema."""
 
