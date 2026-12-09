@@ -33,15 +33,13 @@ def plan_consolidation(
     """Pack the shared entities onto as few bridges as they need.
 
     The first bridge in the order fills up first, then the bridges that
-    already hold the most, so as few entities as possible move. Every move
+    hold the most that no kept bridge holds already, so as few entities as
+    possible move. Every move
     makes the Apple Home app see a new device, which is why the user is
     warned. `capacity` excludes the buttons and doorbells of a bridge, which
     `devices` lists by device. `extra` entities are about to be shared too,
     so the kept bridges leave room for them.
     """
-
-    def load(entry_id: str) -> int:
-        return len(bridges[entry_id]) + len(devices.get(entry_id, []))
 
     entity_count = (
         len({entity_id for entry_id in order for entity_id in bridges[entry_id]})
@@ -78,11 +76,20 @@ def plan_consolidation(
             slots += max(capacity(entry_id), len(own))
         return slots
 
+    def unique_load(keep: list[str], entry_id: str) -> int:
+        """Return what a bridge holds that no kept bridge holds already."""
+        held = {entity_id for kept in keep for entity_id in bridges[kept]}
+        held_devices = {device for kept in keep for device in devices.get(kept, [])}
+        return len(set(bridges[entry_id]) - held) + len(
+            set(devices.get(entry_id, [])) - held_devices
+        )
+
     keep = order[:1]
-    for entry_id in sorted(order[1:], key=load, reverse=True):
-        if room(keep) >= needed(keep):
-            break
-        keep.append(entry_id)
+    candidates = order[1:]
+    while candidates and room(keep) < needed(keep):
+        best = max(candidates, key=lambda entry_id: unique_load(keep, entry_id))
+        keep.append(best)
+        candidates.remove(best)
     removed = [entry_id for entry_id in order if entry_id not in keep]
 
     # What two bridges share stays on a kept one, so it does not move

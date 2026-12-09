@@ -21,6 +21,7 @@ from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
     ConfigEntryChange,
+    ConfigEntryState,
     UnknownEntry,
 )
 from homeassistant.const import (
@@ -95,6 +96,7 @@ from .repairs import (
     async_create_not_converted_issue,
     async_delete_bridge_issues,
     async_delete_new_bridge_issue,
+    async_delete_not_converted_issue,
     async_update_bridge_issues,
     async_update_new_accessory_issues,
     async_update_option_conflict_issues,
@@ -134,6 +136,9 @@ _ENTITY_CHANGES_THAT_MATTER = frozenset(
         "entity_id",
         "hidden_by",
         "labels",
+        # A TV or camera that only now says what it is
+        "original_device_class",
+        "supported_features",
     }
 )
 _DEVICE_CHANGES_THAT_MATTER = frozenset({"area_id", "disabled_by", "labels"})
@@ -217,6 +222,8 @@ class AppleHomeManager:
         self._removed_entities: set[str] = set()
         # One standalone accessory per entity, also for requests at once
         self._accessory_locks: dict[str, asyncio.Lock] = {}
+        # Bridges a deleted button or doorbell left since the last reconcile
+        self._push_pending: set[str] = set()
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -243,11 +250,13 @@ class AppleHomeManager:
         hass = self.hass
         data = self.data
         bridges = sorted(self._bridge_entries(), key=lambda entry: entry.created_at)
+        new_bridges = [entry for entry in bridges if entry.entry_id not in data.bridges]
         self._async_take_bridges(bridges)
         # Existing setups keep their bridges as they are, also ones that come
-        # back next to Apple Home, like from a backup
+        # back next to Apple Home, like from a backup; one Home Assistant
+        # took over already, and could not convert yet, does not undo that
         if data.management == MANAGEMENT_AUTO and any(
-            CONF_RULES not in entry.options for entry in bridges
+            CONF_RULES not in entry.options for entry in new_bridges
         ):
             self._async_manage_manually()
         await self._async_take_entity_configs(
@@ -267,12 +276,11 @@ class AppleHomeManager:
             self._added_states.add(entity_id)
             # An accessory whose entity was gone while it started starts now,
             # which also takes a moved entity off its bridges
-            if (
-                (entry := self.accessory_entries().get(entity_id))
-                and (entry_data := loaded_entry_data(hass, entry.entry_id))
-                and entry_data.homekit.start_stalled
-            ):
-                hass.config_entries.async_schedule_reload(entry.entry_id)
+            for entry in self.accessory_entries_of(entity_id):
+                if (
+                    entry_data := loaded_entry_data(hass, entry.entry_id)
+                ) and entry_data.homekit.start_stalled:
+                    hass.config_entries.async_schedule_reload(entry.entry_id)
             _schedule(event)
 
         @callback
@@ -299,6 +307,17 @@ class AppleHomeManager:
                 return not _DEVICE_CHANGES_THAT_MATTER.isdisjoint(event_data["changes"])
             return event_data["action"] == "remove"
 
+        @callback
+        def _device_updated(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+            if event.data["action"] == "remove":
+                device_id = event.data["device_id"]
+                self._push_pending.update(
+                    entry.entry_id
+                    for entry in self._bridge_entries()
+                    if device_id in entry_config(entry).get(CONF_DEVICES, [])
+                )
+            _schedule(event)
+
         # Removing a floor updates its areas, so area events cover floors
         @callback
         def _area_matters(event_data: ar.EventAreaRegistryUpdatedData) -> bool:
@@ -314,7 +333,7 @@ class AppleHomeManager:
             ),
             hass.bus.async_listen(
                 dr.EVENT_DEVICE_REGISTRY_UPDATED,
-                _schedule,
+                _device_updated,
                 event_filter=_device_matters,
             ),
             hass.bus.async_listen(
@@ -367,7 +386,7 @@ class AppleHomeManager:
             )
             # Reconcile raises it again under the new name
             async_update_new_accessory_issues(self.hass, [], [old_entity_id])
-        if entry := self.accessory_entries().get(old_entity_id):
+        for entry in self.accessory_entries_of(old_entity_id):
             self.hass.config_entries.async_update_entry(
                 entry,
                 options={
@@ -662,7 +681,10 @@ class AppleHomeManager:
             return
         try:
             rules, shared = async_rules_from_legacy_config(
-                self.hass, entry_config(entry), await self._async_paired(entry)
+                self.hass,
+                entry_config(entry),
+                await self._async_paired(entry),
+                self.capacity(entry.entry_id),
             )
         except Exception:
             _LOGGER.exception(
@@ -673,11 +695,13 @@ class AppleHomeManager:
             self._not_converted.add(entry.entry_id)
             async_create_not_converted_issue(self.hass, entry)
             return
-        self._not_converted.discard(entry.entry_id)
         self.data.bridges[entry.entry_id] = shared
         # Saved before the rules, which mark it converted
         await self._store.async_save()
         self._async_write_bridge_rules(entry.entry_id, rules)
+        if entry.entry_id in self._not_converted:
+            self._not_converted.discard(entry.entry_id)
+            async_delete_not_converted_issue(self.hass, entry.entry_id)
 
     async def _async_paired(self, entry: HomeKitConfigEntry) -> list[str]:
         """Return the entities a legacy bridge had accessories for."""
@@ -788,6 +812,16 @@ class AppleHomeManager:
             )
             if entry_is_accessory(entry) and (entity_id := accessory_entity_id(entry))
         }
+
+    def accessory_entries_of(self, entity_id: str) -> list[HomeKitConfigEntry]:
+        """Return every entry that pairs an entity, as setups from before can."""
+        return [
+            entry
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False
+            )
+            if entry_is_accessory(entry) and accessory_entity_id(entry) == entity_id
+        ]
 
     def bridge_rules(self, entry_id: str) -> Rules:
         """Return the rules of a bridge itself."""
@@ -933,7 +967,8 @@ class AppleHomeManager:
             self._async_update_issues()
             if changed:
                 self._store.async_schedule_save()
-            await self._async_push(changed.union(push))
+            pending, self._push_pending = self._push_pending, set()
+            await self._async_push(changed.union(push, pending))
             # Dropped here, so no later reconcile assigns to them while they go
             unused = self._unused_bridges()
             # Their repairs stay until they are gone, as one may stay yet
@@ -943,10 +978,12 @@ class AppleHomeManager:
             for entry_id in list(unused):
                 # Not when it is back in use or paired while another was
                 # being removed, or the user manages the bridges now
-                if entry_id not in self.data.bridges and (
-                    self.data.management == MANAGEMENT_AUTO and self._unpaired(entry_id)
+                if (
+                    entry_id not in self.data.bridges
+                    and self.data.management == MANAGEMENT_AUTO
+                    and self._unpaired(entry_id)
+                    and await self._async_remove_unpaired(entry_id)
                 ):
-                    await self.async_remove_entry(entry_id)
                     self._rules_cache.pop(entry_id, None)
                 else:
                     self._async_keep_unused_bridge(entry_id)
@@ -991,6 +1028,23 @@ class AppleHomeManager:
             # does not respond
             and self._unpaired(entry_id)
         ]
+
+    async def _async_remove_unpaired(self, entry_id: str) -> bool:
+        """Remove a bridge that is not paired, returning whether it was.
+
+        It stops first, so it cannot be paired while it is being removed; one
+        paired meanwhile starts again.
+        """
+        entry_data = loaded_entry_data(self.hass, entry_id)
+        if entry_data is None or (driver := entry_data.homekit.driver) is None:
+            return False
+        if not await self.hass.config_entries.async_unload(entry_id):
+            return False
+        if driver.state.paired:
+            await self.hass.config_entries.async_setup(entry_id)
+            return False
+        await self.async_remove_entry(entry_id)
+        return True
 
     def _unpaired(self, entry_id: str) -> bool:
         """Return if a bridge runs, and is not paired.
@@ -1609,8 +1663,15 @@ class AppleHomeManager:
 
     async def async_aid_storage(self, entry_id: str) -> AccessoryAidStorage:
         """Return the accessory IDs a bridge stores, the ones it runs with if any."""
-        if (entry_data := loaded_entry_data(self.hass, entry_id)) and (
-            aid_storage := entry_data.homekit.aid_storage
+        entry: HomeKitConfigEntry | None = self.hass.config_entries.async_get_entry(
+            entry_id
+        )
+        # Also while it unloads, as it saves them as it stops
+        if (
+            entry is not None
+            and entry.state
+            in (ConfigEntryState.LOADED, ConfigEntryState.UNLOAD_IN_PROGRESS)
+            and (aid_storage := entry.runtime_data.homekit.aid_storage)
         ):
             return aid_storage
         aid_storage = AccessoryAidStorage(self.hass, entry_id)

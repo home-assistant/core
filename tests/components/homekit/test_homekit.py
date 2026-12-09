@@ -963,6 +963,7 @@ async def test_homekit_stop(hass: HomeAssistant) -> None:
     homekit.bridge = Mock()
     homekit.bridge.accessories = {}
     homekit.aid_storage = MagicMock()
+    homekit.aid_storage.async_save = AsyncMock()
 
     assert homekit.status == STATUS_READY
     await homekit.async_stop()
@@ -981,6 +982,8 @@ async def test_homekit_stop(hass: HomeAssistant) -> None:
     await homekit.async_stop()
     await hass.async_block_till_done()
     assert homekit.driver.async_stop.called is True
+    # Whoever opens the accessory IDs next reads what it allocated
+    homekit.aid_storage.async_save.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")

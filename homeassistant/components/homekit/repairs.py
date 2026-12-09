@@ -147,6 +147,12 @@ def async_delete_new_bridge_issue(hass: HomeAssistant, entry_id: str) -> None:
 
 
 @callback
+def async_delete_not_converted_issue(hass: HomeAssistant, entry_id: str) -> None:
+    """Drop the repair once a bridge from before moved to Apple Home."""
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NOT_CONVERTED}_{entry_id}")
+
+
+@callback
 def async_delete_bridge_issues(hass: HomeAssistant, entry_id: str) -> None:
     """Drop every repair about a bridge."""
     for issue in (

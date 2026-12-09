@@ -138,7 +138,10 @@ def _merge_exceptions(manager: AppleHomeManager, rules: Rules) -> list[str]:
         [
             manager.bridge_rules(entry_id)
             for entry_id in data.bridges
+            # A disabled bridge keeps what it has, but takes nothing new
             if entry_id != data.main_bridge
+            and (entry := manager.hass.config_entries.async_get_entry(entry_id))
+            and entry.disabled_by is None
         ],
         # The main bridge's own repairs keep asking about what it shares
         {
