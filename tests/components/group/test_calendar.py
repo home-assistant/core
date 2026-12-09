@@ -10,6 +10,7 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     MockPlatform,
     async_fire_time_changed,
+    async_mock_service,
     get_fixture_path,
     mock_platform,
 )
@@ -18,6 +19,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from homeassistant import config as hass_config, config_entries
 from homeassistant.components.calendar import (
     DOMAIN as CALENDAR_DOMAIN,
+    SIGNAL_CALENDAR_EVENTS_UPDATED,
     CalendarEntity,
     CalendarEvent,
     CalendarService,
@@ -31,6 +33,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.setup import async_setup_component
@@ -581,6 +584,165 @@ async def test_subscribe_updates_on_member_report(
         "Dinner",
         "Movie",
     ]
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        pytest.param([FAMILY_GROUP], id="group"),
+        pytest.param(
+            [
+                {**FAMILY_GROUP, "entities": ["calendar.nested"]},
+                {
+                    "platform": DOMAIN,
+                    "entities": ["calendar.work", "calendar.home"],
+                    "name": "Nested",
+                },
+            ],
+            id="nested_group",
+        ),
+    ],
+)
+async def test_subscribe_updates_on_member_reports_in_one_iteration(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+    calendar_platform: list[MockCalendarEntity],
+    groups: list[ConfigType],
+) -> None:
+    """Test subscribers get both of two reports made in one event loop iteration.
+
+    With no member available, the first report's push completes before the
+    second report is made.
+    """
+    await _setup_groups(hass, groups)
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "calendar/event/subscribe",
+            "entity_id": GROUP_ENTITY_ID,
+            "start": dt_util.start_of_local_day().isoformat(),
+            "end": (dt_util.start_of_local_day() + dt.timedelta(days=1)).isoformat(),
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    msg = await client.receive_json()
+    assert len(msg["event"]["events"]) == 3
+
+    work, home = calendar_platform[:2]
+    work._attr_available = False
+    home._attr_available = False
+    home.async_update_event_listeners()
+    home._attr_available = True
+    home.async_update_event_listeners()
+    await hass.async_block_till_done()
+
+    msg = await client.receive_json()
+    assert msg["event"]["events"] == []
+
+    # The second report is pushed after the cooldown
+    freezer.tick(dt.timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    msg = await client.receive_json()
+    assert [event["summary"] for event in msg["event"]["events"]] == [
+        "Holiday",
+        "Dinner",
+    ]
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        pytest.param([FAMILY_GROUP], id="group"),
+        pytest.param(
+            [
+                {**FAMILY_GROUP, "entities": ["calendar.nested"]},
+                {
+                    "platform": DOMAIN,
+                    "entities": ["calendar.home", GROUP_ENTITY_ID],
+                    "name": "Nested",
+                },
+            ],
+            id="nested_group_with_cycle",
+        ),
+    ],
+)
+async def test_trigger_updates_on_member_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    calendar_platform: list[MockCalendarEntity],
+    groups: list[ConfigType],
+) -> None:
+    """Test triggers pick up event changes reported by a member."""
+    await _setup_groups(hass, groups)
+    calls = async_mock_service(hass, "test", "automation")
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "trigger": {
+                    "platform": CALENDAR_DOMAIN,
+                    "entity_id": GROUP_ENTITY_ID,
+                    "event": "start",
+                },
+                "action": {
+                    "action": "test.automation",
+                    "data": {"summary": "{{ trigger.calendar_event.summary }}"},
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    home = calendar_platform[1]
+    home._events.append(
+        CalendarEvent(
+            start=NOW + dt.timedelta(minutes=5),
+            end=NOW + dt.timedelta(minutes=10),
+            summary="Call",
+        )
+    )
+    home.async_update_event_listeners()
+    # Let the trigger fetch the events again after its one second cooldown
+    freezer.tick(dt.timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    freezer.move_to(NOW + dt.timedelta(minutes=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert [call.data["summary"] for call in calls] == ["Call"]
+
+
+async def test_member_listed_twice(
+    hass: HomeAssistant,
+    calendar_platform: list[MockCalendarEntity],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a member listed twice is passed on once and unsubscribed cleanly."""
+    await _setup_groups(
+        hass, [{**FAMILY_GROUP, "entities": ["calendar.home", "calendar.home"]}]
+    )
+    reports: list[None] = []
+    async_dispatcher_connect(
+        hass,
+        SIGNAL_CALENDAR_EVENTS_UPDATED.format(GROUP_ENTITY_ID),
+        lambda: reports.append(None),
+    )
+
+    calendar_platform[1].async_update_event_listeners()
+    await hass.async_block_till_done()
+    assert len(reports) == 1
+
+    await hass.data[CALENDAR_DOMAIN].async_remove_entity(GROUP_ENTITY_ID)
+    await hass.async_block_till_done()
+    assert "Unable to remove unknown dispatcher" not in caplog.text
 
 
 @pytest.mark.usefixtures("calendar_platform")
