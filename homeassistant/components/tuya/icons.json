@@ -7,6 +7,9 @@
       "carbon_monoxide": {
         "default": "mdi:molecule-co"
       },
+      "double_lock": {
+        "default": "mdi:lock-plus"
+      },
       "drop": {
         "default": "mdi:package-down"
       },
