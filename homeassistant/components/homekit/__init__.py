@@ -922,8 +922,10 @@ class HomeKit:
             if not changed.isdisjoint(self.not_added):
                 await self.async_sync_bridged_entities()
         elif self.start_stalled:
-            # Options that made its entity unsupported can be fixed now
-            self.hass.config_entries.async_schedule_reload(self._entry_id)
+            # Options that made its entity unsupported can be fixed now; every
+            # entry hears of every entity, so only its own counts
+            if not changed.isdisjoint(self._entity_ids()):
+                self.hass.config_entries.async_schedule_reload(self._entry_id)
         elif self.status == STATUS_WAIT:
             self._changed_while_starting |= changed
 
