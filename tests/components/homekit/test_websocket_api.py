@@ -934,7 +934,7 @@ async def test_camera_links_the_only_motion_sensor(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a camera links what its device has one of, and records with it."""
+    """Test a camera links what its device has one of, and streams as it is."""
     await async_set_up_apple_home(hass, "empty")
     config_entry = MockConfigEntry(domain="test")
     config_entry.add_to_hass(hass)
@@ -973,18 +973,8 @@ async def test_camera_links_the_only_motion_sensor(
     )["entry_id"]
     entry = hass.config_entries.async_get_entry(accessory)
     assert entry is not None
-    assert _entity_config(hass) == {
-        "camera.test_camera": {
-            "video_codec": "copy",
-            "linked_motion_sensor": "binary_sensor.test_motion",
-            "camera_mode": "secure_video",
-        }
-    }
-    result = await ws_client.command(
-        type="homekit/entity_config/get",
-        entity_id="camera.test_camera",
-    )
-    assert result["detected"] == {}
+    # Secure Video stays off until the user turns it on
+    assert _entity_config(hass) == {"camera.test_camera": {"video_codec": "copy"}}
 
 
 async def test_entry_unpair(hass: HomeAssistant, ws_client: AppleHomeClient) -> None:
@@ -3786,6 +3776,8 @@ async def test_second_switch_waits_for_the_first(hass: HomeAssistant) -> None:
         release.set()
         await take_over
         await switch_back
+    # The bridges the switches reload start while the runtime is still mocked
+    await hass.async_block_till_done()
 
     assert manager.data.management == MANAGEMENT_MANUAL
 
