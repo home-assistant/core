@@ -461,8 +461,8 @@ def async_rules_from_legacy_config(
     lookup = LocationLookup(hass)
     unloaded = [entity_id for entity_id in paired if hass.states.get(entity_id) is None]
     shared = [entity_id for entity_id in unloaded if lookup.entry(entity_id)]
-    # Known only by an accessory ID it once had, it may be gone, so the ones
-    # that are there go first
+    # Known only by an accessory ID it once had, it may be gone, so the paired
+    # ones that are there go first
     unknown = [entity_id for entity_id in unloaded if not lookup.entry(entity_id)]
     over_limit: set[str] = set()
     paired_set = set(paired)
@@ -471,6 +471,10 @@ def async_rules_from_legacy_config(
     )
     for state in states:
         entity_id = state.entity_id
+        # After the paired ones that are there, still before new ones
+        if unknown and entity_id not in paired_set:
+            shared.extend(unknown[: max(0, MAX_DEVICES - 1 - len(shared))])
+            unknown = []
         if not legacy_filter_shares(entity_filter, entity_id, lookup.entry(entity_id)):
             continue
         # One it paired stays, also while it is unavailable and looks unsupported
