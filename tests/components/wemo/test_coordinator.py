@@ -21,6 +21,7 @@ from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.wemo import CONF_DISCOVERY, CONF_STATIC
 from homeassistant.components.wemo.const import DOMAIN, WEMO_SUBSCRIPTION_EVENT
 from homeassistant.components.wemo.coordinator import Options, async_get_coordinator
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
@@ -502,6 +503,31 @@ async def test_remove_device_unloaded_entry(
     client = await hass_ws_client(hass)
 
     assert (await client.remove_device(socket_device.id))["success"]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [ConfigEntryState.SETUP_IN_PROGRESS, ConfigEntryState.UNLOAD_IN_PROGRESS],
+)
+async def test_remove_device_in_use_while_entry_in_transition(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    pywemo_dli_sockets: list[pywemo.WeMoDevice],
+    state: ConfigEntryState,
+) -> None:
+    """Devices with a coordinator can't be removed while the entry sets up or unloads."""
+    assert await async_setup_component(hass, "config", {})
+    await _async_setup_dli_sockets(hass, pywemo_dli_sockets)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    socket_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, pywemo_dli_sockets[0].serial_number), entry.entry_id
+    )
+    entry._async_set_state(hass, state, None)
+    client = await hass_ws_client(hass)
+
+    assert not (await client.remove_device(socket_device.id))["success"]
+    assert device_registry.async_get(socket_device.id) is not None
 
 
 async def test_options_enable_subscription_false(
