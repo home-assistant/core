@@ -1141,6 +1141,69 @@ async def test_ask_question_no_answer(
     assert entity.state == AssistSatelliteState.IDLE
 
 
+async def test_ask_question_timeout_cancels_pipeline(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+) -> None:
+    """Test the timeout of a question stops the run that waits for the answer."""
+    await async_update_pipeline(
+        hass, async_get_pipeline(hass), stt_engine="test-stt-engine", stt_language="en"
+    )
+    listening = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def speech_to_text(self, *args, **kwargs):
+        listening.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def async_start_conversation(start_announcement):
+        # The satellite starts the pipeline for the answer after the question
+        hass.async_create_task(
+            entity.async_accept_pipeline_from_satellite(
+                object(), start_stage=PipelineStage.STT
+            )
+        )
+        await listening.wait()
+
+    with (
+        patch("homeassistant.components.assist_satellite.entity.ANSWER_TIMEOUT", 0),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=PlayMedia(
+                url="https://www.home-assistant.io/resolved.mp3",
+                mime_type="audio/mp3",
+            ),
+        ),
+        patch.object(entity, "async_start_conversation", new=async_start_conversation),
+        patch(
+            "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.prepare_speech_to_text"
+        ),
+        patch(
+            "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.speech_to_text",
+            speech_to_text,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        async with asyncio.timeout(1):
+            await hass.services.async_call(
+                DOMAIN,
+                "ask_question",
+                {"entity_id": ENTITY_ID, "question_media_id": "media-source://given"},
+                blocking=True,
+                return_response=True,
+            )
+
+    assert exc_info.value.translation_key == "no_answer"
+    assert cancelled.is_set()
+    assert entity._pipeline_task is None
+    assert entity.state == AssistSatelliteState.IDLE
+
+
 async def test_ask_question_busy_keeps_answer(
     hass: HomeAssistant,
     init_components: ConfigEntry,

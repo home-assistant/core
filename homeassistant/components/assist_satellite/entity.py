@@ -398,9 +398,12 @@ class AssistSatelliteEntity(entity.Entity):
 
             # Wait for response text
             response_text: str | None = None
-            with contextlib.suppress(TimeoutError):
+            try:
                 async with asyncio.timeout(ANSWER_TIMEOUT):
                     response_text = await self._ask_question_future
+            except TimeoutError:
+                # A run for the answer can still wait for audio
+                await self._cancel_running_pipeline()
 
             if response_text is None:
                 raise HomeAssistantError(
