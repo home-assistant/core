@@ -234,8 +234,10 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     internal bridge and accessory steps.
     """
 
-    VERSION = 1
-    MINOR_VERSION = 2
+    # Version 2 entries have their entity options in Apple Home, and rules,
+    # which older versions do not know
+    VERSION = 2
+    MINOR_VERSION = 1
 
     @override
     async def async_step_user(
