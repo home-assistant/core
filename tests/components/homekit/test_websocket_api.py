@@ -4829,3 +4829,42 @@ async def test_pausing_without_bridges_updates_the_page(
 
     [event] = await ws_client.received_events(subscription)
     assert event["overview"]["enabled"] is False
+
+
+async def test_pausing_stops_a_bridge_that_is_starting(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test pausing while a bridge starts leaves it stopped, not running."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "recommended")
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    loading = asyncio.Event()
+    release = asyncio.Event()
+    initialize = AccessoryAidStorage.async_initialize
+
+    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+        if not release.is_set():
+            loading.set()
+            await release.wait()
+        await initialize(storage)
+
+    with (
+        patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize),
+        patch.object(AccessoryDriver, "async_start") as driver_start,
+    ):
+        hass.async_create_task(hass.config_entries.async_reload(main))
+        await loading.wait()
+        starting = entry.runtime_data.homekit
+        pause = hass.async_create_task(
+            ws_client.command(type="homekit/set_enabled", enabled=False)
+        )
+        for _ in range(10):
+            await asyncio.sleep(0)
+        release.set()
+        await pause
+        await hass.async_block_till_done()
+
+    driver_start.assert_not_called()
+    assert starting.status == STATUS_STOPPED
+    assert entry.runtime_data.homekit.status != STATUS_RUNNING
