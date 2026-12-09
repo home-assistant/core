@@ -5,6 +5,7 @@ from typing import Generic, override
 
 from ring_doorbell import RingCapability, RingEvent as RingAlert
 from ring_doorbell.const import KIND_DING, KIND_INTERCOM_UNLOCK, KIND_MOTION
+from ring_doorbell.event import RingEventKey
 
 from homeassistant.components.event import (
     DoorbellEventType,
@@ -86,6 +87,7 @@ class RingEvent(RingBaseEntity[RingListenCoordinator, RingDeviceT], EventEntity)
         super().__init__(device, coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{device.id}-{description.key}"
+        self._last_alert_key: RingEventKey | None = None
 
     @callback
     def _async_handle_event(self, event: str) -> None:
@@ -101,10 +103,23 @@ class RingEvent(RingBaseEntity[RingListenCoordinator, RingDeviceT], EventEntity)
     @override
     def _handle_coordinator_update(self) -> None:
         if (alert := self._get_coordinator_alert()) and not alert.is_update:
-            if alert.kind == KIND_DING:
-                self._async_handle_event(DoorbellEventType.RING)
-            else:
-                self._async_handle_event(alert.kind)
+            # The coordinator re-indexes every still-active alert and
+            # notifies all entities of the device on each new event, so a
+            # ding that is still within its expiry window would otherwise
+            # be re-emitted when a later event (e.g. an intercom unlock)
+            # arrives for the same device. Only trigger for an alert this
+            # entity has not emitted yet, identified by the library's
+            # event key (id, device, kind, timestamp). The is_update flag
+            # alone cannot catch this: it only marks a re-delivered push
+            # message, while active_alerts() keeps returning the original
+            # ding with is_update=False until it expires.
+            alert_key = alert.get_key()
+            if alert_key != self._last_alert_key:
+                self._last_alert_key = alert_key
+                if alert.kind == KIND_DING:
+                    self._async_handle_event(DoorbellEventType.RING)
+                else:
+                    self._async_handle_event(alert.kind)
         super()._handle_coordinator_update()
 
     @property
