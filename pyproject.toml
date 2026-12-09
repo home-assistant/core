@@ -183,7 +183,6 @@ disable = [
 
   # Disabled while existing violations are being cleaned up
   "home-assistant-unused-test-fixture-argument",
-  "home-assistant-coordinator-entity-redundant-coordinator",
 
   # Handled by ruff
   # Ref: <https://github.com/astral-sh/ruff/issues/970>
