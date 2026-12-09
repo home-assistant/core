@@ -519,7 +519,7 @@ class OptionsFlowHandler(OptionsFlow):
         dev_reg = dr.async_get(self.hass)
         for device_id in self.hk_options.get(CONF_DEVICES, []):
             if device_id not in all_supported_devices and (
-                device := dev_reg.async_get(device_id)
+                device := dev_reg.async_get(device_id, include_child_devices=False)
             ):
                 all_supported_devices[device_id] = (
                     device.name_by_user or device.name or device_id

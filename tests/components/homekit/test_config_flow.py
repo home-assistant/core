@@ -1316,11 +1316,17 @@ async def test_options_flow_keeps_a_chosen_device_without_triggers(
         identifiers={("test", "dial")},
         name="dial",
     )
+    # The bridge skips a child device, so it is not offered again
+    chime = device_registry.async_get_or_create_child(
+        config_entry_id=device_entry.entry_id,
+        identifiers={("test", "chime")},
+        parent_device_id=dial.id,
+    )
     mock_device_triggers(hass, {dial.id: [{}]})
     config_entry = _mock_config_entry_with_options_populated()
     config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
-        config_entry, options={**config_entry.options, "devices": [dial.id]}
+        config_entry, options={**config_entry.options, "devices": [dial.id, chime.id]}
     )
     hass.states.async_set("light.kitchen", "on")
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
