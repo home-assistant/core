@@ -104,6 +104,9 @@
           "description": "During the update, someone has to confirm it on the device's screen.",
           "instruction": "Confirm the update on the device's screen."
         }
+      },
+      "release_notes_messages": {
+        "restart": "The device restarts at the end of the update."
       }
     },
     "vacuum": {
