@@ -1,7 +1,7 @@
 """Coordinate data for powerview devices."""
 
 import asyncio
-from collections.abc import Collection
+from collections.abc import Mapping
 from copy import copy
 from datetime import timedelta
 import logging
@@ -23,6 +23,8 @@ from .const import HUB_EXCEPTIONS
 from .util import get_shade_ids
 
 if TYPE_CHECKING:
+    from aiopvapi.resources.scene import Scene
+
     from .model import PowerviewConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -105,7 +107,7 @@ class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automat
         entry: PowerviewConfigEntry,
         request: AioRequest,
         hub: Hub,
-        scene_ids: Collection[str],
+        scenes: Mapping[str, Scene],
     ) -> None:
         """Initialize the schedule coordinator."""
         super().__init__(
@@ -117,33 +119,22 @@ class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automat
         )
         self.hub = hub
         self._automations = Automations(request)
-        self._scene_ids = scene_ids
+        self._scenes = scenes
         self._schedule_lock = asyncio.Lock()
 
     @override
     async def _async_update_data(self) -> dict[int, Automation]:
-        """Fetch schedules and resolve new scene associations."""
-        schedules: dict[int, Automation] = {}
+        """Fetch schedules and associate them with cached scenes."""
         async with self._schedule_lock:
-            previous = self.data or {}
             try:
                 data = await self._automations.get_automations(fetch_scene_data=False)
-                for schedule_id, automation in data.processed.items():
-                    if automation.scene_id not in self._scene_ids:
-                        continue
-                    existing = previous.get(schedule_id)
-                    if (
-                        existing is not None
-                        and existing.scene_id == automation.scene_id
-                    ):
-                        schedule = copy(existing)
-                        schedule.raw_data = automation.raw_data
-                    else:
-                        await automation.fetch_associated_scene_data()
-                        schedule = automation
-                    schedules[schedule_id] = schedule
             except HUB_EXCEPTIONS as err:
                 raise UpdateFailed(err) from err
+        schedules: dict[int, Automation] = {}
+        for schedule_id, automation in data.processed.items():
+            if (scene := self._scenes.get(automation.scene_id)) is not None:
+                automation.set_associated_scene_data(scene)
+                schedules[schedule_id] = automation
         return schedules
 
     async def async_set_schedule_state(self, schedule_id: int, enabled: bool) -> None:
