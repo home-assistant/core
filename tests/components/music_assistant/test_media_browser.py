@@ -18,13 +18,12 @@ from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_BROWSE_MEDIA,
     BrowseError,
     BrowseMedia,
     MediaClass,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
     SearchError,
     SearchMedia,
@@ -45,7 +44,7 @@ from homeassistant.components.music_assistant.media_browser import (
     async_browse_media,
     async_search_media,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant
 
 from .common import setup_integration_from_fixtures
@@ -1035,11 +1034,11 @@ async def test_browse_folder_acts_as_calling_user(
     MockUser(id="c7a700ca85784a458e210da573fab731", is_owner=True).add_to_hass(hass)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
+        MediaPlayerService.BROWSE_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.test_player_1",
-            ATTR_MEDIA_CONTENT_ID: '["spotify://","Spotify"]',
-            ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_FOLDER,
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: '["spotify://","Spotify"]',
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MEDIA_TYPE_FOLDER,
         },
         blocking=True,
         return_response=True,
@@ -1068,11 +1067,11 @@ async def test_expand_item_acts_as_calling_user(
     MockUser(id="c7a700ca85784a458e210da573fab731", is_owner=True).add_to_hass(hass)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
+        MediaPlayerService.BROWSE_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.test_player_1",
-            ATTR_MEDIA_CONTENT_ID: media_content_id,
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_content_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
         },
         blocking=True,
         return_response=True,

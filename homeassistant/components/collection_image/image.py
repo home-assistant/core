@@ -1,4 +1,4 @@
-"""Support for Collection Image image."""
+"""Support for Image Collection images."""
 
 import logging
 from pathlib import Path
@@ -41,12 +41,12 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Collection Image image entities."""
+    """Set up the Image Collection image entities."""
     async_add_entities([CollectionImageImageEntity(hass, entry)])
 
 
 class CollectionImageImageEntity(ImageEntity):
-    """Implement the image entity for Collection Image."""
+    """Implement the image entity for Image Collection."""
 
     path: Path | None
     _current_image_id: str | None = None

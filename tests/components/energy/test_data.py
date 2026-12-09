@@ -268,6 +268,30 @@ async def test_energy_preferences_migration_from_version_1_4(
     ]
 
 
+async def test_energy_preferences_migration_from_version_1_7(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test that device_consumption_heat is added when migrating from v1.7 to v1.8."""
+    hass_storage["energy"] = {
+        "version": 1,
+        "minor_version": 7,
+        "key": "energy",
+        "data": {
+            "energy_sources": [],
+            "device_consumption": [],
+            "device_consumption_water": [],
+            "device_consumption_gas": [],
+            "fixed_costs": [],
+        },
+    }
+
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+
+    assert manager.data is not None
+    assert manager.data["device_consumption_heat"] == []
+
+
 async def test_battery_power_config_inverted_sets_stat_rate(
     hass: HomeAssistant,
 ) -> None:
@@ -1901,6 +1925,7 @@ FIXED_COST = {
                     "period": "year",
                 },
                 {**FIXED_COST, "id": "water", "type": "water"},
+                {**FIXED_COST, "id": "heat", "type": "heat"},
             ],
             [
                 FIXED_COST,
@@ -1912,6 +1937,7 @@ FIXED_COST = {
                     "period": "year",
                 },
                 {**FIXED_COST, "id": "water", "type": "water"},
+                {**FIXED_COST, "id": "heat", "type": "heat"},
             ],
             id="several_with_negative_amount",
         ),

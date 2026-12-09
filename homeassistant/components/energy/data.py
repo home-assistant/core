@@ -26,7 +26,7 @@ from .const import (
 from .helpers import power_transform_sensors
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 7
+STORAGE_MINOR_VERSION = 8
 STORAGE_KEY = DOMAIN
 
 
@@ -309,7 +309,7 @@ class DeviceConsumption(TypedDict):
     # This is an ever increasing value
     stat_consumption: str
 
-    # Instantaneous rate of flow: W, L/min or m³/h
+    # Instantaneous power or rate of flow: W, L/min or m³/h
     stat_rate: NotRequired[str]
 
     # An optional custom name for display in energy graphs
@@ -324,7 +324,7 @@ class FixedCostType(TypedDict):
     """Dictionary holding a fixed cost, like a standing charge."""
 
     id: str
-    type: Literal["grid", "gas", "water"]
+    type: Literal["grid", "gas", "water", "heat"]
     name: str
 
     # Charged at the start of each period, exactly one of these is set
@@ -341,6 +341,7 @@ class EnergyPreferences(TypedDict):
     device_consumption: list[DeviceConsumption]
     device_consumption_water: NotRequired[list[DeviceConsumption]]
     device_consumption_gas: NotRequired[list[DeviceConsumption]]
+    device_consumption_heat: NotRequired[list[DeviceConsumption]]
     fixed_costs: NotRequired[list[FixedCostType]]
 
 
@@ -927,7 +928,7 @@ FIXED_COST_SCHEMA = probatio.All(
     probatio.Schema(
         {
             probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
-            probatio.Required("type"): probatio.In(("grid", "gas", "water")),
+            probatio.Required("type"): probatio.In(("grid", "gas", "water", "heat")),
             probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
             probatio.Optional("number_amount", default=None): probatio.Any(
                 None, probatio.All(probatio.Coerce(float), _fixed_cost_finite_amount)
@@ -1074,6 +1075,9 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
                 sources.append(source)
             data["energy_sources"] = sources
 
+        if old_major_version == 1 and old_minor_version < 8:
+            data.setdefault("device_consumption_heat", [])
+
         return data
 
 
@@ -1141,6 +1145,7 @@ class EnergyManager:
             "device_consumption": [],
             "device_consumption_water": [],
             "device_consumption_gas": [],
+            "device_consumption_heat": [],
             "fixed_costs": [],
         }
 
@@ -1156,6 +1161,7 @@ class EnergyManager:
             "device_consumption",
             "device_consumption_water",
             "device_consumption_gas",
+            "device_consumption_heat",
             "fixed_costs",
         ):
             if key in update:
