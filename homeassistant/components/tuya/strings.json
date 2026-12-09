@@ -69,6 +69,9 @@
       "door_heater": {
         "name": "Door heater"
       },
+      "double_lock": {
+        "name": "Double lock"
+      },
       "drop": {
         "name": "Drop"
       },
