@@ -56,9 +56,11 @@ _REQUEST_LIMITS: HassKey[dict[str, asyncio.Semaphore]] = HassKey(
     f"{DOMAIN}_request_limits"
 )
 
-# Once speech has started, give up on a message that stops arriving (for
-# example when the conversation fails mid-answer), releasing the request slot.
-MESSAGE_IDLE_TIMEOUT = 60
+# A safety net, not a normal limit: once speech has started, give up on a
+# message that stops arriving for this long, releasing the request slot. Home
+# Assistant doesn't end the message stream of a conversation that fails
+# mid-answer. Long enough for any tool call a voice answer waits on.
+MESSAGE_IDLE_TIMEOUT = 300
 
 # Not a user-facing option: part of default_options only, so that changing the
 # voice's model invalidates cached audio.
@@ -119,17 +121,6 @@ def _ends_sentence(word: str) -> bool:
     )
 
 
-def _ends_sentence_now(tail: str) -> bool:
-    """Return whether text with no space after it yet already ends a sentence.
-
-    Stricter than _ends_sentence: "3." may continue as "3.5".
-    """
-    core = tail.rsplit(maxsplit=1)[-1].rstrip("\"'”’)]")
-    if len(core) > 1 and core[-1] == "." and core[-2].isdigit():
-        return False
-    return _ends_sentence(core)
-
-
 def _next_chunk(buffer: str) -> tuple[str, str, bool] | None:
     """Split the next chunk off the buffer, or return None to wait for more.
 
@@ -147,10 +138,6 @@ def _next_chunk(buffer: str) -> tuple[str, str, bool] | None:
         ends_sentence = "\n" in match.group() or _ends_sentence(segment)
         if ends_sentence or words >= WORDS_PER_CHUNK:
             return buffer[: match.end()], buffer[match.end() :], ends_sentence
-    # Don't hold back a finished sentence while the source pauses, for example
-    # while a conversation agent calls a tool.
-    if buffer[start:].strip() and _ends_sentence_now(buffer[start:]):
-        return buffer, "", True
     if len(buffer) >= MAX_BUFFER_CHARS:
         return buffer, "", False
     return None
@@ -306,8 +293,11 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         voice_id = options.get(
             FishAudioTextToSpeechOption.VOICE_ID, self.sub_entry.data.get(CONF_VOICE_ID)
         )
+        # The configured model as it was when the request was made (it is part
+        # of the cache key), unless the call overrides it.
         backend = options.get(
-            FishAudioTextToSpeechOption.BACKEND, self.sub_entry.data.get(CONF_BACKEND)
+            FishAudioTextToSpeechOption.BACKEND,
+            options.get(_CONFIGURED_BACKEND, self.sub_entry.data.get(CONF_BACKEND)),
         )
         latency: LatencyMode = options.get(
             FishAudioTextToSpeechOption.LATENCY,

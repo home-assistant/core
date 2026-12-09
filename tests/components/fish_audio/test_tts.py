@@ -136,7 +136,7 @@ async def test_tts_stream_success(
         item
         async for item in mock_fishaudio_client.tts.stream_websocket.call_args.args[0]
     ]
-    assert sent == ["Hello, World!", FlushEvent()]
+    assert sent == ["Hello, World!"]
     mock_fishaudio_client.tts.convert.assert_not_called()
 
 
@@ -853,10 +853,14 @@ def _capture_stream(sent: list[str | FlushEvent]) -> Callable[..., Any]:
         ),
         pytest.param(
             ["First sentence.", " Second"],
-            ["First sentence.", FLUSH, " Second"],
-            id="sentence-without-trailing-space",
+            ["First sentence. ", FLUSH, "Second"],
+            id="sentence-end-waits-for-space",
         ),
-        pytest.param(["Ready?"], ["Ready?", FLUSH], id="question-at-end"),
+        pytest.param(
+            ["Use homeassistant.", "local now"],
+            ["Use homeassistant.local now"],
+            id="period-inside-word",
+        ),
         pytest.param(
             ["See Dr.", " Smith"], ["See Dr. Smith"], id="abbreviation-at-end"
         ),
@@ -1141,17 +1145,58 @@ async def test_tts_request_limit_kept_across_reload(
     mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test reloading the entry keeps the account's request limit."""
+    """Test streams from before a reload still count toward the request limit."""
+    release = asyncio.Event()
+
+    async def held_stream(*_args: Any, **_kwargs: Any) -> AsyncGenerator[bytes]:
+        await release.wait()
+        yield b"chunk"
+
+    mock_fishaudio_client.tts.stream_websocket.side_effect = held_stream
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    entity = hass.data[tts.DOMAIN].get_entity("tts.test_voice_test_voice")
+
+    async def speak() -> list[bytes]:
+        entity = hass.data[tts.DOMAIN].get_entity("tts.test_voice_test_voice")
+        response = await entity.async_stream_tts_audio(
+            TTSAudioRequest(
+                language="en", options={}, message_gen=_message("Hello there.")
+            )
+        )
+        return await _collect(response.data_gen)
+
+    held = [asyncio.create_task(speak()) for _ in range(3)]
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert mock_fishaudio_client.tts.stream_websocket.call_count == 3
 
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    reloaded = hass.data[tts.DOMAIN].get_entity("tts.test_voice_test_voice")
+    waiting = asyncio.create_task(speak())
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert mock_fishaudio_client.tts.stream_websocket.call_count == 3
 
-    assert reloaded is not entity
-    assert reloaded._semaphore is entity._semaphore
+    release.set()
+    await asyncio.gather(*held, waiting)
+    assert mock_fishaudio_client.tts.stream_websocket.call_count == 4
+
+
+async def test_tts_configured_backend_snapshot(
+    tts_entity: tts.TextToSpeechEntity,
+    mock_fishaudio_client: AsyncMock,
+) -> None:
+    """Test the model snapshotted in the request options is used, unvalidated.
+
+    The voice can be reconfigured between creating a request and rendering it.
+    """
+    await tts_entity.async_get_tts_audio(
+        message="Hello",
+        language="en",
+        options={"configured_backend": "speech-1.6"},
+    )
+
+    assert mock_fishaudio_client.tts.convert.call_args.kwargs["model"] == "speech-1.6"
 
 
 async def _collect(data_gen: AsyncGenerator[bytes]) -> list[bytes]:

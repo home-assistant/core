@@ -340,7 +340,6 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
 
     config_data: dict[str, Any]
     models: list[SelectOptionDict]
-    client: AsyncFishAudio
 
     def __init__(self) -> None:
         """Initialize the subentry flow handler."""
@@ -349,18 +348,23 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
 
     def _parent_loaded(self) -> bool:
         """Use the account's client, if the account is loaded."""
-        entry = self._get_entry()
-        if entry.state is not ConfigEntryState.LOADED:
-            return False
-        self.client = entry.runtime_data
-        return True
+        return self._get_entry().state is ConfigEntryState.LOADED
+
+    @property
+    def _client(self) -> AsyncFishAudio:
+        """Return the account's current client.
+
+        Read on every use: reauthentication reloads the account with a new
+        client while this flow is open.
+        """
+        return self._get_entry().runtime_data
 
     async def _async_get_models(
         self, self_only: bool, language: str | None, title: str | None, sort_by: str
     ) -> list[SelectOptionDict]:
         """Get the available models."""
         try:
-            voices_response = await self.client.voices.list(
+            voices_response = await self._client.voices.list(
                 self_only=self_only,
                 language=language
                 if language and language.strip() and language != "Any"
@@ -388,7 +392,7 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
     async def _async_get_voice(self, voice_id: str) -> Voice:
         """Look up one voice by ID."""
         try:
-            return await self.client.voices.get(voice_id)
+            return await self._client.voices.get(voice_id)
         except NotFoundError as exc:
             raise VoiceNotFoundError(exc) from exc
         except AuthenticationError as exc:

@@ -1005,3 +1005,41 @@ async def test_subflow_search_errors(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
     assert _reauth_started(hass) is reauth
+
+
+async def test_subflow_uses_client_after_reauth(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an open flow uses the account's new client after reauthentication."""
+    result = await _start_add_by_id(hass, mock_config_entry)
+
+    mock_fishaudio_client.voices.get.side_effect = AuthenticationError(401, "Invalid")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+
+    # Reauthentication reloads the account with a client for the new key.
+    new_client = MagicMock()
+    new_client.voices.get = AsyncMock(side_effect=mock_voice)
+    mock_config_entry.runtime_data = new_client
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
+    )
+    assert result["step_id"] == "model"
+    new_client.voices.get.assert_awaited_once_with("voice-delta")
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VOICE_ID: "voice-delta",
+            CONF_BACKEND: "s3-pro",
+            CONF_LATENCY: "balanced",
+            CONF_SPEED: 1.0,
+            CONF_NAME: "Delta",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
