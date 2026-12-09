@@ -350,6 +350,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         # A legacy bridge would otherwise start without its accessories
         elif not await hass.data[DATA_MANAGER].async_wait_ready(entry.entry_id):
             return
+        # Resuming sets it up again, which starts it
+        if hass.data[DATA_MANAGER].paused:
+            return
         # It may have been unloaded, or reloaded, while it waited
         if getattr(entry, "runtime_data", None) is entry_data and entry.state in (
             ConfigEntryState.SETUP_IN_PROGRESS,
