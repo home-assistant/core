@@ -190,6 +190,7 @@ Every check has a code following the
 | `W7468` | [`home-assistant-device-automation-validated-twice`](#w7468-home-assistant-device-automation-validated-twice) | Dynamic device automation validator should not validate the result of the static schema again |
 | `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
 | `W7470` | [`home-assistant-tests-direct-flow-handler`](#w7470-home-assistant-tests-direct-flow-handler) | Tests should not create an integration's flow handler themselves |
+| `W7471` | [`home-assistant-redundant-async-setup`](#w7471-home-assistant-redundant-async-setup) | `async_setup` that only returns `True` is redundant when the integration has `async_setup_entry` |
 
 ## `home_assistant_logger` checker
 
@@ -551,6 +552,38 @@ coordinator tells its entities when it has new data. `_attr_should_poll` is
 only read by `Entity.should_poll`, so setting it on a coordinator entity has
 no effect and can be removed.
 
+
+## `home_assistant_redundant_async_setup` checker
+
+Checks for an `async_setup` that does nothing.
+
+### `W7471`: `home-assistant-redundant-async-setup`
+
+An integration that is set up from config entries doesn't need `async_setup`.
+When the `__init__.py` of an integration defines `async_setup_entry`, an
+`async_setup` that does nothing but return `True` has no effect and can be
+removed.
+
+```python
+# Bad
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the component."""
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: MyConfigEntry) -> bool:
+    """Set up from a config entry."""
+    ...
+
+
+# Good
+async def async_setup_entry(hass: HomeAssistant, entry: MyConfigEntry) -> bool:
+    """Set up from a config entry."""
+    ...
+```
+
+An integration without `async_setup_entry` needs a setup function to load, so
+the checker leaves its `async_setup` alone.
 
 ## `home_assistant_log_and_raise` checker
 
