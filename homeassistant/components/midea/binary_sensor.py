@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, cast, override
+from typing import Any, override
 
 from midealocal.const import DeviceType
 
@@ -193,14 +193,17 @@ async def async_setup_entry(
 class MideaBinarySensor(MideaEntity, BinarySensorEntity):
     """Represent a Midea binary sensor."""
 
+    entity_description: MideaBinarySensorEntityDescription
+
     @property
     @override
     def is_on(self) -> bool | None:
         """Return true if sensor state is on."""
-        description = cast(MideaBinarySensorEntityDescription, self.entity_description)
-        value = self._device.get_attribute(description.attribute or description.key)
-        if description.is_on_fn is not None:
-            return description.is_on_fn(value)
+        value = self._device.get_attribute(
+            self.entity_description.attribute or self.entity_description.key
+        )
+        if self.entity_description.is_on_fn is not None:
+            return self.entity_description.is_on_fn(value)
         if not isinstance(value, bool):
             return None
         return value
