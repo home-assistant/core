@@ -25,6 +25,7 @@ from homeassistant.helpers import (
 
 from .common import (
     EVE_ENERGY_LIGHT_PART_ATTRIBUTES,
+    MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
     TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
     create_node_from_fixture,
     load_and_parse_node_fixture,
@@ -1710,6 +1711,80 @@ async def test_composed_bridged_device_endpoint_removed(
     fire_endpoint_event(matter_client, EventType.ENDPOINT_REMOVED, matter_node, 2)
     await hass.async_block_till_done()
     assert device_registry.async_get_device_by_identifier(identifier, entry_id) is None
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_composed_bridge"])
+@pytest.mark.parametrize("attributes", [MOCK_COMPOSED_BRIDGE_PHASE_SENSORS])
+async def test_composed_child_device_removed(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test removing a composed endpoint split into its own child device.
+
+    A phase sensor composed under a bridged Electrical Meter (e.g. a Shelly
+    Pro 3EM behind a Matter bridge) splits into its own child device. Removing
+    it must remove only that child device, not its sibling's, and not the
+    bridged device the phase sensors are composed under.
+    """
+    entry_id = hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    bridged_device = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, matter_node, 2), entry_id
+    )
+    assert bridged_device is not None
+    children = dr.async_entries_for_parent_device(device_registry, bridged_device.id)
+    assert {child.name for child in children} == {"Phase 1", "Phase 2", "Phase 3"}
+
+    fire_endpoint_event(matter_client, EventType.ENDPOINT_REMOVED, matter_node, 4)
+    await hass.async_block_till_done()
+
+    children = dr.async_entries_for_parent_device(device_registry, bridged_device.id)
+    assert {child.name for child in children} == {"Phase 2", "Phase 3"}
+    assert (
+        device_registry.async_get_device_by_identifier(
+            identifier_for(matter_client, matter_node, 2), entry_id
+        )
+        is not None
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_composed_bridge"])
+@pytest.mark.parametrize("attributes", [MOCK_COMPOSED_BRIDGE_PHASE_SENSORS])
+async def test_node_removed_removes_composed_child_devices(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test removing the node removes its composed phase sensor child devices."""
+    entry_id = hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    bridged_device = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, matter_node, 2), entry_id
+    )
+    assert bridged_device is not None
+    assert (
+        len(dr.async_entries_for_parent_device(device_registry, bridged_device.id)) == 3
+    )
+
+    fire_node_removed_event(matter_client, matter_node)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            identifier_for(matter_client, matter_node, 2), entry_id
+        )
+        is None
+    )
+    for endpoint_id in (4, 5, 6):
+        child_device_id = get_child_device_id(
+            matter_client.server_info, matter_node.endpoints[endpoint_id]
+        )
+        assert (
+            device_registry.async_get_child_device_by_identifier(
+                (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{child_device_id}"), entry_id
+            )
+            is None
+        )
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_composed_bridge"])

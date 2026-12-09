@@ -20,26 +20,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .common import (
+    MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
+    MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS,
     TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
     create_node_from_fixture,
     setup_integration_with_node_fixture,
 )
-
-# Two phase sensors composed under the bridged device of "mock_composed_bridge"
-# (endpoint 2), replacing its two plain TemperatureSensor composed parts
-# (endpoints 4 and 5) with ElectricalSensor endpoints tagged ACPhase1/ACPhase2.
-MOCK_COMPOSED_BRIDGE_PHASE_SENSORS = {
-    "4/29/0": [{"0": 1296, "1": 1}],
-    "4/29/4": [{"0": None, "1": 10, "2": 2}],
-    "5/29/0": [{"0": 1296, "1": 1}],
-    "5/29/4": [{"0": None, "1": 10, "2": 3}],
-}
-
-# Same two composed ElectricalSensor endpoints, without the tags that name them.
-MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS = {
-    "4/29/0": [{"0": 1296, "1": 1}],
-    "5/29/0": [{"0": 1296, "1": 1}],
-}
 
 
 @pytest.mark.parametrize(
@@ -71,6 +57,7 @@ MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS = {
         # type), named from its Electrical Measurement AC phase tag, splits off.
         ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_PHASE_SENSORS, 4, True),
         ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_PHASE_SENSORS, 5, True),
+        ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_PHASE_SENSORS, 6, True),
         # Composed phase sensors without tags naming them don't split.
         ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS, 4, False),
         # Real Shelly Pro 3EM behind a Matterbridge bridge: its Total, Phase A,
@@ -165,6 +152,13 @@ EVE_ENERGY_COMPOSED_PART_ATTRIBUTES = {
             5,
             5,
             id="composed_phase_sensor_sibling_owns_itself",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
+            6,
+            6,
+            id="composed_phase_sensor_third_sibling_owns_itself",
         ),
         pytest.param(
             "mock_composed_bridge",

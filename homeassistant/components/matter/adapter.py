@@ -250,19 +250,21 @@ class MatterAdapter:
             endpoint = node.endpoints.get(data["endpoint_id"])
             if not endpoint:
                 return  # race condition
-            if get_device_endpoint(endpoint) != endpoint:
-                # A composed device is represented by a single HA device, which is
-                # only removed once its compose parent endpoint is removed. Parts
-                # are removed before their parent, which then no longer finds them.
-                self._remove_endpoint_entities(node, endpoint)
-                return
             # An endpoint split into its own child device is removed on its own,
-            # without touching the node (parent) device.
+            # without touching the node (parent) device. This also applies to a
+            # composed part split off from its compose parent's other composed
+            # parts, so it is checked before the composed-device collapse below.
             child_identifier = get_child_device_identifier(server_info, endpoint)
             if child_device := device_registry.async_get_child_device_by_identifier(
                 child_identifier, self.config_entry.entry_id
             ):
                 self._remove_child_device(node, endpoint, child_device)
+                return
+            if get_device_endpoint(endpoint) != endpoint:
+                # A composed device is represented by a single HA device, which is
+                # only removed once its compose parent endpoint is removed. Parts
+                # are removed before their parent, which then no longer finds them.
+                self._remove_endpoint_entities(node, endpoint)
                 return
             if endpoint.endpoint_id != 0 and not endpoint.is_bridged_device:
                 # The device of any other endpoint is shared with the remaining

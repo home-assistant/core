@@ -179,6 +179,46 @@ TAPO_STRIP_NUMBER_TAG_ATTRIBUTES = {
 }
 
 
+# Three phase sensors composed under the bridged device of "mock_composed_bridge"
+# (endpoint 2): its two plain TemperatureSensor composed parts (endpoints 4 and
+# 5) become ElectricalSensor endpoints tagged ACPhase1/ACPhase2, and a new
+# endpoint 6 is added to the composition, tagged ACPhase3.
+MOCK_COMPOSED_BRIDGE_PHASE_SENSORS = {
+    "2/29/3": [3, 4, 5, 6],
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "4/29/4": [{"0": None, "1": 10, "2": 2}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "5/29/4": [{"0": None, "1": 10, "2": 3}],
+    "6/29/0": [{"0": 1296, "1": 1}],
+    "6/29/1": [1026, 29],
+    "6/29/2": [],
+    "6/29/3": [],
+    "6/29/4": [{"0": None, "1": 10, "2": 4}],
+    "6/29/65528": [],
+    "6/29/65529": [],
+    "6/29/65531": [0, 1, 2, 3, 4, 65528, 65529, 65531, 65532, 65533],
+    "6/29/65532": 0,
+    "6/29/65533": 3,
+    "6/1026/0": 3000,
+}
+
+# Same three composed ElectricalSensor endpoints, without the tags that name them.
+MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS = {
+    "2/29/3": MOCK_COMPOSED_BRIDGE_PHASE_SENSORS["2/29/3"],
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "6/29/0": [{"0": 1296, "1": 1}],
+    "6/29/1": [29],
+    "6/29/2": [],
+    "6/29/3": [],
+    "6/29/65528": [],
+    "6/29/65529": [],
+    "6/29/65531": [0, 1, 2, 3, 65528, 65529, 65531, 65532, 65533],
+    "6/29/65532": 0,
+    "6/29/65533": 3,
+}
+
+
 @cache
 def load_node_fixture(fixture: str) -> str:
     """Load a fixture."""
