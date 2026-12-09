@@ -20,6 +20,7 @@ from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
     ConfigEntryChange,
+    ConfigEntryState,
     UnknownEntry,
 )
 from homeassistant.const import (
@@ -228,11 +229,13 @@ class AppleHomeManager:
         hass = self.hass
         data = self.data
         bridges = sorted(self._bridge_entries(), key=lambda entry: entry.created_at)
+        new_bridges = [entry for entry in bridges if entry.entry_id not in data.bridges]
         self._async_take_bridges(bridges)
         # Existing setups keep their bridges as they are, also ones that come
-        # back next to Apple Home, like from a backup
+        # back next to Apple Home, like from a backup; one Home Assistant
+        # took over already, and could not convert yet, does not undo that
         if data.management == MANAGEMENT_AUTO and any(
-            CONF_RULES not in entry.options for entry in bridges
+            CONF_RULES not in entry.options for entry in new_bridges
         ):
             self._async_manage_manually()
         await self._async_take_entity_configs(
@@ -913,10 +916,12 @@ class AppleHomeManager:
             for entry_id in list(unused):
                 # Not when it is back in use or paired while another was
                 # being removed, or the user manages the bridges now
-                if entry_id not in self.data.bridges and (
-                    self.data.management == MANAGEMENT_AUTO and self._unpaired(entry_id)
+                if (
+                    entry_id not in self.data.bridges
+                    and self.data.management == MANAGEMENT_AUTO
+                    and self._unpaired(entry_id)
+                    and await self._async_remove_unpaired(entry_id)
                 ):
-                    await self.async_remove_entry(entry_id)
                     self._rules_cache.pop(entry_id, None)
                 else:
                     self._async_keep_unused_bridge(entry_id)
@@ -961,6 +966,23 @@ class AppleHomeManager:
             # does not respond
             and self._unpaired(entry_id)
         ]
+
+    async def _async_remove_unpaired(self, entry_id: str) -> bool:
+        """Remove a bridge that is not paired, returning whether it was.
+
+        It stops first, so it cannot be paired while it is being removed; one
+        paired meanwhile starts again.
+        """
+        entry_data = loaded_entry_data(self.hass, entry_id)
+        if entry_data is None or (driver := entry_data.homekit.driver) is None:
+            return False
+        if not await self.hass.config_entries.async_unload(entry_id):
+            return False
+        if driver.state.paired:
+            await self.hass.config_entries.async_setup(entry_id)
+            return False
+        await self.async_remove_entry(entry_id)
+        return True
 
     def _unpaired(self, entry_id: str) -> bool:
         """Return if a bridge runs, and is not paired.
@@ -1400,8 +1422,15 @@ class AppleHomeManager:
 
     async def async_aid_storage(self, entry_id: str) -> AccessoryAidStorage:
         """Return the accessory IDs a bridge stores, the ones it runs with if any."""
-        if (entry_data := loaded_entry_data(self.hass, entry_id)) and (
-            aid_storage := entry_data.homekit.aid_storage
+        entry: HomeKitConfigEntry | None = self.hass.config_entries.async_get_entry(
+            entry_id
+        )
+        # Also while it unloads, as it saves them as it stops
+        if (
+            entry is not None
+            and entry.state
+            in (ConfigEntryState.LOADED, ConfigEntryState.UNLOAD_IN_PROGRESS)
+            and (aid_storage := entry.runtime_data.homekit.aid_storage)
         ):
             return aid_storage
         aid_storage = AccessoryAidStorage(self.hass, entry_id)

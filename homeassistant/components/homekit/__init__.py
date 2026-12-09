@@ -1222,6 +1222,9 @@ class HomeKit:
             _LOGGER.debug("Driver stop for %s", self._name)
             if self.driver:
                 await self.driver.async_stop()
+            # Now, so whoever opens them next reads what this one allocated
+            if self.aid_storage:
+                await self.aid_storage.async_save()
 
     @callback
     def _async_configure_linked_sensors(
