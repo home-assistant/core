@@ -182,6 +182,10 @@ class NWSConfigFlow(ConfigFlow, domain=DOMAIN):
                     },
                 },
             )
+        except TimeoutError:
+            errors["base"] = "timeout_connect"
+        except InvalidPoint:
+            errors["base"] = "invalid_point"
         except CannotConnect:
             errors["base"] = "cannot_connect"
         except Exception:
@@ -219,6 +223,10 @@ class NWSConfigFlow(ConfigFlow, domain=DOMAIN):
                 info = await validate_input(
                     self.hass, {**user_input, CONF_LOCATION: entry.data[CONF_LOCATION]}
                 )
+            except TimeoutError:
+                errors["base"] = "timeout_connect"
+            except InvalidPoint:
+                errors["base"] = "invalid_point"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except Exception:

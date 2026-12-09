@@ -77,7 +77,7 @@ async def test_form_location(
 
 
 @pytest.mark.parametrize(
-    ("exception", "error_msg"),
+    ("side_effect", "error"),
     [
         pytest.param(aiohttp.ClientError, "cannot_connect", id="connection error"),
         pytest.param(
@@ -85,7 +85,7 @@ async def test_form_location(
                 request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
             ),
             "invalid_point",
-            id="invalid location",
+            id="invalid_point",
         ),
         pytest.param(
             aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
@@ -97,12 +97,12 @@ async def test_form_location(
 async def test_form_location_errors(
     hass: HomeAssistant,
     mock_simple_nws_config: MagicMock,
-    exception: Exception | type[Exception],
-    error_msg: str,
+    side_effect: Exception | type[Exception],
+    error: str,
 ) -> None:
     """Test we handle errors in location path."""
     mock_instance = mock_simple_nws_config.return_value
-    mock_instance.set_station.side_effect = exception
+    mock_instance.set_station.side_effect = side_effect
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -115,7 +115,7 @@ async def test_form_location_errors(
     )
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": error_msg}
+    assert result2["errors"] == {"base": error}
 
     mock_instance.set_station.side_effect = None
     result3 = await hass.config_entries.flow.async_configure(
@@ -379,15 +379,34 @@ async def test_form_entity_unknown_error(
     assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(aiohttp.ClientError, "cannot_connect", id="connection error"),
+        pytest.param(
+            aiohttp.ClientResponseError(
+                request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
+            ),
+            "invalid_point",
+            id="invalid_point",
+        ),
+        pytest.param(
+            aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
+        ),
+        pytest.param(ValueError, "unknown", id="unknown error"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_form_entity_cannot_connect(
+async def test_form_entity_errors(
     hass: HomeAssistant,
     mock_simple_nws_config: MagicMock,
     entity_registry: er.EntityRegistry,
+    side_effect: Exception | type[Exception],
+    error: str,
 ) -> None:
-    """Test we handle cannot connect error in entity path."""
+    """Test we handle errors in entity path."""
     mock_instance = mock_simple_nws_config.return_value
-    mock_instance.set_station.side_effect = aiohttp.ClientError
+    mock_instance.set_station.side_effect = side_effect
 
     entry = entity_registry.async_get_or_create("person", "person", "test_user")
     entity_registry.async_get_or_create("person", "person", "other_user")
@@ -408,7 +427,7 @@ async def test_form_entity_cannot_connect(
     )
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "cannot_connect"}
+    assert result2["errors"] == {"base": error}
 
     mock_instance.set_station.side_effect = None
     result3 = await hass.config_entries.flow.async_configure(
@@ -500,13 +519,23 @@ async def test_reconfigure_location(hass: HomeAssistant) -> None:
     [
         pytest.param(aiohttp.ClientError, "cannot_connect", id="cannot_connect"),
         pytest.param(ValueError, "unknown", id="unknown"),
+        pytest.param(
+            aiohttp.ClientResponseError(
+                request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
+            ),
+            "invalid_point",
+            id="invalid_point",
+        ),
+        pytest.param(
+            aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_location_errors(
     hass: HomeAssistant,
     mock_simple_nws_config: MagicMock,
-    side_effect: type[Exception],
+    side_effect: Exception | type[Exception],
     error: str,
 ) -> None:
     """Test reconfiguring a location entry recovers from errors."""
@@ -586,6 +615,16 @@ async def test_reconfigure_entity(
     [
         pytest.param(aiohttp.ClientError, "cannot_connect", id="cannot_connect"),
         pytest.param(ValueError, "unknown", id="unknown"),
+        pytest.param(
+            aiohttp.ClientResponseError(
+                request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
+            ),
+            "invalid_point",
+            id="invalid_point",
+        ),
+        pytest.param(
+            aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
