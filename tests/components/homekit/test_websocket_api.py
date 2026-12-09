@@ -5907,6 +5907,17 @@ async def test_waiting_accessory_starts_once_its_options_are_fixed(
     await async_setup_homekit(hass)
     assert accessory.runtime_data.homekit.start_stalled
 
+    homekit = accessory.runtime_data.homekit
+    # Another entity's options leave it alone
+    hass.states.async_set("light.kitchen", "on")
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id="light.kitchen",
+        changes={CONF_NAME: "Kitchen"},
+    )
+    await hass.async_block_till_done()
+    assert accessory.runtime_data.homekit is homekit
+
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id="media_player.speaker",
