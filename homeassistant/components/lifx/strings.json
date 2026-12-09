@@ -891,6 +891,9 @@
     "no_multizone_target": {
       "message": "The targets of action lifx.{service} include no LIFX multizone light"
     },
+    "no_sky_target": {
+      "message": "The targets of action lifx.{service} include no LIFX light that runs the Sky effect. It needs a matrix light on firmware 4 or later."
+    },
     "not_loaded": {
       "message": "LIFX is not loaded, so this action cannot be performed."
     },
@@ -902,6 +905,10 @@
     }
   },
   "issues": {
+    "deprecated_effect_sky": {
+      "description": "The `lifx.effect_sky` action, and the `effect_sky` effect of `light.turn_on`, are deprecated and will be removed in Home Assistant 2027.7.0. Each sky type now has an action and an effect of its own: `effect_clouds`, `effect_sunrise` and `effect_sunset`.\n\nThe last call used the {sky_type} sky type, so it can be replaced with `{replacement}`. Its options are not the same as the Sky effect's, so select **Learn more** to see them before you update the automations and scripts that use the Sky effect. This issue is raised again each time it runs.",
+      "title": "The LIFX Sky effect is deprecated"
+    },
     "deprecated_infrared_select": {
       "fix_flow": {
         "abort": {
@@ -1314,6 +1321,36 @@
     }
   },
   "services": {
+    "effect_clouds": {
+      "description": "Starts the firmware-based Sky effect with clouds drifting across a LIFX matrix light, such as a Ceiling.",
+      "fields": {
+        "cloud_saturation_max": {
+          "description": "The maximum cloud saturation.",
+          "name": "Cloud saturation maximum"
+        },
+        "cloud_saturation_min": {
+          "description": "The minimum cloud saturation.",
+          "name": "Cloud saturation minimum"
+        },
+        "duration": {
+          "description": "How long the effect runs. 0 runs it until it is stopped.",
+          "name": "Duration"
+        },
+        "palette": {
+          "description": "Leave empty to use the light's built-in sky colors. To replace them, list 1 to 6 colors as hue (0-360), saturation (0-100), brightness (0-100) and Kelvin (1500-9000) values.",
+          "name": "Palette"
+        },
+        "power_on": {
+          "description": "[%key:component::lifx::services::effect_move::fields::power_on::description%]",
+          "name": "Power on"
+        },
+        "speed": {
+          "description": "How fast the clouds drift across the light. 0 plays the effect once across the duration, which then has to be set.",
+          "name": "Speed"
+        }
+      },
+      "name": "Clouds effect"
+    },
     "effect_colorloop": {
       "description": "Runs an effect with looping colors.",
       "fields": {
@@ -1487,22 +1524,22 @@
       "name": "Pulse effect"
     },
     "effect_sky": {
-      "description": "Starts a firmware-based effect on LIFX Ceiling lights that animates a sky scene across the device.",
+      "description": "Deprecated: use the Clouds, Sunrise or Sunset effect action instead. Starts a firmware-based effect on LIFX matrix lights that animates a sky scene across the device.",
       "fields": {
         "cloud_saturation_max": {
           "description": "The maximum cloud saturation for the Clouds sky type.",
-          "name": "Cloud saturation maximum"
+          "name": "[%key:component::lifx::services::effect_clouds::fields::cloud_saturation_max::name%]"
         },
         "cloud_saturation_min": {
           "description": "The minimum cloud saturation for the Clouds sky type.",
-          "name": "Cloud saturation minimum"
+          "name": "[%key:component::lifx::services::effect_clouds::fields::cloud_saturation_min::name%]"
         },
         "duration": {
-          "description": "How long the effect runs. 0 runs it until it is stopped.",
+          "description": "[%key:component::lifx::services::effect_clouds::fields::duration::description%]",
           "name": "Duration"
         },
         "palette": {
-          "description": "List of 1 to 6 colors as hue (0-360), saturation (0-100), brightness (0-100) and Kelvin (1500-9000) values to use for this effect.",
+          "description": "[%key:component::lifx::services::effect_clouds::fields::palette::description%]",
           "name": "Palette"
         },
         "power_on": {
@@ -1523,6 +1560,46 @@
     "effect_stop": {
       "description": "Stops a running effect.",
       "name": "Stop effect"
+    },
+    "effect_sunrise": {
+      "description": "Starts the firmware-based Sky effect with a sunrise on a LIFX matrix light, such as a Ceiling.",
+      "fields": {
+        "duration": {
+          "description": "How long the sky takes to play once.",
+          "name": "Duration"
+        },
+        "palette": {
+          "description": "[%key:component::lifx::services::effect_clouds::fields::palette::description%]",
+          "name": "Palette"
+        },
+        "power_on": {
+          "description": "[%key:component::lifx::services::effect_move::fields::power_on::description%]",
+          "name": "Power on"
+        }
+      },
+      "name": "Sunrise effect"
+    },
+    "effect_sunset": {
+      "description": "Starts the firmware-based Sky effect with a sunset on a LIFX matrix light, such as a Ceiling.",
+      "fields": {
+        "duration": {
+          "description": "[%key:component::lifx::services::effect_sunrise::fields::duration::description%]",
+          "name": "Duration"
+        },
+        "palette": {
+          "description": "[%key:component::lifx::services::effect_clouds::fields::palette::description%]",
+          "name": "Palette"
+        },
+        "power_off": {
+          "description": "Whether to turn the light off when the sunset ends.",
+          "name": "Power off"
+        },
+        "power_on": {
+          "description": "[%key:component::lifx::services::effect_move::fields::power_on::description%]",
+          "name": "Power on"
+        }
+      },
+      "name": "Sunset effect"
     },
     "paint_theme": {
       "description": "Paints either a provided theme or custom palette across one or more LIFX lights.",

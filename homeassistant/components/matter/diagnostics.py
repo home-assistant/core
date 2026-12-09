@@ -12,7 +12,11 @@ from homeassistant.helpers import device_registry as dr
 
 from .helpers import MatterConfigEntry, get_matter, get_node_from_device_entry
 
-ATTRIBUTES_TO_REDACT = {Objects.BasicInformation.Attributes.Location}
+ATTRIBUTES_TO_REDACT = {
+    Objects.BasicInformation.Attributes.Location,
+    Objects.MeterIdentification.Attributes.PointOfDelivery,
+    Objects.MeterIdentification.Attributes.MeterSerialNumber,
+}
 SERVER_INFO_TO_REDACT = {"wifi_ssid"}
 
 
@@ -29,13 +33,6 @@ def redact_matter_attributes(node_data: dict[str, Any]) -> dict[str, Any]:
             redacted["attributes"][attribute_path] = REDACTED
 
     return redacted
-
-
-def remove_serialization_type(data: dict[str, Any]) -> dict[str, Any]:
-    """Remove serialization type from data."""
-    if "_type" in data:
-        data.pop("_type")
-    return data
 
 
 async def async_get_config_entry_diagnostics(
@@ -65,6 +62,6 @@ async def async_get_device_diagnostics(
             dataclass_to_dict(server_diagnostics.info), SERVER_INFO_TO_REDACT
         ),
         "node": redact_matter_attributes(
-            remove_serialization_type(dataclass_to_dict(node.node_data) if node else {})
+            dataclass_to_dict(node.node_data) if node else {}
         ),
     }
