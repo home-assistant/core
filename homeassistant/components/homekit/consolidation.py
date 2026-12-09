@@ -49,29 +49,27 @@ def plan_consolidation(
             seen.add(entity_id)
             current[entry_id].append(entity_id)
 
-    def slots(entry_id: str) -> int:
-        return capacity(entry_id) + len(devices.get(entry_id, []))
+    def free(entry_id: str) -> int:
+        # A bridge from before over its limit has no room, rather than less
+        return max(0, capacity(entry_id) - len(current[entry_id]))
 
     def load(entry_id: str) -> int:
         return len(current[entry_id]) + len(devices.get(entry_id, []))
 
-    total = sum(load(entry_id) for entry_id in order)
     keep = order[:1]
-    room = slots(order[0]) if order else 0
+    room = free(order[0]) if order else 0
+    waiting = sum(load(entry_id) for entry_id in order[1:])
     for entry_id in sorted(order[1:], key=load, reverse=True):
-        if room >= total:
+        if room >= waiting:
             break
         keep.append(entry_id)
-        room += slots(entry_id)
+        room += free(entry_id)
+        waiting -= load(entry_id)
 
     # The kept bridges have room for all that the others hold, so each of
     # those takes the next free slot: buttons and doorbells first, as unlike
     # entities no new bridge would take them
-    free_slots = (
-        entry_id
-        for entry_id in keep
-        for _ in range(capacity(entry_id) - len(current[entry_id]))
-    )
+    free_slots = (entry_id for entry_id in keep for _ in range(free(entry_id)))
     removed = [entry_id for entry_id in order if entry_id not in keep]
     device_moves = {
         device_id: next(free_slots)

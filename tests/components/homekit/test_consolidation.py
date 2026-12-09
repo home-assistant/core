@@ -44,6 +44,23 @@ from homeassistant.components.homekit.consolidation import (
             ),
             id="duplicates_count_once",
         ),
+        pytest.param(
+            {
+                "main": ["light.a", "light.b", "light.c"],
+                "other": ["light.d"],
+                "small": ["light.e"],
+            },
+            2,
+            Consolidation(
+                entities={
+                    "main": ["light.a", "light.b", "light.c"],
+                    "other": ["light.d", "light.e"],
+                },
+                removed_bridges=["small"],
+                moves={"light.e": ("small", "other")},
+            ),
+            id="bridge_over_its_limit_has_no_room",
+        ),
     ],
 )
 def test_plan_consolidation(
