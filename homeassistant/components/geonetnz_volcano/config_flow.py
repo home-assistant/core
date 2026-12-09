@@ -33,6 +33,12 @@ class GeonetnzVolcanoFlowHandler(ConfigFlow, domain=DOMAIN):
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a config entry from configuration.yaml."""
+        self._async_abort_entries_match(
+            {
+                CONF_LATITUDE: import_data[CONF_LOCATION][CONF_LATITUDE],
+                CONF_LONGITUDE: import_data[CONF_LOCATION][CONF_LONGITUDE],
+            }
+        )
         return await self.async_step_user(import_data)
 
     @override
@@ -58,6 +64,7 @@ class GeonetnzVolcanoFlowHandler(ConfigFlow, domain=DOMAIN):
                 ),
                 errors=errors,
             )
+        user_input[CONF_LOCATION].setdefault(CONF_RADIUS, DEFAULT_RADIUS)
 
         identifier = (
             f"{user_input[CONF_LOCATION][CONF_LATITUDE]}, "

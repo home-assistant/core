@@ -25,7 +25,13 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.unit_conversion import DistanceConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
-from .const import DEFAULT_RADIUS, DEFAULT_SCAN_INTERVAL, DOMAIN, PLATFORMS
+from .const import (
+    DEFAULT_RADIUS,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    IMPERIAL_UNITS,
+    PLATFORMS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,7 +82,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 CONF_LOCATION: {
                     CONF_LATITUDE: conf.get(CONF_LATITUDE, hass.config.latitude),
                     CONF_LONGITUDE: conf.get(CONF_LONGITUDE, hass.config.longitude),
-                    CONF_RADIUS: conf[CONF_RADIUS] * 1000,
+                    CONF_RADIUS: (
+                        DistanceConverter.convert(
+                            conf[CONF_RADIUS],
+                            UnitOfLength.MILES
+                            if hass.config.units is US_CUSTOMARY_SYSTEM
+                            else UnitOfLength.KILOMETERS,
+                            UnitOfLength.METERS,
+                        )
+                        if conf[CONF_RADIUS] != 50
+                        else DEFAULT_RADIUS
+                    ),
                 }
             },
         )
@@ -207,11 +223,11 @@ async def async_migrate_entry(
             DistanceConverter.convert(
                 data.pop(CONF_RADIUS),
                 UnitOfLength.MILES
-                if hass.config.units is US_CUSTOMARY_SYSTEM
+                if data[CONF_UNIT_SYSTEM] == IMPERIAL_UNITS
                 else UnitOfLength.KILOMETERS,
                 UnitOfLength.METERS,
             )
-            if data.get(CONF_RADIUS)
+            if CONF_RADIUS in data
             else DEFAULT_RADIUS
         )
 

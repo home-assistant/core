@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.geonetnz_volcano.const import DOMAIN
+from homeassistant.components.geonetnz_volcano.const import (
+    DOMAIN,
+    IMPERIAL_UNITS,
+    METRIC_UNITS,
+)
 from homeassistant.config_entries import ConfigEntryState, async_setup_component
 from homeassistant.const import (
     CONF_LATITUDE,
@@ -16,11 +20,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.util.unit_system import (
-    METRIC_SYSTEM,
-    US_CUSTOMARY_SYSTEM,
-    UnitSystem,
-)
 
 
 async def test_component_unload_config_entry(hass: HomeAssistant, config_entry) -> None:
@@ -67,20 +66,19 @@ async def test_import(
 
 
 @pytest.mark.parametrize(
-    ("units", "radius"),
+    ("unit_system", "radius"),
     [
-        pytest.param(US_CUSTOMARY_SYSTEM, 40233.6, id="unhinged"),
-        pytest.param(METRIC_SYSTEM, 25000, id="normal"),
+        pytest.param(IMPERIAL_UNITS, 40233.6, id="unhinged"),
+        pytest.param(METRIC_UNITS, 25000, id="normal"),
     ],
 )
 async def test_migrate_entry(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    units: UnitSystem,
+    unit_system: str,
     radius: float,
 ) -> None:
     """Test migration of config entry."""
-    hass.config.units = units
 
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -88,7 +86,7 @@ async def test_migrate_entry(
             CONF_LATITUDE: -41.2,
             CONF_LONGITUDE: 174.7,
             CONF_RADIUS: 25,
-            CONF_UNIT_SYSTEM: "metric",
+            CONF_UNIT_SYSTEM: unit_system,
         },
         title="-41.2, 174.7",
     )
@@ -104,7 +102,7 @@ async def test_migrate_entry(
             CONF_LONGITUDE: 174.7,
             CONF_RADIUS: radius,
         },
-        CONF_UNIT_SYSTEM: "metric",
+        CONF_UNIT_SYSTEM: unit_system,
     }
     assert config_entry.version == 2
     assert config_entry.unique_id == "-41.2, 174.7"
