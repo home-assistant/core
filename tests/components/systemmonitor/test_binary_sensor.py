@@ -103,3 +103,19 @@ async def test_sensor_process_fails(
     assert process_sensor.state == STATE_OFF
 
     assert "Failed to load process with ID: 1, old name: python3" in caplog.text
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_binary_sensor_not_loaded_without_battery(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the charging binary sensor is not created without a battery."""
+    mock_psutil.sensors_battery.return_value = None
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.system_monitor_process_python3")
+    assert hass.states.get("binary_sensor.system_monitor_charging") is None

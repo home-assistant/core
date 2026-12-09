@@ -41,6 +41,7 @@ from tesla_fleet_api.exceptions import (
 from tesla_fleet_api.tesla import EnergySiteRouter, VehicleRouter
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallAuthenticationError,
+    PowerwallClient,
     PowerwallConnectionError,
     PowerwallError,
     PowerwallProtocolError,
@@ -53,25 +54,24 @@ from tesla_protocol.command import vcsec_pb2
 from teslemetry_stream import TeslemetryStreamAuthenticationError
 
 from homeassistant.components.bluetooth import BluetoothReachabilityIntent
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.lock import LockState
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
     NumberService,
     NumberServiceArgument,
 )
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectService,
+    SelectServiceArgument,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.teslemetry import (
     STREAM_TOPICS,
     _async_get_rsa_key_pem,
@@ -79,6 +79,7 @@ from homeassistant.components.teslemetry import (
 )
 from homeassistant.components.teslemetry.const import (
     CLIENT_ID,
+    CONF_LEGACY_GATEWAY,
     CONF_SITE_ID,
     CONF_VIN,
     DOMAIN,
@@ -106,16 +107,14 @@ from homeassistant.config_entries import (
     ConfigSubentryData,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ADDRESS,
     CONF_HOST,
     CONF_PASSWORD,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
@@ -123,6 +122,7 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
+    HomeAssistantError,
     OAuth2TokenRequestReauthError,
     OAuth2TokenRequestTransientError,
 )
@@ -162,8 +162,8 @@ async def _async_update_live_status(hass: HomeAssistant) -> None:
     await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: LIVE_STATUS_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: LIVE_STATUS_ENTITY_ID},
         blocking=True,
     )
 
@@ -1395,6 +1395,133 @@ async def test_vehicle_data_missing_scopes_repair(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
+async def _async_raise_credits_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> str:
+    """Set up the entry and send a command rejected for credits."""
+    entry = await setup_platform(hass, [Platform.BUTTON])
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.Vehicle.flash_lights",
+            side_effect=InsufficientCredits,
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: ["button.test_flash_lights"]},
+            blocking=True,
+        )
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"insufficient_credits_{entry.entry_id}"
+    )
+    return entry.entry_id
+
+
+@pytest.mark.parametrize(
+    ("credits", "cleared"),
+    [
+        pytest.param(
+            {"type": "topup", "cost": -1000, "name": "topup", "balance": 1000},
+            True,
+            id="topup",
+        ),
+        pytest.param(
+            {
+                "type": "command",
+                "cost": 1,
+                "accounting": {
+                    "quota_fraction_used": 0.001,
+                    "quota_credits_used": 1,
+                    "balance_credits_used": 0,
+                },
+                "name": "flash_lights",
+                "balance": 0,
+                "quota": {
+                    "used": 500,
+                    "fraction": 0.5,
+                    "reset_at": "2026-11-01T00:00:00.000Z",
+                    "anchor_day": 1,
+                    "lifetime": 5000,
+                },
+            },
+            True,
+            id="quota_available",
+        ),
+        pytest.param(
+            {
+                "type": "command",
+                "cost": 1,
+                "accounting": {
+                    "quota_fraction_used": 0,
+                    "quota_credits_used": 0,
+                    "balance_credits_used": 1,
+                },
+                "name": "flash_lights",
+                "balance": 25,
+            },
+            False,
+            id="balance_at_threshold",
+        ),
+        pytest.param(
+            {
+                "type": "command",
+                "cost": 1,
+                "accounting": {
+                    "quota_fraction_used": 0.001,
+                    "quota_credits_used": 1,
+                    "balance_credits_used": 0,
+                },
+                "name": "flash_lights",
+                "balance": 0,
+                "quota": {
+                    "used": 950,
+                    "fraction": 0.95,
+                    "reset_at": "2026-11-01T00:00:00.000Z",
+                    "anchor_day": 1,
+                    "lifetime": 5000,
+                },
+            },
+            False,
+            id="quota_at_threshold",
+        ),
+    ],
+)
+async def test_insufficient_credits_cleared_by_stream(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_add_listener: AsyncMock,
+    credits: dict[str, object],
+    cleared: bool,
+) -> None:
+    """Test a credits event deletes the repair only once credits are available."""
+    entry_id = await _async_raise_credits_issue(hass, issue_registry)
+
+    mock_add_listener.send(
+        {"credits": credits, "createdAt": "2026-10-24T00:00:00.000Z"}
+    )
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, f"insufficient_credits_{entry_id}")
+    assert (issue is None) is cleared
+
+
+async def test_insufficient_credits_kept_on_reload_deleted_on_remove(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a reload keeps the repair, and removing the entry deletes it."""
+    entry_id = await _async_raise_credits_issue(hass, issue_registry)
+    issue_id = f"insufficient_credits_{entry_id}"
+
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    assert await hass.config_entries.async_remove(entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
 def _oauth_session(hass: HomeAssistant, entry: MockConfigEntry) -> OAuth2Session:
     """Build an OAuth2Session for directly exercising _get_access_token."""
     return OAuth2Session(hass, entry, TeslemetryImplementation(hass, DOMAIN, CLIENT_ID))
@@ -1537,7 +1664,9 @@ _TEST_RSA_KEY_PEM = rsa.generate_private_key(
 
 
 def _entry_with_powerwall(
-    entry_id: str = ENTRY_ID, unique_id: str = UNIQUE_ID
+    entry_id: str = ENTRY_ID,
+    unique_id: str = UNIQUE_ID,
+    subentry_data: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
     """Return a config entry whose energy site subentry is already paired."""
     entry = mock_config_entry()
@@ -1557,6 +1686,7 @@ def _entry_with_powerwall(
                     CONF_SITE_ID: SITE_ID,
                     CONF_HOST: HOST,
                     CONF_PASSWORD: PASSWORD,
+                    **(subentry_data or {}),
                 },
             )
         ],
@@ -2043,6 +2173,31 @@ async def test_local_gateway_rediscovered_through_cloud(
     assert isinstance(router, EnergySiteRouter)
     assert router.primary.powerwall.host == NEW_HOST
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+
+async def test_gateway_1_connects_with_full_password(
+    hass: HomeAssistant, mock_powerwall_connect: AsyncMock
+) -> None:
+    """A Gateway 1 subentry logs in with its full password, also after rediscovery."""
+    entry = _entry_with_powerwall(
+        subentry_data={CONF_PASSWORD: "long-wifi-password", CONF_LEGACY_GATEWAY: True}
+    )
+    entry.add_to_hass(hass)
+    mock_powerwall_connect.side_effect = [
+        PowerwallConnectionError("unreachable"),
+        "GATEWAY-DIN",
+    ]
+
+    with patch.object(
+        PowerwallClient, "legacy_gateway", side_effect=PowerwallClient.legacy_gateway
+    ) as mock_legacy_gateway:
+        await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=NEW_HOST))
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert [
+        (call.kwargs["host"], call.kwargs["gateway_password"])
+        for call in mock_legacy_gateway.call_args_list
+    ] == [(HOST, "long-wifi-password"), (NEW_HOST, "long-wifi-password")]
 
 
 @pytest.mark.parametrize(
@@ -3696,6 +3851,24 @@ async def test_subentry_removal_reloads(hass: HomeAssistant) -> None:
     mock_reload.assert_called_once_with(entry.entry_id)
 
 
+async def test_vehicle_subentry_data_change_reloads_once(hass: HomeAssistant) -> None:
+    """Changing a vehicle subentry's address reloads once; an unchanged update does not."""
+    entry = await _setup_paired_entry(hass)
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)[0]
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        hass.config_entries.async_update_subentry(
+            entry, subentry, data={**subentry.data, CONF_ADDRESS: "AA:BB:CC:DD:EE:99"}
+        )
+        await hass.async_block_till_done()
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "marker": True}
+        )
+        await hass.async_block_till_done()
+
+    mock_reload.assert_called_once_with(entry.entry_id)
+
+
 async def test_subentry_removal_keeps_vehicle_device_and_entities(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -4118,8 +4291,11 @@ async def test_local_command_survives_poll_started_before_it(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "80",
@@ -4131,10 +4307,10 @@ async def test_local_command_survives_poll_started_before_it(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4201,8 +4377,11 @@ async def test_local_command_survives_failed_poll(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "0",
@@ -4218,10 +4397,10 @@ async def test_local_command_survives_failed_poll(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4238,8 +4417,11 @@ async def test_local_command_survives_failed_poll(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "0",
@@ -4255,10 +4437,10 @@ async def test_local_command_survives_failed_poll(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4335,8 +4517,8 @@ async def _refresh_site_info(
     """Deliver the cloud site_info by a manual entity refresh."""
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -4363,8 +4545,11 @@ async def _refresh_site_info(
             "off_grid_vehicle_charging_reserve",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_off_grid_reserve", ATTR_VALUE: 88},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_off_grid_reserve",
+                    NumberServiceArgument.VALUE: 88,
+                },
             ),
             "number.energy_site_off_grid_reserve",
             "88",
@@ -4376,8 +4561,8 @@ async def _refresh_site_info(
             "storm_mode",
             (
                 SWITCH_DOMAIN,
-                SERVICE_TURN_OFF,
-                {ATTR_ENTITY_ID: "switch.energy_site_storm_watch"},
+                SwitchService.TURN_OFF,
+                {TargetKey.ENTITY_ID: "switch.energy_site_storm_watch"},
             ),
             "switch.energy_site_storm_watch",
             STATE_OFF,
@@ -4389,8 +4574,8 @@ async def _refresh_site_info(
             "grid_import_export",
             (
                 SWITCH_DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: "switch.energy_site_allow_charging_from_grid"},
+                SwitchService.TURN_ON,
+                {TargetKey.ENTITY_ID: "switch.energy_site_allow_charging_from_grid"},
             ),
             "switch.energy_site_allow_charging_from_grid",
             STATE_ON,
@@ -4402,10 +4587,10 @@ async def _refresh_site_info(
             "grid_import_export",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_allow_export",
-                    ATTR_OPTION: EnergyExportMode.NEVER,
+                    TargetKey.ENTITY_ID: "select.energy_site_allow_export",
+                    SelectServiceArgument.OPTION: EnergyExportMode.NEVER,
                 },
             ),
             "select.energy_site_allow_export",
@@ -4530,8 +4715,8 @@ async def test_paired_site_manual_refresh_merges_and_keeps_cloud_read(
     mock_live_status.side_effect = lambda: deepcopy(refreshed)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.energy_site_grid_services_power"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.energy_site_grid_services_power"},
         blocking=True,
     )
 
@@ -4560,8 +4745,8 @@ async def test_unpaired_site_manual_refresh_publishes_cloud_read(
     mock_live_status.side_effect = lambda: deepcopy(refreshed)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.energy_site_solar_power"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.energy_site_solar_power"},
         blocking=True,
     )
 
