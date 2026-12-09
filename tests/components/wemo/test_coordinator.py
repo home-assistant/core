@@ -8,6 +8,7 @@ from unittest.mock import _Call, call, create_autospec, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 import pywemo
 from pywemo.exceptions import ActionException, PyWeMoException
 from pywemo.subscribe import EVENT_TYPE_LONG_PRESS
@@ -330,6 +331,34 @@ async def test_dli_sockets_moved_off_power_switch(
     _assert_dli_socket_devices(
         hass, device_registry, entity_registry, pywemo_dli_sockets, power_switch
     )
+
+
+async def test_remove_stale_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    pywemo_dli_sockets: list[pywemo.WeMoDevice],
+) -> None:
+    """Only devices no discovered WeMo device uses can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    await _async_setup_dli_sockets(hass, pywemo_dli_sockets)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    power_switch = device_registry.async_get_device_by_identifier(
+        (DOMAIN, DLI_SERIAL_PREFIX), entry.entry_id
+    )
+    socket_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, pywemo_dli_sockets[0].serial_number), entry.entry_id
+    )
+    stale_device = device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id,
+        device_info=DeviceInfo(identifiers={(DOMAIN, "stale")}),
+    )
+    client = await hass_ws_client(hass)
+
+    assert not (await client.remove_device(power_switch.id))["success"]
+    assert not (await client.remove_device(socket_device.id))["success"]
+    assert (await client.remove_device(stale_device.id))["success"]
+    assert device_registry.async_get(stale_device.id) is None
 
 
 async def test_options_enable_subscription_false(
