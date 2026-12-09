@@ -7,6 +7,7 @@ from typing import Any, Self
 import probatio
 
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import (
     area_registry as ar,
@@ -346,7 +347,9 @@ def async_preview_rules(
         entity_id
         for entry_id in scope
         for entity_id in bridges[entry_id]
+        # One unavailable can look unsupported, so it is not judged on that
         if (state := states.get(entity_id)) is not None
+        and state.state != STATE_UNAVAILABLE
         and not async_match_state(rules, state, lookup)
     }
     assigned = {entity_id for entities in bridges.values() for entity_id in entities}
@@ -431,15 +434,21 @@ def legacy_filter_shares(
 
 @callback
 def async_rules_from_legacy_config(
-    hass: HomeAssistant, config: Mapping[str, Any], paired: Collection[str] = ()
+    hass: HomeAssistant,
+    config: Mapping[str, Any],
+    paired: Collection[str] = (),
+    capacity: int | None = None,
 ) -> tuple[Rules, list[str]]:
     """Convert a bridge's legacy filter into rules that share exactly the same.
 
     Returns the rules and the entities the filter shares right now, which
     the rules keep as exceptions where they would otherwise differ. The
     paired entities, which the bridge had accessories for, also those with
-    no state yet, keep their places, so new ones over the limit wait.
+    no state yet, keep their places, so new ones over the limit wait. The
+    limit is `capacity`, which leaves out the bridge's buttons and doorbells.
     """
+    if capacity is None:
+        capacity = MAX_DEVICES - 1
     entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
     exclude_accessory_mode = config.get(CONF_EXCLUDE_ACCESSORY_MODE, False)
     lookup = LocationLookup(hass)
@@ -458,7 +467,7 @@ def async_rules_from_legacy_config(
             continue
         if exclude_accessory_mode and state_needs_accessory_mode(state):
             continue
-        if len(shared) >= MAX_DEVICES - 1:
+        if len(shared) >= (MAX_DEVICES - 1 if entity_id in paired_set else capacity):
             over_limit.add(entity_id)
             continue
         shared.append(entity_id)
@@ -470,12 +479,13 @@ def async_rules_from_legacy_config(
             entity_id = entry.entity_id
             if (
                 entity_id in shared_set
+                or entry.disabled_by is not None
                 or hass.states.get(entity_id) is not None
                 or not entity_needs_accessory_mode(entry)
                 or not legacy_filter_shares(entity_filter, entity_id, entry)
             ):
                 continue
-            if len(shared) >= MAX_DEVICES - 1:
+            if len(shared) >= capacity:
                 over_limit.add(entity_id)
                 continue
             shared.append(entity_id)
