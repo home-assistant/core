@@ -211,7 +211,7 @@ FIRST_AUDIO_CHUNK = call(
 )
 
 
-@pytest.mark.usefixtures("mock_init_live_component")
+@pytest.mark.usefixtures("mock_init_live_component", "mock_live_connect")
 @pytest.mark.parametrize(
     ("input_ended", "sent_audio"),
     [
@@ -237,7 +237,6 @@ async def test_audio_turn(
     hass: HomeAssistant,
     mock_chat_log: MockChatLog,  # noqa: F811
     mock_live_session: MockLiveSession,
-    mock_live_connect: MagicMock,
     input_ended: asyncio.Event,
     sent_audio: list[_Call],
     snapshot: SnapshotAssertion,
@@ -355,12 +354,11 @@ async def test_text_turn(
     assert config.tools
 
 
-@pytest.mark.usefixtures("mock_init_live_component")
+@pytest.mark.usefixtures("mock_init_live_component", "mock_live_connect")
 async def test_tool_call(
     hass: HomeAssistant,
     mock_chat_log: MockChatLog,  # noqa: F811
     mock_live_session: MockLiveSession,
-    mock_live_connect: MagicMock,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test a tool call in the middle of the spoken response."""
@@ -484,12 +482,11 @@ async def test_no_command_in_follow_up(
     assert not result.response.speech
 
 
-@pytest.mark.usefixtures("mock_init_live_component")
+@pytest.mark.usefixtures("mock_init_live_component", "mock_live_connect")
 async def test_late_transcript(
     hass: HomeAssistant,
     mock_chat_log: MockChatLog,  # noqa: F811
     mock_live_session: MockLiveSession,
-    mock_live_connect: MagicMock,
 ) -> None:
     """Test the transcript of the user ending after the response started."""
     mock_live_session.steps = [
@@ -519,7 +516,7 @@ async def test_late_transcript(
     ] == [("user", "What is the weather?"), ("assistant", "It is sunny.")]
 
 
-@pytest.mark.usefixtures("mock_init_live_component")
+@pytest.mark.usefixtures("mock_init_live_component", "mock_live_connect")
 @pytest.mark.parametrize(
     (
         "steps",
@@ -558,7 +555,6 @@ async def test_silence(
     hass: HomeAssistant,
     mock_chat_log: MockChatLog,  # noqa: F811
     mock_live_session: MockLiveSession,
-    mock_live_connect: MagicMock,
     steps: list[list[LiveServerMessage]],
     no_speech_timeout: int,
     command_timeout: int,
