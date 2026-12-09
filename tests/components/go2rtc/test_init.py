@@ -3,8 +3,10 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+import errno
 from http import HTTPStatus
 import logging
+import os
 from pathlib import Path
 import re
 import shutil
@@ -1793,6 +1795,53 @@ async def test_working_dir_removed_when_stop_cancelled_twice(
             exited.set()
 
     assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+async def test_working_dir_removal_failure_logged(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    server_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failure to remove the working directory is logged."""
+    rest_client.validate_server_version.side_effect = Go2RtcVersionError(
+        "1.9.4", "1.9.5", "2.0.0"
+    )
+    rmdir = os.rmdir
+
+    def fail_rmdir(path: str, *args: Any, **kwargs: Any) -> None:
+        if path == str(server_dir):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        rmdir(path, *args, **kwargs)
+
+    with patch("homeassistant.components.go2rtc.shutil.os.rmdir", fail_rmdir):
+        assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert server_dir.exists()
+    assert (
+        f"Could not remove {server_dir}: [Errno 13] Permission denied: '{server_dir}'"
+    ) in caplog.text
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+async def test_missing_working_dir_not_logged(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    server_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a working directory that is already gone is not logged."""
+    rest_client.validate_server_version.side_effect = Go2RtcVersionError(
+        "1.9.4", "1.9.5", "2.0.0"
+    )
+    server_dir.rmdir()
+
+    assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Could not remove" not in caplog.text
 
 
 @pytest.mark.usefixtures("rest_client", "server")

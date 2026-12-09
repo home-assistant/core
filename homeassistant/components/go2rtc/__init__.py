@@ -181,7 +181,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             password=password,
             working_dir=temp_dir,
         )
-        remove_temp_dir = partial(shutil.rmtree, temp_dir, ignore_errors=True)
+        remove_temp_dir = partial(_remove_working_dir, temp_dir)
 
         async def clean_up_working_dir() -> None:
             # The removal is always waited for, so a further cancellation
@@ -232,6 +232,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass, DOMAIN, context={"source": SOURCE_SYSTEM}, data={}
     )
     return True
+
+
+def _remove_working_dir(working_dir: str) -> None:
+    """Remove the working directory, which may hold credentials in the config."""
+
+    def log_error(_function: object, path: str, err: BaseException) -> None:
+        if not isinstance(err, FileNotFoundError):
+            _LOGGER.warning("Could not remove %s: %s", path, err)
+
+    shutil.rmtree(working_dir, onexc=log_error)
 
 
 async def _remove_go2rtc_entries(hass: HomeAssistant) -> None:
