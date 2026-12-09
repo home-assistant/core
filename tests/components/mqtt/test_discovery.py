@@ -3777,6 +3777,60 @@ async def test_remove_device_clears_device_discovery_topic_once(
 
 
 @pytest.mark.parametrize(
+    "other_component",
+    [
+        pytest.param(DESIRED_STATE_SWITCH_2, id="switch"),
+        pytest.param(DESIRED_STATE_TRIGGER, id="device_trigger"),
+        pytest.param({"p": "tag", "topic": "tag/scanned"}, id="tag"),
+    ],
+)
+async def test_remove_device_clears_all_device_discovery_topics(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    other_component: dict[str, Any],
+) -> None:
+    """Test removing a device clears every device discovery topic of the device."""
+    mqtt_mock = await mqtt_mock_entry()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
+    other_topic = "homeassistant/device/other/config"
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    async_fire_mqtt_message(
+        hass, other_topic, _desired_state_payload({"item": other_component})
+    )
+    # A device discovery topic of another device is kept
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device/unrelated/config",
+        _desired_state_payload(
+            {"sw2": DESIRED_STATE_SWITCH_2}, {"ids": ["unrelated"], "name": "Other"}
+        ),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+    mqtt_mock.async_publish.reset_mock()
+
+    # The broker does not return the cleared topics before the device is removed
+    with patch("homeassistant.components.mqtt.discovery.async_publish") as hook_publish:
+        response = await ws_client.remove_device(device_id)
+        assert response["success"]
+        await hass.async_block_till_done()
+    assert _desired_state_device_id(hass, device_registry) is None
+    assert hook_publish.mock_calls == [
+        call(hass, other_topic, None, retain=True),
+        call(hass, DESIRED_STATE_DEVICE_TOPIC, None, retain=True),
+    ]
+    mqtt_mock.async_publish.assert_not_called()
+
+
+@pytest.mark.parametrize(
     "removed_enabled_by_default",
     [pytest.param(True, id="enabled"), pytest.param(False, id="disabled")],
 )

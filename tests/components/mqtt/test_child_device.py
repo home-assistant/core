@@ -32,6 +32,7 @@ CHILD_DEVICE = {"identifiers": ["sub"], "name": "Sub"}
 SWITCH_ENTITY_ID = "switch.parent_sub_switch"
 SWITCH_TOPIC = "homeassistant/switch/sw1/config"
 DEVICE_TOPIC = "homeassistant/device/parent/config"
+OTHER_DEVICE_TOPIC = "homeassistant/device/other/config"
 REGISTRATION_WARNING = "Unable to register MQTT device"
 ADD_ERROR = "Error adding entity"
 UNIQUE_ID_REQUIRED = "'unique_id' is required when a 'child_device' is configured"
@@ -48,6 +49,11 @@ DISCOVERY_SWITCH = {
     "name": "Switch",
     "cmd_t": "sw/set",
     "uniq_id": "sw1",
+}
+OTHER_TOPIC_CHILD_DEVICE = {
+    "ids": ["sub1"],
+    "name": "Sub 1",
+    "cmps": {"sw1": {**DISCOVERY_SWITCH, "uniq_id": "sw1"}},
 }
 
 
@@ -135,6 +141,18 @@ async def _discover_device(hass: HomeAssistant, payload: dict[str, Any]) -> None
     """Send a device discovery message of the parent device."""
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
     await hass.async_block_till_done()
+
+
+def _other_topic_payload(**options: Any) -> str:
+    """Return a payload of another topic with child device sub1 of the parent."""
+    return json.dumps(
+        {
+            "dev": {"ids": ["parent"], "name": "Parent"},
+            "o": {"name": "Bar2Mqtt"},
+            "cdevs": [OTHER_TOPIC_CHILD_DEVICE],
+            **options,
+        }
+    )
 
 
 async def _remove_device(
@@ -1468,6 +1486,120 @@ async def test_remove_child_device_keeps_device_discovery_topic(
     mqtt_mock.async_publish.assert_any_call(
         DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
     )
+
+
+@pytest.mark.parametrize(
+    "other_elements",
+    [
+        pytest.param(
+            {"cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}}},
+            id="parent_device_component",
+        ),
+        pytest.param(
+            {"cmps": {"trigger": {"p": "device_automation", **TRIGGER_CONFIG}}},
+            id="parent_device_trigger",
+        ),
+        pytest.param(
+            {
+                "cdevs": [
+                    OTHER_TOPIC_CHILD_DEVICE,
+                    {
+                        "ids": ["sub2"],
+                        "name": "Sub 2",
+                        "cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}},
+                    },
+                ]
+            },
+            id="other_child_device_component",
+        ),
+    ],
+)
+async def test_remove_child_device_names_its_device_discovery_topic(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+    other_elements: dict[str, Any],
+) -> None:
+    """Test removing a child device names the topic that describes the child device.
+
+    Another device discovery topic describes the same parent device. The topic of
+    the child device is kept, as it has other elements of the device.
+    """
+    mqtt_mock = await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        DEVICE_TOPIC,
+        json.dumps(
+            {
+                "dev": {"ids": ["parent"], "name": "Parent"},
+                "o": {"name": "Foo2Mqtt"},
+                "cmps": {"sw": {**DISCOVERY_SWITCH, "uniq_id": "sw"}},
+            }
+        ),
+    )
+    async_fire_mqtt_message(
+        hass, OTHER_DEVICE_TOPIC, _other_topic_payload(**other_elements)
+    )
+    await hass.async_block_till_done()
+    child_device = _get_child_device(hass, device_registry, "sub1")
+    assert child_device is not None
+    mqtt_mock.async_publish.reset_mock()
+
+    await _remove_device(hass, hass_ws_client, child_device.id)
+    assert _get_device(hass, device_registry, "parent") is not None
+    assert (
+        "Although child device Sub 1 was removed from Home Assistant, it will be "
+        "added again when a new MQTT discovery config is received from Bar2Mqtt on "
+        f"topic {OTHER_DEVICE_TOPIC}" in caplog.text
+    )
+    assert "received from Foo2Mqtt" not in caplog.text
+    mqtt_mock.async_publish.assert_not_called()
+
+
+async def test_remove_last_child_device_of_topic_clears_topic(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test removing the last element of a device discovery topic clears the topic.
+
+    Another device discovery topic with a component of the parent device is kept.
+    """
+    mqtt_mock = await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        DEVICE_TOPIC,
+        json.dumps(
+            {
+                "dev": {"ids": ["parent"], "name": "Parent"},
+                "o": {"name": "Foo2Mqtt"},
+                "cmps": {"sw": {**DISCOVERY_SWITCH, "uniq_id": "sw"}},
+            }
+        ),
+    )
+    async_fire_mqtt_message(hass, OTHER_DEVICE_TOPIC, _other_topic_payload())
+    await hass.async_block_till_done()
+    child_device = _get_child_device(hass, device_registry, "sub1")
+    assert child_device is not None
+    mqtt_mock.async_publish.reset_mock()
+
+    await _remove_device(hass, hass_ws_client, child_device.id)
+    mqtt_mock.async_publish.assert_called_once_with(
+        OTHER_DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
+    )
+    assert "Although child device" not in caplog.text
+
+    # The cleared topic keeps the parent device and its component
+    async_fire_mqtt_message(hass, OTHER_DEVICE_TOPIC, "")
+    await hass.async_block_till_done()
+    assert _get_device(hass, device_registry, "parent") is not None
+    assert entity_registry.async_is_registered("switch.parent_switch")
+    assert _get_child_device(hass, device_registry, "sub1") is None
 
 
 async def test_remove_last_child_device_removes_empty_parent_device(

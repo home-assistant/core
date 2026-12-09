@@ -400,54 +400,66 @@ def _async_get_main_device_id(
 async def async_clear_removed_device_discovery_topic(
     hass: HomeAssistant, config_entry_id: str, device_entry: dr.AnyDeviceEntry
 ) -> None:
-    """Clear the device discovery topic of a device the user removes.
+    """Clear the device discovery topics of a device the user removes.
 
-    Clearing the retained payload prevents the device from being discovered again.
-    A removed child device keeps the topic, unless its parent device has no
-    components left.
+    Clearing the retained payloads prevents the device from being discovered again.
+    More than one device discovery topic can describe the same device. A removed
+    child device keeps a topic, unless the topic has no other components left.
     """
-    main_device_id = (
-        device_entry.parent_device_id
-        if isinstance(device_entry, dr.ChildDeviceEntry)
-        else device_entry.id
-    )
-    if (
-        discovery_data := next(
-            (
-                discovery_data
-                for _, discovery_data in _async_known_discovery_data(hass)
-                if (payload := discovery_data[ATTR_DISCOVERY_PAYLOAD]).device_discovery
-                and _async_get_main_device_id(
-                    hass, config_entry_id, payload[CONF_DEVICE]
-                )
-                == main_device_id
-            ),
-            None,
-        )
-    ) is None:
+    main_device_id = device_entry.id
+    child_identifiers: set[str] = set()
+    if isinstance(device_entry, dr.ChildDeviceEntry):
+        main_device_id = device_entry.parent_device_id
+        child_identifiers = {
+            identifier
+            for domain, identifier in device_entry.identifiers
+            if domain == DOMAIN
+        }
+    topics: set[str] = set()
+    # The topics that describe the removed child device, with their origin
+    child_device_topics: dict[str, str] = {}
+    topics_with_other_components: set[str] = set()
+    for _, discovery_data in _async_known_discovery_data(hass):
+        payload = discovery_data[ATTR_DISCOVERY_PAYLOAD]
+        if (
+            not payload.device_discovery
+            or _async_get_main_device_id(hass, config_entry_id, payload[CONF_DEVICE])
+            != main_device_id
+        ):
+            continue
+        topic: str = discovery_data[ATTR_DISCOVERY_TOPIC]
+        topics.add(topic)
+        if (
+            child_device := payload[CONF_DEVICE].get(CONF_CHILD_DEVICE)
+        ) and child_identifiers.intersection(child_device[CONF_IDENTIFIERS]):
+            child_device_topics[topic] = payload[CONF_ORIGIN][CONF_NAME]
+        else:
+            topics_with_other_components.add(topic)
+    if not topics:
         return
-    topic: str = discovery_data[ATTR_DISCOVERY_TOPIC]
     if isinstance(device_entry, dr.ChildDeviceEntry):
         device_registry = dr.async_get(hass)
         # Remove the child device first, so its parent device can be cleaned up
         device_registry.async_remove_device(device_entry.id)
         await async_cleanup_device_registry(hass, main_device_id, config_entry_id)
         if device_registry.async_get(main_device_id) is not None:
-            application: str = discovery_data[ATTR_DISCOVERY_PAYLOAD][CONF_ORIGIN][
-                CONF_NAME
-            ]
-            _LOGGER.warning(
-                "Although child device %s was removed from Home Assistant, it will "
-                "be added again when a new MQTT discovery config is received from "
-                "%s on topic %s. To prevent this, configure %s to no longer send "
-                "this child device",
-                device_entry.name or device_entry.id,
-                application,
-                topic,
-                application,
-            )
+            for topic, application in sorted(child_device_topics.items()):
+                if topic not in topics_with_other_components:
+                    await async_publish(hass, topic, None, retain=True)
+                    continue
+                _LOGGER.warning(
+                    "Although child device %s was removed from Home Assistant, it "
+                    "will be added again when a new MQTT discovery config is "
+                    "received from %s on topic %s. To prevent this, configure %s to "
+                    "no longer send this child device",
+                    device_entry.name or device_entry.id,
+                    application,
+                    topic,
+                    application,
+                )
             return
-    await async_publish(hass, topic, None, retain=True)
+    for topic in sorted(topics):
+        await async_publish(hass, topic, None, retain=True)
 
 
 async def async_start(  # noqa: C901
