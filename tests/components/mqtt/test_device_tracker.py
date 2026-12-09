@@ -342,6 +342,101 @@ async def test_setting_device_tracker_value_via_mqtt_message(
     assert state.state == STATE_NOT_HOME
 
 
+async def test_state_topic_home_reports_home_zone_in_zones(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test a `home` payload on the deprecated state topic reports `zone.home`."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device_tracker/bla/config",
+        '{ "name": "test", "state_topic": "test-topic" }',
+    )
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "test-topic", "home")
+    state = hass.states.get("device_tracker.test")
+    assert state.state == STATE_HOME
+    assert state.attributes["in_zones"] == ["zone.home"]
+
+    async_fire_mqtt_message(hass, "test-topic", "not_home")
+    state = hass.states.get("device_tracker.test")
+    assert state.state == STATE_NOT_HOME
+    assert state.attributes["in_zones"] == []
+
+    async_fire_mqtt_message(hass, "test-topic", "home")
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.home"]
+
+    async_fire_mqtt_message(hass, "test-topic", "None")
+    state = hass.states.get("device_tracker.test")
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["in_zones"] == []
+
+    async_fire_mqtt_message(hass, "test-topic", "home")
+    async_fire_mqtt_message(hass, "test-topic", "Work")
+    state = hass.states.get("device_tracker.test")
+    assert state.state == "Work"
+    assert state.attributes["in_zones"] == []
+
+
+async def test_state_topic_home_keeps_location_from_json_attributes(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test the `home` payload does not override a location from the attributes."""
+    hass.config.latitude = 32.87336
+    hass.config.longitude = -117.22743
+    hass.states.async_set(
+        "zone.school",
+        "zoning",
+        {
+            "latitude": 30.0,
+            "longitude": -100.0,
+            "radius": 100,
+            "friendly_name": "School",
+        },
+    )
+
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device_tracker/bla/config",
+        '{ "name": "test", "state_topic": "test-topic", '
+        '"json_attributes_topic": "attributes-topic" }',
+    )
+    await hass.async_block_till_done()
+
+    # Attributes take over from the zone reported for the `home` payload
+    async_fire_mqtt_message(hass, "test-topic", "home")
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.home"]
+    async_fire_mqtt_message(
+        hass, "attributes-topic", '{"latitude": 30.0, "longitude": -100.0}'
+    )
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.school"]
+    async_fire_mqtt_message(hass, "test-topic", "not_home")
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.school"]
+
+    # Location from the attributes is kept when `home` is received
+    async_fire_mqtt_message(
+        hass, "attributes-topic", '{"latitude": 30.0, "longitude": -100.0}'
+    )
+    async_fire_mqtt_message(hass, "test-topic", "home")
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.school"]
+
+    # Zones from the attributes are kept when `home` and `not_home` are received
+    async_fire_mqtt_message(hass, "attributes-topic", '{"in_zones": ["zone.school"]}')
+    async_fire_mqtt_message(hass, "test-topic", "home")
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.school"]
+    async_fire_mqtt_message(hass, "test-topic", "not_home")
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.school"]
+
+
 @pytest.mark.parametrize(
     ("discovery_payload", "warning_expected"),
     [
