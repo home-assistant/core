@@ -3477,6 +3477,36 @@ async def test_pipeline_audio_agent_cancelled_run_ends_response_audio(
         await audio_closed.wait()
 
 
+async def test_stop_closes_partially_consumed_audio() -> None:
+    """Stopping input closes the source even if the agent stops reading."""
+    stop = asyncio.Event()
+    closing = asyncio.Event()
+    allow_close = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def audio() -> AsyncGenerator[bytes]:
+        try:
+            yield b"first"
+        finally:
+            closing.set()
+            await allow_close.wait()
+            closed.set()
+
+    stream = _async_stream_until_stopped(audio(), stop)
+    try:
+        assert await anext(stream) == b"first"
+        stop.set()
+        async with asyncio.timeout(1):
+            await closing.wait()
+        # Resume the consumer while source cleanup is still in progress.
+        asyncio.get_running_loop().call_soon(allow_close.set)
+        assert await anext(stream, None) is None
+        assert closed.is_set()
+    finally:
+        allow_close.set()
+        await stream.aclose()
+
+
 async def test_stop_closes_audio_with_a_buffered_chunk() -> None:
     """Test a stop closes audio that already gave its next chunk."""
     stop = asyncio.Event()

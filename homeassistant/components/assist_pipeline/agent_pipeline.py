@@ -63,7 +63,12 @@ async def _async_stream_until_stopped[T](
                 await items.aclose()
 
     producer = asyncio.create_task(produce())
-    stopped = asyncio.create_task(stop.wait())
+
+    async def stop_producer() -> None:
+        await stop.wait()
+        producer.cancel()
+
+    stopped = asyncio.create_task(stop_producer())
     loop = asyncio.get_running_loop()
     try:
         while not stop.is_set():
@@ -79,7 +84,10 @@ async def _async_stream_until_stopped[T](
                 return
             yield item.result()
     finally:
-        producer.cancel()
+        # The stop waiter may already have cancelled the producer, which can
+        # still be awaiting source cleanup.
+        if not producer.cancelling():
+            producer.cancel()
         stopped.cancel()
         await asyncio.gather(producer, stopped, return_exceptions=True)
 
