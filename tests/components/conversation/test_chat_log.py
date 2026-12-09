@@ -1402,6 +1402,32 @@ async def test_chat_log_continue_conversation(
 
 
 @pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param("What is your favorite color?", True, id="english"),
+        pytest.param("Ποιο είναι το αγαπημένο σου χρώμα;", True, id="greek"),
+        pytest.param("你最喜欢什么颜色？", True, id="chinese"),
+        pytest.param("ما هو لونك المفضل؟", True, id="arabic"),
+        pytest.param("The lights are on.", False, id="statement"),
+    ],
+)
+async def test_chat_log_continue_conversation_question_marks(
+    hass: HomeAssistant,
+    content: str,
+    expected: bool,
+) -> None:
+    """Test that a reply ending in a question mark continues the conversation."""
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session) as chat_log,
+    ):
+        chat_log.async_add_assistant_content_without_tools(
+            AssistantContent(agent_id="mock-agent-id", content=content)
+        )
+        assert chat_log.continue_conversation is expected
+
+
+@pytest.mark.parametrize(
     ("content", "expected_content"),
     [
         pytest.param(None, {}, id="absent-content"),
