@@ -613,6 +613,8 @@ async def test_start_auxiliary_heating(
     )
     assert (state := hass.states.get(OCTAVIA_HEATING))
     assert state.state == hvac_mode
+    # The action stays as reported until the vehicle reports a new one.
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.FAN
 
 
 @WITH_SPIN
@@ -664,6 +666,8 @@ async def test_stop_auxiliary_heating(
     mock_skoda_client.stop_auxiliary_heating.assert_awaited_once_with(VIN)
     assert (state := hass.states.get(OCTAVIA_HEATING))
     assert state.state == HVACMode.OFF
+    # The action stays as reported until the vehicle reports a new one.
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.FAN
 
 
 @WITH_SPIN
