@@ -96,6 +96,58 @@ class MyEntity(CoordinatorEntity[MyCoordinator]):
         ),
         pytest.param(
             """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class MyEntity(CoordinatorEntity[MyCoordinator]):
+    def __init__(self, coordinator: MyCoordinator) -> None:
+        super().__init__(coordinator)
+        coordinator = coordinator.secondary_coordinator
+        self._secondary_coordinator = coordinator
+""",
+            _MODULE,
+            id="parameter_reassigned",
+        ),
+        pytest.param(
+            """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class LeftEntity(CoordinatorEntity[MyCoordinator]):
+    def __init__(self, primary: MyCoordinator, secondary: MyCoordinator) -> None:
+        super().__init__(primary, secondary)
+
+class RightEntity(CoordinatorEntity[MyCoordinator]):
+    def __init__(self, primary: MyCoordinator, secondary: MyCoordinator) -> None:
+        super().__init__(secondary)
+
+class MyEntity(LeftEntity, RightEntity):
+    def __init__(self, primary: MyCoordinator, secondary: MyCoordinator) -> None:
+        super().__init__(primary, secondary)
+        self._primary = primary
+""",
+            _MODULE,
+            id="cooperative_diamond",
+        ),
+        pytest.param(
+            """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class LeftEntity(CoordinatorEntity[MyCoordinator]):
+    pass
+
+class RightEntity(CoordinatorEntity[MyCoordinator]):
+    def __init__(self, primary: MyCoordinator, secondary: MyCoordinator) -> None:
+        super().__init__(secondary)
+
+class MyEntity(LeftEntity, RightEntity):
+    def __init__(self, primary: MyCoordinator, secondary: MyCoordinator) -> None:
+        super().__init__(primary, secondary)
+        self._primary = primary
+""",
+            _MODULE,
+            id="diamond_init_on_second_base",
+        ),
+        pytest.param(
+            """
 class MyEntity:
     def __init__(self, coordinator: MyCoordinator) -> None:
         self._coordinator = coordinator
@@ -135,6 +187,7 @@ def test_no_warning(
     [
         pytest.param(
             """
+from homeassistant.components.climate import ClimateEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 class MyEntity(CoordinatorEntity[MyCoordinator], ClimateEntity):

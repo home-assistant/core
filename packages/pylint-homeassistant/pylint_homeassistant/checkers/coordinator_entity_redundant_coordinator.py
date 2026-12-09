@@ -9,8 +9,11 @@ the ``__init__`` methods of intermediate base entities, so it is found whatever
 the parameter is called and wherever it is passed, positionally or as
 ``coordinator=``. Only an assignment of that parameter itself, also with an
 annotation (``self._coordinator: MyCoordinator = coordinator``), is flagged.
-Assigning something derived from it (``coordinator.data``), or a second
-coordinator that is not passed to ``CoordinatorEntity``, is not flagged.
+Assigning something derived from it (``coordinator.data``), a second
+coordinator that is not passed to ``CoordinatorEntity``, or a parameter that
+is assigned again in ``__init__`` is not flagged. ``super()`` is followed along
+the MRO of the checked entity, and an entity whose MRO can't be worked out is
+skipped.
 
 ``W7470`` (``home-assistant-coordinator-entity-redundant-coordinator``)
 """
@@ -20,7 +23,11 @@ from astroid import nodes
 from pylint.checkers import BaseChecker
 from pylint.lint import PyLinter
 
-from pylint_homeassistant.helpers.ast_utils import extended_ancestors
+from pylint_homeassistant.helpers.ast_utils import (
+    UnresolvedMroError,
+    c3_mro,
+    extended_ancestors,
+)
 from pylint_homeassistant.helpers.module_info import is_integration_module
 
 _COORDINATOR_ENTITY_QNAME = "homeassistant.helpers.update_coordinator.CoordinatorEntity"
@@ -47,51 +54,32 @@ def _find_init(
     return None
 
 
-def _mro(class_node: nodes.ClassDef, depth: int = 0) -> list[nodes.ClassDef]:
-    """Return the MRO of *class_node*.
-
-    astroid drops a subscript base such as ``CoordinatorEntity[MyCoordinator]``
-    when it can't infer it, so then the bases are followed depth first instead.
-    """
-    try:
-        mro: list[nodes.ClassDef] = class_node.mro()
-    except astroid.exceptions.MroError, astroid.exceptions.InferenceError:
-        pass
-    else:
-        if any(klass.qname() == _COORDINATOR_ENTITY_QNAME for klass in mro):
-            return mro
-    result = [class_node]
-    if depth > _MAX_DEPTH:
-        return result
-    for base in class_node.bases:
-        if isinstance(base, nodes.Subscript):
-            base = base.value
-        try:
-            inferred = next(base.infer())
-        except astroid.exceptions.InferenceError, StopIteration:
-            continue
-        if isinstance(inferred, nodes.ClassDef):
-            result.extend(
-                klass for klass in _mro(inferred, depth + 1) if klass not in result
-            )
-    return result
-
-
 def _parent_init_call(
-    class_node: nodes.ClassDef, init: nodes.FunctionDef
+    klass: nodes.ClassDef, init: nodes.FunctionDef, mro: list[nodes.ClassDef]
 ) -> tuple[nodes.Call, nodes.ClassDef, nodes.FunctionDef, int] | None:
     """Return the call to the parent ``__init__`` and the ``__init__`` it calls.
 
-    The last item is the number of arguments the call leaves out at the start,
-    ``self`` for ``super().__init__(...)``.
+    *init* is defined on *klass* and *mro* is the MRO of the entity being
+    checked, which ``super()`` follows. The last item is the number of
+    arguments the call leaves out at the start, ``self`` for
+    ``super().__init__(...)``.
     """
     for call in init.nodes_of_class(nodes.Call, skip_klass=nodes.FunctionDef):
         match call.func:
             case nodes.Attribute(
                 attrname="__init__", expr=nodes.Call(func=nodes.Name(name="super"))
             ):
-                mro = _mro(class_node)
-                if (target := _find_init(mro[1:])) is not None:
+                position = next(
+                    (
+                        index
+                        for index, item in enumerate(mro)
+                        if item.qname() == klass.qname()
+                    ),
+                    None,
+                )
+                if position is None:
+                    return None
+                if (target := _find_init(mro[position + 1 :])) is not None:
                     return call, *target, 1
                 return None
             case nodes.Attribute(attrname="__init__", expr=nodes.Name() as base):
@@ -102,7 +90,11 @@ def _parent_init_call(
                     continue
                 if not isinstance(inferred, nodes.ClassDef):
                     continue
-                if (target := _find_init(_mro(inferred))) is not None:
+                try:
+                    base_mro = c3_mro(inferred)
+                except UnresolvedMroError:
+                    return None
+                if (target := _find_init(base_mro)) is not None:
                     return call, *target, 0
     return None
 
@@ -126,22 +118,28 @@ def _passed_argument(
 
 
 def _coordinator_param(
-    class_node: nodes.ClassDef, init: nodes.FunctionDef, depth: int = 0
+    klass: nodes.ClassDef,
+    init: nodes.FunctionDef,
+    mro: list[nodes.ClassDef],
+    depth: int = 0,
 ) -> str | None:
     """Return the parameter of *init* that ends up in ``CoordinatorEntity``."""
     if depth > _MAX_DEPTH:
         return None
-    if (parent := _parent_init_call(class_node, init)) is None:
+    if (parent := _parent_init_call(klass, init, mro)) is None:
         return None
     call, target_class, target, skipped = parent
     if target_class.qname() == _COORDINATOR_ENTITY_QNAME:
         param: str | None = "coordinator"
     else:
-        param = _coordinator_param(target_class, target, depth + 1)
+        param = _coordinator_param(target_class, target, mro, depth + 1)
     if param is None:
         return None
     match _passed_argument(call, target, param, skipped):
-        case nodes.Name(name=str(name)) if name in init.argnames():
+        # A parameter that is assigned again may hold something else
+        case nodes.Name(name=str(name)) if (
+            name in init.argnames() and len(init.locals.get(name, [])) == 1
+        ):
             return name
     return None
 
@@ -183,8 +181,13 @@ class CoordinatorEntityRedundantCoordinatorChecker(BaseChecker):
             not isinstance(init, nodes.FunctionDef)
             or init.parent is not node
             or not _is_coordinator_entity(node)
-            or (param := _coordinator_param(node, init)) is None
         ):
+            return
+        try:
+            mro = c3_mro(node)
+        except UnresolvedMroError:
+            return
+        if (param := _coordinator_param(node, init, mro)) is None:
             return
 
         for assign in init.nodes_of_class(
