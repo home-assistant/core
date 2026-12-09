@@ -2858,6 +2858,78 @@ async def test_bridged_copy_stays_until_the_accessory_runs(
     assert bridged_entities(hass, bridge.entry_id) == set()
 
 
+async def test_move_to_an_accessory_finishes_after_a_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test a TV whose accessory did not start before a restart leaves its bridge."""
+    _set_states(hass)
+    bridge = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "First", CONF_PORT: 21063},
+        options={
+            CONF_RULES: Rules(
+                domains=frozenset(), always=("media_player.tv",)
+            ).as_dict()
+        },
+    )
+    bridge.add_to_hass(hass)
+    accessory = _legacy_accessory("media_player.tv", 21064)
+    accessory.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id,
+        {bridge.entry_id: ["media_player.tv"]},
+        management=MANAGEMENT_MANUAL,
+        pending_moves=[accessory.entry_id],
+    )
+
+    hass.set_state(CoreState.not_running)
+    await async_setup_homekit(hass)
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    assert bridged_entities(hass, bridge.entry_id) == set()
+
+
+async def test_move_to_an_accessory_follows_a_rename(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a TV renamed while its move waits for the bridges leaves them."""
+    entity_registry.async_get_or_create(
+        "media_player", "test", "tv", suggested_object_id="tv"
+    )
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    with (
+        patch.object(HomeKit, "async_start"),
+        patch.object(AppleHomeManager, "async_wait_running", return_value=False),
+    ):
+        result = await ws_client.command(
+            type="homekit/accessory/create", entity_id="media_player.tv"
+        )
+    accessory = hass.config_entries.async_get_entry(result["entry_id"])
+    assert accessory is not None
+
+    # As while the bridges sync
+    async with manager._lock:
+        await accessory.runtime_data.homekit.async_start()
+        await asyncio.sleep(0)
+        entity_registry.async_update_entity(
+            "media_player.tv", new_entity_id="media_player.living_room"
+        )
+        await asyncio.sleep(0)
+    await hass.async_block_till_done()
+
+    assert bridged_entities(hass, bridge.entry_id) == set()
+
+
 async def test_shared_again_links_the_current_sensors(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
@@ -4330,6 +4402,66 @@ async def test_sharing_on_and_off_at_once(hass: HomeAssistant) -> None:
     await asyncio.gather(*tasks)
 
     assert manager.accessory_entries() == {}
+
+
+async def test_bridged_tv_sharing_off_while_it_is_paired_on_its_own(
+    hass: HomeAssistant,
+) -> None:
+    """Test sharing off a bridged TV while it is paired on its own ends up off."""
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    init = hass.config_entries.flow.async_init
+    tasks: list[asyncio.Task[None]] = []
+
+    async def _init_while_sharing_off(*args: Any, **kwargs: Any) -> ConfigFlowResult:
+        tasks.append(
+            hass.async_create_task(manager.async_share_entity("media_player.tv", False))
+        )
+        # Let it start before the entry exists
+        await asyncio.sleep(0)
+        return await init(*args, **kwargs)
+
+    with (
+        patch.object(hass.config_entries.flow, "async_init", _init_while_sharing_off),
+        patch.object(AppleHomeManager, "async_wait_running", return_value=True),
+    ):
+        await manager.async_create_accessory_entry("media_player.tv")
+        await asyncio.gather(*tasks)
+    await hass.async_block_till_done()
+
+    assert manager.accessory_entries() == {}
+    assert bridged_entities(hass, bridge.entry_id) == set()
+
+
+async def test_sharing_off_an_accessory_keeps_it_off_the_bridge(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a light paired on its own is not bridged while it is removed."""
+    _set_states(hass)
+    _legacy_accessory("light.kitchen", 21070).add_to_hass(hass)
+    main = await async_set_up_apple_home(hass, "recommended")
+    manager = hass.data[DATA_MANAGER]
+    assert "light.kitchen" not in bridged_entities(hass, main)
+    remove = hass.config_entries.async_remove
+
+    async def _remove_while_reconciling(entry_id: str) -> Any:
+        result = await remove(entry_id)
+        await manager.async_reconcile()
+        return result
+
+    with patch.object(hass.config_entries, "async_remove", _remove_while_reconciling):
+        await ws_client.command(
+            type="homekit/entity/share", entity_id="light.kitchen", share=False
+        )
+    await hass.async_block_till_done()
+
+    assert manager.accessory_entries() == {}
+    assert "light.kitchen" not in bridged_entities(hass, main)
 
 
 async def test_camera_not_added_keeps_no_defaults(
