@@ -412,6 +412,16 @@ class AuthManager:
         if not user.is_admin or user.local_only:
             self._async_remove_impersonation_tokens(user)
 
+        if local_only is False:
+            for refresh_token in list(user.refresh_tokens.values()):
+                if refresh_token.impersonator_user_id is None:
+                    continue
+                impersonator = await self.async_get_user(
+                    refresh_token.impersonator_user_id
+                )
+                if impersonator is None or impersonator.local_only:
+                    self.async_remove_refresh_token(refresh_token)
+
         if is_active is not None:
             if is_active is True:
                 await self.async_activate_user(user)
