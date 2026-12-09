@@ -634,14 +634,23 @@ class ChatLog:
             async for delta in stream:
                 self._async_end_audio_input()
                 rejected = False
+                tool_calls: list[llm.ToolInput] | None = None
                 # ToolResultContentDeltaDict will always have a role
                 if "role" not in delta:
                     assistant_delta = cast(AssistantContentDeltaDict, delta)
                     if delta_native := assistant_delta.get("native"):
                         rejected = current_native is not None
                         current_native = delta_native
-                    for tool_call in assistant_delta.get("tool_calls") or ():
-                        if rejected or tool_call.external:
+                    tool_calls = assistant_delta.get("tool_calls")
+                elif delta["role"] == "assistant":
+                    current_native = delta.get("native")
+                    tool_calls = delta.get("tool_calls")
+                else:
+                    current_native = None
+                    rejected = delta["role"] != "tool_result"
+                if not rejected:
+                    for tool_call in tool_calls or ():
+                        if tool_call.external:
                             continue
                         if self.llm_api is None:
                             raise ValueError("No LLM API configured")
@@ -650,11 +659,6 @@ class ChatLog:
                             self.llm_api.async_call_tool(tool_call),
                             name=f"llm_tool_{tool_call.id}",
                         )
-                elif delta["role"] == "assistant":
-                    current_native = delta.get("native")
-                else:
-                    current_native = None
-                    rejected = delta["role"] != "tool_result"
                 deltas.put_nowait(delta)
                 if rejected:
                     return
@@ -820,6 +824,9 @@ class ChatLog:
             if read_task.cancel():
                 with suppress(asyncio.CancelledError):
                     await read_task
+            # No tool call keeps running for a turn that ended early
+            if pending := [task for task in tool_call_tasks.values() if task.cancel()]:
+                await asyncio.gather(*pending, return_exceptions=True)
 
     async def _async_expand_prompt_template(
         self,
