@@ -74,6 +74,8 @@ from .const import (
     CONF_VIDEO_CODEC,
     DEFAULT_HOMEKIT_MODE,
     DOMAIN,
+    ERR_OPTION_CONFLICT,
+    ERR_PAUSED,
     EXTRA_BRIDGE_NAMES,
     FIRST_BRIDGE_NAME,
     HOMEKIT_MODE_ACCESSORY,
@@ -1374,13 +1376,42 @@ class AppleHomeManager:
     ) -> HomeKitConfigEntry:
         """Create an entry through the config flow, raising when it is not."""
         if self.paused:
-            raise EntryNotCreated("paused")
+            raise EntryNotCreated(ERR_PAUSED)
         result = await self.hass.config_entries.flow.async_init(
             DOMAIN, context={"source": source}, data=data
         )
         if result["type"] is not FlowResultType.CREATE_ENTRY:
             raise EntryNotCreated(result.get("reason") or "not_created")
         entry: HomeKitConfigEntry = result["result"]
+        return entry
+
+    async def async_add_bridge_for_user(
+        self, name: str | None, rules: Rules
+    ) -> HomeKitConfigEntry:
+        """Add a bridge the user asked for, so the user manages the bridges.
+
+        Raises EntryNotCreated when it is not added, and then Home Assistant
+        manages them as before.
+        """
+        data = self.data
+        async with self._lock:
+            # First, so the empty bridge is not removed as unused meanwhile
+            switched = data.management == MANAGEMENT_AUTO and bool(data.bridges)
+            if switched:
+                self._async_manage_manually()
+                self._store.async_schedule_save()
+        try:
+            entry = await self.async_create_bridge_entry(name, rules)
+        except EntryNotCreated:
+            # Managing them takes only the rules of each bridge, which are not
+            # used while Home Assistant manages them
+            if switched and data.management == MANAGEMENT_MANUAL:
+                data.management = MANAGEMENT_AUTO
+                self._store.async_schedule_save()
+                self.async_notify()
+            raise
+        if switched:
+            await self.async_reconcile(data.bridges)
         return entry
 
     async def async_create_bridge_entry(
@@ -1418,7 +1449,7 @@ class AppleHomeManager:
             raise EntryNotCreated("not_found")
         # Its accessory would use the shared options, so the user picks first
         if entity_id in self.option_conflicts:
-            raise EntryNotCreated("option_conflict")
+            raise EntryNotCreated(ERR_OPTION_CONFLICT)
         bridged_on = self.bridges_sharing(entity_id)
         flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
         if bridged_on:

@@ -124,6 +124,41 @@ def _add_device(
     )
 
 
+def _mock_triggers(
+    hass: HomeAssistant, triggers: dict[str, list[dict[str, str]]]
+) -> None:
+    """Give devices of the test integration their triggers."""
+
+    async def async_get_triggers(
+        hass: HomeAssistant, device_id: str
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "pressed",
+                **trigger,
+            }
+            for trigger in triggers.get(device_id, [])
+        ]
+
+    mock_platform(
+        hass,
+        "test.device_trigger",
+        Mock(
+            TRIGGER_SCHEMA=DEVICE_TRIGGER_BASE_SCHEMA.extend(
+                {
+                    probatio.Required("type"): "pressed",
+                    probatio.Required("event_type"): str,
+                }
+            ),
+            async_get_triggers=async_get_triggers,
+            spec=["TRIGGER_SCHEMA", "async_get_triggers"],
+        ),
+    )
+
+
 def _legacy_bridge(
     name: str,
     port: int,
@@ -736,6 +771,7 @@ async def test_entry_update(
     """Test renaming a bridge, changing its network and making another one main."""
     _set_states(hass)
     doorbell = _add_device(hass, device_registry, "doorbell")
+    _mock_triggers(hass, {doorbell.id: [{"event_type": "ring"}]})
     main = await async_set_up_apple_home(hass, "empty")
     second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
         "entry_id"
@@ -1277,40 +1313,14 @@ async def test_trigger_devices(
         identifiers={("test", "chime")},
         parent_device_id=doorbell.id,
     )
-    triggers: dict[str, list[dict[str, str]]] = {
-        doorbell.id: [{"event_type": "ring"}],
-        bell.id: [{"event_type": "ring"}],
-        dial.id: [{}],
-        chime.id: [{"event_type": "ring"}],
-    }
-
-    async def async_get_triggers(
-        hass: HomeAssistant, device_id: str
-    ) -> list[dict[str, str]]:
-        return [
-            {
-                "platform": "device",
-                "domain": "test",
-                "device_id": device_id,
-                "type": "pressed",
-                **trigger,
-            }
-            for trigger in triggers.get(device_id, [])
-        ]
-
-    mock_platform(
+    _mock_triggers(
         hass,
-        "test.device_trigger",
-        Mock(
-            TRIGGER_SCHEMA=DEVICE_TRIGGER_BASE_SCHEMA.extend(
-                {
-                    probatio.Required("type"): "pressed",
-                    probatio.Required("event_type"): str,
-                }
-            ),
-            async_get_triggers=async_get_triggers,
-            spec=["TRIGGER_SCHEMA", "async_get_triggers"],
-        ),
+        {
+            doorbell.id: [{"event_type": "ring"}],
+            bell.id: [{"event_type": "ring"}],
+            dial.id: [{}],
+            chime.id: [{"event_type": "ring"}],
+        },
     )
 
     result = await ws_client.command(type="homekit/trigger_devices")
@@ -1336,6 +1346,15 @@ async def test_entry_update_refuses_devices_the_bridge_skips(
         identifiers={("test", "child")},
         parent_device_id=parent.id,
     )
+    dial = _add_device(hass, device_registry, "dial")
+    _mock_triggers(
+        hass,
+        {
+            parent.id: [{"event_type": "ring"}],
+            child.id: [{"event_type": "ring"}],
+            dial.id: [{}],
+        },
+    )
     main = await async_set_up_apple_home(hass, "empty")
 
     assert (
@@ -1347,6 +1366,13 @@ async def test_entry_update_refuses_devices_the_bridge_skips(
     assert (
         await ws_client.error(
             type="homekit/entry/update", entry_id=main, devices=[child.id]
+        )
+        == "invalid_format"
+    )
+    # Its only trigger needs more than HomeKit gives
+    assert (
+        await ws_client.error(
+            type="homekit/entry/update", entry_id=main, devices=[dial.id]
         )
         == "invalid_format"
     )
@@ -2027,6 +2053,7 @@ async def test_buttons_need_room_on_the_bridge(
     """
     _set_states(hass)
     doorbell = _add_device(hass, device_registry, "doorbell")
+    _mock_triggers(hass, {doorbell.id: [{"event_type": "ring"}]})
     await async_setup_homekit(hass)
     main = await async_set_up_apple_home(hass, "recommended")
     entry = hass.config_entries.async_get_entry(main)
@@ -4771,6 +4798,7 @@ async def test_entry_update_takes_each_device_once(
 ) -> None:
     """Test a device listed twice is shared once, taking one place on the bridge."""
     doorbell = _add_device(hass, device_registry, "doorbell")
+    _mock_triggers(hass, {doorbell.id: [{"event_type": "ring"}]})
     main = await async_set_up_apple_home(hass, "empty")
 
     await ws_client.command(
