@@ -19,14 +19,8 @@ from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPE
 from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
 )
-from zwave_js_server.const.command_class.sound_switch import (
-    DEFAULT_TONE_ID_PROPERTY,
-    DEFAULT_VOLUME_PROPERTY,
-)
-from zwave_js_server.const.command_class.thermostat import (
-    THERMOSTAT_FAN_MODE_PROPERTY,
-    THERMOSTAT_SETPOINT_PROPERTY,
-)
+from zwave_js_server.const.command_class.sound_switch import DEFAULT_VOLUME_PROPERTY
+from zwave_js_server.const.command_class.thermostat import THERMOSTAT_FAN_MODE_PROPERTY
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import (
@@ -46,7 +40,7 @@ from .const import (
     COVER_TILT_PROPERTY_KEYS,
     LOGGER,
     SIREN_TONE_SCHEMA,
-    THERMOSTAT_MODE_SCHEMA,
+    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
 from .discovery_data_template import (
     ConfigurableFanValueMappingDataTemplate,
@@ -140,12 +134,6 @@ class ZWaveDiscoverySchema:
     # entity (used to suppress redundant endpoint values while blocking fallthrough)
     discovery_suppressed: bool = False
 
-
-SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SWITCH_MULTILEVEL},
-    property={CURRENT_VALUE_PROPERTY},
-    type={ValueType.NUMBER},
-)
 
 SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_MULTILEVEL},
@@ -649,23 +637,6 @@ DISCOVERY_SCHEMAS = [
         primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
         assumed_state=True,
     ),
-    # FortrezZ SSA1/SSA2/SSA3
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        hint="multilevel_switch",
-        manufacturer_id={0x0084},
-        product_id={0x0107, 0x0108, 0x0109, 0x010B, 0x0205},
-        product_type={0x0311, 0x0313, 0x0331, 0x0341, 0x0343},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=BaseDiscoverySchemaDataTemplate(
-            {
-                0: "Off",
-                33: "Strobe ONLY",
-                66: "Siren ONLY",
-                99: "Siren & Strobe FULL Alarm",
-            },
-        ),
-    ),
     # ZWA-2, discover LED control as configuration, default disabled
     ## Production firmware (1.0) -> Color Switch CC
     ZWaveDiscoverySchema(
@@ -707,23 +678,6 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_registry_enabled_default=False,
     ),
-    # climate
-    # thermostats supporting mode (and optional setpoint)
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        primary_value=THERMOSTAT_MODE_SCHEMA,
-    ),
-    # thermostats supporting setpoint only (and thus not mode)
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_SETPOINT},
-            property={THERMOSTAT_SETPOINT_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        # mode must not be present to prevent dupes
-        absent_values=[THERMOSTAT_MODE_SCHEMA],
-    ),
     # generic text sensors
     ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
@@ -743,26 +697,6 @@ DISCOVERY_SCHEMAS = [
                 CommandClass.SENSOR_MULTILEVEL,
             },
             type={ValueType.NUMBER},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"maximumCapacity"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"temperature"},
         ),
         data_template=NumericSensorDataTemplate(),
     ),
@@ -980,18 +914,6 @@ DISCOVERY_SCHEMAS = [
                 property={TARGET_VALUE_PROPERTY},
             )
         ],
-    ),
-    # select
-    # siren default tone
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        hint="Default tone",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SOUND_SWITCH},
-            property={DEFAULT_TONE_ID_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        required_values=[SIREN_TONE_SCHEMA],
     ),
     # number
     # siren default volume
