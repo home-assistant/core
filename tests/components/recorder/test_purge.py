@@ -29,6 +29,7 @@ from homeassistant.components.recorder.db_schema import (
     StateAttributes,
     States,
     StatesMeta,
+    StatisticsMeta,
     StatisticsRuns,
     StatisticsShortTerm,
 )
@@ -51,6 +52,7 @@ from homeassistant.const import (
     STATE_ON,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1804,6 +1806,33 @@ def _count_states_before(session: Session, entity_id: str, cutoff: datetime) -> 
         .filter(States.last_updated_ts < cutoff.timestamp())
         .count()
     )
+
+
+async def test_purge_entities_statistics_only(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """Test purge_entities rejects entities which only have statistics."""
+    with session_scope(hass=hass) as session:
+        session.add(
+            StatisticsMeta(
+                statistic_id="sensor.orphan",
+                source="recorder",
+                unit_of_measurement="kWh",
+                has_sum=True,
+                name=None,
+            )
+        )
+
+    with pytest.raises(ServiceValidationError, match="has long-term statistics"):
+        await hass.services.async_call(
+            DOMAIN,
+            RecorderService.PURGE_ENTITIES,
+            {"entity_id": "sensor.orphan"},
+            blocking=True,
+        )
+
+    with session_scope(hass=hass, read_only=True) as session:
+        assert session.query(StatisticsMeta).count() == 1
 
 
 @pytest.mark.parametrize(

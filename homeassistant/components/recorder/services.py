@@ -28,6 +28,7 @@ from homeassistant.util.json import JsonArrayType, JsonObjectType
 
 from .const import DOMAIN
 from .history import state_changes_during_period
+from .purge import is_statistics_only
 from .statistics import statistics_during_period
 from .tasks import PurgeEntitiesTask, PurgeTask
 
@@ -170,9 +171,15 @@ async def _async_handle_purge_entities_service(service: ServiceCall) -> None:
     entity_globs = service.data.get(RecorderServiceArgument.ENTITY_GLOBS, [])
     entity_filter = generate_filter(domains, list(entity_ids), [], [], entity_globs)
     purge_before = dt_util.utcnow() - timedelta(days=keep_days)
-    service.hass.data[DATA_INSTANCE].queue_task(
-        PurgeEntitiesTask(entity_filter, purge_before)
-    )
+    instance = service.hass.data[DATA_INSTANCE]
+    if await instance.async_add_executor_job(
+        is_statistics_only, instance, entity_filter
+    ):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="purge_entities_statistics_only",
+        )
+    instance.queue_task(PurgeEntitiesTask(entity_filter, purge_before))
 
 
 async def _async_handle_enable_service(service: ServiceCall) -> None:
