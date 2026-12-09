@@ -199,6 +199,15 @@
     "calibrate": true
   },
   {
+    "deviceId": "9072B4D84516",
+    "deviceType": "Smart SwitchBot UWB Lock",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 100,
+    "version": "V6.3",
+    "lockState": "unlock",
+    "calibrate": true
+  },
+  {
     "deviceId": "8F61D3B597A0",
     "deviceType": "Smart Lock Pro",
     "hubDeviceId": "FFFFFFFFFFF",
