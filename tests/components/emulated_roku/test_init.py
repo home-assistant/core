@@ -92,6 +92,25 @@ async def test_setup_entry_successful(hass: HomeAssistant) -> None:
         assert await hass.config_entries.async_setup(entry.entry_id) is True
 
     assert len(instantiate.mock_calls) == 1
+    assert entry.runtime_data.roku_usn == "Emulated Roku Test"
+
+
+async def test_setup_entry_uses_title_when_name_missing(hass: HomeAssistant) -> None:
+    """Test setup uses the entry title when no stored name exists."""
+    entry = MockConfigEntry(
+        domain=emulated_roku.DOMAIN,
+        title="Roku from title",
+        data={emulated_roku.CONF_LISTEN_PORT: 8060},
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.emulated_roku.binding.EmulatedRokuServer",
+        return_value=Mock(start=AsyncMock(), close=AsyncMock()),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id) is True
+
+    assert entry.runtime_data.roku_usn == "Roku from title"
 
 
 async def test_setup_entry_failed(hass: HomeAssistant) -> None:

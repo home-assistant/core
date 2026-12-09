@@ -32,30 +32,72 @@ async def test_flow_works(hass: HomeAssistant) -> None:
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={"name": "Emulated Roku Test", "listen_port": 8060},
+        user_input={"listen_port": 8060},
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Emulated Roku Test"
-    assert result["data"] == {"name": "Emulated Roku Test", "listen_port": 8060}
+    assert result["title"] == "Home Assistant"
+    assert result["data"] == {"listen_port": 8060}
 
 
-async def test_flow_already_registered_entry(hass: HomeAssistant) -> None:
-    """Test that config flow doesn't allow existing names."""
-    MockConfigEntry(
-        domain=DOMAIN, data={"name": "Emulated Roku Test", "listen_port": 8062}
-    ).add_to_hass(hass)
-
+async def test_flow_second_entry(hass: HomeAssistant) -> None:
+    """Test that a second entry gets the next default name."""
+    MockConfigEntry(domain=DOMAIN, title="Home Assistant").add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(
         config_flow.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
-
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={"name": "Emulated Roku Test", "listen_port": 8062},
+        user_input={"listen_port": 8062},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Home Assistant 2"
+
+
+async def test_flow_uses_first_unused_name_after_deletion(hass: HomeAssistant) -> None:
+    """Test that a removed first entry name can be reused."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Home Assistant 2",
+        data={"name": "Home Assistant 2", "listen_port": 8062},
+    ).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"listen_port": 8060}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Home Assistant"
+
+
+async def test_flow_import_keeps_name(hass: HomeAssistant) -> None:
+    """Test that a name from YAML import is retained."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data={"name": "YAML Roku", "listen_port": 8060},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "YAML Roku"
+    assert result["data"] == {"name": "YAML Roku", "listen_port": 8060}
+
+
+async def test_flow_import_aborts_duplicate_name(hass: HomeAssistant) -> None:
+    """Test that a duplicate YAML-imported name is rejected."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="YAML Roku",
+        data={"name": "YAML Roku", "listen_port": 8060},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data={"name": "YAML Roku", "listen_port": 8061},
     )
 
     assert result["type"] is FlowResultType.ABORT
