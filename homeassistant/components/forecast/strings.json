@@ -5,6 +5,9 @@
     }
   },
   "exceptions": {
+    "forecast_unavailable": {
+      "message": "The forecast for {entity_id} is not available now"
+    },
     "no_forecast": {
       "message": "There is no forecast for {entity_id}"
     }

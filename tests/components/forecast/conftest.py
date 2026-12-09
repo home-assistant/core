@@ -36,6 +36,7 @@ TOTAL_SENSOR_ENTITY_ID = "sensor.energy"
 ALIAS_UNIT_SENSOR_ENTITY_ID = "sensor.reactive_power"
 OTHER_ENTRY_SENSOR_ENTITY_ID = "sensor.outdoor_temperature"
 PROVIDER_ENTITY_ID = "forecast.provider"
+OTHER_PROVIDER_ENTITY_ID = "forecast.other_provider"
 
 
 class MockSensor(SensorEntity):
@@ -60,11 +61,10 @@ class MockSensor(SensorEntity):
 class MockProvider(ForecastProviderEntity):
     """Mock forecast provider, with its series by the unique ID of the sensor."""
 
-    _attr_name = "Provider"
-    _attr_unique_id = "provider"
-
-    def __init__(self) -> None:
+    def __init__(self, name: str = "Provider") -> None:
         """Initialize the provider."""
+        self._attr_name = name
+        self._attr_unique_id = name.lower()
         self.forecasts: dict[str, ForecastSeries | None] = {}
 
     @callback
@@ -74,7 +74,7 @@ class MockProvider(ForecastProviderEntity):
 
     @override
     async def async_get_forecast(self, target: er.RegistryEntry) -> ForecastSeries:
-        if (series := self.forecasts[target.unique_id]) is None:
+        if (series := self.forecasts.get(target.unique_id)) is None:
             raise NoForecastError(target.entity_id)
         return series
 
@@ -101,12 +101,19 @@ def provider() -> MockProvider:
     return MockProvider()
 
 
+@pytest.fixture
+def other_provider() -> MockProvider:
+    """Return a second provider of the same config entry, forecasting nothing."""
+    return MockProvider("Other provider")
+
+
 @pytest.fixture(autouse=True)
 async def init_components(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     other_config_entry: MockConfigEntry,
     provider: MockProvider,
+    other_provider: MockProvider,
 ) -> None:
     """Set up the config entries with their sensors and the provider."""
     platforms = [Platform.SENSOR, Platform.FORECAST]
@@ -127,7 +134,7 @@ async def init_components(
                     SensorStateClass.TOTAL_INCREASING,
                 ),
             ],
-            Platform.FORECAST: [provider],
+            Platform.FORECAST: [provider, other_provider],
         },
         other_config_entry.entry_id: {
             Platform.SENSOR: [

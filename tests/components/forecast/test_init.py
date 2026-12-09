@@ -7,7 +7,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.forecast import (
+    DOMAIN,
     Forecast,
+    ForecastUnavailableError,
     NoForecastError,
     async_get_forecast,
     async_has_forecast,
@@ -21,6 +23,7 @@ from . import CREATED_AT, make_points, make_series
 from .conftest import (
     ALIAS_UNIT_SENSOR_ENTITY_ID,
     OTHER_ENTRY_SENSOR_ENTITY_ID,
+    OTHER_PROVIDER_ENTITY_ID,
     OTHER_SENSOR_ENTITY_ID,
     PROVIDER_ENTITY_ID,
     SENSOR_ENTITY_ID,
@@ -220,21 +223,120 @@ async def test_provider_does_not_forecast_sensor(
         await async_get_forecast(hass, SENSOR_ENTITY_ID)
 
 
-async def test_no_forecast_when_sensor_disabled(
+async def test_provider_is_stored(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
-    config_entry: MockConfigEntry,
     provider: MockProvider,
 ) -> None:
-    """Test a sensor that is not loaded has no forecast."""
+    """Test the provider found for a sensor is stored on the sensor."""
     provider.forecasts["temperature"] = make_series(START, [1])
+    provider_entry = entity_registry.async_get(PROVIDER_ENTITY_ID)
+
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+    assert not async_has_forecast(hass, OTHER_SENSOR_ENTITY_ID)
+
+    assert entity_registry.async_get(SENSOR_ENTITY_ID).options[DOMAIN] == {
+        "provider_id": provider_entry.id
+    }
+    assert DOMAIN not in entity_registry.async_get(OTHER_SENSOR_ENTITY_ID).options
+
+
+async def test_stored_provider_stops_forecasting(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    provider: MockProvider,
+) -> None:
+    """Test a stored provider is cleared when it stops forecasting the sensor."""
+    provider.forecasts["temperature"] = make_series(START, [1])
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+
+    del provider.forecasts["temperature"]
+
+    # The stored provider is not asked again until the forecast is read
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+    with pytest.raises(NoForecastError):
+        await async_get_forecast(hass, SENSOR_ENTITY_ID)
+
+    assert not async_has_forecast(hass, SENSOR_ENTITY_ID)
+    assert DOMAIN not in entity_registry.async_get(SENSOR_ENTITY_ID).options
+
+
+async def test_other_provider_replaces_stored_provider(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    provider: MockProvider,
+    other_provider: MockProvider,
+) -> None:
+    """Test the same read finds the provider that forecasts the sensor now."""
+    provider.forecasts["temperature"] = make_series(START, [1])
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+
+    del provider.forecasts["temperature"]
+    other_provider.forecasts["temperature"] = make_series(START, [2])
+
+    forecast = await async_get_forecast(hass, SENSOR_ENTITY_ID, start_time=START)
+
+    assert forecast.provider == OTHER_PROVIDER_ENTITY_ID
+    assert forecast.points == tuple(make_points(START, [2]))
+    assert entity_registry.async_get(SENSOR_ENTITY_ID).options[DOMAIN] == {
+        "provider_id": entity_registry.async_get(OTHER_PROVIDER_ENTITY_ID).id
+    }
+
+
+async def test_stored_provider_renamed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    provider: MockProvider,
+) -> None:
+    """Test a stored provider is found after its entity ID changes."""
+    provider.forecasts["temperature"] = make_series(START, [1])
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+
     entity_registry.async_update_entity(
-        SENSOR_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+        PROVIDER_ENTITY_ID, new_entity_id="forecast.renamed"
     )
-    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    forecast = await async_get_forecast(hass, SENSOR_ENTITY_ID)
+    assert forecast.provider == "forecast.renamed"
+
+
+async def test_stored_provider_removed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    provider: MockProvider,
+) -> None:
+    """Test a stored provider that is removed from the registry is cleared."""
+    provider.forecasts["temperature"] = make_series(START, [1])
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+
+    entity_registry.async_remove(PROVIDER_ENTITY_ID)
     await hass.async_block_till_done()
 
     assert not async_has_forecast(hass, SENSOR_ENTITY_ID)
+    assert DOMAIN not in entity_registry.async_get(SENSOR_ENTITY_ID).options
+    with pytest.raises(NoForecastError):
+        await async_get_forecast(hass, SENSOR_ENTITY_ID)
+
+
+async def test_no_forecast_when_sensor_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    provider: MockProvider,
+) -> None:
+    """Test a disabled sensor has no forecast."""
+    provider.forecasts["temperature"] = make_series(START, [1])
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+
+    entity_registry.async_update_entity(
+        SENSOR_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(PROVIDER_ENTITY_ID)
+    assert not async_has_forecast(hass, SENSOR_ENTITY_ID)
+    with pytest.raises(NoForecastError):
+        await async_get_forecast(hass, SENSOR_ENTITY_ID)
 
 
 async def test_no_forecast_when_provider_disabled(
@@ -244,18 +346,40 @@ async def test_no_forecast_when_provider_disabled(
 ) -> None:
     """Test disabling the provider leaves its sensors without a forecast."""
     provider.forecasts["temperature"] = make_series(START, [1])
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+
     entity_registry.async_update_entity(
         PROVIDER_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
     )
     await hass.async_block_till_done()
 
     assert not async_has_forecast(hass, SENSOR_ENTITY_ID)
+    with pytest.raises(NoForecastError):
+        await async_get_forecast(hass, SENSOR_ENTITY_ID)
 
 
-async def test_no_forecast_after_unload(
+async def test_forecast_unavailable_after_unload(
     hass: HomeAssistant, config_entry: MockConfigEntry, provider: MockProvider
 ) -> None:
-    """Test unloading the config entry leaves its sensors without a forecast."""
+    """Test a sensor with a stored provider that is not loaded."""
+    provider.forecasts["temperature"] = make_series(START, [1])
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert async_has_forecast(hass, SENSOR_ENTITY_ID)
+    with pytest.raises(ForecastUnavailableError) as exc_info:
+        await async_get_forecast(hass, SENSOR_ENTITY_ID)
+
+    assert exc_info.value.translation_key == "forecast_unavailable"
+    assert exc_info.value.translation_placeholders == {"entity_id": SENSOR_ENTITY_ID}
+
+
+async def test_no_forecast_after_unload_without_stored_provider(
+    hass: HomeAssistant, config_entry: MockConfigEntry, provider: MockProvider
+) -> None:
+    """Test a sensor without a stored provider has no forecast after an unload."""
     provider.forecasts["temperature"] = make_series(START, [1])
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)

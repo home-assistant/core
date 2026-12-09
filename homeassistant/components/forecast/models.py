@@ -22,6 +22,18 @@ class NoForecastError(HomeAssistantError):
         )
 
 
+class ForecastUnavailableError(HomeAssistantError):
+    """The sensor has a forecast, but its provider is not loaded now."""
+
+    def __init__(self, entity_id: str) -> None:
+        """Initialize the error."""
+        super().__init__(
+            translation_domain=DOMAIN,
+            translation_key="forecast_unavailable",
+            translation_placeholders={"entity_id": entity_id},
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class ForecastPoint:
     """A predicted state change: from datetime the state is value, until the next point.
