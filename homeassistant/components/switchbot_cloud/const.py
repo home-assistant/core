@@ -149,6 +149,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "AI Art Frame": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BUTTON, Platform.IMAGE)
     ),
+    "Robot Vacuum Cleaner K11 Plus Pro": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.VACUUM, Platform.SENSOR)
+    ),
     "Circulator Fan": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.FAN,)),
     "Standing Fan": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.FAN, Platform.SELECT)
