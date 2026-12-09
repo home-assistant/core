@@ -96,6 +96,16 @@ class AppleHomeClient:
         """Return the next event of a subscription."""
         return (await self._receive(subscription))["event"]
 
+    async def received_events(self, subscription: int) -> list[dict[str, Any]]:
+        """Return the events of a subscription sent so far, without waiting for one.
+
+        A command answered after them makes sure they arrived.
+        """
+        await self.command(type="homekit/trigger_devices")
+        events = [m["event"] for m in self._received if m["id"] == subscription]
+        self._received = [m for m in self._received if m["id"] != subscription]
+        return events
+
     async def unsubscribe(self, subscription: int) -> None:
         """End a subscription, dropping the events not read yet."""
         await self.command(type="unsubscribe_events", subscription=subscription)

@@ -29,6 +29,7 @@ from .const import (
     CAMERA_MODE_SECURE_VIDEO,
     CONF_ADVERTISE_IP,
     CONF_CAMERA_MODE,
+    CONF_FEATURE_LIST,
     CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
     DEFAULT_PORT,
@@ -61,6 +62,7 @@ from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hi
 from .util import (
     async_get_trigger_devices,
     async_port_is_available,
+    get_media_player_features,
     mdns_name,
     state_needs_accessory_mode,
     with_yaml_identity,
@@ -560,7 +562,7 @@ def ws_entry_update(
                 "Only a bridge shares buttons and doorbells",
             )
             return
-        devices: list[str] = msg[CONF_DEVICES]
+        devices: list[str] = list(dict.fromkeys(msg[CONF_DEVICES]))
         dev_reg = dr.async_get(hass)
         # The bridge skips devices that are gone, and child devices
         if not all(
@@ -803,6 +805,19 @@ async def ws_entity_config_update(
             "HomeKit Secure Video needs the camera paired on its own",
         )
         return
+    # A stale page can offer controls the player no longer has
+    if (
+        isinstance(features := changes.get(CONF_FEATURE_LIST), list)
+        and all(isinstance(feature, str) for feature in features)
+        and (state := hass.states.get(entity_id))
+    ):
+        if unsupported := set(features) - set(get_media_player_features(state)):
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_INVALID_FORMAT,
+                f"The media player does not support {', '.join(sorted(unsupported))}",
+            )
+            return
     values = to_form(manager.data.entity_config.get(entity_id, {})) | changes
     try:
         config = from_form(entity_id, values)
