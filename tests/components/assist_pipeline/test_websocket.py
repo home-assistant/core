@@ -18,12 +18,14 @@ from homeassistant.components.assist_pipeline.const import (
     SAMPLE_RATE,
     SAMPLE_WIDTH,
 )
+from homeassistant.components.assist_pipeline.models import Pipeline
 from homeassistant.components.assist_pipeline.pipeline import (
-    DeviceAudioQueue,
-    Pipeline,
-    PipelineData,
     async_get_pipelines,
     async_update_pipeline,
+)
+from homeassistant.components.assist_pipeline.runtime import (
+    DeviceAudioQueue,
+    PipelineData,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -540,7 +542,7 @@ async def test_text_pipeline_timeout(
         await asyncio.sleep(3600)
 
     with patch(
-        "homeassistant.components.assist_pipeline.pipeline.PipelineInput.execute",
+        "homeassistant.components.assist_pipeline.run.PipelineInput.execute",
         new=sleepy_run,
     ):
         await client.send_json_auto_id(
@@ -736,7 +738,7 @@ async def test_audio_pipeline_timeout(
         await asyncio.sleep(3600)
 
     with patch(
-        "homeassistant.components.assist_pipeline.pipeline.PipelineInput.execute",
+        "homeassistant.components.assist_pipeline.run.PipelineInput.execute",
         new=sleepy_run,
     ):
         await client.send_json_auto_id(

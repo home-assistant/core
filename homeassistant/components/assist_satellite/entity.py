@@ -15,13 +15,12 @@ from hassil.intents import WildcardSlotList
 
 from homeassistant.components import conversation, media_source, stt, tts
 from homeassistant.components.assist_pipeline import (
-    OPTION_PREFERRED,
     AudioSettings,
     PipelineEvent,
     PipelineEventType,
     PipelineStage,
     async_get_pipeline,
-    async_get_pipelines,
+    async_get_selected_pipeline_id,
     async_pipeline_from_audio_stream,
     vad,
 )
@@ -659,17 +658,7 @@ class AssistSatelliteEntity(entity.Entity):
         if not (pipeline_entity_id := self.pipeline_entity_id):
             return None
 
-        if (pipeline_entity_state := self.hass.states.get(pipeline_entity_id)) is None:
-            # A disabled select entity has no state
-            return None
-
-        if pipeline_entity_state.state != OPTION_PREFERRED:
-            # Resolve pipeline by name
-            for pipeline in async_get_pipelines(self.hass):
-                if pipeline.name == pipeline_entity_state.state:
-                    return pipeline.id
-
-        return None
+        return async_get_selected_pipeline_id(self.hass, pipeline_entity_id)
 
     @callback
     def _resolve_vad_sensitivity(self) -> float:
