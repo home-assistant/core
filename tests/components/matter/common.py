@@ -218,6 +218,19 @@ MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS = {
     "6/29/65533": 3,
 }
 
+# Three On/Off Plug-in Unit outlets composed under the bridged device of
+# "mock_composed_bridge" (endpoint 2): its existing composed part (endpoint 3)
+# and its two plain TemperatureSensor composed parts (endpoints 4 and 5) all
+# become outlets, named by Common Number tags, like a bridged multi-outlet
+# power strip.
+MOCK_COMPOSED_BRIDGE_OUTLETS = {
+    "3/29/4": [{"0": None, "1": 7, "2": 1}],
+    "4/29/0": [{"0": 266, "1": 1}],
+    "4/29/4": [{"0": None, "1": 7, "2": 2}],
+    "5/29/0": [{"0": 266, "1": 1}],
+    "5/29/4": [{"0": None, "1": 7, "2": 3}],
+}
+
 
 @cache
 def load_node_fixture(fixture: str) -> str:

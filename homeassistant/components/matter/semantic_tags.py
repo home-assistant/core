@@ -39,6 +39,12 @@ POSITION_COLUMN = 0x06
 # tags of the namespace, as they don't number a sibling among several.
 AC_PHASE_NUMBERS: dict[int, str] = {0x02: "1", 0x03: "2", 0x04: "3"}
 
+# Electrical Measurement namespace tag for the total of a polyphase supply,
+# e.g. the Electrical Sensor a multi-phase electrical meter composes its phase
+# sensors under (Matter Device Library 14.9.6.1, figure 31). Named separately
+# from AC_PHASE_NUMBERS so it can be told apart from its phase sibling tags.
+TAG_AC = 0x01
+
 # Due to variances in labeling implementations, labels are vendor and product specific.
 # This dictionary defines which labels to use for specific vendor/product combinations.
 # The keys are vendor IDs, the values are dictionaries with product IDs as keys
@@ -192,17 +198,20 @@ def _row_column_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
 
 
 def _phase_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
-    """Return the name from a single Electrical Measurement AC phase tag."""
-    numbers = [
-        AC_PHASE_NUMBERS[tag.tag]
+    """Return the name from a single Electrical Measurement AC or AC phase tag."""
+    tags = [
+        tag.tag
         for tag in _standard_tags(endpoint)
         if tag.namespaceID == NAMESPACE_ELECTRICAL_MEASUREMENT
-        and tag.tag in AC_PHASE_NUMBERS
+        and (tag.tag == TAG_AC or tag.tag in AC_PHASE_NUMBERS)
     ]
-    if len(numbers) != 1:
+    if len(tags) != 1:
         return None
+    if tags[0] == TAG_AC:
+        return ChildDeviceName(translation_key="total")
     return ChildDeviceName(
-        translation_key="phase", translation_placeholders=(("number", numbers[0]),)
+        translation_key="phase",
+        translation_placeholders=(("number", AC_PHASE_NUMBERS[tags[0]]),),
     )
 
 

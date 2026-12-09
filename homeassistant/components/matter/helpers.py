@@ -37,6 +37,14 @@ CHILD_DEVICE_TYPES: set[type[DeviceType]] = {
     OnOffPlugInUnit,
 }
 
+# Types of CHILD_DEVICE_TYPES limited to composed-part sibling groups. An
+# Electrical Sensor used as an ordinary node-device sibling instead gets its
+# child device through Power Topology (see `get_child_device_owner`), so
+# grouping it there too would compete with that, e.g. the sockets and their own
+# measurement endpoints of a multi-socket power strip tagged with the same
+# numbers.
+COMPOSED_ONLY_CHILD_DEVICE_TYPES: set[type[DeviceType]] = {ElectricalSensor}
+
 # Vendor clusters whose entities stay on the node device, also on an endpoint that
 # splits into a child device. The Eve Energy dual outlet carries the Eve cluster
 # only on its first outlet's endpoint, while its readings appear to cover the
@@ -180,7 +188,7 @@ def get_child_device_id(
 ) -> str:
     """Return HA device_id for the child device of the given MatterEndpoint.
 
-    Only meaningful for endpoints that map to the node device, see
+    Only meaningful for an endpoint that splits into its own child device, see
     `endpoint_requires_child_device`.
     """
     return f"{get_device_id(server_info, endpoint)}-{endpoint.endpoint_id}"
@@ -230,23 +238,36 @@ def _sibling_scope(endpoint: MatterEndpoint) -> MatterEndpoint | None:
     return node.endpoints[0]
 
 
+def _splittable_types(endpoint: MatterEndpoint) -> set[type[DeviceType]]:
+    """Return the types of CHILD_DEVICE_TYPES the endpoint could split by.
+
+    Excludes COMPOSED_ONLY_CHILD_DEVICE_TYPES for an endpoint that isn't a
+    composed part of another endpoint.
+    """
+    types = CHILD_DEVICE_TYPES & endpoint.device_types
+    if endpoint.node.get_compose_parent(endpoint.endpoint_id) is None:
+        types -= COMPOSED_ONLY_CHILD_DEVICE_TYPES
+    return types
+
+
 def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
     """Return the child device name of every endpoint of the node that splits.
 
     Endpoints that share a sibling scope (see `_sibling_scope`) and are linked by
-    sharing a device type of CHILD_DEVICE_TYPES form a sibling group, e.g. the
+    sharing a device type of `_splittable_types` form a sibling group, e.g. the
     sockets of a multi-socket plug, or the phase sensors of a multi-phase
     electrical meter. A group splits into child devices only when one name
     source (semantic tags or vendor labels) names every endpoint of the group
     with distinct names, and those names don't collide with the names of
-    another group of the node. An endpoint that isn't in the result doesn't
-    split.
+    another group that shares its scope, i.e. ends up on the same HA device (a
+    group on another bridged device can't collide, since its names are never
+    seen together). An endpoint that isn't in the result doesn't split.
     """
     groups: list[list[MatterEndpoint]] = []
     for endpoint in node.endpoints.values():
         if (scope := _sibling_scope(endpoint)) is None:
             continue
-        if not (splittable_types := CHILD_DEVICE_TYPES & endpoint.device_types):
+        if not (splittable_types := _splittable_types(endpoint)):
             continue
         linked = [
             group
@@ -258,17 +279,18 @@ def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
         groups.append([endpoint, *(other for group in linked for other in group)])
 
     group_names = [
-        names
+        (_sibling_scope(group[0]), names)
         for group in groups
         if len(group) > 1 and (names := resolve_group_names(group)) is not None
     ]
     child_device_names: dict[int, ChildDeviceName] = {}
-    for names in group_names:
+    for scope, names in group_names:
         keys = {name.comparison_key for name in names.values()}
         if any(
-            other is not names
-            and keys & {name.comparison_key for name in other.values()}
-            for other in group_names
+            other_scope == scope
+            and other_names is not names
+            and keys & {name.comparison_key for name in other_names.values()}
+            for other_scope, other_names in group_names
         ):
             continue
         child_device_names.update(names)
@@ -284,9 +306,7 @@ def endpoint_requires_child_device(endpoint: MatterEndpoint) -> bool:
     `get_entity_child_device_owner`.
     """
     # Skip resolving the whole group for endpoints that can never split.
-    if _sibling_scope(endpoint) is None or not (
-        CHILD_DEVICE_TYPES & endpoint.device_types
-    ):
+    if _sibling_scope(endpoint) is None or not _splittable_types(endpoint):
         return False
     return endpoint.endpoint_id in get_child_device_names(endpoint.node)
 

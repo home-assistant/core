@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .common import (
+    MOCK_COMPOSED_BRIDGE_OUTLETS,
     MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
     MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS,
     TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
@@ -60,6 +61,11 @@ from .common import (
         ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_PHASE_SENSORS, 6, True),
         # Composed phase sensors without tags naming them don't split.
         ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS, 4, False),
+        # Named composed On/Off Plug-in Unit outlets (e.g. a bridged multi-outlet
+        # power strip) split off too, just like their node-device counterparts.
+        ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_OUTLETS, 3, True),
+        ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_OUTLETS, 4, True),
+        ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_OUTLETS, 5, True),
         # Real Shelly Pro 3EM behind a Matterbridge bridge: its Total, Phase A,
         # Phase B and Phase C Electrical Sensor endpoints are composed parts of
         # the bridged device, named from their Common Number semantic tags.
