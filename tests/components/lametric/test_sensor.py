@@ -5,7 +5,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lametric.const import DOMAIN
-from homeassistant.const import Platform
+from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -52,7 +52,10 @@ async def test_current_app(
     """Test the LaMetric current app sensor."""
     state = hass.states.get("sensor.frenck_s_lametric_current_app")
     assert state
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Frenck's LaMetric Current app"
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "Frenck's LaMetric Current app"
+    )
     assert state.state == "Clock"
     entry = entity_registry.async_get(state.entity_id)
     assert entry

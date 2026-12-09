@@ -31,7 +31,13 @@ from homeassistant.components.time import (
     TimeService,
     TimeServiceArgument,
 )
-from homeassistant.const import STATE_UNAVAILABLE, EntityCategory, Platform, TargetKey
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    EntityCategory,
+    EntityStateAttribute,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -311,9 +317,12 @@ async def test_app(
     """Test the LaMetric app select."""
     state = hass.states.get("select.frenck_s_lametric_app")
     assert state
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Frenck's LaMetric App"
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "Frenck's LaMetric App"
+    )
     # The widgets are listed in their order on the device.
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "Clock",
         "Weather",
         "Message Board",
@@ -338,10 +347,10 @@ async def test_app(
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         {
-            ATTR_ENTITY_ID: "select.frenck_s_lametric_app",
-            ATTR_OPTION: "Weather",
+            TargetKey.ENTITY_ID: "select.frenck_s_lametric_app",
+            SelectServiceArgument.OPTION: "Weather",
         },
         blocking=True,
     )
@@ -369,10 +378,10 @@ async def test_app_connection_error(
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: "select.frenck_s_lametric_app",
-                ATTR_OPTION: "Weather",
+                TargetKey.ENTITY_ID: "select.frenck_s_lametric_app",
+                SelectServiceArgument.OPTION: "Weather",
             },
             blocking=True,
         )
