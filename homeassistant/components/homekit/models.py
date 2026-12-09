@@ -7,10 +7,23 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
+from .const import CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE, HOMEKIT_MODE_ACCESSORY
+
 if TYPE_CHECKING:
     from . import HomeKit
 
 type HomeKitConfigEntry = ConfigEntry[HomeKitEntryData]
+
+
+def entry_config(entry: HomeKitConfigEntry) -> dict[str, Any]:
+    """Return the data and options of an entry in one dict."""
+    return {**entry.data, **entry.options}
+
+
+def entry_is_accessory(entry: HomeKitConfigEntry) -> bool:
+    """Return if an entry pairs a single entity."""
+    mode: str = entry_config(entry).get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
+    return mode == HOMEKIT_MODE_ACCESSORY
 
 
 class EntryNotCreated(HomeAssistantError):

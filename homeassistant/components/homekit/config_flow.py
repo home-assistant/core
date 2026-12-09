@@ -33,7 +33,7 @@ from .const import (
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
 )
-from .manager import entry_is_accessory
+from .models import entry_is_accessory
 from .rules import Rules
 from .util import async_find_next_available_port, mdns_name
 
