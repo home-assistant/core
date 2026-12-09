@@ -150,15 +150,33 @@ DRIVEWAY = "camera.driveway"
 
 
 @pytest.mark.parametrize(
-    ("friendly_name", "flow_data", "title", "name", "unique_linked_sensors"),
+    (
+        "existing_names",
+        "friendly_name",
+        "flow_data",
+        "title",
+        "name",
+        "unique_linked_sensors",
+    ),
     [
-        pytest.param("Driveway", {}, "Driveway", "Driveway", True, id="new"),
+        pytest.param([], "Driveway", {}, "Driveway", "Driveway", True, id="new"),
         # mDNS names take no characters of other scripts
         pytest.param(
-            "車庫", {}, "車庫", "camera driveway", True, id="name_in_another_script"
+            [], "車庫", {}, "車庫", "camera driveway", True, id="name_in_another_script"
+        ),
+        # Also when an entry from before has the name that leaves
+        pytest.param(
+            [" "],
+            "車庫",
+            {},
+            "車庫",
+            "camera driveway",
+            True,
+            id="name_in_another_script_taken",
         ),
         # It links its sensors as the bridge it came from did
         pytest.param(
+            [],
             "Driveway",
             {CONF_UNIQUE_LINKED_SENSORS: False},
             "Driveway",
@@ -170,6 +188,7 @@ DRIVEWAY = "camera.driveway"
 )
 async def test_accessory_step(
     hass: HomeAssistant,
+    existing_names: list[str],
     friendly_name: str,
     flow_data: dict[str, Any],
     title: str,
@@ -177,6 +196,10 @@ async def test_accessory_step(
     unique_linked_sensors: bool,
 ) -> None:
     """Test pairing an entity on its own, named after it, on a free port."""
+    for port, existing_name in enumerate(existing_names, 21100):
+        MockConfigEntry(
+            domain=DOMAIN, data={CONF_NAME: existing_name, CONF_PORT: port}
+        ).add_to_hass(hass)
     hass.states.async_set(DRIVEWAY, "idle", {ATTR_FRIENDLY_NAME: friendly_name})
     with (
         patch(

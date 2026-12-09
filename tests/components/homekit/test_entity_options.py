@@ -171,20 +171,20 @@ async def test_video_profile_names_need_all_three(
     }
 
     # Streaming picks a name by profile number, so two would fail, and so
-    # would a blank one
+    # would a blank one, where it encodes
     for names in (["baseline", "main"], ["baseline", " ", "high"]):
         assert (
             await ws_client.error(
                 type="homekit/entity_config/update",
                 entity_id=CAMERA,
-                changes={"video_profile_names": names},
+                changes={"video_codec": "libx264", "video_profile_names": names},
             )
             == "invalid_format"
         )
     await ws_client.command(
         type="homekit/entity_config/update",
         entity_id=CAMERA,
-        changes={"video_profile_names": ["66", "77", "100"]},
+        changes={"video_codec": "libx264", "video_profile_names": ["66", "77", "100"]},
     )
     result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
 
@@ -480,7 +480,12 @@ async def test_changes_keep_other_changes(
             type="homekit/entity_config/update", entity_id=CAMERA, changes=changes
         )
     result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
-    assert result["values"] == {CONF_NAME: "Porch", "support_audio": True}
+    # Not shared yet, it keeps copying the stream, as sharing it starts with
+    assert result["values"] == {
+        CONF_NAME: "Porch",
+        "support_audio": True,
+        "video_codec": "copy",
+    }
 
     await ws_client.command(
         type="homekit/entity_config/update",
@@ -488,7 +493,7 @@ async def test_changes_keep_other_changes(
         changes={CONF_NAME: None},
     )
     result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
-    assert result["values"] == {"support_audio": True}
+    assert result["values"] == {"support_audio": True, "video_codec": "copy"}
 
 
 async def test_yaml_media_player_without_controls_can_be_edited(
@@ -682,3 +687,68 @@ async def test_controls_of_a_player_not_loaded_are_refused(
         == "not_found"
     )
     assert SPEAKER not in hass.data[DATA_MANAGER].data.entity_config
+
+
+async def test_saved_controls_the_player_lost_are_refused(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a change is refused while the saved controls list one the player lost."""
+    hass.states.async_set(
+        SPEAKER,
+        "on",
+        {
+            ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.TURN_ON
+            | MediaPlayerEntityFeature.TURN_OFF
+            | MediaPlayerEntityFeature.PLAY
+            | MediaPlayerEntityFeature.PAUSE
+        },
+    )
+    await async_set_up_apple_home(hass, "empty")
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=SPEAKER,
+        changes={"feature_list": ["on_off", "play_pause"]},
+    )
+    hass.states.async_set(
+        SPEAKER,
+        "on",
+        {
+            ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.TURN_ON
+            | MediaPlayerEntityFeature.TURN_OFF
+        },
+    )
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update",
+            entity_id=SPEAKER,
+            changes={CONF_NAME: "Kitchen speaker"},
+        )
+        == "invalid_format"
+    )
+    # Unavailable, it looks like it supports nothing, which does not count
+    hass.states.async_set(SPEAKER, "unavailable")
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=SPEAKER,
+        changes={CONF_NAME: "Kitchen speaker"},
+    )
+
+
+async def test_saving_options_drops_those_a_bridge_had_of_its_own(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test the saved options are the ones an entity uses, also on an old bridge."""
+    hass.states.async_set(CAMERA, "idle")
+    main = await async_set_up_apple_home(hass, "empty")
+    manager = hass.data[DATA_MANAGER]
+    manager.data.entity_config_overrides[main] = {CAMERA: {CONF_NAME: "Old porch"}}
+
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={CONF_NAME: "Porch"},
+    )
+
+    assert manager.data.entity_config_overrides[main] == {}
+    assert manager.entity_config_for(main)[CAMERA][CONF_NAME] == "Porch"
