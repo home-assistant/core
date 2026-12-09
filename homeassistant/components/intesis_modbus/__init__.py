@@ -14,7 +14,6 @@ from .const import (
     CONF_UNIT_ID,
     DOMAIN,
     ISSUE_DEVICE_IN_USE,
-    ISSUE_WRONG_MODEL,
     TYPE_SERIAL,
 )
 from .coordinator import (
@@ -87,12 +86,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: IntesisConfigEntry) ->
         hass.config_entries.async_update_entry(
             entry, data={CONF_TYPE: TYPE_SERIAL, **entry.data}, minor_version=2
         )
-
-
-async def async_remove_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> None:
-    """Drop the repair issues of a removed config entry."""
-    for issue in (ISSUE_DEVICE_IN_USE, ISSUE_WRONG_MODEL):
-        ir.async_delete_issue(hass, DOMAIN, f"{issue}_{entry.entry_id}")
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> None:

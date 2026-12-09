@@ -60,12 +60,11 @@ async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
     """Create the flow that fixes an entry by reconfiguring it."""
-    if TYPE_CHECKING:
-        assert data is not None
     issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
     if TYPE_CHECKING:
         assert issue is not None
+        assert issue.config_entry_id is not None
     return ReconfigureRepairFlow(
-        hass.config_entries.async_get_known_entry(data["entry_id"]),
+        hass.config_entries.async_get_known_entry(issue.config_entry_id),
         issue.translation_placeholders,
     )

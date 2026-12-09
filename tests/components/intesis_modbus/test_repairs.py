@@ -16,7 +16,11 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.intesis_modbus.const import CONF_UNIT_ID, DOMAIN
 from homeassistant.components.repairs import DOMAIN as REPAIRS_DOMAIN, FlowType
-from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -178,3 +182,20 @@ async def test_issue_goes_with_the_entry(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
     await hass.config_entries.async_remove(wrong_model_entry.entry_id)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_issue_is_hidden_while_the_entry_is_disabled(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    wrong_model_entry: MockConfigEntry,
+) -> None:
+    """Disabling an entry that could not be set up hides its repair."""
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"wrong_model_{wrong_model_entry.entry_id}"
+    )
+    assert issue is not None
+    assert not issue_registry.async_is_hidden(issue)
+    await hass.config_entries.async_set_disabled_by(
+        wrong_model_entry.entry_id, ConfigEntryDisabler.USER
+    )
+    assert issue_registry.async_is_hidden(issue)

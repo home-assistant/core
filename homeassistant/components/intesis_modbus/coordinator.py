@@ -57,7 +57,7 @@ def async_create_reconfigure_issue(
         hass,
         DOMAIN,
         f"{issue}_{entry.entry_id}",
-        data={"entry_id": entry.entry_id},
+        config_entry_id=entry.entry_id,
         is_fixable=True,
         is_persistent=False,
         severity=ir.IssueSeverity.ERROR,
