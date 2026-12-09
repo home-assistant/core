@@ -41,7 +41,10 @@ async def _validate_host(hass: HomeAssistant, host: str) -> dict[str, str]:
     except GoogleWifiConnectionError, GoogleWifiHttpError:
         return {"base": "cannot_connect"}
     except GoogleWifiException:
-        LOGGER.exception("Unexpected exception")
+        LOGGER.exception(
+            "Unexpected error communicating with the Google Wifi router at %s",
+            host,
+        )
         return {"base": "unknown"}
     return {}
 
