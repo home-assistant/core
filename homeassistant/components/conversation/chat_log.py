@@ -625,33 +625,16 @@ class ChatLog:
 
         The stream is also read while the results of a message are awaited,
         so the tool calls of later messages start right away.
-
-        Reading stops at a delta that async_add_delta_content_stream raises
-        for, so no tool call starts after it.
         """
-        current_native: Any = None
         try:
             async for delta in stream:
                 self._async_end_audio_input()
-                rejected = False
-                tool_calls: list[llm.ToolInput] | None = None
                 # ToolResultContentDeltaDict will always have a role
-                if "role" not in delta:
-                    assistant_delta = cast(AssistantContentDeltaDict, delta)
-                    if delta_native := assistant_delta.get("native"):
-                        rejected = current_native is not None
-                        current_native = delta_native
-                    tool_calls = assistant_delta.get("tool_calls")
-                elif delta["role"] == "assistant":
-                    current_native = delta.get("native")
-                    tool_calls = delta.get("tool_calls")
-                else:
-                    current_native = None
-                    rejected = delta["role"] != "tool_result"
-                if rejected:
+                if delta.get("role", "assistant") != "assistant":
                     deltas.put_nowait(delta)
-                    return
+                    continue
 
+                tool_calls = cast(AssistantContentDeltaDict, delta).get("tool_calls")
                 for tool_call in tool_calls or ():
                     if tool_call.external:
                         continue
