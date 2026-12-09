@@ -98,6 +98,39 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
     assert result["options"] == {"rules": Rules(domains=frozenset()).as_dict()}
 
 
+async def test_bridge_step_avoids_the_name_of_a_yaml_bridge(
+    hass: HomeAssistant,
+) -> None:
+    """Test a new bridge does not take the default name a YAML bridge still uses.
+
+    One disabled since before the migration has no name stored yet.
+    """
+    MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        data={},
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.homekit.config_flow.async_find_next_available_port",
+            return_value=21064,
+        ),
+        patch("homeassistant.components.homekit.async_setup", return_value=True),
+        patch("homeassistant.components.homekit.async_setup_entry", return_value=None),
+        patch("random.choices", return_value=["A", "B"]),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "bridge"},
+            data={CONF_NAME: "Home Assistant Bridge", "rules": {"domains": []}},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["name"] == "Home Assistant Bridge AB"
+
+
 async def test_import(hass: HomeAssistant) -> None:
     """Test we can import instance."""
 

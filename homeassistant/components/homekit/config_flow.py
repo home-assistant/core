@@ -350,9 +350,9 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     def _async_current_names(self) -> set[str]:
         """Return a set of bridge names."""
         return {
-            entry.data[CONF_NAME]
+            # Entries from before the migration, disabled since, have no data
+            entry.data.get(CONF_NAME, BRIDGE_NAME)
             for entry in self._async_current_entries(include_ignore=False)
-            if CONF_NAME in entry.data
         }
 
     @callback
