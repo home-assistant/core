@@ -1,13 +1,16 @@
 """Tests for the HomeKit AID manager."""
 
+from datetime import timedelta
 import os
 from typing import Any
 from unittest.mock import patch
 
 from fnv_hash_fast import fnv1a_32
-from pytest_homeassistant.common import MockConfigEntry
+from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.homekit.aidmanager import (
+    AID_MANAGER_SAVE_DELAY,
     AccessoryAidStorage,
     get_aid_storage_filename_for_entry_id,
     get_system_unique_id,
@@ -835,3 +838,24 @@ async def test_save_pending_saves_only_what_waits(
     hass_storage.pop(key)
     await aid_storage.async_save_pending()
     assert key not in hass_storage
+
+
+async def test_save_pending_after_a_scheduled_save(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a scheduled save does not count as saved, as it may still be writing.
+
+    Saving what is pending then waits for that write by saving again.
+    """
+    aid_storage = AccessoryAidStorage(hass, "entry")
+    await aid_storage.async_initialize()
+    key = get_aid_storage_filename_for_entry_id("entry")
+    aid = aid_storage.get_or_allocate_aid_for_entity_id("light.porch")
+    freezer.tick(timedelta(seconds=AID_MANAGER_SAVE_DELAY + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass_storage.pop(key)["data"]["allocations"] == {"light.porch": aid}
+
+    await aid_storage.async_save_pending()
+
+    assert hass_storage[key]["data"]["allocations"] == {"light.porch": aid}

@@ -1242,16 +1242,16 @@ class HomeKit:
                 self._async_set_status(STATUS_STOPPED)
             await self._starting.wait()
         # One that ran by then stops as usual
-        if self.status != STATUS_RUNNING:
-            return
-        async with self._reset_lock:
-            self._async_set_status(STATUS_STOPPED)
-            _LOGGER.debug("Driver stop for %s", self._name)
-            if self.driver:
-                await self.driver.async_stop()
-            # Now, so whoever opens them next reads what this one allocated
-            if self.aid_storage:
-                await self.aid_storage.async_save_pending()
+        if self.status == STATUS_RUNNING:
+            async with self._reset_lock:
+                self._async_set_status(STATUS_STOPPED)
+                _LOGGER.debug("Driver stop for %s", self._name)
+                if self.driver:
+                    await self.driver.async_stop()
+        # Now, so whoever opens them next reads what this one allocated, also
+        # when its start was cut short
+        if self.aid_storage:
+            await self.aid_storage.async_save_pending()
 
     @callback
     def _async_configure_linked_sensors(

@@ -780,10 +780,13 @@ class OptionsFlowHandler(OptionsFlow):
             return await self.async_step_exclude()
 
         self.hk_options = deepcopy(dict(self.config_entry.options))
-        # Apple Home keeps the entity options; saving hands them all back,
-        # also when none are left
+        # Apple Home keeps the entity options; the form starts from the ones
+        # this entry uses, and saving hands them all back, also when none
+        # are left
         if manager := self.hass.data.get(DATA_MANAGER):
-            self.hk_options[CONF_ENTITY_CONFIG] = deepcopy(manager.data.entity_config)
+            self.hk_options[CONF_ENTITY_CONFIG] = manager.entity_config_for(
+                self.config_entry.entry_id
+            )
         homekit_mode = self.hk_options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
         entity_filter: EntityFilterDict = self.hk_options.get(CONF_FILTER, {})
         include_exclude_mode = MODE_INCLUDE
