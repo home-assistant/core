@@ -57,6 +57,10 @@
       },
       "title": "Entities on {bridge} no longer match what it shares"
     },
+    "not_converted": {
+      "description": "The bridge “{bridge}” could not move to Apple Home, so it is not running and the Apple Home app shows its accessories as not responding. The logs tell what went wrong. Home Assistant tries again when it restarts.",
+      "title": "Bridge {bridge} is not running"
+    },
     "option_conflict": {
       "fix_flow": {
         "step": {

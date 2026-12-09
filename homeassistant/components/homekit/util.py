@@ -55,7 +55,7 @@ from homeassistant.core import (
     split_entity_id,
 )
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -808,6 +808,21 @@ def state_needs_accessory_mode(state: State) -> bool:
         state.domain == REMOTE_DOMAIN
         and state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
         & RemoteEntityFeature.ACTIVITY
+    )
+
+
+def entity_needs_accessory_mode(entity: er.RegistryEntry) -> bool:
+    """Return if an entity that has no state yet must be paired in accessory mode."""
+    if entity.domain in (CAMERA_DOMAIN, LOCK_DOMAIN):
+        return True
+    if entity.domain == MEDIA_PLAYER_DOMAIN:
+        return (entity.device_class or entity.original_device_class) in (
+            MediaPlayerDeviceClass.TV,
+            MediaPlayerDeviceClass.RECEIVER,
+            MediaPlayerDeviceClass.PROJECTOR,
+        )
+    return entity.domain == REMOTE_DOMAIN and bool(
+        entity.supported_features & RemoteEntityFeature.ACTIVITY
     )
 
 
