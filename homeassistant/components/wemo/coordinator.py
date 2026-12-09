@@ -268,12 +268,15 @@ class DeviceCoordinator(DataUpdateCoordinator[None]):
                 ) from err
 
 
+def _is_dli_socket(wemo: WeMoDevice) -> bool:
+    return wemo.model_name.lower() == "dli emulated belkin socket"
+
+
 def _create_device_info(wemo: WeMoDevice) -> DeviceInfo:
     """Create device information. Modify if special device."""
     _dev_info = _device_info(wemo)
-    if wemo.model_name.lower() == "dli emulated belkin socket":
+    if _is_dli_socket(wemo):
         _dev_info.configuration_url = f"http://{wemo.host}"
-        _dev_info.identifiers = {(DOMAIN, wemo.serial_number[:-1])}
     return _dev_info
 
 
@@ -289,6 +292,37 @@ def _device_info(wemo: WeMoDevice) -> DeviceInfo:
     )
 
 
+@callback
+def _async_register_dli_power_switch(
+    hass: HomeAssistant, config_entry: ConfigEntry, wemo: WeMoDevice
+) -> str:
+    """Register the DLI power switch of an emulated socket and return its id."""
+    device_registry = dr.async_get(hass)
+    # The sockets of a power switch share the serial number but its last digit
+    power_switch = device_registry.async_get_or_create_from_info(
+        config_entry_id=config_entry.entry_id,
+        device_info=DeviceInfo(
+            configuration_url=f"http://{wemo.host}",
+            identifiers={(DOMAIN, wemo.serial_number[:-1])},
+            manufacturer="Belkin",
+            model=wemo.model_name,
+            name=wemo.host,
+        ),
+    )
+    # Power switch devices registered by older versions hold the socket connections,
+    # and the identifier of a socket device they were merged into
+    connections = power_switch.connections - {(CONNECTION_UPNP, wemo.udn)}
+    identifiers = power_switch.identifiers - {(DOMAIN, wemo.serial_number)}
+    if (connections, identifiers) != (
+        power_switch.connections,
+        power_switch.identifiers,
+    ):
+        device_registry.async_update_device(
+            power_switch.id, new_connections=connections, new_identifiers=identifiers
+        )
+    return power_switch.id
+
+
 async def async_register_device(
     hass: HomeAssistant, config_entry: ConfigEntry, wemo: WeMoDevice
 ) -> DeviceCoordinator:
@@ -297,9 +331,13 @@ async def async_register_device(
     await device.async_refresh()
     if not device.last_update_success and device.last_exception:
         raise device.last_exception
+    if _is_dli_socket(wemo):
+        device.device_info.via_device_id = _async_register_dli_power_switch(
+            hass, config_entry, wemo
+        )
     device_registry = dr.async_get(hass)
     entry = device_registry.async_get_or_create_from_info(
-        config_entry_id=config_entry.entry_id, device_info=_create_device_info(wemo)
+        config_entry_id=config_entry.entry_id, device_info=device.device_info
     )
     device.async_setup(device_id=entry.id)
     _async_coordinators(hass)[entry.id] = device
