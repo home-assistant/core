@@ -24,6 +24,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.components.repairs import get_repairs
 from pytest_homeassistant.typing import WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import automation, input_boolean, script
 from homeassistant.components.automation import (
@@ -38,6 +39,7 @@ from homeassistant.components.automation.const import (
     AutomationServiceArgument,
 )
 from homeassistant.components.automation.entity import BaseAutomationEntity
+from homeassistant.config import async_hass_config_yaml
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -2220,6 +2222,135 @@ async def test_automation_bad_config_validation(
     assert len(issues) == 0
 
 
+_FILE_AND_LINE_YAML_FILES = {
+    "configuration.yaml": """\
+homeassistant:
+  packages:
+    my_package:
+      automation:
+        - alias: in_package
+          triggers:
+            - trigger: event
+              event_type: test_event
+          actions:
+            - not_an_action: 1
+
+automation:
+  - alias: two_sections
+    triggers:
+      - trigger: event
+        event_type: test_event
+      - trigger: not_a_platform
+    conditions:
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: light.kitchen
+            state: "on"
+          - condition: not_a_condition
+    actions:
+      - delay: 1
+      - choose:
+          - conditions: []
+            sequence:
+              - delay: not_a_delay
+
+  - alias: string_value
+    triggers:
+      - trigger: event
+        event_type: "{{ broken"
+    actions: []
+
+  - !include included_automation.yaml
+
+  - alias: blueprint_instance
+    use_blueprint:
+      path: bad_blueprint.yaml
+      input:
+        trigger_event: test_event
+        a_delay: not_a_delay
+
+  - alias: missing_key
+    triggers:
+      - trigger: event
+    actions: []
+
+  - alias: missing_section
+    triggers:
+      - trigger: event
+        event_type: test_event
+
+  - alias: blueprint_inputs
+    use_blueprint:
+      path: input_blueprint.yaml
+      input:
+        a_delay: -1
+        an_action:
+          dict: not allowed
+""",
+    "included_automation.yaml": """\
+alias: included
+trigger:
+  trigger: event
+  event_type: test_event
+action:
+  - delay: 1
+  - not_an_action: 1
+""",
+    "blueprints/automation/bad_blueprint.yaml": """\
+blueprint:
+  name: Bad blueprint
+  domain: automation
+  input:
+    trigger_event:
+    a_delay:
+triggers:
+  - trigger: event
+    event_type: !input trigger_event
+actions:
+  - delay: !input a_delay
+  - not_an_action: 1
+""",
+    "blueprints/automation/input_blueprint.yaml": """\
+blueprint:
+  name: Input blueprint
+  domain: automation
+  input:
+    a_delay:
+    an_action:
+    a_default:
+      default: -1
+triggers:
+  - trigger: event
+    event_type: test_event
+actions:
+  - delay: !input a_delay
+  - action: !input an_action
+  - delay: !input a_default
+""",
+}
+
+
+@pytest.mark.parametrize("hass_config_yaml_files", [_FILE_AND_LINE_YAML_FILES])
+@pytest.mark.usefixtures("mock_hass_config_yaml")
+async def test_automation_bad_config_validation_file_and_line(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the errors of a config loaded from YAML have the file and the line."""
+    config = await async_hass_config_yaml(hass)
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+
+    assert _error_messages(caplog) == snapshot(name="log")
+    issues = await get_repairs(hass, hass_ws_client)
+    assert {
+        issue["issue_id"]: issue["translation_placeholders"]["error"]
+        for issue in issues
+    } == snapshot(name="issues")
+
+
 async def test_automation_valid_config_does_not_collect_errors(
     hass: HomeAssistant,
 ) -> None:
@@ -4180,7 +4311,9 @@ async def test_blueprint_automation_override(
             "Blueprint 'Call service based on event' generated invalid automation"
             " with inputs {'trigger_event': 'blueprint_event',"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'actions.service'. Got {'dict': 'not allowed'}",
+            "value should be a string at 'actions.service'"
+            " (blueprints/automation/test_event_service.yaml, line 19)."
+            " Got {'dict': 'not allowed'}",
         ),
         (
             # Wrong inputs, used in triggers and actions
@@ -4192,9 +4325,11 @@ async def test_blueprint_automation_override(
             "Blueprint 'Call service based on event' generated invalid automation"
             " with inputs {'trigger_event': {'dict': 'not allowed'},"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'actions.service'."
+            "value should be a string at 'actions.service'"
+            " (blueprints/automation/test_event_service.yaml, line 19)."
             " Got {'dict': 'not allowed'}\n"
-            "template value should be a string at 'triggers.event_type[0]'. Got None",
+            "template value should be a string at 'triggers.event_type[0]'"
+            " (blueprints/automation/test_event_service.yaml, line 17). Got None",
         ),
     ],
 )

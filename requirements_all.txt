@@ -270,7 +270,7 @@ aioecosmart==0.1.0
 aioecowitt==2026.6.0
 
 # homeassistant.components.co2signal
-aioelectricitymaps==1.1.1
+aioelectricitymaps==1.2.1
 
 # homeassistant.components.emonitor
 aioemonitor==1.0.5
@@ -1551,7 +1551,7 @@ lacrosse-view==1.1.2
 lakeside==0.13
 
 # homeassistant.components.laundrify
-laundrify-aio==1.2.2
+laundrify-aio==1.2.3
 
 # homeassistant.components.lcn
 lcn-frontend==0.2.9
@@ -2624,7 +2624,7 @@ pyplaato==0.0.19
 pypoint==3.0.0
 
 # homeassistant.components.portainer
-pyportainer==1.0.53
+pyportainer==1.0.54
 
 # homeassistant.components.probe_plus
 pyprobeplus==2.1.0
@@ -3217,7 +3217,7 @@ smart-meter-texas==0.6.0
 snapcast==2.3.8
 
 # homeassistant.components.sonos
-soco==0.32.5
+soco==0.32.6
 
 # homeassistant.components.sofar
 sofar-modbus==0.32.0
