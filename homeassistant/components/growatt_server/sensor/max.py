@@ -2,6 +2,11 @@
 
 Field names are from the V1 API max_last_data endpoint. Energy today/total
 come from eacToday/eacTotal; powerToday/powerTotal are reported as 0.
+
+Sensor keys intentionally reuse the TLX keys: MOD inverters were previously
+reported as MIN/TLX (type 7) devices, so keeping the same keys preserves
+their existing unique IDs and entity IDs when Growatt reports them as
+MAX (type 4) devices.
 """
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
@@ -19,7 +24,7 @@ from .sensor_entity_description import GrowattSensorEntityDescription
 
 MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
     GrowattSensorEntityDescription(
-        key="max_energy_today",
+        key="tlx_energy_today",
         translation_key="tlx_energy_today",
         api_key="eacToday",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -28,7 +33,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_total",
+        key="tlx_energy_total",
         translation_key="tlx_energy_total",
         api_key="eacTotal",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -38,7 +43,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         never_resets=True,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_total_input_1",
+        key="tlx_energy_total_input_1",
         translation_key="tlx_energy_total_input_1",
         api_key="epv1Total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -48,7 +53,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         never_resets=True,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_today_input_1",
+        key="tlx_energy_today_input_1",
         translation_key="tlx_energy_today_input_1",
         api_key="epv1Today",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -57,7 +62,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_voltage_input_1",
+        key="tlx_voltage_input_1",
         translation_key="tlx_voltage_input_1",
         api_key="vpv1",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
@@ -65,7 +70,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_amperage_input_1",
+        key="tlx_amperage_input_1",
         translation_key="tlx_amperage_input_1",
         api_key="ipv1",
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
@@ -73,7 +78,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_total_input_2",
+        key="tlx_energy_total_input_2",
         translation_key="tlx_energy_total_input_2",
         api_key="epv2Total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -83,7 +88,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         never_resets=True,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_today_input_2",
+        key="tlx_energy_today_input_2",
         translation_key="tlx_energy_today_input_2",
         api_key="epv2Today",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -92,7 +97,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_voltage_input_2",
+        key="tlx_voltage_input_2",
         translation_key="tlx_voltage_input_2",
         api_key="vpv2",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
@@ -100,7 +105,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_amperage_input_2",
+        key="tlx_amperage_input_2",
         translation_key="tlx_amperage_input_2",
         api_key="ipv2",
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
@@ -108,7 +113,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_total_input_3",
+        key="tlx_energy_total_input_3",
         translation_key="tlx_energy_total_input_3",
         api_key="epv3Total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -118,7 +123,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         never_resets=True,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_today_input_3",
+        key="tlx_energy_today_input_3",
         translation_key="tlx_energy_today_input_3",
         api_key="epv3Today",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -127,7 +132,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_voltage_input_3",
+        key="tlx_voltage_input_3",
         translation_key="tlx_voltage_input_3",
         api_key="vpv3",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
@@ -135,7 +140,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_amperage_input_3",
+        key="tlx_amperage_input_3",
         translation_key="tlx_amperage_input_3",
         api_key="ipv3",
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
@@ -143,7 +148,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_total_input_4",
+        key="tlx_energy_total_input_4",
         translation_key="tlx_energy_total_input_4",
         api_key="epv4Total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -153,7 +158,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         never_resets=True,
     ),
     GrowattSensorEntityDescription(
-        key="max_energy_today_input_4",
+        key="tlx_energy_today_input_4",
         translation_key="tlx_energy_today_input_4",
         api_key="epv4Today",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -162,7 +167,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_voltage_input_4",
+        key="tlx_voltage_input_4",
         translation_key="tlx_voltage_input_4",
         api_key="vpv4",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
@@ -170,7 +175,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_amperage_input_4",
+        key="tlx_amperage_input_4",
         translation_key="tlx_amperage_input_4",
         api_key="ipv4",
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
@@ -178,7 +183,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_solar_generation_today",
+        key="tlx_solar_generation_today",
         translation_key="tlx_solar_generation_today",
         api_key="epvToday",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -187,7 +192,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_solar_generation_total",
+        key="tlx_solar_generation_total",
         translation_key="tlx_solar_generation_total",
         api_key="epvTotal",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -196,7 +201,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         never_resets=True,
     ),
     GrowattSensorEntityDescription(
-        key="max_internal_wattage",
+        key="tlx_internal_wattage",
         translation_key="tlx_internal_wattage",
         api_key="ppv",
         native_unit_of_measurement=UnitOfPower.WATT,
@@ -205,7 +210,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_current_wattage",
+        key="tlx_current_wattage",
         translation_key="tlx_current_wattage",
         api_key="pac",
         native_unit_of_measurement=UnitOfPower.WATT,
@@ -214,7 +219,7 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         suggested_display_precision=1,
     ),
     GrowattSensorEntityDescription(
-        key="max_frequency",
+        key="tlx_frequency",
         translation_key="tlx_frequency",
         api_key="fac",
         native_unit_of_measurement=UnitOfFrequency.HERTZ,
@@ -224,8 +229,8 @@ MAX_SENSOR_TYPES: tuple[GrowattSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
     ),
     GrowattSensorEntityDescription(
-        key="max_temperature",
-        translation_key="inverter_temperature",
+        key="tlx_temperature_1",
+        translation_key="tlx_temperature_1",
         api_key="temperature",
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,

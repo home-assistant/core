@@ -651,8 +651,8 @@ async def test_v1_api_max_device_type_mapped_to_max(
     assert "not supported in Open API V1" not in caplog.text
     # MAX sensors are set up and report the max_last_data values.
     for unique_id, expected in (
-        ("MOD123456-max_energy_today", "1.0"),
-        ("MOD123456-max_energy_total", "686.5"),
+        ("MOD123456-tlx_energy_today", "1.0"),
+        ("MOD123456-tlx_energy_total", "686.5"),
     ):
         entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
         assert entity_id is not None
