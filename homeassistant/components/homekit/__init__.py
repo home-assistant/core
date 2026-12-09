@@ -124,13 +124,13 @@ from .const import (
 )
 from .iidmanager import AccessoryIIDStorage
 from .linked_sensors import DeviceLookup, async_device_lookup, linked_sensors
-from .manager import (
-    AppleHomeManager,
-    accessory_entity_id,
+from .manager import AppleHomeManager, accessory_entity_id
+from .models import (
+    HomeKitConfigEntry,
+    HomeKitEntryData,
     entry_config,
     entry_is_accessory,
 )
-from .models import HomeKitConfigEntry, HomeKitEntryData
 from .rules import legacy_filter_shares
 from .services import async_setup_services
 from .type_triggers import DeviceTriggerAccessory
