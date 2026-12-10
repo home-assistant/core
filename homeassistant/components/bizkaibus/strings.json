@@ -66,27 +66,27 @@
   },
   "issues": {
     "deprecated_yaml_import_issue_api_parse_error": {
-      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because Bizkaibus returned an invalid response. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because Bizkaibus returned an invalid response. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services. If this stop already has an entry, delete that entry first and add the stop again with all the lines you want to monitor.",
       "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_cannot_connect": {
-      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because Bizkaibus could not be reached. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because Bizkaibus could not be reached. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services. If this stop already has an entry, delete that entry first and add the stop again with all the lines you want to monitor.",
       "title": "Bizkaibus YAML import failed"
     },
     "deprecated_yaml_import_issue_invalid_line_id": {
-      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because the line does not serve the stop. Check the line in your YAML configuration, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because the line does not serve the stop. Check the line in your YAML configuration, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services. If this stop already has an entry, delete that entry first and add the stop again with all the lines you want to monitor.",
       "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_invalid_stop_id": {
-      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because the stop identifier is not valid. Check the stop in your YAML configuration and restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because the stop identifier is not valid. Check the stop in your YAML configuration and restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services. If this stop already has an entry, delete that entry first and add the stop again with all the lines you want to monitor.",
       "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_no_lines": {
-      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because no bus lines serve the stop. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because no bus lines serve the stop. Restart Home Assistant to retry the import, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services. If this stop already has an entry, delete that entry first and add the stop again with all the lines you want to monitor.",
       "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_stop_not_found": {
-      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because the stop was not found. Check the stop in your YAML configuration, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services.",
+      "description": "The Bizkaibus YAML sensor for stop {stop_id} and line {line_id} could not be imported because the stop was not found. Check the stop in your YAML configuration, or remove the Bizkaibus sensors from your YAML configuration and set up the integration from Settings > Devices & services. If this stop already has an entry, delete that entry first and add the stop again with all the lines you want to monitor.",
       "title": "[%key:component::bizkaibus::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     }
   }

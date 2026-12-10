@@ -241,6 +241,20 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
         if not stop_id:
             return self.async_abort(reason="invalid_stop_id")
 
+        requested_route_ids = _normalize_route_ids(
+            info.get(CONF_LINE_IDS, info.get(OLD_CONF_ROUTE_ID))
+        )
+        if (
+            requested_route_ids
+            and (
+                existing_entry := self.hass.config_entries.async_entry_for_domain_unique_id(
+                    DOMAIN, stop_id
+                )
+            )
+            and set(requested_route_ids).issubset(existing_entry.options[CONF_LINE_IDS])
+        ):
+            return self.async_abort(reason="already_configured")
+
         try:
             api = await BizkaibusAPI.create(
                 BizkaibusLanguages.ES,
