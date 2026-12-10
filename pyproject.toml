@@ -67,6 +67,12 @@ dependencies = [
   # 3.12.0, which causes memory use to balloon, has been adjusted or a workaround
   # is available.
   "orjson==3.13.0",
+  # orjson has unpatched vulnerabilities and no fixed release. meteorjson is a
+  # patched fork; meteorjson-orjson redirects every `import orjson` to it,
+  # including the imports in our dependencies. The fork is only maintained
+  # until May 31, 2027.
+  "meteorjson==3.13.0",
+  "meteorjson-orjson==0.1.0",
   "packaging>=23.1",
   "psutil-home-assistant==0.0.1",
   "python-slugify==9.2.0",
