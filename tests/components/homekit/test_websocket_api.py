@@ -5298,6 +5298,105 @@ async def test_management_not_switched_when_its_preview_changed(
     assert hass.config_entries.async_get_entry(main) is not None
 
 
+async def test_rules_not_saved_when_the_main_bridge_changed(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a preview of Apple Home's rules is for the main bridge it was made for.
+
+    Both bridges share the same, so only the bridge it covers tells them apart.
+    """
+    _set_states(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    first.add_to_hass(hass)
+    second = _legacy_bridge("Second", 21064, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    assert manager.data.management == MANAGEMENT_MANUAL
+    assert manager.data.main_bridge == first.entry_id
+    rules = Rules.empty().as_dict()
+    preview = await ws_client.command(type="homekit/rules/preview", rules=rules)
+
+    await ws_client.command(
+        type="homekit/entry/update", entry_id=second.entry_id, main=True
+    )
+    assert (
+        await ws_client.error(
+            type="homekit/rules/update",
+            rules=rules,
+            unmatched="remove",
+            preview=preview["token"],
+        )
+        == "preview_outdated"
+    )
+
+    assert bridged_entities(hass, second.entry_id) == {"light.kitchen"}
+
+
+async def test_management_not_switched_when_the_plan_changes_while_taking_over(
+    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test taking over stops when what changed while it waited alters its plan."""
+    _set_states(hass)
+    main = await _set_up_recommended(hass, ws_client)
+    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
+        "entry_id"
+    ]
+    await ws_client.command(
+        type="homekit/rules/update",
+        entry_id=second,
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    )
+    hass.states.async_set("light.garage", "off")
+    await async_reconcile(hass, freezer)
+    preview = await ws_client.command(
+        type="homekit/management/preview", management="auto"
+    )
+    assert preview["moved"] == ["light.garage"]
+
+    async def _keep_climate_types(*args: Any) -> None:
+        hass.states.async_set("light.attic", "off")
+
+    with patch(
+        "homeassistant.components.homekit.takeover.async_keep_climate_types",
+        side_effect=_keep_climate_types,
+    ):
+        assert (
+            await ws_client.error(
+                type="homekit/management/set",
+                management="auto",
+                preview=preview["token"],
+            )
+            == "preview_outdated"
+        )
+
+    assert (await ws_client.overview())["management"] == MANAGEMENT_MANUAL
+    assert hass.config_entries.async_get_entry(second) is not None
+    assert hass.config_entries.async_get_entry(main) is not None
+
+
+async def test_entry_update_waits_for_a_bridge_merged_away(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test changing a bridge waits while the bridges change, then finds it gone."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
+        "entry_id"
+    ]
+    manager = hass.data[DATA_MANAGER]
+
+    async with manager.lock:
+        updating = hass.async_create_task(
+            ws_client.error(type="homekit/entry/update", entry_id=second, name="Den")
+        )
+        for _ in range(5):
+            await asyncio.sleep(0)
+        await hass.config_entries.async_remove(second)
+
+    assert await updating == "not_found"
+
+
 async def test_rules_of_a_bridge_deleted_while_waiting(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:

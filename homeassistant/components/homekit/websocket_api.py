@@ -147,9 +147,9 @@ def _bridge_found(
     return False
 
 
-def _preview_result(preview: Preview) -> dict[str, Any]:
+def _preview_result(preview: Preview, token: str) -> dict[str, Any]:
     """Return a preview with the token that confirms it."""
-    return {**asdict(preview), "token": preview.token}
+    return {**asdict(preview), "token": token}
 
 
 def _entry_status(entry: HomeKitConfigEntry, paused: bool) -> dict[str, Any]:
@@ -461,8 +461,10 @@ def ws_rules_preview(
     entry_id = msg.get("entry_id")
     if not _bridge_found(manager, connection, msg):
         return
+    preview = manager.async_preview(entry_id, msg["rules"])
     connection.send_result(
-        msg["id"], _preview_result(manager.async_preview(entry_id, msg["rules"]))
+        msg["id"],
+        _preview_result(preview, manager.rules_preview_token(entry_id, preview)),
     )
 
 
@@ -505,11 +507,10 @@ def ws_management_preview(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Return what switching who manages the bridges would do."""
+    manager = hass.data[DATA_MANAGER]
+    preview = manager.async_preview_management(msg["management"])
     connection.send_result(
-        msg["id"],
-        _preview_result(
-            hass.data[DATA_MANAGER].async_preview_management(msg["management"])
-        ),
+        msg["id"], _preview_result(preview, manager.management_preview_token(preview))
     )
 
 
@@ -592,6 +593,19 @@ async def ws_entry_update(
     manager = hass.data[DATA_MANAGER]
     # Looked up first, so the entry is not read before a wait
     supported = await async_get_trigger_devices(hass) if CONF_DEVICES in msg else {}
+    # Not while Home Assistant takes over, which can merge the bridge away
+    async with manager.lock:
+        _async_update_entry(hass, connection, msg, manager, supported)
+
+
+@callback
+def _async_update_entry(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: AppleHomeManager,
+    supported: Mapping[str, str],
+) -> None:
     if (entry := _get_entry(hass, connection, msg)) is None:
         return
     data = _with_name_and_port(entry.data)
