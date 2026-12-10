@@ -1,5 +1,7 @@
 """The tests for the Light component."""
 
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, mock_open, patch
 
@@ -9,12 +11,19 @@ from pytest_homeassistant.common import (
     MockEntityPlatform,
     MockUser,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     setup_test_component_platform,
 )
 
 from homeassistant import core
 from homeassistant.components import light
-from homeassistant.components.light import DOMAIN, LightService, LightServiceArgument
+from homeassistant.components.light import (
+    DOMAIN,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
+)
 from homeassistant.const import (
     CONF_PLATFORM,
     ENTITY_MATCH_ALL,
@@ -2670,3 +2679,77 @@ def test_report_invalid_color_modes(
         raised_error = str(err)
     expected_error = "sets invalid supported color modes"
     assert (expected_error in raised_error) is error_expected
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(light, id="light"),
+        pytest.param(light.const, id="light.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(LightServiceArgument.BRIGHTNESS, id="ATTR_BRIGHTNESS"),
+        pytest.param(LightServiceArgument.BRIGHTNESS_PCT, id="ATTR_BRIGHTNESS_PCT"),
+        pytest.param(LightServiceArgument.BRIGHTNESS_STEP, id="ATTR_BRIGHTNESS_STEP"),
+        pytest.param(
+            LightServiceArgument.BRIGHTNESS_STEP_PCT, id="ATTR_BRIGHTNESS_STEP_PCT"
+        ),
+        pytest.param(LightEntityStateAttribute.COLOR_MODE, id="ATTR_COLOR_MODE"),
+        pytest.param(LightServiceArgument.COLOR_NAME, id="ATTR_COLOR_NAME"),
+        pytest.param(
+            LightServiceArgument.COLOR_TEMP_KELVIN, id="ATTR_COLOR_TEMP_KELVIN"
+        ),
+        pytest.param(LightServiceArgument.EFFECT, id="ATTR_EFFECT"),
+        pytest.param(LightEntityCapabilityAttribute.EFFECT_LIST, id="ATTR_EFFECT_LIST"),
+        pytest.param(LightServiceArgument.FLASH, id="ATTR_FLASH"),
+        pytest.param(LightServiceArgument.HS_COLOR, id="ATTR_HS_COLOR"),
+        pytest.param(
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
+            id="ATTR_MAX_COLOR_TEMP_KELVIN",
+        ),
+        pytest.param(
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN,
+            id="ATTR_MIN_COLOR_TEMP_KELVIN",
+        ),
+        pytest.param(LightServiceArgument.PROFILE, id="ATTR_PROFILE"),
+        pytest.param(LightServiceArgument.RGBWW_COLOR, id="ATTR_RGBWW_COLOR"),
+        pytest.param(LightServiceArgument.RGBW_COLOR, id="ATTR_RGBW_COLOR"),
+        pytest.param(LightServiceArgument.RGB_COLOR, id="ATTR_RGB_COLOR"),
+        pytest.param(
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES,
+            id="ATTR_SUPPORTED_COLOR_MODES",
+        ),
+        pytest.param(LightServiceArgument.TRANSITION, id="ATTR_TRANSITION"),
+        pytest.param(LightServiceArgument.WHITE, id="ATTR_WHITE"),
+        pytest.param(LightServiceArgument.XY_COLOR, id="ATTR_XY_COLOR"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(LightService.TOGGLE, id="SERVICE_TOGGLE"),
+        pytest.param(LightService.TURN_OFF, id="SERVICE_TURN_OFF"),
+        pytest.param(LightService.TURN_ON, id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture, replacement: LightService
+) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, light, replacement, "SERVICE_", "2028.2.0"
+    )
