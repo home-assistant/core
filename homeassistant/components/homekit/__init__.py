@@ -1276,11 +1276,12 @@ class HomeKit:
                 if self.driver:
                     await self.driver.async_stop()
         # Now, so whoever opens them next reads what this one allocated, also
-        # when its start was cut short
-        if self.aid_storage:
-            await self.aid_storage.async_save_pending()
-        if self.iid_storage:
-            await self.iid_storage.async_save_pending()
+        # when its start was cut short; renames wait, so they read it too
+        async with self.hass.data[DATA_MANAGER].aid_lock(self._entry_id):
+            if self.aid_storage:
+                await self.aid_storage.async_save_pending()
+            if self.iid_storage:
+                await self.iid_storage.async_save_pending()
 
     @callback
     def _async_configure_linked_sensors(

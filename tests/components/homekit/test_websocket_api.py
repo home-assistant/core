@@ -6746,6 +6746,47 @@ async def test_take_over_starts_a_merged_bridge_again_that_was_not_removed(
     assert entry.state is ConfigEntryState.LOADED
 
 
+async def test_bridge_saves_its_ids_on_stop_while_renames_wait(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a bridge saves its accessory IDs on stop under the lock renames take.
+
+    A rename then reads what it saved, rather than save over it.
+    """
+    _set_states(hass)
+    main = await _set_up_recommended(hass, ws_client)
+    manager = hass.data[DATA_MANAGER]
+    entry = hass.config_entries.async_get_entry(main)
+    assert entry is not None
+    aid_storage = entry.runtime_data.homekit.aid_storage
+    assert aid_storage is not None
+    locked: list[bool] = []
+
+    async def _save_pending() -> None:
+        locked.append(manager.aid_lock(main).locked())
+
+    with patch.object(aid_storage, "async_save_pending", _save_pending):
+        assert await hass.config_entries.async_unload(main)
+
+    assert locked == [True]
+
+
+async def test_sharing_an_entity_not_there_is_refused(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test no exception is saved to share an entity that is not there."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity/share", entity_id="light.gone", share=True
+        )
+        == "not_found"
+    )
+    assert "light.gone" not in hass.data[DATA_MANAGER].data.rules.always
+
+
 async def test_bridges_are_not_given_to_home_assistant_while_paused(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
