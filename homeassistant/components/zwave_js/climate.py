@@ -241,22 +241,10 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         return val
 
-    def _temperature_values(self) -> tuple[ZwaveValue | None, ...]:
-        """Return Z-Wave values whose unit metadata affects this entity's state."""
-        return (
-            self._current_temp,
-            self._unit_value,
-            *self._setpoint_values.values(),
-        )
-
     @callback
     def _handle_temperature_metadata_updated(self, event_data: dict[str, Any]) -> None:
-        """Refresh entity state when a watched temperature value's metadata changes."""
-        value: ZwaveValue = event_data["value"]
-        if any(
-            watched is not None and watched.value_id == value.value_id
-            for watched in self._temperature_values()
-        ):
+        """Refresh entity state when a watched value's metadata changes."""
+        if event_data["value"].value_id in self.watched_value_ids:
             self.async_write_ha_state()
 
     @override
@@ -698,15 +686,6 @@ class DynamicCurrentTempClimate(ZWaveClimate):
         super().__init__(config_entry, driver, info)
         self.data_template = cast(
             DynamicCurrentTempClimateDataTemplate, self.info.platform_data_template
-        )
-
-    @override
-    def _temperature_values(self) -> tuple[ZwaveValue | None, ...]:
-        """Include the dynamic current temperature value for metadata updates."""
-        assert self.info.platform_data
-        return (
-            *super()._temperature_values(),
-            self.data_template.current_temperature_value(self.info.platform_data),
         )
 
     @property
