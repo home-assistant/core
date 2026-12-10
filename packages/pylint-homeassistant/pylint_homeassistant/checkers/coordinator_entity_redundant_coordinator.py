@@ -16,7 +16,7 @@ the MRO of the checked entity. Entities whose MRO can't be worked out, and
 ``__init__`` methods with more than one parent ``__init__`` call or with
 ``super(...)`` arguments, are skipped.
 
-``W7470`` (``home-assistant-coordinator-entity-redundant-coordinator``)
+``W7471`` (``home-assistant-coordinator-entity-redundant-coordinator``)
 """
 
 import astroid
@@ -167,7 +167,7 @@ class CoordinatorEntityRedundantCoordinatorChecker(BaseChecker):
     name = "home_assistant_coordinator_entity_redundant_coordinator"
     priority = -1
     msgs = {
-        "W7470": (
+        "W7471": (
             (
                 "The coordinator is already stored as `self.coordinator` by "
                 "`CoordinatorEntity.__init__`, use that instead"
