@@ -208,12 +208,15 @@ async def test_vane_at_init_value_defaults_to_no_vane(hass: HomeAssistant) -> No
         pytest.param(0x1000, "LG", id="lg"),
         pytest.param(0x1400, "Hitachi", id="hitachi"),
         pytest.param(0x1200, "Samsung", id="samsung"),
+        pytest.param(0x2B00, "Hisense", id="hisense"),
+        pytest.param(0x0500, "Mitsubishi Electric", id="mitsubishi_electric"),
+        pytest.param(0x0D00, "Fujitsu", id="fujitsu"),
     ],
 )
-async def test_untabled_brand_aborts(
+async def test_unsupported_brand_aborts(
     hass: HomeAssistant, mock_setup_entry: AsyncMock, device_id: int, brand: str
 ) -> None:
-    """A gateway of a brand without code tables is refused by name."""
+    """A gateway of a brand the integration does not support is refused by name."""
     connection = _seeded()
     connection.for_unit(1).holding[49] = device_id
     with _patch_temporary_unit(connection):
