@@ -182,7 +182,7 @@
         "name": "Gateway disabled"
       },
       "master": {
-        "name": "XY bus master"
+        "name": "Bus master"
       },
       "remote_controller_lock": {
         "name": "Remote controller lock"
