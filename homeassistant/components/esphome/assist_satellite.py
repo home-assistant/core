@@ -34,6 +34,7 @@ from homeassistant.components.assist_pipeline import (
     PipelineNotFound,
     PipelineStage,
     async_get_pipeline,
+    indexed_select_key,
 )
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.media_player import async_process_play_media_url
@@ -50,6 +51,7 @@ from .const import (
     ASSIST_SATELLITE_KEY,
     DOMAIN,
     TIMER_LIST_KEY,
+    WAKE_WORD_SELECT_KEY,
     WAKE_WORDS_API_PATH,
     WAKE_WORDS_DIR_NAME,
 )
@@ -153,10 +155,14 @@ class EsphomeAssistSatellite(
         self.cli = self._entry_data.client
 
         self._is_running: bool = True
-        self._pipeline_task: asyncio.Task | None = None
+        self._run_pipeline_task: asyncio.Task[None] | None = None
+        self._active_request_task: asyncio.Task[None] | None = None
+        self._pipeline_lock = asyncio.Lock()
+        self._forward_pipeline_events = True
         self._audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._tts_streaming_task: asyncio.Task | None = None
         self._udp_server: VoiceAssistantUDPServer | None = None
+        self._udp_start_generation = 0
 
         # Empty config. Updated when added to HA.
         self._satellite_config = assist_satellite.AssistSatelliteConfiguration(
@@ -183,6 +189,28 @@ class EsphomeAssistSatellite(
         )
 
     @property
+    def _feature_flags(self) -> int:
+        """Return the voice assistant features of the device."""
+        assert self._entry_data.device_info is not None
+        return self._entry_data.device_info.voice_assistant_feature_flags_compat(
+            self._entry_data.api_version
+        )
+
+    @property
+    def _announcement_format(self) -> MediaPlayerSupportedFormat | None:
+        """Return the first announcement format of the media players."""
+        return next(
+            (
+                supported_format
+                for supported_format in chain(
+                    *self._entry_data.media_player_formats.values()
+                )
+                if supported_format.purpose == MediaPlayerFormatPurpose.ANNOUNCEMENT
+            ),
+            None,
+        )
+
+    @property
     @override
     def pipeline_entity_id(self) -> str | None:
         """Return the entity ID of the pipeline to use for the next conversation."""
@@ -190,13 +218,11 @@ class EsphomeAssistSatellite(
 
     def get_pipeline_entity(self, index: int) -> str | None:
         """Return the entity ID of a pipeline by index."""
-        id_suffix = "" if index < 1 else f"_{index + 1}"
-        return self._get_entity_id(f"pipeline{id_suffix}")
+        return self._get_entity_id(indexed_select_key("pipeline", index))
 
     def get_wake_word_entity(self, index: int) -> str | None:
         """Return the entity ID of a wake word by index."""
-        id_suffix = "" if index < 1 else f"_{index + 1}"
-        return self._get_entity_id(f"wake_word{id_suffix}")
+        return self._get_entity_id(indexed_select_key(WAKE_WORD_SELECT_KEY, index))
 
     @property
     @override
@@ -330,12 +356,7 @@ class EsphomeAssistSatellite(
             )
         )
 
-        assert self._entry_data.device_info is not None
-        feature_flags = (
-            self._entry_data.device_info.voice_assistant_feature_flags_compat(
-                self._entry_data.api_version
-            )
-        )
+        feature_flags = self._feature_flags
         if feature_flags & VoiceAssistantFeature.API_AUDIO:
             # TCP audio
             self._device_can_send_wake_word_audio = bool(
@@ -395,6 +416,10 @@ class EsphomeAssistSatellite(
     @override
     def on_pipeline_event(self, event: PipelineEvent) -> None:
         """Handle pipeline events."""
+        # ESPHome applies events to the microphone stream it has open now.
+        if not self._forward_pipeline_events:
+            return
+
         try:
             event_type = _VOICE_ASSISTANT_EVENT_TYPES.from_hass(event.type)
         except KeyError:
@@ -416,7 +441,6 @@ class EsphomeAssistSatellite(
                     # Use non-enhanced audio
                     self._active_audio_channel = 1
 
-            self._entry_data.async_set_assist_pipeline_state(True)
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_STT_END:
             assert event.data is not None
             data_to_send = {"text": event.data["stt_output"]["text"]}
@@ -452,13 +476,7 @@ class EsphomeAssistSatellite(
                 url = async_process_play_media_url(self.hass, path)
                 data_to_send = {"url": url}
 
-                assert self._entry_data.device_info is not None
-                feature_flags = (
-                    self._entry_data.device_info.voice_assistant_feature_flags_compat(
-                        self._entry_data.api_version
-                    )
-                )
-                if feature_flags & VoiceAssistantFeature.SPEAKER and (
+                if self._feature_flags & VoiceAssistantFeature.SPEAKER and (
                     stream := tts.async_get_stream(self.hass, tts_output["token"])
                 ):
                     self._tts_streaming_task = (
@@ -488,10 +506,6 @@ class EsphomeAssistSatellite(
                 path = tts_output["url"]
                 url = async_process_play_media_url(self.hass, path)
                 data_to_send = {"url": url}
-        elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
-            if self._tts_streaming_task is None:
-                # No TTS
-                self._entry_data.async_set_assist_pipeline_state(False)
 
         self.cli.send_voice_assistant_event(event_type, data_to_send)
 
@@ -533,15 +547,7 @@ class EsphomeAssistSatellite(
         preannounce_media_id = announcement.preannounce_media_id
         if (not is_media_tts) or preannounce_media_id:
             # Route media through the proxy
-            format_to_use: MediaPlayerSupportedFormat | None = None
-            for supported_format in chain(
-                *self._entry_data.media_player_formats.values()
-            ):
-                if supported_format.purpose == MediaPlayerFormatPurpose.ANNOUNCEMENT:
-                    format_to_use = supported_format
-                    break
-
-            if format_to_use is not None:
+            if (format_to_use := self._announcement_format) is not None:
                 assert (self.registry_entry is not None) and (
                     self.registry_entry.device_id is not None
                 )
@@ -583,9 +589,10 @@ class EsphomeAssistSatellite(
         wake_word_audio: VoiceAssistantWakeWordAudio | None = None,
     ) -> int | None:
         """Handle pipeline run request."""
-        # Clear audio queue
-        while not self._audio_queue.empty():
-            await self._audio_queue.get()
+        self._forward_pipeline_events = False
+        self._cancel_pipeline_request()
+        self._stop_udp_server()
+        audio_queue = self._audio_queue = asyncio.Queue()
 
         if self._tts_streaming_task is not None:
             # Cancel current TTS response
@@ -594,16 +601,11 @@ class EsphomeAssistSatellite(
 
         # API or UDP output audio
         port: int = 0
-        assert self._entry_data.device_info is not None
-        feature_flags = (
-            self._entry_data.device_info.voice_assistant_feature_flags_compat(
-                self._entry_data.api_version
-            )
-        )
+        feature_flags = self._feature_flags
         if (feature_flags & VoiceAssistantFeature.SPEAKER) and not (
             feature_flags & VoiceAssistantFeature.API_AUDIO
         ):
-            port = await self._start_udp_server()
+            port = await self._start_udp_server(audio_queue)
             _LOGGER.debug("Started UDP server on port %s", port)
 
         # Device triggered pipeline (wake word, etc.)
@@ -679,24 +681,49 @@ class EsphomeAssistSatellite(
             end_stage,
             self._active_audio_channel,
         )
-        self._pipeline_task = self.config_entry.async_create_background_task(
-            self.hass,
-            self.async_accept_pipeline_from_satellite(
-                audio_stream=self._wrap_audio_stream(),
-                start_stage=start_stage,
-                end_stage=end_stage,
-                wake_word_phrase=wake_word_phrase,
-                wake_word_audio_ms=wake_word_audio_ms,
-                audio_settings=AudioSettings(
-                    noise_suppression_level=audio_settings.noise_suppression_level,
-                    auto_gain_dbfs=audio_settings.auto_gain,
-                    volume_multiplier=audio_settings.volume_multiplier,
-                ),
-            ),
-            "esphome_assist_satellite_pipeline",
+
+        # Satellites that leave out audio settings send 0, which would silence them
+        volume_multiplier = (
+            audio_settings.volume_multiplier
+            if audio_settings.volume_multiplier > 0
+            else 1.0
         )
-        self._pipeline_task.add_done_callback(
-            lambda _future: self.handle_pipeline_finished()
+
+        async def run_pipeline() -> None:
+            task = asyncio.current_task()
+            try:
+                async with self._pipeline_lock:
+                    self._active_request_task = task
+                    self._forward_pipeline_events = True
+                    await self.async_accept_pipeline_from_satellite(
+                        audio_stream=self._wrap_audio_stream(audio_queue),
+                        start_stage=start_stage,
+                        end_stage=end_stage,
+                        wake_word_phrase=wake_word_phrase,
+                        wake_word_audio_ms=wake_word_audio_ms,
+                        audio_settings=AudioSettings(
+                            noise_suppression_level=audio_settings.noise_suppression_level,
+                            auto_gain_dbfs=audio_settings.auto_gain,
+                            volume_multiplier=volume_multiplier,
+                        ),
+                    )
+                    # A legacy speaker receives the reply on the microphone's UDP socket.
+                    if (
+                        self._udp_server is not None
+                        and self._tts_streaming_task is not None
+                    ):
+                        await self._tts_streaming_task
+            finally:
+                if self._active_request_task is task:
+                    self._active_request_task = None
+                    if audio_queue is not self._audio_queue:
+                        # Playback from the replaced run can no longer report completion.
+                        self.tts_response_finished()
+                if audio_queue is self._audio_queue:
+                    self.handle_pipeline_finished()
+
+        self._run_pipeline_task = self.config_entry.async_create_background_task(
+            self.hass, run_pipeline(), "esphome_assist_satellite_pipeline"
         )
 
         return port
@@ -782,29 +809,27 @@ class EsphomeAssistSatellite(
 
     def _update_tts_format(self) -> None:
         """Update the TTS format from the first media player."""
-        for supported_format in chain(*self._entry_data.media_player_formats.values()):
-            # Find first announcement format
-            if supported_format.purpose == MediaPlayerFormatPurpose.ANNOUNCEMENT:
-                self._attr_tts_options = {
-                    TextToSpeechCommonOption.PREFERRED_FORMAT: supported_format.format,
-                }
+        if (supported_format := self._announcement_format) is None:
+            return
 
-                if supported_format.sample_rate > 0:
-                    self._attr_tts_options[
-                        TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE
-                    ] = supported_format.sample_rate
+        self._attr_tts_options = {
+            TextToSpeechCommonOption.PREFERRED_FORMAT: supported_format.format,
+        }
 
-                if supported_format.num_channels > 0:
-                    self._attr_tts_options[
-                        TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS
-                    ] = supported_format.num_channels
+        if supported_format.sample_rate > 0:
+            self._attr_tts_options[TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE] = (
+                supported_format.sample_rate
+            )
 
-                if supported_format.sample_bytes > 0:
-                    self._attr_tts_options[
-                        TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES
-                    ] = supported_format.sample_bytes
+        if supported_format.num_channels > 0:
+            self._attr_tts_options[
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS
+            ] = supported_format.num_channels
 
-                break
+        if supported_format.sample_bytes > 0:
+            self._attr_tts_options[TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES] = (
+                supported_format.sample_bytes
+            )
 
     async def _stream_tts_audio(
         self,
@@ -865,7 +890,9 @@ class EsphomeAssistSatellite(
         except ValueError as err:
             _LOGGER.error("Error streaming WAV: %s", err)
         except asyncio.CancelledError:
-            return  # Don't trigger state change
+            # A replacement request owns the satellite state once it starts.
+            if self._tts_streaming_task is not asyncio.current_task():
+                return
         finally:
             self.cli.send_voice_assistant_event(
                 VoiceAssistantEventType.VOICE_ASSISTANT_TTS_STREAM_END, {}
@@ -873,7 +900,6 @@ class EsphomeAssistSatellite(
 
         # State change
         self.tts_response_finished()
-        self._entry_data.async_set_assist_pipeline_state(False)
 
     def _send_tts_audio(self, payload: bytes) -> None:
         """Send TTS audio via API or UDP."""
@@ -882,10 +908,13 @@ class EsphomeAssistSatellite(
         else:
             self.cli.send_voice_assistant_audio(payload)
 
-    async def _wrap_audio_stream(self) -> AsyncIterable[bytes]:
+    @staticmethod
+    async def _wrap_audio_stream(
+        queue: asyncio.Queue[bytes | None],
+    ) -> AsyncIterable[bytes]:
         """Yield audio chunks from the queue until None."""
         while True:
-            chunk = await self._audio_queue.get()
+            chunk = await queue.get()
             if chunk is None:
                 break
 
@@ -900,15 +929,40 @@ class EsphomeAssistSatellite(
         self._audio_queue.put_nowait(None)
         _LOGGER.debug("Requested pipeline stop")
 
+    def _cancel_pipeline_request(self, reason: str | None = None) -> None:
+        """Invalidate pending UDP setup and cancel the pipeline request once."""
+        self._udp_start_generation += 1
+        if (task := self._run_pipeline_task) is not None and not task.cancelling():
+            task.cancel(reason)
+
+    @override
+    async def _cancel_running_pipeline(self) -> None:
+        """Finish outstanding requests before starting a satellite action."""
+        request = self._run_pipeline_task
+        # Accepting a pipeline also calls this hook from inside the request task.
+        if request is None or self._active_request_task is asyncio.current_task():
+            await super()._cancel_running_pipeline()
+            return
+
+        self._cancel_pipeline_request()
+        # A queued request can finish before the active request releases its playback state.
+        pending = [
+            task
+            for task in (request, self._active_request_task)
+            if task is not None and not task.done()
+        ]
+        if pending:
+            await asyncio.wait(pending)
+
     def _abort_pipeline(self) -> None:
         """Request pipeline to be aborted (no further processing)."""
         _LOGGER.debug("Requested pipeline abort")
         self._audio_queue.put_nowait(None)
-        if self._pipeline_task is not None:
-            self._pipeline_task.cancel(SATELLITE_ABORT)
+        self._cancel_pipeline_request(SATELLITE_ABORT)
 
-    async def _start_udp_server(self) -> int:
+    async def _start_udp_server(self, audio_queue: asyncio.Queue[bytes | None]) -> int:
         """Start a UDP server on a random free port."""
+        generation = self._udp_start_generation
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setblocking(False)
         sock.bind(("", 0))  # random free port
@@ -917,10 +971,13 @@ class EsphomeAssistSatellite(
             _transport,
             protocol,
         ) = await asyncio.get_running_loop().create_datagram_endpoint(
-            partial(VoiceAssistantUDPServer, self._audio_queue), sock=sock
+            partial(VoiceAssistantUDPServer, audio_queue), sock=sock
         )
 
         assert isinstance(protocol, VoiceAssistantUDPServer)
+        if generation != self._udp_start_generation:
+            protocol.close()
+            raise asyncio.CancelledError
         self._udp_server = protocol
 
         # Return port
@@ -1020,7 +1077,14 @@ def _get_custom_wake_words(
             continue
 
         with open(config_path, encoding="utf-8") as config_file:
-            config_dict = json.load(config_file)
+            try:
+                config_dict = json.load(config_file)
+            except ValueError as err:
+                _LOGGER.debug(
+                    "Invalid wake word config: path=%s, error=%s", config_path, err
+                )
+                continue
+
             try:
                 config = _WAKE_WORD_CONFIG_SCHEMA(config_dict)
             except probatio.Invalid as err:

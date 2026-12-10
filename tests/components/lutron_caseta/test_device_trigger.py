@@ -910,6 +910,13 @@ async def test_if_fires_on_button_event_config_entry_state(
 
 
 @pytest.mark.parametrize(
+    "async_setup_lutron",
+    [
+        pytest.param(_async_setup_lutron_with_picos, id="loaded"),
+        pytest.param(_async_setup_unloaded_lutron_with_picos, id="not_loaded"),
+    ],
+)
+@pytest.mark.parametrize(
     ("config", "error"),
     [
         pytest.param(
@@ -931,15 +938,16 @@ async def test_if_fires_on_button_event_config_entry_state(
         ),
     ],
 )
-async def test_invalid_trigger(
+async def test_invalid_trigger_config_entry_state(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
     device_registry: dr.DeviceRegistry,
+    async_setup_lutron: Callable[[HomeAssistant], Awaitable[str]],
     config: dict[str, str],
     error: str,
 ) -> None:
-    """Test an invalid trigger is rejected."""
-    config_entry_id = await _async_setup_lutron_with_picos(hass)
+    """Test an invalid trigger is rejected with the bridge loaded or not loaded."""
+    config_entry_id = await async_setup_lutron(hass)
     dr_device = device_registry.async_get_device_by_identifier(
         (DOMAIN, MOCK_BUTTON_DEVICES[1]["serial"]), config_entry_id
     )

@@ -31,6 +31,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     FAN_MEDIUM,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -39,7 +40,6 @@ from homeassistant.components.gree_infrared.const import DOMAIN
 from homeassistant.components.infrared import InfraredCommand, InfraredReceivedSignal
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -535,7 +535,9 @@ async def test_remote_frame_during_send_keeps_what_each_entity_shows(
     climate_state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert climate_state is not None
     assert climate_state.state == HVACMode.COOL
-    assert climate_state.attributes[ATTR_TEMPERATURE] == 27
+    assert (
+        climate_state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 27
+    )
     assert (state := hass.states.get(_TURBO_ENTITY_ID)) is not None
     assert state.state == STATE_ON
     assert (state := hass.states.get(_LIGHT_ENTITY_ID)) is not None

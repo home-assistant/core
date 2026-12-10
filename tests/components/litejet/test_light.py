@@ -2,7 +2,7 @@
 
 from homeassistant.components import light
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -128,7 +128,12 @@ async def test_activated_event(hass: HomeAssistant, mock_litejet) -> None:
     assert not light.is_on(hass, ENTITY_OTHER_LIGHT)
     assert hass.states.get(ENTITY_LIGHT).state == "on"
     assert hass.states.get(ENTITY_OTHER_LIGHT).state == "off"
-    assert hass.states.get(ENTITY_LIGHT).attributes.get(ATTR_BRIGHTNESS) == 255
+    assert (
+        hass.states.get(ENTITY_LIGHT).attributes.get(
+            LightEntityStateAttribute.BRIGHTNESS
+        )
+        == 255
+    )
 
     # Light 2
 
@@ -143,7 +148,12 @@ async def test_activated_event(hass: HomeAssistant, mock_litejet) -> None:
     assert light.is_on(hass, ENTITY_OTHER_LIGHT)
     assert hass.states.get(ENTITY_LIGHT).state == "on"
     assert hass.states.get(ENTITY_OTHER_LIGHT).state == "on"
-    assert hass.states.get(ENTITY_OTHER_LIGHT).attributes.get(ATTR_BRIGHTNESS) == 103
+    assert (
+        hass.states.get(ENTITY_OTHER_LIGHT).attributes.get(
+            LightEntityStateAttribute.BRIGHTNESS
+        )
+        == 103
+    )
 
 
 async def test_deactivated_event(hass: HomeAssistant, mock_litejet) -> None:

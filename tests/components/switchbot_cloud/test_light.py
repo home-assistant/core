@@ -21,11 +21,10 @@ from switchbot_api.light import (
 )
 
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -214,7 +213,7 @@ async def test_light_set_color_temperature(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == color_mode
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == color_mode
 
 
 @pytest.mark.parametrize(
@@ -369,10 +368,14 @@ async def test_light_set_effect(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == expected_effect
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert len(state.attributes[ATTR_EFFECT_LIST]) == 26
-    assert expected_effect in state.attributes[ATTR_EFFECT_LIST]
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == expected_effect
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.BRIGHTNESS
+    )
+    assert len(state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == 26
+    assert (
+        expected_effect in state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]
+    )
 
 
 async def test_light_rejects_unknown_effect(

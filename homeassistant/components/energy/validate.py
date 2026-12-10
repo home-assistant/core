@@ -174,6 +174,9 @@ class EnergyPreferencesValidation:
     device_consumption_gas: list[ValidationIssues] = dataclasses.field(
         default_factory=list
     )
+    device_consumption_heat: list[ValidationIssues] = dataclasses.field(
+        default_factory=list
+    )
     fixed_costs: list[ValidationIssues] = dataclasses.field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -194,6 +197,10 @@ class EnergyPreferencesValidation:
             "device_consumption_gas": [
                 [dataclasses.asdict(issue) for issue in issues.issues.values()]
                 for issues in self.device_consumption_gas
+            ],
+            "device_consumption_heat": [
+                [dataclasses.asdict(issue) for issue in issues.issues.values()]
+                for issues in self.device_consumption_heat
             ],
             "fixed_costs": [
                 [dataclasses.asdict(issue) for issue in issues.issues.values()]
@@ -794,6 +801,81 @@ def _validate_water_source(
         )
 
 
+def _validate_heat_source(
+    hass: HomeAssistant,
+    source: data.HeatSourceType,
+    statistics_metadata: dict[str, tuple[int, recorder.models.StatisticMetaData]],
+    wanted_statistics_metadata: set[str],
+    source_result: ValidationIssues,
+    validate_calls: list[functools.partial[None]],
+) -> None:
+    """Validate heat energy source."""
+    wanted_statistics_metadata.add(source["stat_energy_from"])
+    validate_calls.append(
+        functools.partial(
+            _async_validate_usage_stat,
+            hass,
+            statistics_metadata,
+            source["stat_energy_from"],
+            ENERGY_USAGE_DEVICE_CLASSES,
+            ENERGY_USAGE_UNITS,
+            ENERGY_UNIT_ERROR,
+            source_result,
+        )
+    )
+
+    if (stat_cost := source.get("stat_cost")) is not None:
+        wanted_statistics_metadata.add(stat_cost)
+        validate_calls.append(
+            functools.partial(
+                _async_validate_cost_stat,
+                hass,
+                statistics_metadata,
+                stat_cost,
+                source_result,
+            )
+        )
+    elif (entity_energy_price := source.get("entity_energy_price")) is not None:
+        validate_calls.append(
+            functools.partial(
+                _async_validate_price_entity,
+                hass,
+                entity_energy_price,
+                source_result,
+                ENERGY_PRICE_UNITS,
+                ENERGY_PRICE_UNIT_ERROR,
+            )
+        )
+
+    if (
+        source.get("entity_energy_price") is not None
+        or source.get("number_energy_price") is not None
+    ):
+        validate_calls.append(
+            functools.partial(
+                _async_validate_auto_generated_cost_entity,
+                hass,
+                source["stat_energy_from"],
+                source_result,
+            )
+        )
+
+    if stat_rate := source.get("stat_rate"):
+        wanted_statistics_metadata.add(stat_rate)
+        validate_calls.append(
+            functools.partial(
+                _async_validate_power_stat,
+                hass,
+                statistics_metadata,
+                stat_rate,
+                POWER_USAGE_DEVICE_CLASSES,
+                POWER_USAGE_UNITS,
+                POWER_UNIT_ERROR,
+                source_result,
+            )
+        )
+
+
 def _validate_battery_source(
     hass: HomeAssistant,
     source: data.BatterySourceType,
@@ -915,6 +997,16 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
                 validate_calls,
             )
 
+        elif source["type"] == "heat":
+            _validate_heat_source(
+                hass,
+                source,
+                statistics_metadata,
+                wanted_statistics_metadata,
+                source_result,
+                validate_calls,
+            )
+
         elif source["type"] == "solar":
             wanted_statistics_metadata.add(source["stat_energy_from"])
             validate_calls.append(
@@ -1020,6 +1112,37 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
                 device_result,
             )
         )
+
+    for device in manager.data.get("device_consumption_heat", []):
+        device_result = ValidationIssues()
+        result.device_consumption_heat.append(device_result)
+        wanted_statistics_metadata.add(device["stat_consumption"])
+        validate_calls.append(
+            functools.partial(
+                _async_validate_usage_stat,
+                hass,
+                statistics_metadata,
+                device["stat_consumption"],
+                ENERGY_USAGE_DEVICE_CLASSES,
+                ENERGY_USAGE_UNITS,
+                ENERGY_UNIT_ERROR,
+                device_result,
+            )
+        )
+        if stat_rate := device.get("stat_rate"):
+            wanted_statistics_metadata.add(stat_rate)
+            validate_calls.append(
+                functools.partial(
+                    _async_validate_power_stat,
+                    hass,
+                    statistics_metadata,
+                    stat_rate,
+                    POWER_USAGE_DEVICE_CLASSES,
+                    POWER_USAGE_UNITS,
+                    POWER_UNIT_ERROR,
+                    device_result,
+                )
+            )
 
     for fixed_cost in manager.data.get("fixed_costs", []):
         fixed_cost_result = ValidationIssues()

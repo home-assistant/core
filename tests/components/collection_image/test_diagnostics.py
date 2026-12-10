@@ -1,4 +1,4 @@
-"""Tests for the Collection Image diagnostics."""
+"""Tests for the Image Collection diagnostics."""
 
 from pathlib import Path
 
@@ -49,6 +49,11 @@ from .helpers import config_entry_from_uri
             [MOCK_MEDIA_DIR_URI_EMPTY],
             PlayMedia(url="", mime_type="image/png", path=Path("/media/photo.png")),
             id="unavailable",
+        ),
+        pytest.param(
+            [MOCK_MEDIA_IMAGE_URI_1],
+            PlayMedia(url="", mime_type="image/png", path=Path("/media/photo.png")),
+            id="image",
         ),
     ],
 )
