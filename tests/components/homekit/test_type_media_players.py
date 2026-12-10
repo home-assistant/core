@@ -845,6 +845,40 @@ def _input_chars(acc: TelevisionMediaPlayer, char: str) -> list[object]:
     ]
 
 
+def _input_iids(acc: TelevisionMediaPlayer) -> list[list[int]]:
+    """Return the IIDs of each Input Source service and its characteristics, in order."""
+    return [
+        [acc.iid_manager.get_iid(serv)]
+        + [acc.iid_manager.get_iid(char) for char in serv.characteristics]
+        for serv in acc.services
+        if serv.display_name == SERV_INPUT_SOURCE
+    ]
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [["HDMI 1", "Game B"], ["Game A", "HDMI 1"]],
+    ids=["renamed", "reordered"],
+)
+async def test_media_player_television_input_iids_kept_after_rebuild(
+    hass: HomeAssistant, hk_driver: HomeDriver, sources: list[str]
+) -> None:
+    """Test inputs updated in place keep their IIDs when the accessory is rebuilt."""
+    acc = await _create_television(hass, hk_driver, ["HDMI 1", "Game A"], "Game A")
+    iids = dict(zip(acc.sources, _input_iids(acc), strict=True))
+
+    _set_sources(hass, acc, sources, sources[-1])
+    await hass.async_block_till_done()
+    rebuilt = TelevisionMediaPlayer(
+        hass, hk_driver, "MediaPlayer", acc.entity_id, 2, None
+    )
+
+    # A source keeps its input; a renamed source takes over the input it replaced
+    expected = {source: iids.get(source, iids["Game A"]) for source in sources}
+    assert dict(zip(acc.sources, _input_iids(acc), strict=True)) == expected
+    assert dict(zip(rebuilt.sources, _input_iids(rebuilt), strict=True)) == expected
+
+
 async def test_media_player_television_sources_renamed_in_place(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
@@ -948,17 +982,34 @@ async def test_media_player_television_select_source_while_rebuild_pending(
 async def test_media_player_television_sources_reordered(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """Test reordered sources rename the inputs to match the new order."""
-    acc = await _create_television(hass, hk_driver, ["HDMI 1", "Game A"], "HDMI 1")
+    """Test reordered sources keep their inputs."""
+    acc = await _create_television(hass, hk_driver, ["HDMI 1", "Game A"], "Game A")
 
     with patch.object(acc, "async_reload") as mock_reload:
         _set_sources(hass, acc, ["Game A", "HDMI 1"], "HDMI 1")
         await hass.async_block_till_done()
 
     assert not mock_reload.called
-    assert _input_chars(acc, CHAR_CONFIGURED_NAME) == ["Game A", "HDMI 1"]
-    assert _input_chars(acc, CHAR_INPUT_SOURCE_TYPE) == [0, 3]
-    assert acc.char_input_source.value == 1
+    assert _input_chars(acc, CHAR_CONFIGURED_NAME) == ["HDMI 1", "Game A"]
+    assert _input_chars(acc, CHAR_INPUT_SOURCE_TYPE) == [3, 0]
+    assert acc.char_input_source.value == 0
+
+
+async def test_media_player_television_sources_renamed_in_list_order(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test new sources take over the inputs of the sources that are gone, in order."""
+    acc = await _create_television(
+        hass, hk_driver, ["HDMI 1", "Game A", "Game B"], "HDMI 1"
+    )
+
+    with patch.object(acc, "async_reload") as mock_reload:
+        _set_sources(hass, acc, ["Game D", "HDMI 1", "Game C"], "Game C")
+        await hass.async_block_till_done()
+
+    assert not mock_reload.called
+    assert _input_chars(acc, CHAR_CONFIGURED_NAME) == ["HDMI 1", "Game D", "Game C"]
+    assert acc.char_input_source.value == 2
 
 
 async def test_media_player_television_current_source_renamed_away(

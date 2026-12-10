@@ -60,6 +60,21 @@ class IIDStorage(Store):
         raise NotImplementedError
 
 
+def _allocation_key(
+    service_uuid: UUID,
+    service_unique_id: str | None,
+    char_uuid: UUID | None,
+    char_unique_id: str | None,
+) -> str:
+    """Return the allocation key of a service or characteristic."""
+    char_hap_type: str | None = uuid_to_hap_type(char_uuid) if char_uuid else None
+    # Allocation key must be a string since we are saving it to JSON
+    return (
+        f"{uuid_to_hap_type(service_uuid)}_{service_unique_id or ''}_"
+        f"{char_hap_type or ''}_{char_unique_id or ''}"
+    )
+
+
 class AccessoryIIDStorage:
     """Provide stable allocation of IIDs for the lifetime of an accessory.
 
@@ -99,11 +114,8 @@ class AccessoryIIDStorage:
     ) -> int:
         """Generate a stable iid."""
         service_hap_type: str = uuid_to_hap_type(service_uuid)
-        char_hap_type: str | None = uuid_to_hap_type(char_uuid) if char_uuid else None
-        # Allocation key must be a string since we are saving it to JSON
-        allocation_key = (
-            f"{service_hap_type}_{service_unique_id or ''}_"
-            f"{char_hap_type or ''}_{char_unique_id or ''}"
+        allocation_key = _allocation_key(
+            service_uuid, service_unique_id, char_uuid, char_unique_id
         )
         # AID must be a string since JSON keys cannot be int
         aid_str = str(aid)
@@ -121,6 +133,25 @@ class AccessoryIIDStorage:
         accessory_allocated_iids.append(allocated_iid)
         self._async_schedule_save()
         return allocated_iid
+
+    def move_iid(
+        self,
+        aid: int,
+        iid: int,
+        service_uuid: UUID,
+        service_unique_id: str | None,
+        char_uuid: UUID | None,
+        char_unique_id: str | None,
+    ) -> None:
+        """Move an allocated iid to another key, such as a renamed service."""
+        accessory_allocation = self.allocations.setdefault(str(aid), {})
+        for allocation_key, allocated_iid in list(accessory_allocation.items()):
+            if allocated_iid == iid:
+                del accessory_allocation[allocation_key]
+        accessory_allocation[
+            _allocation_key(service_uuid, service_unique_id, char_uuid, char_unique_id)
+        ] = iid
+        self._async_schedule_save()
 
     @callback
     def _async_schedule_save(self) -> None:
