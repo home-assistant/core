@@ -252,5 +252,4 @@ async def test_import_errors(
         ),
     )
     assert issue
-    assert "test-password" not in issue.translation_placeholders["config"]
     assert issue.translation_placeholders == snapshot

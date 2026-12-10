@@ -2,7 +2,6 @@
 
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_NAME, CONF_PASSWORD, CONF_SENDER
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.helpers.issue_registry import (
@@ -10,6 +9,7 @@ from homeassistant.helpers.issue_registry import (
     async_create_issue,
     create_issue,
 )
+from homeassistant.helpers.redact import async_redact_data
 from homeassistant.util import yaml as yaml_util
 
 from .const import CONF_SERVER, DOMAIN
