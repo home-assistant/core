@@ -2333,7 +2333,6 @@ async def test_integration_restart_required_issue(
 
 
 async def test_integration_update_asks_for_a_restart_to_update(
-    hass: HomeAssistant,
     marketplace: MarketplaceManager,
     issue_registry: ir.IssueRegistry,
 ) -> None:
