@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Any, cast
 from unittest.mock import AsyncMock, _Call, call, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from pyportainer.exceptions import (
     PortainerAuthenticationError,
     PortainerConnectionError,
@@ -19,6 +20,7 @@ from pyportainer.models.stacks import Stack, StackType
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_fire_time_changed,
     async_load_json_array_fixture,
     load_json_value_fixture,
     snapshot_platform,
@@ -27,13 +29,16 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import ButtonService
 from homeassistant.components.portainer.const import DOMAIN
+from homeassistant.components.portainer.coordinator import DEFAULT_SCAN_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import CONTAINER_IMAGE_CASES, mock_container_images, setup_integration
+from .conftest import TEST_CONTAINER_ID
 
 BUTTON_DOMAIN = "button"
 UPDATE_STACK_ENTITY_ID = "button.webstack_update_stack"
@@ -420,3 +425,54 @@ async def test_button_no_recreate_for_portainer_container(
     await setup_integration(hass, mock_config_entry)
 
     assert (entity_registry.async_get(RECREATE_ENTITY_ID) is None) is is_portainer
+
+
+async def test_button_recreate(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test pressing the recreate button recreates the container with a new image."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: RECREATE_ENTITY_ID},
+        blocking=True,
+    )
+
+    mock_portainer_client.container_recreate.assert_called_once_with(
+        endpoint_id=1,
+        container_id=TEST_CONTAINER_ID,
+        timeout=timedelta(minutes=10),
+        pull_image=True,
+    )
+
+
+async def test_button_recreate_refuses_replacing_portainer_container(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the recreate button refuses a Portainer agent that took over the name."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(RECREATE_ENTITY_ID)
+
+    mock_container_images(
+        mock_portainer_client, "portainer/agent:2.21.0", "portainer/agent:2.21.0"
+    )
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: RECREATE_ENTITY_ID},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "recreate_portainer_container"
+    mock_portainer_client.container_recreate.assert_not_called()
