@@ -12,6 +12,7 @@ from deebot_client.commands.json import (
     SetContinuousCleaning,
     SetCrossMapBorderWarning,
     SetMoveUpWarning,
+    SetMultimapState,
     SetSafeProtect,
     SetSweepMode,
     SetTrueDetect,
@@ -28,6 +29,7 @@ from deebot_client.events import (
     CrossMapBorderWarningEvent,
     Event,
     MoveUpWarningEvent,
+    MultimapStateEvent,
     SafeProtectEvent,
     SweepModeEvent,
     TrueDetectEvent,
@@ -85,6 +87,11 @@ class SwitchTestCase:
                     "switch.ozmo_950_carpet_auto_boost_suction",
                     CarpetAutoFanBoostEvent(True),
                     SetCarpetAutoFanBoost,
+                ),
+                SwitchTestCase(
+                    "switch.ozmo_950_multi_map",
+                    MultimapStateEvent(True),
+                    SetMultimapState,
                 ),
             ],
         ),
@@ -160,6 +167,11 @@ class SwitchTestCase:
                     "switch.dbmini_border_spin",
                     BorderSpinEvent(True),
                     SetBorderSpin,
+                ),
+                SwitchTestCase(
+                    "switch.dbmini_multi_map",
+                    MultimapStateEvent(True),
+                    SetMultimapState,
                 ),
                 SwitchTestCase(
                     "switch.dbmini_auto_empty",
@@ -266,6 +278,7 @@ async def test_switch_entities(
                 "switch.ozmo_950_advanced_mode",
                 "switch.ozmo_950_continuous_cleaning",
                 "switch.ozmo_950_carpet_auto_boost_suction",
+                "switch.ozmo_950_multi_map",
             ],
         ),
         (
@@ -285,6 +298,7 @@ async def test_switch_entities(
             [
                 "switch.dbmini_mop_only",
                 "switch.dbmini_border_spin",
+                "switch.dbmini_multi_map",
             ],
         ),
         (

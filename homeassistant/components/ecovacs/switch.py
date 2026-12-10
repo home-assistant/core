@@ -121,6 +121,13 @@ ENTITY_DESCRIPTIONS: tuple[EcovacsSwitchEntityDescription, ...] = (
         entity_category=EntityCategory.CONFIG,
     ),
     EcovacsSwitchEntityDescription(
+        capability_fn=lambda c: c.map.multi_state if c.map else None,
+        key="multi_map",
+        translation_key="multi_map",
+        entity_registry_enabled_default=False,
+        entity_category=EntityCategory.CONFIG,
+    ),
+    EcovacsSwitchEntityDescription(
         capability_fn=lambda c: c.settings.voice_assistant,
         key="voice_assistant",
         translation_key="voice_assistant",
