@@ -5790,6 +5790,43 @@ async def test_bridge_converted_after_taking_over_keeps_what_it_shares(
     )
 
 
+@pytest.mark.parametrize(
+    "rules",
+    [
+        pytest.param(
+            Rules(domains=frozenset({"light"}), never=("switch.fountain",)), id="entity"
+        ),
+        pytest.param(
+            Rules(domains=frozenset({"light"}), never_globs=("switch.*",)), id="glob"
+        ),
+    ],
+)
+async def test_bridge_converted_after_taking_over_keeps_never_shared(
+    hass: HomeAssistant, hass_storage: dict[str, Any], rules: Rules
+) -> None:
+    """Test a bridge converting late does not share what the user turned off since."""
+    _set_states(hass)
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        {main.entry_id: ["light.kitchen", "light.porch"], other.entry_id: []},
+        rules=rules.as_dict(),
+    )
+
+    await async_setup_homekit(hass)
+
+    manager = hass.data[DATA_MANAGER]
+    assert manager.data.bridges[other.entry_id] == []
+    assert manager.data.rules == rules
+
+
 async def test_move_of_an_entry_switched_to_a_bridge_moves_nothing(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
