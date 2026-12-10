@@ -649,6 +649,9 @@ class HomeKit:
             self.driver.accessory = new_acc
             new_acc.run()
             self._async_update_accessories_hash()
+        else:
+            # Started again, it waits until the entity is supported
+            self.hass.config_entries.async_schedule_reload(self._entry_id)
 
     def _async_remove_accessories_by_entity_id(
         self, entity_ids: Iterable[str]
