@@ -8,7 +8,6 @@ from aiosolaredge.v2 import (
     SolarEdgeV2Error,
 )
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_TOKEN, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -120,7 +119,9 @@ async def async_remove_config_entry_device(
     return CONF_API_KEY not in config_entry.data
 
 
-async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+async def async_migrate_entry(
+    hass: HomeAssistant, config_entry: SolarEdgeConfigEntry
+) -> None:
     """Migrate legacy API-key entries to the OAuth-capable entry version."""
     if config_entry.version == 1:
         hass.config_entries.async_update_entry(
@@ -128,4 +129,3 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
             unique_id=config_entry.unique_id or config_entry.data[CONF_SITE_ID],
             version=2,
         )
-    return True
