@@ -223,9 +223,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
                 translation_domain=DOMAIN, translation_key="request_failed"
             ) from err
 
-        self.coordinator.async_set_updated_data(
-            {**self.coordinator.data, self._serial_number: reply}
-        )
+        self.coordinator.async_publish_readback(self._serial_number, reply)
         if mode is ScheduleMode.AUTO:
             await self.coordinator.async_request_refresh()
 

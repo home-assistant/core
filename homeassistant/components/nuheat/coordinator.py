@@ -14,7 +14,7 @@ from chemelex_nuheat import (
     Thermostat,
 )
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -84,6 +84,12 @@ class NuHeatCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         self._present_serials = set(fresh)
         # Missing devices retain their identities but are unavailable.
         return {**(self.data or {}), **fresh}
+
+    @callback
+    def async_publish_readback(self, serial_number: str, reply: Thermostat) -> None:
+        """Publish one thermostat's readback without rescheduling the account poll."""
+        self.data = {**self.data, serial_number: reply}
+        self.async_update_listeners()
 
     def is_thermostat_available(self, serial_number: str) -> bool:
         """Retain omitted devices but report them as unavailable."""
