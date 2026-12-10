@@ -1605,6 +1605,15 @@ async def test_entity_restore_bad_states(
                 "plus_two": "{{ states('sensor.test_attribute') | int(0) + 2 }}",
             },
         },
+        {
+            "state": "{{ states('sensor.test_state') }}",
+            "device_class": "humidity",
+            "unit_of_measurement": "%",
+            "attributes": (
+                "{{ {'plus_one': states('sensor.test_attribute') | int(0) + 1,"
+                " 'plus_two': states('sensor.test_attribute') | int(0) + 2} }}"
+            ),
+        },
     ],
 )
 async def test_restore_state(
@@ -1616,6 +1625,7 @@ async def test_restore_state(
 
     restored_attributes = {
         "plus_one": 55,
+        "state_class": "measurement",
     }
     setup_mock_template_entity_restore_state(
         hass,
@@ -1639,9 +1649,10 @@ async def test_restore_state(
         hass,
         TEST_SENSOR,
         "44",
-        {**restored_attributes, **RESTORE_STATE_SAVED_ATTRIBUTES},
+        {"plus_one": 55, **RESTORE_STATE_SAVED_ATTRIBUTES},
     )
     assert "plus_two" not in state.attributes
+    assert "state_class" not in state.attributes
 
     next_state = "2"
     await async_trigger(hass, TEST_STATE_SENSOR, next_state)
