@@ -7,6 +7,7 @@ removed.
 """
 
 from collections.abc import Collection, Mapping
+import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
@@ -29,6 +30,8 @@ from .util import with_yaml_identity
 
 if TYPE_CHECKING:
     from .manager import AppleHomeManager
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @callback
@@ -99,7 +102,13 @@ async def async_take_over(manager: AppleHomeManager) -> None:
             hass, entry_id, name=names.get(entry_id), devices=devices.get(entry_id, [])
         )
     for entry_id in plan.removed_bridges:
-        await manager.async_remove_entry(entry_id)
+        try:
+            await manager.async_remove_entry(entry_id)
+        except Exception:
+            _LOGGER.exception("Could not remove merged HomeKit bridge %s", entry_id)
+            # Kept as a bridge that shares nothing, which the page shows
+            manager.async_keep_unused_bridge(entry_id)
+            await manager.async_save()
 
 
 async def async_keep_climate_types(
