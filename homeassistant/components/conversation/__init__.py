@@ -11,7 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import config_validation as cv, intent
+from homeassistant.helpers import config_validation as cv, frame, intent
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
@@ -44,6 +44,8 @@ from .http import async_setup as async_setup_conversation_http
 from .models import (
     AbstractConversationAgent,
     AgentInfo,
+    ConversationAudioInput,
+    ConversationAudioOutput,
     ConversationInput,
     ConversationResult,
 )
@@ -61,6 +63,8 @@ __all__ = [
     "Attachment",
     "ChatLog",
     "Content",
+    "ConversationAudioInput",
+    "ConversationAudioOutput",
     "ConversationBusyError",
     "ConversationEntity",
     "ConversationEntityFeature",
@@ -108,6 +112,15 @@ def async_set_agent(
     agent: AbstractConversationAgent,
 ) -> None:
     """Set the agent to handle the conversations."""
+    if not isinstance(agent, ConversationEntity):
+        frame.report_usage(
+            "sets a conversation agent that is not a conversation entity. Convert "
+            "the conversation platform to use ConversationEntity",
+            breaks_in_ha_version="2027.6.0",
+            # Test agents use config entries of domains that are not loaded
+            core_behavior=frame.ReportBehavior.LOG,
+            integration_domain=config_entry.domain,
+        )
     get_agent_manager(hass).async_set_agent(config_entry.entry_id, agent)
 
 
@@ -181,10 +194,13 @@ def async_get_agent_info(
         name = agent.name
         if not isinstance(name, str):
             name = agent.entity_id
+        features = ConversationEntityFeature(agent.supported_features or 0)
         return AgentInfo(
             id=agent.entity_id,
             name=name,
             supports_streaming=agent.supports_streaming,
+            supports_audio_input=ConversationEntityFeature.AUDIO_INPUT in features,
+            supports_audio_output=ConversationEntityFeature.AUDIO_OUTPUT in features,
         )
 
     manager = get_agent_manager(hass)

@@ -7,15 +7,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-)
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -41,8 +34,8 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "expected_state", "client_method", "expected_args"),
     [
-        (SERVICE_TURN_ON, STATE_ON, "async_set_light_control", (True,)),
-        (SERVICE_TURN_OFF, STATE_OFF, "async_set_light_control", (False,)),
+        (LightService.TURN_ON, STATE_ON, "async_set_light_control", (True,)),
+        (LightService.TURN_OFF, STATE_OFF, "async_set_light_control", (False,)),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -70,7 +63,7 @@ async def test_light_service_calls(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -85,8 +78,8 @@ async def test_light_service_calls(
 @pytest.mark.parametrize(
     ("service", "expected_error"),
     [
-        (SERVICE_TURN_ON, "Failed to turn on light"),
-        (SERVICE_TURN_OFF, "Failed to turn off light"),
+        (LightService.TURN_ON, "Failed to turn on light"),
+        (LightService.TURN_OFF, "Failed to turn off light"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -108,6 +101,6 @@ async def test_light_service_call_failure(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )

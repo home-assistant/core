@@ -151,7 +151,10 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
 
     def _mqtt_event(self, _player: YotoPlayer) -> None:
         """Handle a real-time update pushed by the Yoto MQTT broker."""
-        self.async_set_updated_data(self.client.players)
+        # async_set_updated_data would reset the poll timer, and the periodic
+        # status push keeps events flowing, so config would never be re-read.
+        self.last_update_success = True
+        self.async_update_listeners()
 
     @override
     async def async_shutdown(self) -> None:

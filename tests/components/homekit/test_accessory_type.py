@@ -9,8 +9,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODES,
-    ATTR_HVAC_MODES,
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     HVACMode,
@@ -27,10 +25,10 @@ from homeassistant.components.homekit.type_heater_coolers import HeaterCooler
 from homeassistant.components.homekit.type_thermostats import Thermostat
 from homeassistant.components.homekit.util import get_aid_storage_filename_for_entry_id
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -56,19 +54,24 @@ def patch_source_ip() -> Generator[None]:
 
 ENTITY_ID = "climate.demo"
 CAPABLE_ATTRS = {
-    ATTR_SUPPORTED_FEATURES: (
+    EntityStateAttribute.SUPPORTED_FEATURES: (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.FAN_MODE
     ),
-    ATTR_HVAC_MODES: [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF],
-    ATTR_FAN_MODES: ["low", "high"],
+    ClimateEntityCapabilityAttribute.HVAC_MODES: [
+        HVACMode.HEAT,
+        HVACMode.COOL,
+        HVACMode.OFF,
+    ],
+    ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
     ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
 }
 
 
 HUMIDITY_ATTRS = {
     **CAPABLE_ATTRS,
-    ATTR_SUPPORTED_FEATURES: (
-        CAPABLE_ATTRS[ATTR_SUPPORTED_FEATURES] | ClimateEntityFeature.TARGET_HUMIDITY
+    EntityStateAttribute.SUPPORTED_FEATURES: (
+        CAPABLE_ATTRS[EntityStateAttribute.SUPPORTED_FEATURES]
+        | ClimateEntityFeature.TARGET_HUMIDITY
     ),
 }
 
