@@ -6405,15 +6405,19 @@ async def test_rules_saved_while_a_bridge_fails_to_convert_are_kept(
     )
     paired = AppleHomeManager._async_paired
     saved = frozenset({"light", "fan"})
+    saves: list[asyncio.Task[None]] = []
 
     async def _rules_saved_meanwhile(
         manager: AppleHomeManager, entry: MockConfigEntry
     ) -> Any:
-        save = hass.async_create_task(
-            manager.async_set_rules(None, Rules(domains=saved), Unmatched.KEEP)
-        )
-        # Done here, unless it waits for the conversion
-        await asyncio.wait({save}, timeout=0.1)
+        if not saves:
+            saves.append(
+                hass.async_create_task(
+                    manager.async_set_rules(None, Rules(domains=saved), Unmatched.KEEP)
+                )
+            )
+            # Done here, unless it waits for the conversion
+            await asyncio.wait(saves, timeout=0.1)
         return await paired(manager, entry)
 
     def _fail_to_write(*args: Any) -> None:
