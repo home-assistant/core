@@ -5066,8 +5066,7 @@ async def test_get_entity_details(
     )
     hass.states.async_set("sensor.coffee_plug_power", "5.2")
     hass.states.async_set("sensor.coffee_plug_energy", "unavailable")
-    # The voltage sensor is not added and the restart button is disabled, so they
-    # have no state and are not counted
+    # The voltage sensor is not added, so it has no state and is not counted
 
     assert await _get_entity_details(
         hass, llm_context, "switch.coffee_plug_switch"
@@ -5088,7 +5087,7 @@ async def test_get_entity_details(
             "manufacturer": "Acme",
             "model": "Plug 2000",
             "disabled_by": None,
-            "other_entities": {"available": 1, "unavailable": 1},
+            "other_entities": {"available": 1, "unavailable": 1, "disabled": 1},
         },
         "integrations": [
             {
@@ -5256,7 +5255,7 @@ async def test_get_entity_details_child_device(
         "parent_device_id": parent.id,
         "parent_device_name": "Power strip",
         "disabled_by": None,
-        "other_entities": {"available": 0, "unavailable": 0},
+        "other_entities": {"available": 0, "unavailable": 0, "disabled": 0},
     }
 
 
@@ -5356,10 +5355,7 @@ async def test_get_entity_details_entry_differs_from_device(
             {"light.porch": {"domain": "template"}},
             {"integration": "template"},
             [{"domain": "template", "provides": ["entity"]}],
-            [
-                "The entity has no config entry: it is set up in YAML or by an "
-                "integration without config entries."
-            ],
+            ["The entity has no config entry."],
             id="yaml",
         ),
         pytest.param(
@@ -5415,8 +5411,7 @@ async def test_get_entity_details_yaml_platform(
     assert result["integrations"] == [{"domain": "template", "provides": ["entity"]}]
     assert result["notes"] == [
         "The entity has no device.",
-        "The entity has no config entry: it is set up in YAML or by an "
-        "integration without config entries.",
+        "The entity has no config entry.",
     ]
 
 
@@ -5588,7 +5583,11 @@ async def test_get_entity_details_normalizes_entity_id(
 
     expected = await _get_entity_details(hass, llm_context, "switch.coffee")
     assert expected["entity"]["entity_id"] == "switch.coffee"
-    assert expected["device"]["other_entities"] == {"available": 0, "unavailable": 0}
+    assert expected["device"]["other_entities"] == {
+        "available": 0,
+        "unavailable": 0,
+        "disabled": 0,
+    }
     for entity_id in ("Switch.Coffee", registry_entry.id):
         assert await _get_entity_details(hass, llm_context, entity_id) == expected
 

@@ -1503,18 +1503,23 @@ class RemoveEntityTool(Tool):
 def _count_other_entities(
     hass: HomeAssistant, device_id: str, entity_id: str
 ) -> JsonObjectType:
-    """Count the other entities of a device that are available and unavailable."""
-    available = unavailable = 0
-    for entry in er.async_entries_for_device(er.async_get(hass), device_id):
-        if entry.entity_id == entity_id or not (
-            state := hass.states.get(entry.entity_id)
-        ):
+    """Count the other entities of a device that are available, unavailable or disabled."""
+    available = unavailable = disabled = 0
+    for entry in er.async_entries_for_device(
+        er.async_get(hass), device_id, include_disabled_entities=True
+    ):
+        if entry.entity_id == entity_id:
+            continue
+        if entry.disabled_by is not None:
+            disabled += 1
+            continue
+        if not (state := hass.states.get(entry.entity_id)):
             continue
         if state.state == STATE_UNAVAILABLE:
             unavailable += 1
         else:
             available += 1
-    return {"available": available, "unavailable": unavailable}
+    return {"available": available, "unavailable": unavailable, "disabled": disabled}
 
 
 def _format_device_details(
@@ -1730,8 +1735,7 @@ class GetEntityDetailsTool(Tool):
             integrations.append(item)
         if entity_config_entry_id is None:
             notes.append(
-                "The entity has no config entry: it is set up in YAML or by an "
-                "integration without config entries."
+                "The entity has no config entry."
                 if domain is not None
                 else "The integration of the entity is unknown."
             )
