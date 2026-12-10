@@ -363,6 +363,7 @@ async def test_yaml_notify_invalid(
     yaml_notify: dict[str, Any] | None,
 ) -> None:
     """Test unvalidated invalid YAML notify blocks don't raise an issue."""
+    # pylint: disable-next=home-assistant-tests-setup-component-config-entry
     assert await async_setup_component(hass, DOMAIN, {NOTIFY_DOMAIN: [yaml_notify]})
     await hass.async_block_till_done()
 
@@ -376,6 +377,7 @@ async def test_yaml_notify_with_ignored_entry(
     """Test an ignored discovery entry does not match a YAML notify platform."""
     MockConfigEntry(domain=DOMAIN, source=SOURCE_IGNORE, data={}).add_to_hass(hass)
 
+    # pylint: disable-next=home-assistant-tests-setup-component-config-entry
     assert await async_setup_component(hass, DOMAIN, {NOTIFY_DOMAIN: [YAML_NOTIFY]})
     await hass.async_block_till_done()
 
