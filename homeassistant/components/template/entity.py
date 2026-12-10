@@ -457,7 +457,7 @@ class AbstractTemplateEntity(Entity):
             # The whole attributes map is templated, so the attribute names
             # are only known from the last state. Restore everything except
             # built-in and blocked attributes, which are managed separately.
-            blocked_attributes = set(EntityCapabilityAttribute) | set(
+            blocked_attributes = set[str](EntityCapabilityAttribute) | set[str](
                 EntityStateAttribute
             )
             if self._blocked_attributes is not None:
