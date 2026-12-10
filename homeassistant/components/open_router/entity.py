@@ -293,7 +293,10 @@ class OpenRouterEntity(Entity):
 
         model = self.model
 
-        extra_body: dict[str, Any] = {"provider": {"require_parameters": True}}
+        extra_body: dict[str, Any] = {
+            "provider": {"require_parameters": True},
+            "session_id": chat_log.conversation_id,
+        }
         if force_image:
             extra_body["modalities"] = ["image", "text"]
         match self.subentry.data.get(CONF_REASONING):
