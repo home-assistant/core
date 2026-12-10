@@ -18,6 +18,7 @@ from .const import (
     BRIDGE_NAME,
     CONF_RULES,
     DOMAIN,
+    ERR_PREVIEW_OUTDATED,
     FIRST_BRIDGE_NAME,
     MANAGEMENT_AUTO,
     TYPE_THERMOSTAT,
@@ -80,7 +81,7 @@ async def async_take_over(
     if preview_token is not None and preview_token != (
         manager.management_preview_token(async_preview_take_over(manager))
     ):
-        raise ChangeNotApplied("preview_outdated")
+        raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
     for entry_id in plan.removed_bridges:
         manager.async_drop_bridge(entry_id)
     for entry_id, entities in plan.entities.items():

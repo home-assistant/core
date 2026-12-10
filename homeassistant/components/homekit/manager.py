@@ -72,6 +72,7 @@ from .const import (
     DOMAIN,
     ERR_OPTION_CONFLICT,
     ERR_PAUSED,
+    ERR_PREVIEW_OUTDATED,
     EXTRA_BRIDGE_NAMES,
     FIRST_BRIDGE_NAME,
     MANAGEMENT_AUTO,
@@ -1676,7 +1677,7 @@ class AppleHomeManager:
                 preview_token is not None
                 and self.rules_preview_token(entry_id, preview) != preview_token
             ):
-                raise ChangeNotApplied("preview_outdated")
+                raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
             self._user_changes += 1
             if unmatched == Unmatched.KEEP:
                 rules = rules.with_always(preview.no_longer_matching)
@@ -1788,7 +1789,7 @@ class AppleHomeManager:
                 self.management_preview_token(self.async_preview_management(management))
                 != preview_token
             ):
-                raise ChangeNotApplied("preview_outdated")
+                raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
             self._user_changes += 1
             if management == data.management:
                 return
@@ -1840,7 +1841,8 @@ class AppleHomeManager:
     async def async_share_entity(self, entity_id: str, share: bool) -> None:
         """Turn sharing an entity on or off, as the entity dialog does.
 
-        Raises EntryNotCreated when there is no bridge to share it on.
+        Raises EntryNotCreated when there is no bridge to share it on, or
+        when its own entry for pairing it on its own cannot be created.
         """
         lock = self._accessory_locks.setdefault(entity_id, asyncio.Lock())
 
@@ -1862,13 +1864,7 @@ class AppleHomeManager:
     async def _async_share_entity(self, entity_id: str, share: bool) -> None:
         state = self.hass.states.get(entity_id)
         bridged_on = self.bridges_sharing(entity_id)
-        accessories = [
-            entry
-            for entry in self.hass.config_entries.async_entries(
-                DOMAIN, include_ignore=False
-            )
-            if entry_is_accessory(entry) and accessory_entity_id(entry) == entity_id
-        ]
+        accessories = self.accessory_entries_of(entity_id)
         if state is not None:
             needs_accessory = state_needs_accessory_mode(state)
         else:

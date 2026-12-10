@@ -920,7 +920,7 @@ class HomeKit:
 
     @property
     def start_stalled(self) -> bool:
-        """Return if it stopped starting, as an entity it needs has no state."""
+        """Return if it stopped starting, for an entity missing or unsupported."""
         return (
             self.status == STATUS_WAIT
             and self._starting is not None
@@ -1274,6 +1274,8 @@ class HomeKit:
         # when its start was cut short
         if self.aid_storage:
             await self.aid_storage.async_save_pending()
+        if self.iid_storage:
+            await self.iid_storage.async_save_pending()
 
     @callback
     def _async_configure_linked_sensors(
