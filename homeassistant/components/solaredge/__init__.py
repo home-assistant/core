@@ -116,10 +116,7 @@ async def async_remove_config_entry_device(
     device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Remove a config entry from a device."""
-    return (
-        CONF_API_KEY not in config_entry.data
-        and CONF_TOKEN not in config_entry.data
-    )
+    return CONF_API_KEY not in config_entry.data and CONF_TOKEN not in config_entry.data
 
 
 async def async_migrate_entry(
