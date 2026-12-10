@@ -2035,6 +2035,45 @@ async def test_serviceregistry_call_from_thread_translated_error_chain(
     assert "str() failed" not in formatted
 
 
+async def test_serviceregistry_call_from_thread_translated_error_group(
+    hass: HomeAssistant,
+) -> None:
+    """Test a thread calling a service can format a group of translated errors."""
+
+    async def raise_translated_error_group(call: ServiceCall) -> None:
+        member = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_error",
+            translation_placeholders={"path": "/config/member"},
+        )
+        member.__cause__ = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_no_space",
+            translation_placeholders={"path": "/config/cause"},
+        )
+        raise ExceptionGroup("Writes failed", [member])
+
+    hass.services.async_register(
+        "test_domain", "test_service", raise_translated_error_group
+    )
+
+    def call_service() -> str:
+        try:
+            hass.services.call("test_domain", "test_service", {}, blocking=True)
+        except ExceptionGroup as err:
+            return "".join(traceback.format_exception(err))
+        return "no error"
+
+    formatted = await hass.async_add_executor_job(call_service)
+    assert "ExceptionGroup: Writes failed" in formatted
+    assert (
+        "HomeAssistantError: Cannot write /config/cause: "
+        "no space left on the device" in formatted
+    )
+    assert "HomeAssistantError: Cannot write /config/member" in formatted
+    assert "str() failed" not in formatted
+
+
 async def test_serviceregistry_async_service_raise_exception(
     hass: HomeAssistant,
 ) -> None:

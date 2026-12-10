@@ -2931,8 +2931,10 @@ class ServiceRegistry:
                 )
             except Exception as err:
                 # A translated message can only be rendered in the event loop,
-                # so render every one in the error's chain before the error
-                # reaches the calling thread
+                # so render every one a traceback of the error would format,
+                # walking it as the traceback module does (causes, contexts
+                # and exception group members), before the error reaches the
+                # calling thread
                 seen: set[int] = set()
                 stack: list[BaseException | None] = [err]
                 while stack:
@@ -2942,6 +2944,8 @@ class ServiceRegistry:
                     if isinstance(exc, HomeAssistantError):
                         str(exc)
                     stack += (exc.__cause__, exc.__context__)
+                    if isinstance(exc, BaseExceptionGroup):
+                        stack += exc.exceptions
                 raise
 
         return asyncio.run_coroutine_threadsafe(async_call(), self._hass.loop).result()
