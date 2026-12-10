@@ -105,11 +105,11 @@ def _has_bill_spacing(rows: list[Any], usage_start: float | None) -> bool:
 
 
 def _has_interval_costs(rows: list[Any]) -> bool:
-    """Whether stored cost rows (newest first) are nonzero interval costs."""
+    """Whether stored cost rows (newest first) end with a nonzero interval cost."""
     return (
         len(rows) >= 2
         and rows[0]["start"] - rows[1]["start"] <= INTERVAL_COST_SPACING
-        and bool(rows[0]["sum"])
+        and rows[0]["sum"] != rows[1]["sum"]
     )
 
 
@@ -124,9 +124,12 @@ def _costs_only_on_bills(
     """
     if any(read.provided_cost for read in reads):
         return False
-    if not any(read.consumption or read.imported or read.exported for read in reads):
+    usage_reads = [
+        read for read in reads if read.consumption or read.imported or read.exported
+    ]
+    if not usage_reads:
         return None
-    if all(read.provided_cost is None for read in reads) and any(
+    if all(read.provided_cost is None for read in usage_reads) and any(
         _has_interval_costs(rows) for rows in stored_cost_rows
     ):
         return None
@@ -418,19 +421,15 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     )
             if bill_costs:
                 # The day/hour reads have no cost, so keep the bill costs
-                cost_starts = [
-                    start
-                    for start in (
-                        last_starts[cost_statistic_id],
-                        last_starts[compensation_statistic_id],
-                    )
-                    if start is not None
-                ]
+                last_compensation_start = last_starts[compensation_statistic_id]
                 if bill_reads is None:
                     bill_reads = await self._async_get_bill_reads(
                         account,
-                        datetime.fromtimestamp(min(cost_starts), tz=tz)
-                        if cost_starts
+                        datetime.fromtimestamp(
+                            min(last_cost_start, last_compensation_start), tz=tz
+                        )
+                        if last_cost_start is not None
+                        and last_compensation_start is not None
                         else None,
                         dt_util.now(tz),
                     )
@@ -438,15 +437,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 # leave the finalized bill out, since only later rows are written.
                 while bill_reads and not bill_reads[-1].provided_cost:
                     bill_reads = bill_reads[:-1]
-                if cost_starts:
-                    # Keep bill rows spaced apart from the rows before them,
-                    # so they're still recognized as bills
-                    bill_reads = [
-                        bill_read
-                        for bill_read in bill_reads
-                        if bill_read.start_time.timestamp()
-                        > max(cost_starts) + BILL_SPACING
-                    ]
                 cost_source = bill_reads
             else:
                 cost_source = cost_reads
@@ -473,6 +463,16 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     last_starts[compensation_statistic_id],
                 ),
             ]
+            if bill_costs:
+                # Keep bill rows spaced apart from the rows before them, so
+                # they're still recognized as bills
+                for series in all_series[2:]:
+                    if series.last_start is not None:
+                        series.rows = [
+                            row
+                            for row in series.rows
+                            if row[0].timestamp() > series.last_start + BILL_SPACING
+                        ]
             if last_consumption_start is None:
                 # A backfill fetches the full history at coarse resolution (bill,
                 # then day, then hour): a statistic already stored keeps its finer
