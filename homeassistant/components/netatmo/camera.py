@@ -134,7 +134,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         """Return a still image response from the camera."""
         if not self._is_power_ok:
             _LOGGER.debug(
-                "Camera %s is not powered, cannot fetch live image", self.device.name
+                "Camera %s has power issue, cannot fetch live image", self.device.name
             )
             return None
         try:
@@ -239,7 +239,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         """Return the stream source."""
         if not self._is_power_ok:
             _LOGGER.debug(
-                "Camera %s is not powered, cannot fetch live stream", self.device.name
+                "Camera %s has power issue, cannot fetch live stream", self.device.name
             )
             return None
         if self.device.is_local:

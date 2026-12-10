@@ -1670,14 +1670,19 @@ async def test_camera_initial_setup_and_images(
 
 
 @pytest.mark.parametrize(
-    ("attributes_payload", "expected_alim_status", "expected_exception"),
+    (
+        "attributes_payload",
+        "expected_alim_status",
+        "expected_get_image_exception",
+        "expected_get_stream_exception",
+    ),
     [
-        ({"monitoring": "on", "alim_status": 1}, 1, "image_unavailable"),
-        ({"monitoring": "on", "alim_status": None}, None, "image_unavailable"),
-        ({"monitoring": "off", "alim_status": 1}, 1, "camera_off"),
-        ({"monitoring": "off", "alim_status": None}, None, "camera_off"),
-        ({"monitoring": None, "alim_status": None}, None, "camera_off"),
-        ({"monitoring": None, "alim_status": 1}, 1, "camera_off"),
+        ({"monitoring": "on", "alim_status": 1}, 1, "image_unavailable", None),
+        ({"monitoring": "on", "alim_status": None}, None, "image_unavailable", None),
+        ({"monitoring": "off", "alim_status": 1}, 1, "camera_off", "camera_off"),
+        ({"monitoring": "off", "alim_status": None}, None, "camera_off", "camera_off"),
+        ({"monitoring": None, "alim_status": None}, None, "camera_off", "camera_off"),
+        ({"monitoring": None, "alim_status": 1}, 1, "camera_off", "camera_off"),
     ],
     ids=[
         "monitoring_on_low_power",
@@ -1694,7 +1699,8 @@ async def test_camera_unhealthy_status_scenarios(
     freezer: FrozenDateTimeFactory,
     attributes_payload: dict[str, Any],
     expected_alim_status: int | None,
-    expected_exception: str,
+    expected_get_image_exception: str,
+    expected_get_stream_exception: str | None,
 ) -> None:
     """Test camera availability state across various degraded status payloads."""
     camera_entity = "camera.hall"
@@ -1750,9 +1756,13 @@ async def test_camera_unhealthy_status_scenarios(
         # Validate image/stream fetch raises exception
         with pytest.raises(HomeAssistantError) as excinfo:
             await camera.async_get_image(hass, camera_entity)
-        assert excinfo.value.translation_key == expected_exception
+        assert excinfo.value.translation_key == expected_get_image_exception
         # Stream fetch exception is not consistent with image fetch exception
-        # in low_power case (DID NOT RAISE Exception), not tested
+        # in monitoring "on" case (DID NOT RAISE Exception), that is a core issue, not netamo
+        if expected_get_stream_exception is not None:
+            with pytest.raises(HomeAssistantError) as excinfo:
+                await camera.async_get_stream_source(hass, camera_entity)
+            assert excinfo.value.translation_key == expected_get_stream_exception
 
         # Test turn_on services while camera was on (call to pyatmo)
         with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
