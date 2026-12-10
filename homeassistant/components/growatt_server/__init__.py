@@ -47,6 +47,7 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
     AUTH_API_TOKEN,
@@ -428,6 +429,16 @@ async def async_setup_entry(
         current_plant_id = config_entry.data[CONF_PLANT_ID]
 
         total_coordinator = config_entry.runtime_data.total_coordinator
+        # A forced refresh would bypass the rate limit retry delay
+        last_exception = total_coordinator.last_exception
+        if (
+            not total_coordinator.last_update_success
+            and isinstance(last_exception, UpdateFailed)
+            and last_exception.retry_after is not None
+        ):
+            _LOGGER.debug("Rate limited, skipping device scan")
+            return
+
         # Signal the coordinator to also fetch the device list on its next
         # _sync_update_data run, then force an immediate refresh.  This keeps
         # the device_list call in the same executor thread as the existing
