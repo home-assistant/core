@@ -1031,10 +1031,56 @@ async def test_tts_partial_format_from_media_player(
         assert kwargs.get("tts_audio_output") == tts_audio_output
 
 
+@pytest.mark.parametrize(
+    ("device_audio_settings", "expected_audio_settings"),
+    [
+        pytest.param(
+            VoiceAssistantAudioSettings(
+                noise_suppression_level=3, auto_gain=20, volume_multiplier=2.0
+            ),
+            AudioSettings(
+                noise_suppression_level=3,
+                auto_gain_dbfs=20,
+                volume_multiplier=2.0,
+                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
+            ),
+            id="device_settings",
+        ),
+        # What aioesphomeapi decodes when a satellite leaves out audio settings
+        pytest.param(
+            VoiceAssistantAudioSettings(
+                noise_suppression_level=0, auto_gain=0, volume_multiplier=0.0
+            ),
+            AudioSettings(
+                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT)
+            ),
+            id="unset",
+        ),
+        pytest.param(
+            VoiceAssistantAudioSettings(
+                noise_suppression_level=2, auto_gain=0, volume_multiplier=0.0
+            ),
+            AudioSettings(
+                noise_suppression_level=2,
+                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
+            ),
+            id="unset_volume_multiplier",
+        ),
+        pytest.param(
+            VoiceAssistantAudioSettings(volume_multiplier=-1.0),
+            AudioSettings(
+                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT)
+            ),
+            id="negative_volume_multiplier",
+        ),
+    ],
+)
 async def test_pipeline_audio_settings(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
+    device_audio_settings: VoiceAssistantAudioSettings,
+    expected_audio_settings: AudioSettings,
 ) -> None:
     """Test audio settings from the device are passed to the pipeline."""
     mock_device = await mock_esphome_device(
@@ -1054,21 +1100,15 @@ async def test_pipeline_audio_settings(
         await satellite.handle_pipeline_start(
             conversation_id="",
             flags=0,
-            audio_settings=VoiceAssistantAudioSettings(
-                noise_suppression_level=3, auto_gain=20, volume_multiplier=2.0
-            ),
+            audio_settings=device_audio_settings,
             wake_word_phrase=None,
         )
         await hass.async_block_till_done()
 
     mock_pipeline_from_audio_stream.assert_called_once()
-    assert mock_pipeline_from_audio_stream.call_args.kwargs[
-        "audio_settings"
-    ] == AudioSettings(
-        noise_suppression_level=3,
-        auto_gain_dbfs=20,
-        volume_multiplier=2.0,
-        silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
+    assert (
+        mock_pipeline_from_audio_stream.call_args.kwargs["audio_settings"]
+        == expected_audio_settings
     )
 
 
