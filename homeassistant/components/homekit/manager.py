@@ -624,16 +624,20 @@ class AppleHomeManager:
             return_exceptions=True,
         )
         for (_, entry_id), result in zip(running, results, strict=True):
-            if isinstance(result, Exception) and (
-                entry := self.hass.config_entries.async_get_entry(entry_id)
-            ):
-                _LOGGER.error(failure, entry.title, exc_info=result)
+            if isinstance(result, BaseException):
+                entry = self.hass.config_entries.async_get_entry(entry_id)
+                _LOGGER.error(
+                    failure, entry.title if entry else entry_id, exc_info=result
+                )
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
-        for entry in self._bridge_entries():
-            await self._async_convert(entry)
-        self._converted.set()
+        try:
+            for entry in self._bridge_entries():
+                await self._async_convert(entry)
+        finally:
+            # Bridges wait for this, also when a conversion was cut short
+            self._converted.set()
         self._prune_missing = True
         await self.async_reconcile()
 
@@ -652,12 +656,55 @@ class AppleHomeManager:
         """
         if CONF_RULES in entry.options:
             return
+        data = self.data
+        previous, previous_rules = data.bridges.get(entry.entry_id), data.rules
         try:
             paired = await self._async_paired(entry)
             rules, shared = async_rules_from_legacy_config(
                 self.hass, entry_config(entry), paired, self.capacity(entry.entry_id)
             )
+            # Home Assistant took over before it converted, so Apple Home's rules
+            # keep what it shares and picks, as taking over does for the others;
+            # what it had paired stays, and what went to another bridge
+            # meanwhile stays there; what else Apple Home never shares stays off
+            if data.management == MANAGEMENT_AUTO:
+                elsewhere = {
+                    entity_id
+                    for entry_id, entities in data.bridges.items()
+                    if entry_id != entry.entry_id
+                    for entity_id in entities
+                }
+                paired_set = set(paired)
+                shared = [
+                    entity_id
+                    for entity_id in shared
+                    if entity_id in paired_set
+                    or (
+                        entity_id not in elsewhere
+                        and not data.rules.never_shares(entity_id)
+                    )
+                ]
+                data.rules = data.rules.with_always(
+                    entity_id
+                    for entity_id in async_merge_exceptions(
+                        self.hass,
+                        data.rules,
+                        [rules],
+                        {entry.entry_id: shared},
+                        self.accessory_entries(),
+                    )
+                    if entity_id in paired_set or not data.rules.never_shares(entity_id)
+                )
+            data.bridges[entry.entry_id] = shared
+            # Saved before the rules, which mark it converted
+            await self._store.async_save()
+            self._async_write_bridge_rules(entry.entry_id, rules)
         except Exception:
+            data.rules = previous_rules
+            if previous is None:
+                data.bridges.pop(entry.entry_id, None)
+            else:
+                data.bridges[entry.entry_id] = previous
             _LOGGER.exception(
                 "Could not move HomeKit bridge %s to Apple Home, so it does not"
                 " start; Home Assistant tries again when it starts next",
@@ -666,43 +713,6 @@ class AppleHomeManager:
             self._not_converted.add(entry.entry_id)
             async_create_not_converted_issue(self.hass, entry)
             return
-        data = self.data
-        # Home Assistant took over before it converted, so Apple Home's rules
-        # keep what it shares and picks, as taking over does for the others;
-        # what it had paired stays, and what went to another bridge
-        # meanwhile stays there; what else Apple Home never shares stays off
-        if data.management == MANAGEMENT_AUTO:
-            elsewhere = {
-                entity_id
-                for entry_id, entities in data.bridges.items()
-                if entry_id != entry.entry_id
-                for entity_id in entities
-            }
-            paired_set = set(paired)
-            shared = [
-                entity_id
-                for entity_id in shared
-                if entity_id in paired_set
-                or (
-                    entity_id not in elsewhere
-                    and not data.rules.never_shares(entity_id)
-                )
-            ]
-            data.rules = data.rules.with_always(
-                entity_id
-                for entity_id in async_merge_exceptions(
-                    self.hass,
-                    data.rules,
-                    [rules],
-                    {entry.entry_id: shared},
-                    self.accessory_entries(),
-                )
-                if entity_id in paired_set or not data.rules.never_shares(entity_id)
-            )
-        data.bridges[entry.entry_id] = shared
-        # Saved before the rules, which mark it converted
-        await self._store.async_save()
-        self._async_write_bridge_rules(entry.entry_id, rules)
         if entry.entry_id in self._not_converted:
             self._not_converted.discard(entry.entry_id)
             async_delete_not_converted_issue(self.hass, entry.entry_id)
