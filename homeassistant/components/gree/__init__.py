@@ -8,7 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import DISCOVERY_SCAN_INTERVAL
+from .const import DISCOVERY_SCAN_INTERVAL, DISCOVERY_TIMEOUT
 from .coordinator import DiscoveryService, GreeConfigEntry, GreeRuntimeData
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GreeConfigEntry) -> None
 
     async def _async_scan_update(_=None):
         bcast_addr = list(await async_get_ipv4_broadcast_addresses(hass))
-        await gree_discovery.discovery.scan(0, bcast_ifaces=bcast_addr)
+        await gree_discovery.discovery.scan(DISCOVERY_TIMEOUT, bcast_ifaces=bcast_addr)
 
     _LOGGER.debug("Scanning network for Gree devices")
     await _async_scan_update()
