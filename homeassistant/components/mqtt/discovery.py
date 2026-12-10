@@ -310,11 +310,19 @@ def _device_discovery_components(
 def _async_known_discovery_data(
     hass: HomeAssistant,
 ) -> Iterator[tuple[tuple[str, str], DiscoveryInfoType]]:
-    """Yield the discovery data of the disabled and the discovered components."""
+    """Yield the discovery data of the disabled, discovered and pending components.
+
+    A pending component can already have entities in the entity registry, while
+    its platform is loaded after a restart.
+    """
     mqtt_data = hass.data[DATA_MQTT]
     for discovery_hash, disabled in mqtt_data.discovery_discovered_and_disabled.items():
         yield discovery_hash, disabled.discovery_data
     yield from mqtt_data.discovery_already_discovered.items()
+    for discovery_hash, pending in mqtt_data.discovery_pending_discovered.items():
+        for payload in (*pending["pending"], pending["processing"]):
+            if payload:
+                yield discovery_hash, payload.discovery_data
 
 
 @callback
@@ -398,43 +406,6 @@ def _async_get_main_device_id(
     return None
 
 
-@callback
-def _async_get_configured_entity_ids(
-    hass: HomeAssistant, config_entry_id: str, device_entry: dr.AnyDeviceEntry
-) -> list[str]:
-    """Return the entities of a device that are not set up by discovery.
-
-    These entities are set up from YAML or a subentry, and add the device again.
-    Removing a device also removes its child devices.
-    """
-    device_ids = [device_entry.id]
-    if not isinstance(device_entry, dr.ChildDeviceEntry):
-        device_ids.extend(
-            child_device.id
-            for child_device in dr.async_entries_for_parent_device(
-                dr.async_get(hass), device_entry.id
-            )
-        )
-    discovered = {
-        (discovery_hash[0], unique_id)
-        for discovery_hash, discovery_data in _async_known_discovery_data(hass)
-        if (unique_id := discovery_data[ATTR_DISCOVERY_PAYLOAD].get(CONF_UNIQUE_ID))
-    }
-    entity_registry = er.async_get(hass)
-    return sorted(
-        entity_entry.entity_id
-        for device_id in device_ids
-        for entity_entry in er.async_entries_for_device(
-            entity_registry, device_id, include_disabled_entities=True
-        )
-        if entity_entry.config_entry_id == config_entry_id
-        and (
-            entity_entry.config_subentry_id is not None
-            or (entity_entry.domain, entity_entry.unique_id) not in discovered
-        )
-    )
-
-
 async def async_clear_removed_device_discovery_topic(
     hass: HomeAssistant, config_entry_id: str, device_entry: dr.AnyDeviceEntry
 ) -> None:
@@ -472,13 +443,44 @@ async def async_clear_removed_device_discovery_topic(
         if (
             child_device := payload[CONF_DEVICE].get(CONF_CHILD_DEVICE)
         ) and child_identifiers.intersection(child_device[CONF_IDENTIFIERS]):
-            child_device_topics[topic] = payload[CONF_ORIGIN][CONF_NAME]
+            # The origin is not validated yet, so its name can be a number
+            child_device_topics[topic] = str(payload[CONF_ORIGIN][CONF_NAME])
         else:
             topics_with_other_components.add(topic)
-    if not topics:
+    if not (
+        child_device_topics if isinstance(device_entry, dr.ChildDeviceEntry) else topics
+    ):
         return
-    configured_entity_ids = _async_get_configured_entity_ids(
-        hass, config_entry_id, device_entry
+    # Removing a device also removes its child devices
+    device_ids = [device_entry.id]
+    if not isinstance(device_entry, dr.ChildDeviceEntry):
+        device_ids.extend(
+            child_device.id
+            for child_device in dr.async_entries_for_parent_device(
+                dr.async_get(hass), device_entry.id
+            )
+        )
+    # The YAML is not validated yet, so a unique ID can be a number
+    yaml_unique_ids = {
+        (domain, str(config[CONF_UNIQUE_ID]))
+        for config_item in hass.data[DATA_MQTT].config
+        for domain, configs in config_item.items()
+        for config in configs
+        if CONF_UNIQUE_ID in config
+    }
+    entity_registry = er.async_get(hass)
+    # Entities from YAML or a subentry add the device again
+    configured_entity_ids = sorted(
+        entity_entry.entity_id
+        for device_id in device_ids
+        for entity_entry in er.async_entries_for_device(
+            entity_registry, device_id, include_disabled_entities=True
+        )
+        if entity_entry.config_entry_id == config_entry_id
+        and (
+            entity_entry.config_subentry_id is not None
+            or (entity_entry.domain, entity_entry.unique_id) in yaml_unique_ids
+        )
     )
     if isinstance(device_entry, dr.ChildDeviceEntry):
         if shared_topics := sorted(
