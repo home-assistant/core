@@ -9,6 +9,7 @@ from homeassistant.components.device_tracker import (
     ScannerEntity,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -37,6 +38,14 @@ async def async_setup_entry(
 
     site_id = config_entry.data[CONF_SITE]
     known_clients_coordinator = controller.known_clients_coordinator
+    await known_clients_coordinator.async_refresh()
+    if not known_clients_coordinator.last_update_success:
+        raise PlatformNotReady from known_clients_coordinator.last_exception
+
+    clients_coordinator = controller.clients_coordinator
+    await clients_coordinator.async_refresh()
+    if not clients_coordinator.last_update_success:
+        raise PlatformNotReady from clients_coordinator.last_exception
 
     added_unique_ids: set[str] = set()
 
@@ -71,7 +80,7 @@ async def async_setup_entry(
                 continue
             entities.append(
                 OmadaClientScannerEntity(
-                    site_id, client.mac, client.name, controller.clients_coordinator
+                    site_id, client.mac, client.name, clients_coordinator
                 )
             )
         return entities

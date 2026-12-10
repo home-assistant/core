@@ -20,12 +20,16 @@ from tplink_omada_client.exceptions import (
     UnsupportedControllerVersion,
 )
 
-from homeassistant.components.tplink_omada.const import DOMAIN
+from homeassistant.components.tplink_omada.const import (
+    CONF_SHOW_ONLY_ADOPTED_DEVICES,
+    DOMAIN,
+)
 from homeassistant.components.tplink_omada.coordinator import (
     POLL_KNOWN_CLIENTS,
     OmadaCoordinator,
 )
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -148,7 +152,7 @@ async def test_automatic_missing_client_cleanup(
     """Test missing client trackers are removed during initial startup cleanup.
 
     The known-clients coordinator sweeps the registry on its first refresh,
-    which runs before the device tracker platform is set up.
+    which runs before the device tracker platform adds entities.
     """
 
     mock_config_entry = MockConfigEntry(
@@ -721,7 +725,7 @@ async def test_cleanup_keeps_trackers_when_first_refresh_fails(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.state is ConfigEntryState.LOADED
     assert entity_registry.async_get(stale_tracker.entity_id) is not None
 
 
@@ -745,3 +749,106 @@ async def test_migrate_entry_v1_to_v2(
     assert entry.version == 2
     assert entry.unique_id == "12345_SiteId"
     assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("mock_omada_client")
+async def test_adopted_devices_only_skips_client_queries(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_omada_site_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Do not create or poll client coordinators when tracking is disabled."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_SHOW_ONLY_ADOPTED_DEVICES: True}
+    )
+    with (
+        patch(
+            "homeassistant.components.tplink_omada.controller.OmadaClientsCoordinator"
+        ) as clients_coordinator,
+        patch(
+            "homeassistant.components.tplink_omada.controller.OmadaKnownClientsCoordinator"
+        ) as known_clients_coordinator,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        await hass.async_start()
+        freezer.tick(timedelta(seconds=POLL_KNOWN_CLIENTS + 10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        clients_coordinator.assert_not_called()
+        known_clients_coordinator.assert_not_called()
+
+    mock_omada_site_client.get_known_clients.assert_not_called()
+    mock_omada_site_client.get_connected_clients.assert_not_called()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("switch.test_poe_switch_port_1_poe") is not None
+    assert hass.states.get("update.test_poe_switch_firmware") is not None
+
+
+@pytest.mark.usefixtures("mock_omada_client")
+@pytest.mark.parametrize(
+    "coordinator_class",
+    [
+        pytest.param("OmadaKnownClientsCoordinator", id="known-clients"),
+        pytest.param("OmadaClientsCoordinator", id="connected-clients"),
+    ],
+)
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(TimeoutError, id="timeout"),
+        pytest.param(OmadaClientException, id="api-error"),
+    ],
+)
+async def test_client_fetch_failure_only_retries_trackers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_omada_site_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    coordinator_class: str,
+    error: type[Exception],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Keep hardware loaded and retry trackers after a client fetch failure."""
+    mock_config_entry.add_to_hass(hass)
+    mock_omada_site_client.get_known_clients.side_effect = partial(
+        _get_known_clients_without, hass, ""
+    )
+    tracker = entity_registry.async_get_or_create(
+        "device_tracker",
+        DOMAIN,
+        "scanner_Default_2C-71-FF-ED-34-83",
+        config_entry=mock_config_entry,
+        disabled_by=None,
+    )
+
+    with patch(
+        f"homeassistant.components.tplink_omada.coordinator.{coordinator_class}.poll_update",
+        side_effect=error,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(tracker.entity_id) is None
+    poe_switch = hass.states.get("switch.test_poe_switch_port_1_poe")
+    assert poe_switch is not None
+    assert poe_switch.state != STATE_UNAVAILABLE
+    firmware = hass.states.get("update.test_poe_switch_firmware")
+    assert firmware is not None
+    assert firmware.state != STATE_UNAVAILABLE
+
+    # Platform retries without reloading the config entry.
+    await hass.async_start()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    recovered_tracker = hass.states.get(tracker.entity_id)
+    assert recovered_tracker is not None
+    assert recovered_tracker.state != STATE_UNAVAILABLE
+    assert entity_registry.async_get(tracker.entity_id).id == tracker.id
