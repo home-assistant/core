@@ -2724,19 +2724,6 @@
       "config_flow": true,
       "iot_class": "assumed_state"
     },
-    "crownstone": {
-      "name": "Crownstone",
-      "integration_type": "hub",
-      "categories": [
-        "plugs_switches"
-      ],
-      "connectivity": [
-        "cloud",
-        "serial"
-      ],
-      "config_flow": false,
-      "iot_class": "cloud_push"
-    },
     "currencylayer": {
       "name": "currencylayer",
       "integration_type": "hub",
