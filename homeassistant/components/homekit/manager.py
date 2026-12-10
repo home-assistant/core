@@ -22,6 +22,7 @@ from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
     ConfigEntryChange,
+    ConfigEntryState,
     UnknownEntry,
 )
 from homeassistant.const import (
@@ -1144,12 +1145,20 @@ class AppleHomeManager:
                 return False
             await self.async_remove_entry(entry_id)
         except Exception:
-            # It stopped, so it runs again as the bridge it stays
-            self.async_keep_unused_bridge(entry_id)
-            if self.hass.config_entries.async_get_entry(entry_id):
-                await self._async_start_again(entry_id, title)
+            await self.async_keep_bridge_not_removed(entry_id)
             raise
         return True
+
+    async def async_keep_bridge_not_removed(self, entry_id: str) -> None:
+        """Keep a bridge that could not be removed, as one that shares nothing.
+
+        One that stopped to be removed starts again; one that failed to stop
+        needs Home Assistant to restart.
+        """
+        self.async_keep_unused_bridge(entry_id)
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        if entry is not None and entry.state is ConfigEntryState.NOT_LOADED:
+            await self._async_start_again(entry_id, entry.title)
 
     async def _async_start_again(self, entry_id: str, title: str) -> None:
         """Set up a bridge again that stopped to be removed."""

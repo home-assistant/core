@@ -6716,6 +6716,36 @@ async def test_take_over_keeps_a_merged_bridge_that_does_not_stop(
     assert hass.config_entries.async_get_entry(extra) is not None
 
 
+@pytest.mark.usefixtures("bridge_size")
+async def test_take_over_starts_a_merged_bridge_again_that_was_not_removed(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge merged away that stopped, but was not removed, runs again."""
+    entity_registry.async_get_or_create(
+        "light", "demo", "porch", suggested_object_id="porch"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    await ws_client.command(type="homekit/management/set", management="manual")
+    entity_registry.async_remove("light.porch")
+    hass.states.async_remove("light.porch")
+    await async_reconcile(hass, freezer)
+
+    with patch.object(
+        hass.config_entries, "async_remove", side_effect=OSError("Disk full")
+    ):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    entry = hass.config_entries.async_get_entry(extra)
+    assert entry is not None
+    assert entry.state is ConfigEntryState.LOADED
+
+
 async def test_bridges_are_not_given_to_home_assistant_while_paused(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
