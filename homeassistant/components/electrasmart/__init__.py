@@ -33,7 +33,7 @@ async def async_setup_entry(
         async_get_clientsession(hass),
         entry.data[CONF_IMEI],
         entry.data[CONF_TOKEN],
-        writes=async_entry_state(hass, entry.entry_id).registry,
+        writes=async_entry_state(hass, entry).registry,
     )
     try:
         # A write outlives the client that sent it, so the account is settled
@@ -60,7 +60,7 @@ async def async_setup_entry(
         and the devices it fetched are released here. The registry and the
         command locks are kept for the setup that follows.
         """
-        forget_live(hass, entry.entry_id)
+        forget_live(hass, entry)
         del entry.runtime_data
 
     entry.async_on_unload(_forget_coordinator)
@@ -76,7 +76,7 @@ async def async_unload_entry(
         # what it settles is settled before the platforms go, so a mode a queued
         # command accepted is on the account while the entities write the mode
         # they carry into Home Assistant's restore state.
-        await async_forget_entry(hass, entry.entry_id)
+        await async_forget_entry(hass, entry)
 
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
@@ -85,7 +85,7 @@ async def async_remove_entry(
     hass: HomeAssistant, entry: ElectraSmartConfigEntry
 ) -> None:
     """Drop the state the entry kept."""
-    await async_forget_entry(hass, entry.entry_id)
+    await async_forget_entry(hass, entry)
 
 
 async def update_listener(

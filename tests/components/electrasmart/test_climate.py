@@ -764,6 +764,34 @@ async def test_a_replaced_token_settles_the_account_before_it_reads_it(
     assert order == ["settle", "fetch"]
 
 
+async def _async_add_the_account_again(
+    hass: HomeAssistant, mock_api: Mock, config_entry: MockConfigEntry
+) -> tuple[MockConfigEntry, Mock]:
+    """Add and set up the account the entry holds, as an entry of its own.
+
+    An account is identified by its unique id rather than by the entry, so the
+    entry Home Assistant removed can be added again while the one before it is
+    still settling - which is what the state of the account has to survive.
+    """
+    again = MockConfigEntry(
+        domain=config_entry.domain,
+        unique_id=config_entry.unique_id,
+        data=dict(config_entry.data),
+    )
+    again.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ) as api_cls,
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_setup(again.entry_id)
+        await async_settle()
+
+    return again, api_cls
+
+
 @pytest.mark.usefixtures("temperature")
 async def test_a_disabled_entry_waits_for_its_command_and_keeps_nothing(
     hass: HomeAssistant,
@@ -778,7 +806,8 @@ async def test_a_disabled_entry_waits_for_its_command_and_keeps_nothing(
     are waited for and what they wrote is settled, and only then does it keep
     nothing.
     """
-    await _async_setup_climate(hass, config_entry, mock_api)
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
     # One command, held while the entry is disabled, so the AC has the write
     # state a settle waits on and the wait for it is the command path's rather
     # than a lock this test takes.
@@ -801,7 +830,6 @@ async def test_a_disabled_entry_waits_for_its_command_and_keeps_nothing(
         )
     )
     await async_wait_until(write_started.is_set)
-    assert config_entry.entry_id in hass.data[ENTRY_STATES]
 
     disabling = asyncio.ensure_future(
         hass.config_entries.async_set_disabled_by(
@@ -813,13 +841,25 @@ async def test_a_disabled_entry_waits_for_its_command_and_keeps_nothing(
     # The command still holds the AC, so nothing of the entry has been forgotten
     # and the unload has not finished.
     assert not disabling.done()
-    assert config_entry.entry_id in hass.data.get(ENTRY_STATES, {})
 
     release_write.set()
     await command
     assert await disabling
 
-    assert config_entry.entry_id not in hass.data.get(ENTRY_STATES, {})
+    # Enabling it again builds a client on a registry of its own: what the entry
+    # kept went with it, and the account is settled on the way back in.
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ) as api_cls_again,
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, None
+        )
+        await hass.async_block_till_done()
+
+    assert api_cls_again.call_args.kwargs["writes"] is not registry
 
     # Removing it afterwards finds nothing left to settle.
     await hass.config_entries.async_remove(config_entry.entry_id)
@@ -3912,7 +3952,7 @@ async def test_a_read_back_is_not_started_for_an_ac_the_coordinator_lost(
     """
     await _async_setup_climate(hass, config_entry, mock_api)
     mock_api.get_last_telemtry.reset_mock()
-    writes = hass.data[ENTRY_STATES][config_entry.entry_id].writes
+    writes = hass.data[ENTRY_STATES][config_entry.unique_id].writes
 
     config_entry.runtime_data.async_reconcile_after_a_write(LOST_MAC)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -4157,13 +4197,82 @@ async def test_removing_the_entry_drops_the_write_state_it_kept(
     config_entry: MockConfigEntry,
 ) -> None:
     """The state a reload keeps does not outlive the entry itself."""
-    await _async_setup_climate(hass, config_entry, mock_api)
-
-    assert config_entry.entry_id in hass.data[ENTRY_STATES]
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
 
     assert await hass.config_entries.async_remove(config_entry.entry_id)
 
-    assert ENTRY_STATES not in hass.data
+    # The account added again builds a client on a registry of its own: what the
+    # entry that is gone kept went with it.
+    _, api_cls_again = await _async_add_the_account_again(hass, mock_api, config_entry)
+
+    assert api_cls_again.call_args.kwargs["writes"] is not registry
+
+
+async def test_an_account_added_again_while_the_old_entry_settles_queues_on_it(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """An account added again while the entry before it settles queues on it.
+
+    Home Assistant removes an entry before it awaits its removal, so the same
+    account can be loaded again while the writes of the entry before it are
+    still being settled. A lock and a registry of its own would let the two
+    write one AC at the same time and land in whatever order the cloud answers
+    in: the entry that takes the account over waits for the write the old one
+    left, and writes through the registry it is settled on.
+    """
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+
+    async def _send(device: Mock) -> WriteResult:
+        """Hold the write the removal has to wait for."""
+        write_started.set()
+        await release_write.wait()
+        return WriteResult.from_response(ACCEPTED_ANSWER)
+
+    mock_api.set_state = AsyncMock(side_effect=_send)
+    command = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 25},
+            blocking=True,
+        )
+    )
+    await async_wait_until(write_started.is_set)
+
+    removing = asyncio.ensure_future(
+        hass.config_entries.async_remove(config_entry.entry_id)
+    )
+    await async_settle()
+
+    # The account is loaded again while that write is still out, and it is the
+    # same state: the lock and the registry that write is on.
+    _, api_cls_again = await _async_add_the_account_again(hass, mock_api, config_entry)
+    assert api_cls_again.call_args.kwargs["writes"] is registry
+
+    # So its command waits for that write rather than writing the AC beside it.
+    second = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 27},
+            blocking=True,
+        )
+    )
+    await async_settle()
+    assert mock_api.set_state.await_count == 1
+
+    release_write.set()
+    await command
+    await second
+    assert await removing
+
+    assert mock_api.set_state.await_count == 2
 
 
 @pytest.mark.usefixtures("temperature", "freezer")
@@ -4196,7 +4305,7 @@ async def test_the_state_of_a_device_gone_from_the_account_is_pruned(
     ):
         assert await hass.config_entries.async_reload(config_entry.entry_id)
 
-    assert mock_device.mac not in hass.data[ENTRY_STATES][config_entry.entry_id].writes
+    assert mock_device.mac not in hass.data[ENTRY_STATES][config_entry.unique_id].writes
 
 
 async def test_removing_an_entry_that_never_set_up_is_harmless(

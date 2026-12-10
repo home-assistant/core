@@ -66,8 +66,9 @@ class ElectraEntryState:
     writes: dict[str, ElectraWriteState] = field(default_factory=dict)
     """The command state of each AC, by MAC."""
 
-    closing: bool = False
-    """Whether the entry is being forgotten, which refuses new commands."""
+    closing: set[str] = field(default_factory=set)
+    """The entries being forgotten, whose commands are refused - by entry, so
+    that an account loaded again while an older entry settles runs its own."""
 
     live: ElectraSmartCoordinator | None = None
     """The coordinator the entry is loaded with - the one that holds the devices
@@ -89,7 +90,25 @@ class ElectraEntryState:
 ENTRY_STATES: HassKey[dict[str, ElectraEntryState]] = HassKey(f"{DOMAIN}_entry_states")
 
 
-def forget_live(hass: HomeAssistant, entry_id: str) -> None:
+def _account_key(entry: ElectraSmartConfigEntry) -> str:
+    """Return what the state of an account is kept under.
+
+    The account rather than the entry, because Home Assistant removes an entry
+    before it awaits ``async_remove_entry()``: the same account can be loaded
+    again while the entry before it is still settling its writes. Keyed by entry
+    the two would hold a lock and a registry each, and the writes of one AC
+    would race through both.
+    """
+    return entry.unique_id or entry.entry_id
+
+
+def _loaded_again(entry_state: ElectraEntryState, entry_id: str) -> bool:
+    """Whether an entry other than this one is loaded on the state."""
+    live = entry_state.live
+    return live is not None and live.config_entry.entry_id != entry_id
+
+
+def forget_live(hass: HomeAssistant, entry: ElectraSmartConfigEntry) -> None:
     """Drop the coordinator an entry was loaded with, keeping its state.
 
     A reload keeps the registry and the command locks - a command of the
@@ -98,26 +117,41 @@ def forget_live(hass: HomeAssistant, entry_id: str) -> None:
     coordinator holds, and a setup that fails would leave them here for good.
     A command of a coordinator that is not the live one reconciles before it
     writes, so it does not need the reference either.
+
+    Only the coordinator of this entry is dropped, and not the live one of the
+    state they share: the account can be loaded again while this entry settles,
+    and what the entry that took it over is loaded with is not this.
     """
-    state = hass.data.get(ENTRY_STATES, {}).get(entry_id)
-    if state is not None:
+    state = hass.data.get(ENTRY_STATES, {}).get(_account_key(entry))
+    if (
+        state is not None
+        and state.live is not None
+        and state.live.config_entry.entry_id == entry.entry_id
+    ):
         state.live = None
 
 
-def async_entry_state(hass: HomeAssistant, entry_id: str) -> ElectraEntryState:
-    """Return the state of an entry, kept across its reloads.
+def async_entry_state(
+    hass: HomeAssistant, entry: ElectraSmartConfigEntry
+) -> ElectraEntryState:
+    """Return the state of an account, kept across its reloads.
 
     An entry reloaded in the middle of a write builds a client of its own and
     hands it this registry, so the client that follows answers for the write the
-    one it replaced sent, and it queues on the same locks. An entry that is gone
-    for good takes it all with it - see ``async_forget_entry()``.
+    one it replaced sent, and it queues on the same locks. So does an account
+    removed and added again: the entry before it settles its writes through the
+    same registry, and the two queue on the same locks rather than racing. An
+    account that is gone for good takes it all with it - see
+    ``async_forget_entry()``.
     """
     return hass.data.setdefault(ENTRY_STATES, {}).setdefault(
-        entry_id, ElectraEntryState()
+        _account_key(entry), ElectraEntryState()
     )
 
 
-async def async_forget_entry(hass: HomeAssistant, entry_id: str) -> None:
+async def async_forget_entry(
+    hass: HomeAssistant, entry: ElectraSmartConfigEntry
+) -> None:
     """Settle what an entry still has in flight, then drop what it kept.
 
     Unloading the platforms does not stop a command that is already running, and
@@ -126,14 +160,19 @@ async def async_forget_entry(hass: HomeAssistant, entry_id: str) -> None:
     settled: every write is answered, and the state the API serves is given the
     lag it keeps serving the state from before them for. An entry enabled again
     after this reads the state every write left behind.
+
+    What it kept is dropped only once no other entry is on it: the account can
+    be loaded again while this settles, and the entry that took it over holds
+    the locks and the registry this one's writes are still on.
     """
     states = hass.data.get(ENTRY_STATES, {})
-    entry_state = states.get(entry_id)
+    entry_state = states.get(_account_key(entry))
     if entry_state is None:
         return
 
-    # Nothing new enters while this runs.
-    entry_state.closing = True
+    # Nothing of this entry enters while this runs. An account loaded again
+    # while it does is another entry, and its commands are its own.
+    entry_state.closing.add(entry.entry_id)
 
     try:
         while True:
@@ -149,10 +188,18 @@ async def async_forget_entry(hass: HomeAssistant, entry_id: str) -> None:
         # The platforms are already unloaded, so this completes the unload
         # rather than raising: an entry left at UNLOAD_IN_PROGRESS cannot be
         # loaded again. The state stays, and stays usable.
-        entry_state.closing = False
+        entry_state.closing.discard(entry.entry_id)
         return
 
-    states.pop(entry_id, None)
+    entry_state.closing.discard(entry.entry_id)
+
+    if _loaded_again(entry_state, entry.entry_id):
+        # The account was loaded again while this settled, and the entry that
+        # took it over is on this state: dropping it would leave the two with a
+        # lock each for the same AC.
+        return
+
+    states.pop(_account_key(entry), None)
     if not states:
         hass.data.pop(ENTRY_STATES, None)
 
@@ -188,7 +235,7 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
             update_interval=timedelta(seconds=SCAN_INTERVAL_SEC),
         )
         self.api = api
-        self._entry_state = async_entry_state(hass, config_entry.entry_id)
+        self._entry_state = async_entry_state(hass, config_entry)
         # The entry holds the devices the entities read through this one, so the
         # marks of a write that goes out elsewhere belong to it.
         self._entry_state.live = self
@@ -468,7 +515,10 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         own, so the command would be built on what the live one has written
         since. One that began before the replacement finishes normally.
         """
-        if self._entry_state.closing or self._is_replaced():
+        if (
+            self.config_entry.entry_id in self._entry_state.closing
+            or self._is_replaced()
+        ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="entry_closing",
