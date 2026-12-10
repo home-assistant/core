@@ -537,3 +537,56 @@ async def test_rules_from_legacy_config_gone_entities_go_before_new_ones(
         )
 
     assert shared == ["light.kitchen", "lock.front_door"]
+
+
+@pytest.mark.parametrize(
+    ("exclude_accessory_mode", "shared"),
+    [
+        pytest.param(
+            False,
+            {"camera.garden", "light.attic", "lock.back_door", "media_player.tv"},
+            id="bridges_accessory_mode",
+        ),
+        pytest.param(True, {"light.attic"}, id="excludes_accessory_mode"),
+    ],
+)
+async def test_rules_from_legacy_config_named_entities_not_there_yet(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    exclude_accessory_mode: bool,
+    shared: set[str],
+) -> None:
+    """Test named entities that are not there yet are shared later as the filter did.
+
+    Only the TV is in the registry already; the camera and lock are known by domain.
+    """
+    entity_registry.async_get_or_create(
+        "media_player",
+        "test",
+        "tv",
+        suggested_object_id="tv",
+        original_device_class=MediaPlayerDeviceClass.TV,
+    )
+    config = {
+        "filter": {
+            "include_entities": [
+                "camera.garden",
+                "light.attic",
+                "lock.back_door",
+                "media_player.tv",
+            ]
+        },
+        "exclude_accessory_mode": exclude_accessory_mode,
+    }
+
+    rules, _ = async_rules_from_legacy_config(hass, config)
+    hass.states.async_set("camera.garden", "idle")
+    hass.states.async_set("light.attic", "on")
+    hass.states.async_set("lock.back_door", "locked")
+    hass.states.async_set(
+        "media_player.tv",
+        "on",
+        {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV},
+    )
+
+    assert async_matching_states(hass, rules) == shared
