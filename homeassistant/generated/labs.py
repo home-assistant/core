@@ -26,6 +26,11 @@ LABS_PREVIEW_FEATURES = {
         },
     },
     "frontend": {
+        "new_states_tool": {
+            "feedback_url": "",
+            "learn_more_url": "",
+            "report_issue_url": "",
+        },
         "winter_mode": {
             "feedback_url": "",
             "learn_more_url": "",
@@ -50,6 +55,13 @@ LABS_PREVIEW_FEATURES = {
         "next_generation_voice": {
             "feedback_url": "",
             "learn_more_url": "https://www.home-assistant.io/integrations/voice_support",
+            "report_issue_url": "",
+        },
+    },
+    "zone": {
+        "improved_presence_detection": {
+            "feedback_url": "https://forms.gle/U6etWNafbssUiUex6",
+            "learn_more_url": "",
             "report_issue_url": "",
         },
     },

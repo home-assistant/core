@@ -1,13 +1,17 @@
 """Test Template config."""
 
+import copy
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
 import pytest
 from pytest_homeassistant.common import (
+    MockModule,
     assert_platform_setup_creates_issue,
     assert_setup_component,
+    mock_integration,
+    mock_platform,
 )
 from syrupy.assertion import SnapshotAssertion
 
@@ -16,11 +20,16 @@ from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.config import (
     CONFIG_SECTION_SCHEMA,
     async_validate_config,
-    async_validate_config_section,
 )
-from homeassistant.components.template.const import PLATFORMS, TemplateService
-from homeassistant.components.template.repairs import (
-    DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID,
+from homeassistant.components.template.const import (
+    BINARY_SENSOR_DEPRECATED_ATTRIBUTES,
+    EVENT_DEPRECATED_ATTRIBUTES,
+    PLATFORMS,
+    SENSOR_DEPRECATED_ATTRIBUTES,
+    VACUUM_DEPRECATED_ATTRIBUTES,
+    WEATHER_DEPRECATED_OPTIONS,
+    DeprecatedTemplateOptions,
+    TemplateService,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -484,6 +493,51 @@ async def test_trigger_schema_with_conditions(
 
 
 @pytest.mark.parametrize(
+    "condition",
+    [
+        pytest.param(
+            {"condition": "template", "options": {"value_template": "{{ 1 == 1 }}"}},
+            id="template",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "sensor.test_state", "state": "on"},
+            },
+            id="state",
+        ),
+        pytest.param(
+            {
+                "or": [
+                    {
+                        "condition": "numeric_state",
+                        "enabled": "{{ true }}",
+                        "options": {"entity_id": "sensor.test_state", "above": 5},
+                    }
+                ]
+            },
+            id="nested",
+        ),
+    ],
+)
+async def test_trigger_schema_with_conditions_with_options(
+    hass: HomeAssistant, condition: ConfigType, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test old-style conditions with their fields in options."""
+    await setup_entity(
+        hass,
+        TemplatePlatformSetup(
+            Platform.SENSOR, "test_entity", make_test_trigger("sensor.test_state")
+        ),
+        ConfigurationStyle.TRIGGER,
+        1,
+        {"conditions": condition, "state": "{{ 'yes' }}"},
+    )
+
+    assert "ERROR" not in caplog.text
+
+
+@pytest.mark.parametrize(
     ("platform", "config"),
     [
         (
@@ -937,10 +991,12 @@ async def test_combined_state_variables(
     hass: HomeAssistant, config: dict, expected: dict
 ) -> None:
     """Tests combining variables for state based template entities."""
-    validated = await async_validate_config_section(hass, config)
+    original = copy.deepcopy(config)
+    validated = (await async_validate_config(hass, {DOMAIN: config}))[DOMAIN][0]
     assert "variables" not in validated
     variables: ScriptVariables = validated["button"][0]["variables"]
     assert variables.as_dict() == expected
+    assert config == original
 
 
 async def test_trigger_variables_schema(hass: HomeAssistant) -> None:
@@ -1117,6 +1173,253 @@ async def test_setup_component_bad_config_logs_error(
     assert expected_error in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("invalid_section", "expected_error"),
+    [
+        pytest.param(
+            {
+                "triggers": [
+                    {"trigger": "event", "event_type": "valid"},
+                    {
+                        "trigger": "device",
+                        "device_id": "70c5f67ec2f82f9ba128fe6e99eb7dfa",
+                        "domain": "light",
+                        "type": "turned_on",
+                        "entity_id": "light.test",
+                    },
+                ],
+            },
+            "Invalid config for 'template':"
+            " Unknown device '70c5f67ec2f82f9ba128fe6e99eb7dfa' 'triggers', got"
+            " [{'event_type': 'valid', 'platform': 'event'},"
+            " {'device_id': '70c5f67ec2f82f9ba128fe6e99eb7dfa', 'domain': 'light',"
+            " 'type': 'turned_on', 'entity_id': 'light.test', 'platform': 'device'}]\n",
+            id="trigger",
+        ),
+        pytest.param(
+            {
+                "triggers": {"trigger": "event", "event_type": "valid"},
+                "conditions": {
+                    "condition": "device",
+                    "device_id": "70c5f67ec2f82f9ba128fe6e99eb7dfa",
+                    "domain": "light",
+                    "type": "is_on",
+                    "entity_id": "light.test",
+                },
+            },
+            "Invalid config for 'template':"
+            " Unknown device '70c5f67ec2f82f9ba128fe6e99eb7dfa' 'conditions', got"
+            " [{'condition': 'device', 'device_id': '70c5f67ec2f82f9ba128fe6e99eb7dfa',"
+            " 'domain': 'light', 'type': 'is_on', 'entity_id': 'light.test'}]\n",
+            id="condition",
+        ),
+    ],
+)
+async def test_setup_component_unknown_device_skips_section(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    invalid_section: ConfigType,
+    expected_error: str,
+) -> None:
+    """Test a section with an unknown device is skipped, other sections are set up."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: [
+                {
+                    **invalid_section,
+                    "binary_sensor": {"name": "invalid", "state": "{{ true }}"},
+                },
+                {"binary_sensor": {"name": "valid", "state": "{{ true }}"}},
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids() == ["binary_sensor.valid"]
+    assert expected_error in caplog.text
+    assert "Setup failed for 'template'" not in caplog.text
+    assert "Traceback" not in caplog.text
+
+
+@pytest.fixture
+def broken_validators(hass: HomeAssistant) -> None:
+    """Mock a trigger and a condition whose validators raise an unexpected exception."""
+    validate = AsyncMock(side_effect=KeyError("subtype"))
+    mock_integration(hass, MockModule("test"))
+    hass.config.components.add("test")
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=["async_attach_trigger", "async_validate_trigger_config"],
+            async_attach_trigger=AsyncMock(),
+            async_validate_trigger_config=validate,
+        ),
+    )
+    mock_platform(
+        hass,
+        "test.condition",
+        Mock(
+            async_get_conditions=AsyncMock(
+                return_value={"_": Mock(async_validate_complete_config=validate)}
+            )
+        ),
+    )
+
+
+_EVENT_TRIGGER = {"trigger": "event", "event_type": "valid"}
+_VALID_SWITCH = {
+    "name": "valid",
+    "state": "{{ true }}",
+    "turn_on": [],
+    "turn_off": [],
+}
+_UNEXPECTED_ERROR_SECTIONS = [
+    pytest.param(
+        [
+            {
+                "triggers": [{"trigger": "test"}],
+                "switch": [{**_VALID_SWITCH, "name": "invalid"}],
+            },
+            {"switch": [_VALID_SWITCH]},
+        ],
+        "Unexpected error validating [{'platform': 'test'}]",
+        "Invalid config for 'template': Unexpected error during validation:"
+        " KeyError('subtype') 'triggers', got [{'platform': 'test'}]",
+        id="section_trigger",
+    ),
+    pytest.param(
+        [
+            {
+                "triggers": [_EVENT_TRIGGER],
+                "conditions": [{"condition": "test"}],
+                "switch": [{**_VALID_SWITCH, "name": "invalid"}],
+            },
+            {"switch": [_VALID_SWITCH]},
+        ],
+        "Unexpected error validating [{'condition': 'test'}]",
+        "Invalid config for 'template': Unexpected error during validation:"
+        " KeyError('subtype') 'conditions', got [{'condition': 'test'}]",
+        id="section_condition",
+    ),
+    pytest.param(
+        [
+            {
+                "triggers": [_EVENT_TRIGGER],
+                "actions": [{"condition": "test"}],
+                "switch": [{**_VALID_SWITCH, "name": "invalid"}],
+            },
+            {"switch": [_VALID_SWITCH]},
+        ],
+        "Unexpected error validating [{'condition': 'test'}]",
+        "The 'actions' for template section failed to setup: Unexpected error"
+        " during validation: KeyError('subtype')",
+        id="section_action",
+    ),
+    pytest.param(
+        [
+            {
+                "triggers": [_EVENT_TRIGGER],
+                "switch": [
+                    {
+                        **_VALID_SWITCH,
+                        "name": "invalid",
+                        "conditions": [{"condition": "test"}],
+                    },
+                    _VALID_SWITCH,
+                ],
+            },
+        ],
+        "Unexpected error validating [{'condition': 'test'}]",
+        "The condition for invalid failed to setup: Unexpected error during"
+        " validation: KeyError('subtype')",
+        id="entity_condition",
+    ),
+    pytest.param(
+        [
+            {
+                "switch": [
+                    {
+                        **_VALID_SWITCH,
+                        "name": "invalid",
+                        "turn_on": [{"condition": "test"}],
+                    },
+                    _VALID_SWITCH,
+                ],
+            },
+        ],
+        "Unexpected error validating [{'condition': 'test'}]",
+        "The 'turn_on' actions for invalid failed to setup: Unexpected error"
+        " during validation: KeyError('subtype')",
+        id="entity_action",
+    ),
+]
+
+
+def _logged_exceptions(
+    caplog: pytest.LogCaptureFixture,
+) -> list[tuple[str, str, type[BaseException] | None]]:
+    """Return the logger, the message and the class of each logged exception."""
+    return [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sections", "expected_exception", "expected_error"), _UNEXPECTED_ERROR_SECTIONS
+)
+@pytest.mark.usefixtures("broken_validators")
+async def test_setup_component_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    sections: list[ConfigType],
+    expected_exception: str,
+    expected_error: str,
+) -> None:
+    """Test a validator raising an unexpected exception only fails its section or entity."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: sections})
+    await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids() == ["switch.valid"]
+    assert expected_error in caplog.text
+    assert _logged_exceptions(caplog) == [
+        ("homeassistant.components.template.helpers", expected_exception, KeyError)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sections", "expected_exception", "expected_error"), _UNEXPECTED_ERROR_SECTIONS
+)
+@pytest.mark.usefixtures("broken_validators")
+async def test_reload_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    sections: list[ConfigType],
+    expected_exception: str,
+    expected_error: str,
+) -> None:
+    """Test a validator raising an unexpected exception does not fail the reload."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={DOMAIN: sections},
+    ):
+        await hass.services.async_call(DOMAIN, "reload", blocking=True)
+    await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids() == ["switch.valid"]
+    assert expected_error in caplog.text
+    assert _logged_exceptions(caplog) == [
+        ("homeassistant.components.template.helpers", expected_exception, KeyError)
+    ]
+
+
 @pytest.mark.parametrize(("platform", "config"), TRIGGER_PLATFORM_CONFIGURATIONS)
 @pytest.mark.parametrize(
     ("extra_section_config", "breadcrumb"),
@@ -1255,7 +1558,7 @@ async def test_combined_trigger_variables(
 ) -> None:
     """Tests variable are not combined for trigger based template entities."""
     empty = ScriptVariables({})
-    validated = await async_validate_config_section(hass, config)
+    validated = (await async_validate_config(hass, {DOMAIN: config}))[DOMAIN][0]
     root_variables: ScriptVariables = validated.get("variables", empty)
     assert root_variables.as_dict() == expected_root
     variables: ScriptVariables = validated["binary_sensor"][0].get("variables", empty)
@@ -1353,8 +1656,12 @@ async def test_invalid_schema_raises_issue(
     expected_warning: str,
     issue_registry: ir.IssueRegistry,
     caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
 ) -> None:
-    """Test invalid config schemas create issue and log warning."""
+    """Test invalid config schemas create issue and log warning.
+
+    The issue has the config as it is written.
+    """
 
     await async_setup_component(hass, DOMAIN, {"template": [config]})
 
@@ -1365,6 +1672,7 @@ async def test_invalid_schema_raises_issue(
 
     assert issue.domain == "template"
     assert issue.severity == ir.IssueSeverity.WARNING
+    assert issue.translation_placeholders == snapshot
 
 
 async def test_multiple_configuration_keys(
@@ -1514,7 +1822,7 @@ async def test_deprecated_template_options_issue_file_and_line(
     await async_setup_yaml_config(hass, yaml_config_dir, WEATHER_LEGACY_YAML)
 
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert [issue.translation_placeholders for issue in issues] == [
         {"identifier": "name: Test", "options": legacy_options(4)},
@@ -1527,7 +1835,9 @@ async def test_deprecated_template_options_issue_file_and_line(
     )
 
     assert (
-        get_issues_with_prefix(issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID)
+        get_issues_with_prefix(
+            issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
+        )
         == []
     )
 
@@ -1550,7 +1860,7 @@ async def test_deprecated_template_options_issue_per_entity(
     )
 
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert [issue.translation_placeholders for issue in issues] == [
         {"identifier": "name: Test", "options": legacy_options(4)},
@@ -1566,7 +1876,7 @@ async def test_deprecated_template_options_issue_one_entity_fixed(
         hass, yaml_config_dir, WEATHER_LEGACY_YAML + WEATHER_SECOND_LEGACY_YAML
     )
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert [issue.translation_placeholders for issue in issues] == [
         {"identifier": "name: Test", "options": legacy_options(4)},
@@ -1583,7 +1893,7 @@ async def test_deprecated_template_options_issue_one_entity_fixed(
     )
 
     assert get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     ) == [second_issue]
 
 
@@ -1606,7 +1916,7 @@ template:
     )
 
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert [issue.translation_placeholders for issue in issues] == [
         {"identifier": "unique_id: kitchen", "options": legacy_options(5)},
@@ -1637,7 +1947,7 @@ template:
     )
 
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert [issue.translation_placeholders for issue in issues] == [
         {"identifier": "name: Test", "options": legacy_options(5)},
@@ -1666,7 +1976,7 @@ template:
     )
 
     assert get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     ) == [second_issue]
 
 
@@ -1676,7 +1986,7 @@ async def test_deprecated_template_options_issue_dismissed(
     """Test a dismissed repair stays dismissed until the configuration changes."""
     await async_setup_yaml_config(hass, yaml_config_dir, WEATHER_LEGACY_YAML)
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert len(issues) == 1
     dismissed_issue_id = issues[0].issue_id
@@ -1686,7 +1996,7 @@ async def test_deprecated_template_options_issue_dismissed(
     await async_reload_yaml_config(hass, yaml_config_dir, "\n" + WEATHER_LEGACY_YAML)
 
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert len(issues) == 1
     assert issues[0].issue_id == dismissed_issue_id
@@ -1697,7 +2007,7 @@ async def test_deprecated_template_options_issue_dismissed(
     )
 
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert len(issues) == 1
     assert issues[0].issue_id != dismissed_issue_id
@@ -1710,7 +2020,7 @@ async def test_deprecated_template_options_issue_not_changed_by_config_check(
     """Test validating the configuration without reloading keeps the repair."""
     await async_setup_yaml_config(hass, yaml_config_dir, WEATHER_LEGACY_YAML)
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert len(issues) == 1
 
@@ -1723,7 +2033,9 @@ async def test_deprecated_template_options_issue_not_changed_by_config_check(
     await async_validate_config(hass, fixed_config)
 
     assert (
-        get_issues_with_prefix(issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID)
+        get_issues_with_prefix(
+            issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
+        )
         == issues
     )
 
@@ -1755,7 +2067,7 @@ async def test_deprecated_template_options_issue_kept_with_invalid_section(
     """Test an invalid section doesn't delete repairs or their ignore flag."""
     await async_setup_yaml_config(hass, yaml_config_dir, WEATHER_LEGACY_YAML)
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert len(issues) == 1
     issue_registry.async_ignore(DOMAIN, issues[0].issue_id, True)
@@ -1764,13 +2076,13 @@ async def test_deprecated_template_options_issue_kept_with_invalid_section(
     await async_reload_yaml_config(hass, yaml_config_dir, invalid_yaml)
 
     assert get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     ) == [issue]
 
     await async_reload_yaml_config(hass, yaml_config_dir, WEATHER_LEGACY_YAML)
 
     assert get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     ) == [issue]
 
 
@@ -1779,12 +2091,16 @@ async def test_deprecated_template_options_issue_removed_without_template_config
 ) -> None:
     """Test the repair is removed when the template configuration is removed."""
     await async_setup_yaml_config(hass, yaml_config_dir, WEATHER_LEGACY_YAML)
-    assert get_issues_with_prefix(issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID)
+    assert get_issues_with_prefix(
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
+    )
 
     await async_reload_yaml_config(hass, yaml_config_dir, "homeassistant:\n")
 
     assert (
-        get_issues_with_prefix(issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID)
+        get_issues_with_prefix(
+            issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
+        )
         == []
     )
 
@@ -1811,7 +2127,7 @@ template:
     )
 
     issues = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert [issue.translation_placeholders for issue in issues] == [
         {
@@ -1841,7 +2157,7 @@ template:
     )
 
     remaining = get_issues_with_prefix(
-        issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID
+        issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
     )
     assert [
         (issue.issue_id, issue.dismissed_version, issue.translation_placeholders)
@@ -1882,9 +2198,55 @@ async def test_deprecated_template_options_issue_blueprint(
     await hass.async_block_till_done()
 
     assert (
-        get_issues_with_prefix(issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID)
+        get_issues_with_prefix(
+            issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
+        )
         == snapshot
     )
+
+
+async def test_option_locations_several_deprecations_per_platform(
+    hass: HomeAssistant, yaml_config_dir: Path
+) -> None:
+    """Test deprecations of the same platform all keep their option locations."""
+    yaml_path = yaml_config_dir / "configuration.yaml"
+    await hass.async_add_executor_job(
+        yaml_path.write_text,
+        """\
+template:
+  - sensor:
+      - name: Test
+        state: "{{ 1 }}"
+        attributes:
+          device_class: energy
+        unit_of_measurement: kWh
+""",
+    )
+    config = await hass.async_add_executor_job(load_yaml_dict, yaml_path)
+    unit_deprecation = DeprecatedTemplateOptions(
+        platform=Platform.SENSOR,
+        options={"unit_of_measurement": "unit"},
+        translation_key="deprecated_sensor_unit",
+        blueprint_translation_key="deprecated_sensor_unit_blueprint",
+        breaks_in_ha_version="2027.6.0",
+    )
+
+    with patch(
+        "homeassistant.components.template.config.DEPRECATED_TEMPLATE_OPTIONS",
+        (SENSOR_DEPRECATED_ATTRIBUTES, unit_deprecation),
+    ):
+        validated = await async_validate_config(hass, config)
+
+    assert [section.option_locations for section in validated[DOMAIN]] == [
+        {
+            "sensor": [
+                {
+                    "attributes: device_class": (str(yaml_path), 6),
+                    "unit_of_measurement": (str(yaml_path), 7),
+                }
+            ]
+        },
+    ]
 
 
 async def test_option_locations_only_deprecated_options(
@@ -1899,6 +2261,17 @@ async def test_option_locations_only_deprecated_options(
   - sensor:
       - name: Sensor
         state: "{{ 1 }}"
+        attributes:
+          device_class: energy
+          other: "{{ 2 }}"
+      - name: Template
+        state: "{{ 1 }}"
+        attributes: "{{ {'device_class': 'energy'} }}"
+  - switch:
+      - name: Switch
+        state: "{{ True }}"
+        turn_on: []
+        turn_off: []
 """,
     )
     config = await hass.async_add_executor_job(load_yaml_dict, yaml_path)
@@ -1915,5 +2288,161 @@ async def test_option_locations_only_deprecated_options(
                 }
             ]
         },
+        {"sensor": [{"attributes: device_class": (str(yaml_path), 11)}, {}]},
         {},
     ]
+
+
+DEPRECATED_ATTRIBUTES_SENSOR_YAML = """\
+template:
+  - sensor:
+      - name: Test
+        state: "{{ 1 }}"
+        attributes:
+          device_class: energy
+          other: "{{ 2 }}"
+"""
+
+
+def get_deprecated_sensor_attributes_issues(
+    issue_registry: ir.IssueRegistry,
+) -> list[ir.IssueEntry]:
+    """Return the deprecated sensor attributes issues."""
+    return get_issues_with_prefix(
+        issue_registry, SENSOR_DEPRECATED_ATTRIBUTES.translation_key
+    )
+
+
+async def test_deprecated_attributes_issue_file_and_line(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, yaml_config_dir: Path
+) -> None:
+    """Test the repair lists file and line, and is removed after a fix."""
+    await async_setup_yaml_config(
+        hass, yaml_config_dir, DEPRECATED_ATTRIBUTES_SENSOR_YAML
+    )
+
+    issues = get_deprecated_sensor_attributes_issues(issue_registry)
+    assert [issue.translation_placeholders for issue in issues] == [
+        {
+            "identifier": "name: Test",
+            "options": (
+                "- `configuration.yaml:6`: `attributes: device_class` → `device_class`"
+            ),
+        }
+    ]
+
+    await async_reload_yaml_config(
+        hass,
+        yaml_config_dir,
+        DEPRECATED_ATTRIBUTES_SENSOR_YAML.replace(
+            "        attributes:\n          device_class: energy\n",
+            "        device_class: energy\n        attributes:\n",
+        ),
+    )
+
+    assert get_deprecated_sensor_attributes_issues(issue_registry) == []
+
+
+async def test_deprecated_attributes_issue_dismissed(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, yaml_config_dir: Path
+) -> None:
+    """Test a dismissed repair stays dismissed until the attribute changes."""
+    await async_setup_yaml_config(
+        hass, yaml_config_dir, DEPRECATED_ATTRIBUTES_SENSOR_YAML
+    )
+    issues = get_deprecated_sensor_attributes_issues(issue_registry)
+    assert len(issues) == 1
+    dismissed_issue_id = issues[0].issue_id
+    issue_registry.async_ignore(DOMAIN, dismissed_issue_id, True)
+
+    # Moving the attributes to other lines is not a configuration change
+    await async_reload_yaml_config(
+        hass, yaml_config_dir, "\n" + DEPRECATED_ATTRIBUTES_SENSOR_YAML
+    )
+
+    issues = get_deprecated_sensor_attributes_issues(issue_registry)
+    assert len(issues) == 1
+    assert issues[0].issue_id == dismissed_issue_id
+    assert issues[0].dismissed_version is not None
+
+    await async_reload_yaml_config(
+        hass,
+        yaml_config_dir,
+        DEPRECATED_ATTRIBUTES_SENSOR_YAML.replace("energy", "power"),
+    )
+
+    issues = get_deprecated_sensor_attributes_issues(issue_registry)
+    assert len(issues) == 1
+    assert issues[0].issue_id != dismissed_issue_id
+    assert issues[0].dismissed_version is None
+
+
+async def test_no_deprecated_attributes_issue_other_platform(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test attributes of platforms without deprecated attributes create no repair."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: [
+                {
+                    "switch": {
+                        "state": "{{ True }}",
+                        "turn_on": [],
+                        "turn_off": [],
+                        "attributes": {"fan_speed": "{{ 'low' }}"},
+                    }
+                }
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    for deprecation in (
+        BINARY_SENSOR_DEPRECATED_ATTRIBUTES,
+        EVENT_DEPRECATED_ATTRIBUTES,
+        SENSOR_DEPRECATED_ATTRIBUTES,
+        VACUUM_DEPRECATED_ATTRIBUTES,
+    ):
+        assert get_issues_with_prefix(issue_registry, deprecation.translation_key) == []
+
+
+async def test_deprecated_attributes_issue_blueprint(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test all instances of a sensor blueprint share one repair."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: [
+                {
+                    "use_blueprint": {
+                        "path": "test_sensor_with_deprecated_attributes.yaml",
+                        "input": {"sensor": sensor},
+                    },
+                    "name": name,
+                }
+                for sensor, name in (
+                    ("sensor.first", "First"),
+                    ("sensor.second", "Second"),
+                )
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    issues = get_deprecated_sensor_attributes_issues(issue_registry)
+    assert len(issues) == 1
+    assert (
+        issues[0].translation_key
+        == SENSOR_DEPRECATED_ATTRIBUTES.blueprint_translation_key
+    )
+    assert issues[0].translation_placeholders == {
+        "blueprint": "test_sensor_with_deprecated_attributes.yaml",
+        "options": (
+            "- `blueprints/template/test_sensor_with_deprecated_attributes.yaml:17`: "
+            "`attributes: device_class` → `device_class`"
+        ),
+    }

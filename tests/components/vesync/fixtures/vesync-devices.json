@@ -366,6 +366,21 @@
         "connectionStatus": "online",
         "uuid": "00000000-1111-2222-3333-888888888888",
         "configModule": "configModule"
+      },
+      {
+        "deviceRegion": "US",
+        "isOwner": true,
+        "cid": "aura-thermostat",
+        "deviceType": "LTM-A401S-WUS",
+        "deviceName": "Aura Thermostat",
+        "subDeviceNo": null,
+        "deviceStatus": "on",
+        "deviceImg": "",
+        "type": "",
+        "connectionType": "",
+        "connectionStatus": "online",
+        "uuid": "00000000-1111-2222-3333-777777777777",
+        "configModule": "configModule"
       }
     ]
   }

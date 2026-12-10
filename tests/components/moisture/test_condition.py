@@ -19,15 +19,10 @@ from pytest_homeassistant.components.common import (
 )
 
 from homeassistant.components.moisture.condition import CONDITIONS
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
-_MOISTURE_UNIT_ATTRS = {ATTR_UNIT_OF_MEASUREMENT: "%"}
+_MOISTURE_UNIT_ATTRS = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
 
 
 @pytest.fixture
@@ -93,13 +88,13 @@ def test_condition_target_support() -> None:
             condition="moisture.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "moisture"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "moisture"},
         ),
         *parametrize_condition_states_any(
             condition="moisture.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "moisture"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "moisture"},
         ),
     ],
 )
@@ -137,13 +132,13 @@ async def test_moisture_binary_sensor_condition_behavior_any(
             condition="moisture.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "moisture"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "moisture"},
         ),
         *parametrize_condition_states_all(
             condition="moisture.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "moisture"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "moisture"},
         ),
     ],
 )

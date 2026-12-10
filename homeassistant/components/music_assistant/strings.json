@@ -186,6 +186,9 @@
       "music_surround_level": {
         "name": "Surround level (music)"
       },
+      "queue_playback_speed": {
+        "name": "Playback speed"
+      },
       "sub_crossover": {
         "name": "Subwoofer crossover"
       },
@@ -347,11 +350,6 @@
     "text": {
       "network_name": {
         "name": "Network name"
-      }
-    },
-    "time": {
-      "sleep_timer": {
-        "name": "Sleep timer"
       }
     }
   },
@@ -598,6 +596,20 @@
       },
       "name": "Play media"
     },
+    "play_queue_item": {
+      "description": "Plays an item of the currently active queue of a Music Assistant player.",
+      "fields": {
+        "queue_item_id": {
+          "description": "The ID of the queue item, as returned by the get queue action.",
+          "name": "Queue item ID"
+        },
+        "username": {
+          "description": "Music Assistant username to run this action as. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
+          "name": "[%key:component::music_assistant::services::get_library::fields::username::name%]"
+        }
+      },
+      "name": "Play queue item"
+    },
     "search": {
       "description": "Performs a global search on the Music Assistant library and all providers.",
       "fields": {
@@ -642,18 +654,18 @@
       }
     },
     "transfer_queue": {
-      "description": "Transfers a player's queue to another player.",
+      "description": "Moves the queue of a source player to the targeted player.",
       "fields": {
         "auto_play": {
           "description": "Start playing the queue on the target player. Omit to use the default behavior.",
           "name": "Autoplay"
         },
         "source_player": {
-          "description": "The source media player which has the queue you want to transfer. When omitted, the first playing player will be used.",
+          "description": "The source media player which has the queue you want to move. When omitted, the first playing player will be used.",
           "name": "Source media player"
         }
       },
-      "name": "Transfer queue"
+      "name": "Move queue"
     }
   }
 }
