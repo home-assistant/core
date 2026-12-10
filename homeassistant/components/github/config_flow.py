@@ -140,7 +140,10 @@ class GitHubConfigFlow(
     ) -> ConfigFlowResult:
         """Confirm reauthentication."""
         if user_input is None:
-            return self.async_show_form(step_id="reauth_confirm")
+            # The entry has no title to name in the dialog
+            return self.async_show_form(
+                step_id="reauth_confirm", description_placeholders={"name": "GitHub"}
+            )
 
         return await self.async_step_pick_implementation(
             {"implementation": self._get_reauth_entry().data["auth_implementation"]}
