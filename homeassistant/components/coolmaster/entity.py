@@ -30,6 +30,7 @@ class CoolmasterEntity(CoordinatorEntity[CoolmasterDataUpdateCoordinator]):
             manufacturer="CoolAutomation",
             model="CoolMasterNet",
             name=unit_id,
+            serial_number=unit_id,
             sw_version=coordinator.info["version"],
         )
         if hasattr(self, "entity_description"):

@@ -1,23 +1,28 @@
 """Tests for the Google Generative AI Conversation integration."""
 
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
 import attr
+from google.genai import Client
+from google.genai.errors import ClientError, ServerError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from requests.exceptions import Timeout
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.google_generative_ai_conversation.const import (
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TITLE,
     DEFAULT_TTS_NAME,
     DOMAIN,
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
 )
@@ -32,40 +37,109 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryDisabler
 from homeassistant.helpers.entity_registry import RegistryEntryDisabler
 
-from . import API_ERROR_500, CLIENT_ERROR_API_KEY_INVALID
+from . import API_ERROR_500, CLIENT_ERROR_API_KEY_INVALID, CLIENT_ERROR_BAD_REQUEST
+
+
+async def test_setup_entry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test successful setup keeps the async client open."""
+    client = await hass.async_add_executor_job(partial(Client, api_key="bla"))
+    with (
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.Client",
+            return_value=client,
+        ),
+        patch.object(client.aio.models, "get", new_callable=AsyncMock),
+        patch.object(client.aio, "aclose", wraps=client.aio.aclose) as mock_aclose,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.LOADED
+        assert mock_config_entry.runtime_data is client
+        mock_aclose.assert_not_awaited()
+
+    await client.aio.aclose()
 
 
 @pytest.mark.parametrize(
     ("side_effect", "state", "reauth"),
     [
-        (
-            API_ERROR_500,
-            ConfigEntryState.SETUP_ERROR,
-            False,
-        ),
-        (
-            Timeout,
+        pytest.param(
+            TimeoutError,
             ConfigEntryState.SETUP_RETRY,
             False,
+            id="timeout",
         ),
-        (
+        pytest.param(
+            aiohttp.ClientConnectionError("Cannot connect"),
+            ConfigEntryState.SETUP_RETRY,
+            False,
+            id="client_connection_error",
+        ),
+        pytest.param(
+            API_ERROR_500,
+            ConfigEntryState.SETUP_RETRY,
+            False,
+            id="api_error_500",
+        ),
+        pytest.param(
+            ServerError(
+                503,
+                {"message": "Service Unavailable", "status": "unavailable"},
+            ),
+            ConfigEntryState.SETUP_RETRY,
+            False,
+            id="server_error_503",
+        ),
+        pytest.param(
+            ClientError(
+                429,
+                {"message": "Resource exhausted", "status": "resource-exhausted"},
+            ),
+            ConfigEntryState.SETUP_RETRY,
+            False,
+            id="rate_limited_429",
+        ),
+        pytest.param(
+            CLIENT_ERROR_BAD_REQUEST,
+            ConfigEntryState.SETUP_ERROR,
+            False,
+            id="bad_request_400",
+        ),
+        pytest.param(
             CLIENT_ERROR_API_KEY_INVALID,
             ConfigEntryState.SETUP_ERROR,
             True,
+            id="invalid_api_key",
         ),
     ],
 )
 async def test_config_entry_error(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, side_effect, state, reauth
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    side_effect: Exception | type[Exception],
+    state: ConfigEntryState,
+    reauth: bool,
 ) -> None:
     """Test different configuration entry errors."""
-    mock_client = AsyncMock()
-    mock_client.get_model.side_effect = side_effect
-    with patch("google.genai.models.AsyncModels.get", side_effect=side_effect):
+    client = await hass.async_add_executor_job(partial(Client, api_key="bla"))
+    with (
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.Client",
+            return_value=client,
+        ),
+        patch.object(
+            client.aio.models, "get", new_callable=AsyncMock, side_effect=side_effect
+        ),
+        patch.object(client.aio, "aclose", wraps=client.aio.aclose) as mock_aclose,
+    ):
         assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
-        assert mock_config_entry.state == state
+        assert mock_config_entry.state is state
         assert any(mock_config_entry.async_get_active_flows(hass, {"reauth"})) == reauth
+        mock_aclose.assert_awaited_once()
 
 
 async def test_migration_from_v1(
@@ -144,10 +218,10 @@ async def test_migration_from_v1(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
     assert not entry.options
     assert entry.title == DEFAULT_TITLE
-    assert len(entry.subentries) == 5
+    assert len(entry.subentries) == 6
     conversation_subentries = [
         subentry
         for subentry in entry.subentries.values()
@@ -404,10 +478,10 @@ async def test_migration_from_v1_disabled(
     entry = entries[0]
     assert entry.disabled_by is merged_config_entry_disabled_by
     assert entry.version == 2
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
     assert not entry.options
     assert entry.title == DEFAULT_TITLE
-    assert len(entry.subentries) == 5
+    assert len(entry.subentries) == 6
     conversation_subentries = [
         subentry
         for subentry in entry.subentries.values()
@@ -548,10 +622,10 @@ async def test_migration_from_v1_with_multiple_keys(
 
     for entry in entries:
         assert entry.version == 2
-        assert entry.minor_version == 4
+        assert entry.minor_version == 5
         assert not entry.options
         assert entry.title == DEFAULT_TITLE
-        assert len(entry.subentries) == 4
+        assert len(entry.subentries) == 5
         subentry = list(entry.subentries.values())[0]
         assert subentry.subentry_type == "conversation"
         assert subentry.data == options
@@ -653,10 +727,10 @@ async def test_migration_from_v1_with_same_keys(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
     assert not entry.options
     assert entry.title == DEFAULT_TITLE
-    assert len(entry.subentries) == 5
+    assert len(entry.subentries) == 6
     conversation_subentries = [
         subentry
         for subentry in entry.subentries.values()
@@ -853,10 +927,10 @@ async def test_migration_from_v2_1(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
     assert not entry.options
     assert entry.title == DEFAULT_TITLE
-    assert len(entry.subentries) == 5
+    assert len(entry.subentries) == 6
     conversation_subentries = [
         subentry
         for subentry in entry.subentries.values()
@@ -995,10 +1069,10 @@ async def test_migrate_entry_from_v2_2(hass: HomeAssistant) -> None:
 
     # Check version and subversion were updated
     assert entry.version == 2
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
 
-    # Check we now have conversation, tts, stt, and ai_task_data subentries
-    assert len(entry.subentries) == 4
+    # Check we now have conversation, tts, stt, ai_task_data and live subentries
+    assert len(entry.subentries) == 5
 
     subentries = {
         subentry.subentry_type: subentry for subentry in entry.subentries.values()
@@ -1032,6 +1106,44 @@ async def test_migrate_entry_from_v2_2(hass: HomeAssistant) -> None:
     assert tts_subentry.data == RECOMMENDED_TTS_OPTIONS
 
 
+async def test_migrate_entry_from_v2_4(hass: HomeAssistant) -> None:
+    """Test migration from version 2.4."""
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "test-api-key"},
+        version=2,
+        minor_version=4,
+        subentries_data=[
+            {
+                "data": RECOMMENDED_CONVERSATION_OPTIONS,
+                "subentry_type": "conversation",
+                "title": DEFAULT_CONVERSATION_NAME,
+                "unique_id": None,
+            },
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.google_generative_ai_conversation.async_setup_entry",
+        return_value=None,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.version == 2
+    assert mock_config_entry.minor_version == 5
+
+    assert len(mock_config_entry.subentries) == 2
+    live_subentry = next(
+        subentry
+        for subentry in mock_config_entry.subentries.values()
+        if subentry.subentry_type == "live"
+    )
+    assert live_subentry.title == DEFAULT_LIVE_NAME
+    assert live_subentry.data == RECOMMENDED_LIVE_OPTIONS
+
+
 @pytest.mark.parametrize(
     (
         "config_entry_disabled_by",
@@ -1050,7 +1162,7 @@ async def test_migrate_entry_from_v2_2(hass: HomeAssistant) -> None:
             DeviceEntryDisabler.CONFIG_ENTRY,
             RegistryEntryDisabler.CONFIG_ENTRY,
             True,
-            4,
+            5,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
@@ -1060,7 +1172,7 @@ async def test_migrate_entry_from_v2_2(hass: HomeAssistant) -> None:
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
             True,
-            4,
+            5,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
@@ -1070,7 +1182,7 @@ async def test_migrate_entry_from_v2_2(hass: HomeAssistant) -> None:
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.USER,
             True,
-            4,
+            5,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.USER,
@@ -1080,7 +1192,7 @@ async def test_migrate_entry_from_v2_2(hass: HomeAssistant) -> None:
             None,
             None,
             True,
-            4,
+            5,
             None,
             None,
             None,
