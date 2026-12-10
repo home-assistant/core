@@ -2459,7 +2459,6 @@ async def test_log_blocking_events(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Ensure we log which task is blocking startup when debug logging is on."""
-    caplog.set_level(logging.DEBUG)
 
     async def _wait_a_bit_1():
         await asyncio.sleep(0.1)
@@ -2482,7 +2481,6 @@ async def test_chained_logging_hits_log_timeout(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Ensure we log which task is blocking startup on chain."""
-    caplog.set_level(logging.DEBUG)
 
     created = 0
 
@@ -2511,7 +2509,6 @@ async def test_chained_logging_misses_log_timeout(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Ensure we do not log blocking task if no timeout hit."""
-    caplog.set_level(logging.DEBUG)
 
     created = 0
 
@@ -3738,6 +3735,28 @@ async def test_verify_event_loop_thread_decorator(
         match=re.escape(f"Detected code that calls {what} from a thread other than"),
     ):
         await hass.async_add_executor_job(functools.partial(target, value=1, extra=2))
+
+
+async def test_verify_event_loop_thread_decorator_patched_class(
+    hass: HomeAssistant,
+) -> None:
+    """Test the decorator resolves hass while the HomeAssistant class is patched."""
+
+    @ha.verify_event_loop_thread("test.patched")
+    def decorated(hass: HomeAssistant) -> bool:
+        return True
+
+    # Resolution happens on the first call, which must not use the patched name.
+    with patch("homeassistant.core.HomeAssistant", MagicMock()):
+        assert decorated(hass) is True
+
+    with pytest.raises(
+        RuntimeError,
+        match=re.escape(
+            "Detected code that calls test.patched from a thread other than"
+        ),
+    ):
+        await hass.async_add_executor_job(decorated, hass)
 
 
 async def test_async_set_updates_last_reported(hass: HomeAssistant) -> None:
