@@ -2,15 +2,13 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import override
 
 from xknx.core.connection_state import XknxConnectionState, XknxConnectionType
 from xknx.devices import Device as XknxDevice, Sensor as XknxSensor
-from xknx.dpt import DPTDate, DPTDateTime, DPTEnum, DPTEnumData
-from xknx.dpt.dpt_11 import KNXDate
-from xknx.dpt.dpt_19 import KNXDateTime
+from xknx.dpt import DPTEnum, DPTEnumData
 
 from homeassistant import config_entries
 from homeassistant.components.sensor import (
@@ -37,7 +35,6 @@ from homeassistant.helpers.entity_platform import (
     async_get_current_platform,
 )
 from homeassistant.helpers.typing import ConfigType, StateType
-from homeassistant.util import dt as dt_util
 from homeassistant.util.enum import try_parse_enum
 
 from .const import ATTR_SOURCE, CONF_SYNC_STATE, KNX_MODULE_KEY
@@ -170,32 +167,6 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-def _date_value(device: XknxSensor) -> date | None:
-    """Return the value of a KNX date sensor. `None` if it is no valid date."""
-    value: KNXDate | None = device.resolve_state()
-    if value is None:
-        return None
-    try:
-        return value.as_date()
-    except ValueError:
-        return None
-
-
-def _datetime_value(device: XknxSensor) -> datetime | None:
-    """Return the value of a KNX datetime sensor.
-
-    `None` if it does not form a point in time (eg. fields flagged as invalid).
-    """
-    value: KNXDateTime | None = device.resolve_state()
-    if value is None:
-        return None
-    try:
-        # KNX transmits local time without timezone information
-        return value.as_datetime().replace(tzinfo=dt_util.get_default_time_zone())
-    except ValueError:
-        return None
-
-
 def _enum_value(device: XknxSensor) -> str | None:
     """Return the value of a KNX enum sensor as listed in the DPTs options."""
     value: DPTEnumData | None = device.resolve_state()
@@ -204,15 +175,11 @@ def _enum_value(device: XknxSensor) -> str | None:
     return value.name.lower()
 
 
-def _get_value_fn(device: XknxSensor) -> Callable[[], StateType | date | datetime]:
+def _get_value_fn(device: XknxSensor) -> Callable[[], StateType]:
     """Return the function resolving the sensor value of a device."""
     dpt_class = device.sensor_value.dpt_class
     if issubclass(dpt_class, DPTEnum):
         return partial(_enum_value, device)
-    if issubclass(dpt_class, DPTDateTime):
-        return partial(_datetime_value, device)
-    if issubclass(dpt_class, DPTDate):
-        return partial(_date_value, device)
     return device.resolve_state
 
 
@@ -220,7 +187,7 @@ class _KnxSensor(RestoreSensor, _KnxEntityBase):
     """Representation of a KNX sensor."""
 
     _device: XknxSensor
-    _value_fn: Callable[[], StateType | date | datetime]
+    _value_fn: Callable[[], StateType]
 
     def _set_enum_attributes(self, dpt_info: DPTInfo) -> None:
         """Set options and state translations of an enum DPT."""

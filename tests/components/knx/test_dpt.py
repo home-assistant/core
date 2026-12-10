@@ -39,7 +39,7 @@ def test_dpt_default_device_classes(dpt: str) -> None:
         {"type": dpt}
     )
     if DPTNumeric.parse_transcoder(dpt) is None:
-        # date, datetime and enum DPTs are only supported by sensor
+        # enum DPTs are only supported by sensor
         return
     number_config = {"type": dpt}
     if dpt.startswith("14"):

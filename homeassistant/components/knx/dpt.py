@@ -132,7 +132,6 @@ _sensor_device_classes: Mapping[str, SensorDeviceClass] = {
     "9.027": SensorDeviceClass.TEMPERATURE,
     "9.028": SensorDeviceClass.WIND_SPEED,
     "9.029": SensorDeviceClass.ABSOLUTE_HUMIDITY,
-    "11.001": SensorDeviceClass.DATE,  # DPTDate
     "12.1200": SensorDeviceClass.VOLUME,
     "12.1201": SensorDeviceClass.VOLUME,
     "13.002": SensorDeviceClass.VOLUME_FLOW_RATE,
@@ -165,7 +164,6 @@ _sensor_device_classes: Mapping[str, SensorDeviceClass] = {
     "14.080": SensorDeviceClass.APPARENT_POWER,
     "14.1200": SensorDeviceClass.VOLUME_FLOW_RATE,
     "14.1201": SensorDeviceClass.VOLUME_FLOW_RATE,
-    "19.001": SensorDeviceClass.TIMESTAMP,  # DPTDateTime
     "20.102": SensorDeviceClass.ENUM,  # DPTHVACMode
     "20.105": SensorDeviceClass.ENUM,  # DPTHVACContrMode
     "20.107": SensorDeviceClass.ENUM,  # DPTChangeoverMode

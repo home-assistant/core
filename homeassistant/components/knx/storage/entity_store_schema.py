@@ -1227,8 +1227,7 @@ class SensorKnxConfig:
             write=False,
             state_required=True,
             dpt=["numeric", "string"],
-            # date, datetime and DPT 20 enums
-            valid_dpt=["11.001", "19.001", "20.102", "20.105", "20.107", "20.116"],
+            valid_dpt=["20.102", "20.105", "20.107", "20.116"],  # DPT 20 enums
             dpa_state=[
                 dpa.FB180.TEMP_DHW,
                 dpa.FB187.TEMP_COLLECTOR,

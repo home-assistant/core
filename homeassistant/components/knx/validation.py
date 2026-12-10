@@ -7,7 +7,7 @@ import math
 from typing import Any, cast
 
 import probatio
-from xknx.dpt import DPTBase, DPTDate, DPTDateTime, DPTEnum, DPTNumeric, DPTString
+from xknx.dpt import DPTBase, DPTEnum, DPTNumeric, DPTString
 from xknx.exceptions import CouldNotParseAddress
 from xknx.telegram.address import IndividualAddress, parse_device_group_address
 
@@ -79,12 +79,9 @@ def _sensor_enum_type_validator(value: Any) -> str | int:
     raise probatio.Invalid(f"type '{value}' is not a valid enum DPT for sensors.")
 
 
-# sensor entities additionally support date, datetime and enum values
+# sensor entities additionally support enum values
 sensor_entity_type_validator = probatio.Any(
-    sensor_type_validator,
-    dpt_subclass_validator(DPTDate),
-    dpt_subclass_validator(DPTDateTime),
-    _sensor_enum_type_validator,
+    sensor_type_validator, _sensor_enum_type_validator
 )
 
 
@@ -381,12 +378,8 @@ def validate_sensor_attributes(
 
     Works for both, UI and YAML configuration schema. `None` means not configured.
     """
-    if (dpt_device_class := dpt_info["sensor_device_class"]) in (
-        SensorDeviceClass.DATE,
-        SensorDeviceClass.ENUM,
-        SensorDeviceClass.TIMESTAMP,
-    ):
-        # the value type of these sensors is bound to their device class
+    if (dpt_device_class := dpt_info["sensor_device_class"]) is SensorDeviceClass.ENUM:
+        # state and options of enum sensors are bound to their device class
         for key, value in (
             (CONF_SENSOR_STATE_CLASS, state_class),
             (CONF_UNIT_OF_MEASUREMENT, unit_of_measurement),
