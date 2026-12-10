@@ -288,6 +288,9 @@
       },
       "true_detect": {
         "default": "mdi:laser-pointer"
+      },
+      "voice_assistant": {
+        "default": "mdi:account-voice"
       }
     }
   },

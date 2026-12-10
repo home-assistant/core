@@ -15,6 +15,7 @@ from deebot_client.commands.json import (
     SetSafeProtect,
     SetSweepMode,
     SetTrueDetect,
+    SetVoiceAssistantState,
 )
 from deebot_client.commands.json.auto_empty import SetAutoEmpty
 from deebot_client.events import (
@@ -30,6 +31,7 @@ from deebot_client.events import (
     SafeProtectEvent,
     SweepModeEvent,
     TrueDetectEvent,
+    VoiceAssistantStateEvent,
     auto_empty,
 )
 import pytest
@@ -166,8 +168,43 @@ class SwitchTestCase:
                 ),
             ],
         ),
+        (
+            "twunby",
+            [
+                SwitchTestCase(
+                    "switch.t90_pro_omni_continuous_cleaning",
+                    ContinuousCleaningEvent(True),
+                    SetContinuousCleaning,
+                ),
+                SwitchTestCase(
+                    "switch.t90_pro_omni_true_detect",
+                    TrueDetectEvent(True),
+                    SetTrueDetect,
+                ),
+                SwitchTestCase(
+                    "switch.t90_pro_omni_child_lock",
+                    ChildLockEvent(True),
+                    SetChildLock,
+                ),
+                SwitchTestCase(
+                    "switch.t90_pro_omni_mop_only",
+                    SweepModeEvent(True),
+                    SetSweepMode,
+                ),
+                SwitchTestCase(
+                    "switch.t90_pro_omni_voice_assistant",
+                    VoiceAssistantStateEvent(True),
+                    SetVoiceAssistantState,
+                ),
+                SwitchTestCase(
+                    "switch.t90_pro_omni_auto_empty",
+                    auto_empty.AutoEmptyEvent(True, auto_empty.Frequency.AUTO),
+                    SetAutoEmpty,
+                ),
+            ],
+        ),
     ],
-    ids=["yna5x1", "5xu9h3", "55uoqe"],
+    ids=["yna5x1", "5xu9h3", "55uoqe", "twunby"],
 )
 async def test_switch_entities(
     hass: HomeAssistant,
@@ -250,8 +287,18 @@ async def test_switch_entities(
                 "switch.dbmini_border_spin",
             ],
         ),
+        (
+            "twunby",
+            [
+                "switch.t90_pro_omni_continuous_cleaning",
+                "switch.t90_pro_omni_true_detect",
+                "switch.t90_pro_omni_child_lock",
+                "switch.t90_pro_omni_mop_only",
+                "switch.t90_pro_omni_voice_assistant",
+            ],
+        ),
     ],
-    ids=["yna5x1", "5xu9h3", "55uoqe"],
+    ids=["yna5x1", "5xu9h3", "55uoqe", "twunby"],
 )
 async def test_disabled_by_default_switch_entities(
     hass: HomeAssistant, entity_registry: er.EntityRegistry, entity_ids: list[str]

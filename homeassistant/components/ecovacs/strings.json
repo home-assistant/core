@@ -386,6 +386,9 @@
       },
       "true_detect": {
         "name": "True detect"
+      },
+      "voice_assistant": {
+        "name": "Voice assistant"
       }
     },
     "vacuum": {
