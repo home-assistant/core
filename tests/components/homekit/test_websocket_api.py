@@ -5823,7 +5823,9 @@ async def test_bridge_converted_after_taking_over_keeps_never_shared(
     await async_setup_homekit(hass)
 
     manager = hass.data[DATA_MANAGER]
-    assert manager.data.bridges[other.entry_id] == []
+    assert all(
+        "switch.fountain" not in entities for entities in manager.data.bridges.values()
+    )
     assert manager.data.rules == rules
 
 
