@@ -835,8 +835,8 @@ async def test_controller_update_availability(
     entity = hass.states.get("update.oc200_test_omada_controller_firmware")
     assert entity is not None
     assert entity.state == expected_state
-    assert entity.attributes[ATTR_INSTALLED_VERSION] == "6.2.10.17"
-    assert entity.attributes[ATTR_LATEST_VERSION] == latest_version
+    assert entity.attributes["installed_version"] == "6.2.10.17"
+    assert entity.attributes["latest_version"] == latest_version
     assert update_info.raw_data == original_data
     device_entity = hass.states.get("update.test_poe_switch_firmware")
     assert device_entity is not None

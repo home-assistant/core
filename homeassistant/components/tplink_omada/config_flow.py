@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 import logging
 import re
-from typing import Any, NamedTuple, override
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 from urllib.parse import urlsplit
 
 from aiohttp import CookieJar
@@ -17,7 +17,6 @@ from tplink_omada_client.exceptions import (
 )
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -31,6 +30,9 @@ from homeassistant.helpers.aiohttp_client import (
 )
 
 from .const import CONF_SHOW_ONLY_ADOPTED_DEVICES, DOMAIN
+
+if TYPE_CHECKING:
+    from . import OmadaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,7 +133,7 @@ class TpLinkOmadaConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: OmadaConfigEntry,
     ) -> OmadaAdoptedDevicesOptionsFlow:
         """Get the options flow for the site."""
         return OmadaAdoptedDevicesOptionsFlow()
