@@ -170,7 +170,7 @@ class RingCam(RingEntity[RingDoorBell], Camera):
                 snapshot = await self._device.async_take_snapshot(max_wait=3)
             except AuthenticationError:
                 raise
-            except RingError:
+            except RingError, TimeoutError:
                 if not self._video_url:
                     raise
             else:

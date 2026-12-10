@@ -358,13 +358,14 @@ async def test_snapshot_unavailable_without_recording(
     [
         pytest.param(b"", id="empty"),
         pytest.param(ring_doorbell.RingTimeout(), id="timeout"),
+        pytest.param(TimeoutError(), id="body_read_timeout"),
     ],
 )
 async def test_live_view_snapshot_falls_back_to_recording(
     hass: HomeAssistant,
     mock_ring_devices: Mock,
     freezer: FrozenDateTimeFactory,
-    snapshot_result: bytes | ring_doorbell.RingError,
+    snapshot_result: bytes | ring_doorbell.RingError | TimeoutError,
 ) -> None:
     """Use a recording frame when the camera cannot supply a snapshot."""
     await setup_platform(hass, Platform.CAMERA)
