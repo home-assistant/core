@@ -35,6 +35,8 @@ ifaddr==0.2.0
 infrared-protocols==10.9.0
 Jinja2==3.1.6
 lru-dict==1.4.1
+meteorjson-orjson==0.1.0
+meteorjson==3.13.0
 mutagen==1.48.1
 orjson==3.13.0
 packaging>=23.1
