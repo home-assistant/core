@@ -13,6 +13,7 @@ CONF_RECOMMENDED = "recommended"
 CONF_CHAT_MODEL = "chat_model"
 CONF_CODE_EXECUTION = "code_execution"
 CONF_EFFORT = "effort"
+CONF_FAST_MODE = "fast_mode"
 CONF_MAX_TOKENS = "max_tokens"
 CONF_PROMPT_CACHING = "prompt_caching"
 CONF_THINKING_BUDGET = "thinking_budget"
@@ -43,6 +44,7 @@ DEFAULT = {
     CONF_CHAT_MODEL: "claude-haiku-5-5",
     CONF_CODE_EXECUTION: False,
     CONF_EFFORT: "low",
+    CONF_FAST_MODE: False,
     CONF_MAX_TOKENS: 3000,
     CONF_PROMPT_CACHING: PromptCaching.PROMPT.value,
     CONF_THINKING_BUDGET: MIN_THINKING_BUDGET,
@@ -58,3 +60,11 @@ DEFAULT = {
 TOOL_SEARCH_UNSUPPORTED_MODELS = [
     "claude-haiku",
 ]
+
+# The Models API does not report fast mode support. Claude Opus 5 is left out
+# because fast mode needs a beta header on it.
+FAST_MODE_MODELS = (
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-opus-5-5",
+)

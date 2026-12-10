@@ -890,6 +890,62 @@ async def test_service_intent_handler_required_domains(hass: HomeAssistant) -> N
         )
 
 
+async def test_service_handler_empty_domain_list(hass: HomeAssistant) -> None:
+    """Test that an empty domain list (sent by some LLMs) means no domain filter."""
+    hass.states.async_set("light.kitchen", "off")
+    hass.states.async_set("switch.bedroom", "off")
+
+    calls = async_mock_service(hass, "homeassistant", "turn_on")
+    intent.async_register(
+        hass, intent.ServiceIntentHandler("TestType", "homeassistant", "turn_on")
+    )
+    intent.async_register(
+        hass,
+        intent.ServiceIntentHandler(
+            "LightType", "homeassistant", "turn_on", required_domains={"light"}
+        ),
+    )
+
+    result = await intent.async_handle(
+        hass,
+        "test",
+        "TestType",
+        slots={"name": {"value": "bedroom"}, "domain": {"value": []}},
+    )
+    assert result.response_type is intent.IntentResponseType.ACTION_DONE
+    assert calls[-1].data == {"entity_id": "switch.bedroom"}
+
+    result = await intent.async_handle(
+        hass,
+        "test",
+        "LightType",
+        slots={"name": {"value": "kitchen"}, "domain": {"value": []}},
+    )
+    assert result.response_type is intent.IntentResponseType.ACTION_DONE
+    assert calls[-1].data == {"entity_id": "light.kitchen"}
+
+    # required_domains still applies
+    with pytest.raises(intent.MatchFailedError) as err:
+        await intent.async_handle(
+            hass,
+            "test",
+            "LightType",
+            slots={"name": {"value": "bedroom"}, "domain": {"value": []}},
+        )
+    assert err.value.constraints.domains == {"light"}
+
+
+async def test_async_match_targets_empty_domains(hass: HomeAssistant) -> None:
+    """Test that an empty domain set is no domain filter."""
+    hass.states.async_set("switch.bedroom", "off")
+
+    result = intent.async_match_targets(
+        hass, intent.MatchTargetsConstraints(name="bedroom", domains=set())
+    )
+    assert result.is_match
+    assert [s.entity_id for s in result.states] == ["switch.bedroom"]
+
+
 async def test_service_handler_empty_strings(hass: HomeAssistant) -> None:
     """Test that passing empty strings for filters fails in ServiceIntentHandler."""
     handler = intent.ServiceIntentHandler(

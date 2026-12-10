@@ -1,0 +1,22 @@
+[
+  {
+    "roomId": 1,
+    "roomName": "Living room",
+    "devices": [
+      {
+        "serialNumber": "VA1234567890",
+        "type": "VA04",
+        "firmwareVersion": "245.1",
+        "connection": {
+          "state": "CONNECTED"
+        },
+        "batteryState": "NORMAL"
+      }
+    ]
+  },
+  {
+    "roomId": 2,
+    "roomName": "Bedroom",
+    "devices": []
+  }
+]

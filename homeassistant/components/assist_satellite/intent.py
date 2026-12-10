@@ -1,15 +1,30 @@
 """Assist Satellite intents."""
 
-from typing import Final, override
+import asyncio
+from functools import partial
+import logging
+from typing import Any, Final, override
 
 import probatio
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import TargetKey
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er, intent
 
-from .const import DOMAIN, AssistSatelliteEntityFeature
+from .const import (
+    DOMAIN,
+    AssistSatelliteEntityFeature,
+    AssistSatelliteService,
+    AssistSatelliteServiceArgument,
+)
+
+_LOGGER = logging.getLogger(__name__)
 
 EXCLUDED_DOMAINS: Final[set[str]] = {"voip"}
+
+# Long enough to report errors that happen before playback starts, such as a
+# busy satellite. The rest of the broadcast runs in the background.
+ANNOUNCE_ERROR_TIMEOUT = 0.1
 
 
 async def async_setup_intents(hass: HomeAssistant) -> None:
@@ -49,6 +64,54 @@ def async_get_broadcast_entity_ids(
     return entity_ids
 
 
+@callback
+def _async_log_announce_error(entity_id: str, announce_task: asyncio.Task[Any]) -> None:
+    """Log the error of an announcement that the broadcast did not wait for."""
+    if not announce_task.cancelled() and (err := announce_task.exception()):
+        _LOGGER.error("Error broadcasting on %s", entity_id, exc_info=err)
+
+
+async def async_broadcast(
+    hass: HomeAssistant,
+    message: str,
+    entity_ids: list[str],
+    context: Context | None,
+) -> None:
+    """Announce a message on the satellites without waiting for playback."""
+    if not entity_ids:
+        return
+
+    # One call for all satellites reports an error only when the last satellite
+    # finishes playback
+    announce_tasks = [
+        hass.async_create_task(
+            hass.services.async_call(
+                DOMAIN,
+                AssistSatelliteService.ANNOUNCE,
+                {AssistSatelliteServiceArgument.MESSAGE: message},
+                blocking=True,
+                context=context,
+                target={TargetKey.ENTITY_ID: entity_id},
+            ),
+            f"{DOMAIN}_broadcast_{entity_id}",
+        )
+        for entity_id in entity_ids
+    ]
+    await asyncio.wait(announce_tasks, timeout=ANNOUNCE_ERROR_TIMEOUT)
+
+    early_error: BaseException | None = None
+    for entity_id, announce_task in zip(entity_ids, announce_tasks, strict=True):
+        if not announce_task.done():
+            announce_task.add_done_callback(
+                partial(_async_log_announce_error, entity_id)
+            )
+        elif not announce_task.cancelled() and (err := announce_task.exception()):
+            early_error = early_error or err
+
+    if early_error is not None:
+        raise early_error
+
+
 class BroadcastIntentHandler(intent.IntentHandler):
     """Broadcast a message."""
 
@@ -67,13 +130,8 @@ class BroadcastIntentHandler(intent.IntentHandler):
         hass = intent_obj.hass
         entity_ids = async_get_broadcast_entity_ids(hass, intent_obj.device_id)
 
-        await hass.services.async_call(
-            DOMAIN,
-            "announce",
-            {"message": intent_obj.slots["message"]["value"]},
-            blocking=True,
-            context=intent_obj.context,
-            target={"entity_id": entity_ids},
+        await async_broadcast(
+            hass, intent_obj.slots["message"]["value"], entity_ids, intent_obj.context
         )
 
         response = intent_obj.create_response()

@@ -53,20 +53,20 @@ class SilverCrestIrEventEntity(
 
     @callback
     @override
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Handle a received IR signal."""
         command_received = SymphonyCommand.from_raw_timings(signal.timings)
         if command_received is None:
-            return
+            return False
 
         try:
             command_code = SilverCrestFanCode(command_received.control_word)
         except ValueError:
-            return
+            return False
 
         expected_command = cast(SymphonyCommand, command_code.to_command())
         if command_received.code != expected_command.code:
-            return
+            return False
 
         event_type = command_code.name.lower()
 
@@ -77,3 +77,4 @@ class SilverCrestIrEventEntity(
         self._trigger_event(event_type)
         async_dispatcher_send(self.hass, self._entry.entry_id, event_type)
         self.async_write_ha_state()
+        return True

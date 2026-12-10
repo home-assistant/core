@@ -1,8 +1,15 @@
 """Constants for the fan component."""
 
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -13,22 +20,8 @@ if TYPE_CHECKING:
 DOMAIN: Final = "fan"
 DATA_COMPONENT: HassKey[EntityComponent[FanEntity]] = HassKey(DOMAIN)
 
-SERVICE_INCREASE_SPEED = "increase_speed"
-SERVICE_DECREASE_SPEED = "decrease_speed"
-SERVICE_OSCILLATE = "oscillate"
-SERVICE_SET_DIRECTION = "set_direction"
-SERVICE_SET_PERCENTAGE = "set_percentage"
-SERVICE_SET_PRESET_MODE = "set_preset_mode"
-
 DIRECTION_FORWARD = "forward"
 DIRECTION_REVERSE = "reverse"
-
-ATTR_PERCENTAGE = "percentage"
-ATTR_PERCENTAGE_STEP = "percentage_step"
-ATTR_OSCILLATING = "oscillating"
-ATTR_DIRECTION = "direction"
-ATTR_PRESET_MODE = "preset_mode"
-ATTR_PRESET_MODES = "preset_modes"
 
 
 class FanEntityCapabilityAttribute(StrEnum):
@@ -80,3 +73,45 @@ class FanServiceArgument(StrEnum):
     PERCENTAGE = "percentage"
     PERCENTAGE_STEP = "percentage_step"
     PRESET_MODE = "preset_mode"
+
+
+_DEPRECATED_ATTR_DIRECTION = DeprecatedConstantEnum(
+    FanEntityStateAttribute.DIRECTION, "2028.2.0"
+)
+_DEPRECATED_ATTR_OSCILLATING = DeprecatedConstantEnum(
+    FanEntityStateAttribute.OSCILLATING, "2028.2.0"
+)
+_DEPRECATED_ATTR_PERCENTAGE = DeprecatedConstantEnum(
+    FanEntityStateAttribute.PERCENTAGE, "2028.2.0"
+)
+_DEPRECATED_ATTR_PERCENTAGE_STEP = DeprecatedConstantEnum(
+    FanEntityStateAttribute.PERCENTAGE_STEP, "2028.2.0"
+)
+_DEPRECATED_ATTR_PRESET_MODE = DeprecatedConstantEnum(
+    FanEntityStateAttribute.PRESET_MODE, "2028.2.0"
+)
+_DEPRECATED_ATTR_PRESET_MODES = DeprecatedConstantEnum(
+    FanEntityCapabilityAttribute.PRESET_MODES, "2028.2.0"
+)
+_DEPRECATED_SERVICE_DECREASE_SPEED = DeprecatedConstantEnum(
+    FanService.DECREASE_SPEED, "2028.2.0"
+)
+_DEPRECATED_SERVICE_INCREASE_SPEED = DeprecatedConstantEnum(
+    FanService.INCREASE_SPEED, "2028.2.0"
+)
+_DEPRECATED_SERVICE_OSCILLATE = DeprecatedConstantEnum(FanService.OSCILLATE, "2028.2.0")
+_DEPRECATED_SERVICE_SET_DIRECTION = DeprecatedConstantEnum(
+    FanService.SET_DIRECTION, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_PERCENTAGE = DeprecatedConstantEnum(
+    FanService.SET_PERCENTAGE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_PRESET_MODE = DeprecatedConstantEnum(
+    FanService.SET_PRESET_MODE, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

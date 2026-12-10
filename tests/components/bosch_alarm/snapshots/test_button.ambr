@@ -1,0 +1,101 @@
+# serializer version: 1
+# name: test_button[None-amax_3000][button.bosch_amax_3000_panic_alarm-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': None,
+    'entity_id': 'button.bosch_amax_3000_panic_alarm',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Panic alarm',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Panic alarm',
+    'platform': 'bosch_alarm',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'panic_alarm',
+    'unique_id': '01JQ917ACKQ33HHM7YCFXYZX51_panic_alarm',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_button[None-amax_3000][button.bosch_amax_3000_panic_alarm-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bosch AMAX 3000 Panic alarm',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.bosch_amax_3000_panic_alarm',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_button[None-solution_3000][button.bosch_solution_3000_panic_alarm-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': None,
+    'entity_id': 'button.bosch_solution_3000_panic_alarm',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Panic alarm',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Panic alarm',
+    'platform': 'bosch_alarm',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'panic_alarm',
+    'unique_id': '01JQ917ACKQ33HHM7YCFXYZX51_panic_alarm',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_button[None-solution_3000][button.bosch_solution_3000_panic_alarm-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bosch Solution 3000 Panic alarm',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.bosch_solution_3000_panic_alarm',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
