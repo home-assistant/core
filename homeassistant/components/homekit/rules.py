@@ -344,6 +344,8 @@ class Preview:
     exceptions: list[str] = field(default_factory=list)
     # Entities also shared by another bridge, whose extra copy goes away
     removed_duplicates: list[str] = field(default_factory=list)
+    # Buttons and doorbells that move to another bridge
+    moved_devices: list[str] = field(default_factory=list)
 
     def token(self, *scope: str | None) -> str:
         """Return what the preview shows, and where, as a token to tell it changed."""
