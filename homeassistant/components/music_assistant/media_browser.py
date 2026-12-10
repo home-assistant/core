@@ -36,6 +36,7 @@ MEDIA_TYPE_AUDIOBOOK = "audiobook"
 MEDIA_TYPE_RADIO = "radio"
 # a folder of the browse tree of Music Assistant
 MEDIA_TYPE_FOLDER = "folder"
+BUILTIN_PROVIDER = "builtin"
 
 PLAYABLE_MEDIA_TYPES = [
     MediaType.ALBUM,
@@ -221,7 +222,13 @@ async def build_main_listing(
         children.append(child_source)
 
     for child in build_browse_children(
-        mass, await mass.music.browse(player_id=player_id, user=user)
+        mass,
+        [
+            item
+            for item in await mass.music.browse(player_id=player_id, user=user)
+            # the library folders above already list the items of this provider
+            if item.provider != BUILTIN_PROVIDER
+        ],
     ):
         child.thumbnail = child.thumbnail or LOGO_URL
         children.append(child)
