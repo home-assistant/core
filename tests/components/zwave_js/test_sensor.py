@@ -1429,56 +1429,83 @@ async def test_config_parameter_sensor(
     await hass.async_block_till_done()
 
 
+def _cool_stages_metadata_updated_event(node: Node, states: dict[str, str]) -> Event:
+    """Return a metadata updated event for the ADC-T3000 cool stages parameter."""
+    return Event(
+        "metadata updated",
+        {
+            "source": "node",
+            "event": "metadata updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Configuration",
+                "commandClass": 112,
+                "endpoint": 0,
+                "property": 50,
+                "propertyKey": 1610612736,
+                "propertyName": "System configuration: Cool Stages",
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "System configuration: Cool Stages",
+                    "min": 0,
+                    "max": 3,
+                    "states": states,
+                    "valueSize": 4,
+                    "format": 1,
+                    "allowManualEntry": False,
+                    "isFromConfig": True,
+                },
+            },
+        },
+    )
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_config_parameter_sensor_stays_plain_on_metadata_states_added(
+async def test_config_parameter_sensor_metadata_states_added_and_removed(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     climate_adc_t3000: Node,
     integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a config parameter sensor created without states stays a plain sensor.
+    """Test a config parameter sensor is added again when states change.
 
-    A changed device config file only applies after a re-interview, which
-    recreates the entities.
+    A config update can add or remove metadata states at runtime.
     """
     entity_id = "sensor.adc_t3000_system_configuration_cool_stages"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "1"
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+
+    climate_adc_t3000.receive_event(
+        _cool_stages_metadata_updated_event(
+            climate_adc_t3000, {"0": "None", "1": "One", "2": "Two"}
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "One"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "None",
+        "One",
+        "Two",
+    ]
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "1"
-    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+    assert entity_entry.capabilities == {
+        SensorEntityCapabilityAttribute.OPTIONS: ["None", "One", "Two"]
+    }
+    assert "Error handling event" not in caplog.text
 
     climate_adc_t3000.receive_event(
-        Event(
-            "metadata updated",
-            {
-                "source": "node",
-                "event": "metadata updated",
-                "nodeId": climate_adc_t3000.node_id,
-                "args": {
-                    "commandClassName": "Configuration",
-                    "commandClass": 112,
-                    "endpoint": 0,
-                    "property": 50,
-                    "propertyKey": 1610612736,
-                    "propertyName": "System configuration: Cool Stages",
-                    "metadata": {
-                        "type": "number",
-                        "readable": True,
-                        "writeable": False,
-                        "label": "System configuration: Cool Stages",
-                        "min": 0,
-                        "max": 3,
-                        "states": {"0": "None", "1": "One", "2": "Two"},
-                        "valueSize": 4,
-                        "format": 1,
-                        "allowManualEntry": False,
-                        "isFromConfig": True,
-                    },
-                },
-            },
-        )
+        _cool_stages_metadata_updated_event(climate_adc_t3000, {})
     )
     await hass.async_block_till_done()
 
@@ -1487,36 +1514,9 @@ async def test_config_parameter_sensor_stays_plain_on_metadata_states_added(
     assert state.state == "1"
     assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
     assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
-    assert entity_registry.async_get(entity_id) == entity_entry
-
-    climate_adc_t3000.receive_event(
-        Event(
-            "value updated",
-            {
-                "source": "node",
-                "event": "value updated",
-                "nodeId": climate_adc_t3000.node_id,
-                "args": {
-                    "commandClassName": "Configuration",
-                    "commandClass": 112,
-                    "endpoint": 0,
-                    "property": 50,
-                    "propertyKey": 1610612736,
-                    "newValue": 2,
-                    "prevValue": 1,
-                    "propertyName": "System configuration: Cool Stages",
-                },
-            },
-        )
-    )
-    await hass.async_block_till_done()
-
-    # The plain sensor shows the state name but doesn't become an enum sensor.
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "Two"
-    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
-    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.capabilities is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

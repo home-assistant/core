@@ -746,14 +746,15 @@ class ZWaveListSensor(ZwaveSensor):
     @callback
     @override
     def should_rediscover_on_metadata_update(self) -> bool:
-        """Check if the metadata states of an enum sensor have changed.
+        """Check if metadata states have changed.
 
         Whether the sensor is an enum sensor is decided when it is created.
-        A sensor created without states stays a plain sensor.
+        A config update can add or remove states at runtime, so the entity is
+        then removed and added again as an enum or a plain sensor.
         """
-        return (options := self.options) is not None and list(
-            self.info.primary_value.metadata.states.values()
-        ) != options
+        return list(self.info.primary_value.metadata.states.values()) != (
+            self.options or []
+        )
 
     @property
     @override
