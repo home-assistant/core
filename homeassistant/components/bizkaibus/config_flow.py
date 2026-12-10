@@ -247,7 +247,8 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
         if (
             requested_route_ids
             and (
-                existing_entry := self.hass.config_entries.async_entry_for_domain_unique_id(
+                existing_entry
+                := self.hass.config_entries.async_entry_for_domain_unique_id(
                     DOMAIN, stop_id
                 )
             )

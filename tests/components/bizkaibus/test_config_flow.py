@@ -397,12 +397,14 @@ async def test_import_flow_adds_line_to_existing_stop(
     }
 
 
-@pytest.mark.usefixtures("mock_bizkaibus_api")
-async def test_import_flow_existing_line(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+async def test_import_flow_existing_line_offline(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_bizkaibus_api_class: MagicMock,
 ) -> None:
-    """Test importing a line that is already configured aborts."""
+    """Test re-importing a configured line does not need Bizkaibus."""
     mock_config_entry.add_to_hass(hass)
+    mock_bizkaibus_api_class.create.side_effect = BizkaibusConnectionError()
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -412,3 +414,22 @@ async def test_import_flow_existing_line(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    mock_bizkaibus_api_class.create.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_bizkaibus_api")
+async def test_import_flow_existing_and_unknown_lines(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test importing a configured line with a line the stop does not have."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={CONF_STOP_ID: STOP_ID, CONF_LINE_IDS: ["A", "UNKNOWN"]},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.options[CONF_LINE_IDS] == ["A", "B"]
