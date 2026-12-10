@@ -1,6 +1,5 @@
 """Config flow tests for Fish Audio."""
 
-from types import MappingProxyType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -26,7 +25,6 @@ from homeassistant.config_entries import (
     SOURCE_REAUTH,
     SOURCE_USER,
     ConfigEntryState,
-    ConfigSubentry,
     ConfigSubentryData,
     SubentryFlowResult,
 )
@@ -815,9 +813,12 @@ async def _start_reconfigure(
 
 
 def _entry_with_voice(
-    backend: str, unique_id: str, title: str = "Old Voice"
+    backend: str,
+    unique_id: str,
+    title: str = "Old Voice",
+    other_voices: list[ConfigSubentryData] | None = None,
 ) -> MockConfigEntry:
-    """Return an account entry with one voice."""
+    """Return an account entry with one voice, and optionally others."""
     return MockConfigEntry(
         domain=DOMAIN,
         data={CONF_API_KEY: "test-api-key"},
@@ -837,7 +838,8 @@ def _entry_with_voice(
                 title=title,
                 subentry_id="voice-subentry",
                 unique_id=unique_id,
-            )
+            ),
+            *(other_voices or []),
         ],
     )
 
@@ -904,22 +906,21 @@ async def test_subflow_reconfigure_keeps_unique_id(
 
     A migrated voice can keep its old ID when the new one was already taken.
     """
-    entry = _entry_with_voice("s3-pro-free", "voice-123-s2.1-pro-free")
-    entry.add_to_hass(hass)
-    hass.config_entries.async_add_subentry(
-        entry,
-        ConfigSubentry(
-            data=MappingProxyType(
-                {
+    entry = _entry_with_voice(
+        "s3-pro-free",
+        "voice-123-s2.1-pro-free",
+        other_voices=[
+            ConfigSubentryData(
+                data={
                     CONF_VOICE_ID: "voice-123",
                     CONF_BACKEND: "s3-pro-free",
                     CONF_LATENCY: "balanced",
-                }
-            ),
-            subentry_type="tts",
-            title="Other Voice",
-            unique_id="voice-123-s3-pro-free",
-        ),
+                },
+                subentry_type="tts",
+                title="Other Voice",
+                unique_id="voice-123-s3-pro-free",
+            )
+        ],
     )
     result = await _start_reconfigure(hass, entry, "voice-subentry")
 
@@ -1156,25 +1157,25 @@ async def test_subflow_rejects_pair_of_migrated_voice(
 
     The migrated voice's unique ID still names its old model.
     """
-    entry = _entry_with_voice("s3-pro-free", "voice-123-s2.1-pro-free")
-    entry.add_to_hass(hass)
-    hass.config_entries.async_add_subentry(
-        entry,
-        ConfigSubentry(
-            data=MappingProxyType(
-                {
+    entry = _entry_with_voice(
+        "s3-pro-free",
+        "voice-123-s2.1-pro-free",
+        other_voices=[
+            ConfigSubentryData(
+                data={
                     CONF_VOICE_ID: "voice-456",
                     CONF_BACKEND: "s1",
                     CONF_LATENCY: "balanced",
-                }
-            ),
-            subentry_type="tts",
-            title="Other Voice",
-            subentry_id="other-subentry",
-            unique_id="voice-456-s1",
-        ),
+                },
+                subentry_type="tts",
+                title="Other Voice",
+                subentry_id="other-subentry",
+                unique_id="voice-456-s1",
+            )
+        ],
     )
     if source == SOURCE_USER:
+        entry.add_to_hass(hass)
         await hass.config_entries.async_setup(entry.entry_id)
         result = await hass.config_entries.subentries.async_init(
             (entry.entry_id, "tts"), context={"source": SOURCE_USER}

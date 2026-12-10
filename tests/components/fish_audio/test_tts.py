@@ -15,6 +15,7 @@ from fishaudio.exceptions import (
     ServerError,
     WebSocketError,
 )
+from fishaudio.resources import AsyncAccountClient
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -36,12 +37,18 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
 )
 from homeassistant.components.tts import TextToSpeechServiceArgument, TTSAudioRequest
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigSubentryData
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    ConfigEntryState,
+    ConfigSubentryData,
+)
 from homeassistant.const import CONF_API_KEY, TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+
+from .const import MOCK_CREDITS
 
 from tests.components.tts.common import retrieve_media
 
@@ -652,7 +659,7 @@ async def test_tts_old_key_rejected_after_reload_no_reauth(
     mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a request still using a replaced client doesn't start reauth.
+    """Test a request still using the client from before a reload doesn't reauth.
 
     A request queued before a reload can be rejected for the old key after
     the new one is in place.
@@ -660,8 +667,18 @@ async def test_tts_old_key_rejected_after_reload_no_reauth(
     mock_fishaudio_client.tts.convert.side_effect = AuthenticationError(
         401, "Invalid API key"
     )
-    mock_config_entry.runtime_data = MagicMock()
+    new_client = MagicMock()
+    new_client.account = AsyncMock(spec=AsyncAccountClient)
+    new_client.account.get_credits.return_value = MOCK_CREDITS
+    with patch(
+        "homeassistant.components.fish_audio.AsyncFishAudio", return_value=new_client
+    ):
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data is new_client
 
+    # The entity from before the reload still uses the old client.
     with pytest.raises(HomeAssistantError, match="Invalid Fish Audio API key"):
         await tts_entity.async_get_tts_audio(message="Hello", language="en", options={})
     await hass.async_block_till_done()

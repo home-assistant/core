@@ -83,8 +83,9 @@ async def _rest_of_message(
 ) -> AsyncGenerator[str]:
     """Yield the rest of a message, ending early if it fails or stops arriving.
 
-    Ending normally lets Fish Audio speak the text it already has. The error
-    is recorded for the caller to raise once the audio is done.
+    Deliberately not left to the SDK: it re-raises a failure at once, which
+    drops the text already sent. Ending normally lets Fish Audio speak that
+    text; the error is recorded for the caller to raise once the audio is done.
     """
     while True:
         timeout = asyncio.timeout(MESSAGE_IDLE_TIMEOUT)
