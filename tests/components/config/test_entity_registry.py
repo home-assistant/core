@@ -888,7 +888,6 @@ async def _assert_no_event(client: MockHAClientWebSocket) -> None:
 
 
 async def test_subscribe_entries(
-    hass: HomeAssistant,
     client: MockHAClientWebSocket,
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -973,7 +972,6 @@ async def test_subscribe_entries_non_admin(
 
 
 async def test_subscribe_entries_rename(
-    hass: HomeAssistant,
     client: MockHAClientWebSocket,
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -1040,7 +1038,6 @@ async def test_subscribe_entries_rename(
 
 
 async def test_subscribe_entries_unsubscribe(
-    hass: HomeAssistant,
     client: MockHAClientWebSocket,
     entity_registry: er.EntityRegistry,
 ) -> None:
