@@ -3,11 +3,7 @@
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Protocol, override
 
-from intesis_gw_modbus import (
-    Feature,
-    IntesisSingleUnitGateway,
-    UnsupportedValueError,
-)
+from intesis_gw_modbus import Feature, IntesisSingleUnitGateway, UnsupportedValueError
 from modbus_connection import ModbusError
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
