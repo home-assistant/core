@@ -43,6 +43,8 @@ async def get_axis_api(
     try:
         async with timeout(30):
             await api.vapix.initialize()
+            if not has_serial_number(api):
+                await verify_credentials(api)
 
     except axis.Unauthorized as err:
         LOGGER.warning(
@@ -63,6 +65,30 @@ async def get_axis_api(
         api.config.is_companion = config[CONF_COMPANION]
 
     return api
+
+
+def has_serial_number(api: axis.AxisDevice) -> bool:
+    """Return if the device information holding the serial number could be read."""
+    vapix = api.vapix
+    return bool(
+        vapix.basic_device_info.initialized or vapix.params.property_handler.initialized
+    )
+
+
+async def verify_credentials(api: axis.AxisDevice) -> None:
+    """Raise Unauthorized if the device rejects the credentials.
+
+    Some devices answer API discovery without authentication, and the
+    library ignores rejected requests to the APIs read after it.
+    """
+    try:
+        await api.vapix.request(
+            "post",
+            "/axis-cgi/param.cgi",
+            data={"action": "list", "group": "root.Brand"},
+        )
+    except axis.PathNotFound:
+        return
 
 
 def is_companion_device(api: axis.AxisDevice) -> bool:

@@ -146,6 +146,7 @@ def fixture_request(
     param_brand_payload: str,
     param_properties_payload: str,
     param_properties_status_code: int,
+    param_brand_status_code: int,
     param_ports_payload: str,
     mqtt_status_code: int,
     basic_auth_challenge: bool,
@@ -175,7 +176,7 @@ def fixture_request(
             nonlocal auth_challenge_sent
             group = (data or {}).get("group")
             if group == "root.Brand":
-                return _text_response(url, param_brand_payload)
+                return _text_response(url, param_brand_payload, param_brand_status_code)
             if group == "root.Image":
                 return _text_response(url, IMAGE_RESPONSE)
             if group == "root.Input":
@@ -310,6 +311,12 @@ def fixture_param_properties_data() -> str:
 def fixture_param_ports_data() -> str:
     """Property parameter data."""
     return PORTS_RESPONSE
+
+
+@pytest.fixture(name="param_brand_status_code")
+def fixture_param_brand_status_code() -> int:
+    """Property parameter brand status code."""
+    return 200
 
 
 @pytest.fixture(name="param_properties_status_code")
