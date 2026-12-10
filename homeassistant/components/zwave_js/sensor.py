@@ -746,10 +746,14 @@ class ZWaveListSensor(ZwaveSensor):
     @callback
     @override
     def should_rediscover_on_metadata_update(self) -> bool:
-        """Check if metadata states have changed."""
-        return list(self.info.primary_value.metadata.states.values()) != (
-            self.options or []
-        )
+        """Check if the metadata states of an enum sensor have changed.
+
+        Whether the sensor is an enum sensor is decided when it is created.
+        A sensor created without states stays a plain sensor.
+        """
+        return (options := self.options) is not None and list(
+            self.info.primary_value.metadata.states.values()
+        ) != options
 
     @property
     @override
@@ -773,9 +777,11 @@ class ZWaveListSensor(ZwaveSensor):
 
 
 class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
-    """Representation of a Z-Wave sensor with multiple states."""
+    """Representation of a Z-Wave enum sensor with options from metadata states."""
 
+    _attr_device_class = SensorDeviceClass.ENUM
     _attr_force_update = True
+    _attr_options: list[str]
 
     def __init__(
         self,
@@ -791,33 +797,28 @@ class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
                 alternate_value_name=info.primary_value.property_name,
                 additional_info=[info.primary_value.property_key_name],
             )
-        if info.primary_value.metadata.states:
-            self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_options = list(info.primary_value.metadata.states.values())
+        self._attr_options = list(info.primary_value.metadata.states.values())
 
     @callback
     @override
     def should_rediscover_on_metadata_update(self) -> bool:
         """Check if metadata states have changed."""
-        return list(self.info.primary_value.metadata.states.values()) != (
-            self.options or []
+        return (
+            list(self.info.primary_value.metadata.states.values()) != self._attr_options
         )
 
     @property
     @override
-    def native_value(self) -> StateType:
+    def native_value(self) -> str | None:
         """Return state of the sensor."""
-        value: StateType = self.info.primary_value.value
-        if value is None:
+        if (value := self.info.primary_value.value) is None:
             return None
-        states = self.info.primary_value.metadata.states
-        if (key := str(value)) in states:
-            value = str(states[key])
-        if (options := self.options) is not None and value not in options:
-            # An enum sensor can't show a value its options have no state for.
+        state = self.info.primary_value.metadata.states.get(str(value))
+        if state is None or state not in self._attr_options:
+            # The sensor can't show a value its options have no state for.
             # The raw value is still in the 'value' attribute.
             return None
-        return value
+        return str(state)
 
     @property
     @override
@@ -998,7 +999,6 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=NewZWaveListSensor,
         entity_description=SensorEntityDescription(
             key="battery_list_state",
-            device_class=SensorDeviceClass.ENUM,
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
         ),
