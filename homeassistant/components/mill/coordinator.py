@@ -4,6 +4,7 @@ from datetime import timedelta
 import logging
 from typing import Any, cast, override
 
+from aiohttp import ClientError
 from mill import Heater, Mill
 from mill_local import Mill as MillLocal
 
@@ -21,7 +22,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.unit_conversion import EnergyConverter
 
@@ -163,3 +164,39 @@ class MillHistoricDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
             )
             async_add_external_statistics(self.hass, metadata, statistics)
+
+
+class MillPowerUpdateCoordinator(DataUpdateCoordinator[int]):
+    """Fetch the optional power limit independently of climate status."""
+
+    def __init__(
+        self, hass: HomeAssistant, entry: MillConfigEntry, connection: MillLocal
+    ) -> None:
+        """Initialize the power limit coordinator."""
+        self.connection = connection
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name="Mill heating power limit",
+            update_interval=timedelta(seconds=30),
+        )
+
+    @override
+    async def _async_update_data(self) -> int:
+        """Read the heater's configured power limit."""
+        try:
+            value = await self.connection.fetch_limited_heating_power()
+        except (ClientError, TimeoutError) as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="read_power_limit_failed"
+            ) from err
+        except (KeyError, TypeError, ValueError) as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="invalid_power_limit"
+            ) from err
+        if type(value) is not int or not 10 <= value <= 100:
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="invalid_power_limit"
+            )
+        return value
