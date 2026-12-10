@@ -2,7 +2,8 @@
 
 from typing import Any
 
-from homeassistant.const import CONF_NAME, CONF_SENDER
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.const import CONF_NAME, CONF_PASSWORD, CONF_SENDER
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
@@ -48,7 +49,7 @@ def async_deprecate_yaml_issue(
             translation_key="deprecated_yaml_import_issue_error",
             translation_placeholders={
                 "url": f"/config/integrations/dashboard/add?domain={DOMAIN}",
-                "config": yaml_util.dump(config),
+                "config": yaml_util.dump(async_redact_data(config, {CONF_PASSWORD})),
             },
         )
 
