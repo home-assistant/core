@@ -6,9 +6,11 @@ from typing import Any, Self
 
 import probatio
 
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.core import HomeAssistant, State, callback, split_entity_id
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
@@ -527,4 +529,20 @@ def async_rules_from_legacy_config(
     rules = rules.with_always(
         entity_id for entity_id in shared if entity_id not in matched
     ).with_never(sorted(matched - shared_set - over_limit))
+    if exclude_accessory_mode:
+        # A TV, camera or lock it names that is not there yet never joined
+        # the bridge, so it is suggested to pair on its own instead
+        rules = rules.with_never(
+            [
+                entity_id
+                for entity_id in rules.always
+                if entity_id not in shared_set
+                and hass.states.get(entity_id) is None
+                and (
+                    entity_needs_accessory_mode(registry_entry)
+                    if (registry_entry := lookup.entry(entity_id))
+                    else split_entity_id(entity_id)[0] in (CAMERA_DOMAIN, LOCK_DOMAIN)
+                )
+            ]
+        )
     return rules, shared
