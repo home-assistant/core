@@ -24,7 +24,6 @@ from homeassistant.helpers.entity import get_capability, get_supported_features
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType, VolDictType
 
 from .const import (
-    ATTR_HUMIDITY,
     DOMAIN,
     HumidifierEntityCapabilityAttribute,
     HumidifierEntityFeature,
@@ -34,11 +33,13 @@ from .const import (
 
 # mypy: disallow-any-generics
 
+CONF_HUMIDITY = "humidity"
+
 SET_HUMIDITY_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
         probatio.Required(CONF_TYPE): "set_humidity",
         probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
-        probatio.Required(ATTR_HUMIDITY): probatio.Coerce(int),
+        probatio.Required(CONF_HUMIDITY): probatio.Coerce(int),
     }
 )
 
@@ -111,7 +112,7 @@ async def async_call_action_from_config(
 
     if config[CONF_TYPE] == "set_humidity":
         service = HumidifierService.SET_HUMIDITY
-        service_data[HumidifierServiceArgument.HUMIDITY] = config[ATTR_HUMIDITY]
+        service_data[HumidifierServiceArgument.HUMIDITY] = config[CONF_HUMIDITY]
     elif config[CONF_TYPE] == "set_mode":
         service = HumidifierService.SET_MODE
         service_data[HumidifierServiceArgument.MODE] = config[ATTR_MODE]
@@ -135,7 +136,7 @@ async def async_get_action_capabilities(
     fields: VolDictType = {}
 
     if action_type == "set_humidity":
-        fields[probatio.Required(ATTR_HUMIDITY)] = probatio.Coerce(int)
+        fields[probatio.Required(CONF_HUMIDITY)] = probatio.Coerce(int)
     elif action_type == "set_mode":
         try:
             entry = async_get_entity_registry_entry_or_raise(

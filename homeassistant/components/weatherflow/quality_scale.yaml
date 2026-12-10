@@ -11,13 +11,7 @@ rules:
       callbacks (asyncio DatagramProtocol); there is no polling interval
       to configure.
   brands: done
-  common-modules:
-    status: todo
-    comment: |
-      The integration lacks a coordinator module. Device state management and
-      dispatcher wiring are handled inline in __init__.py and the platform
-      files. A coordinator.py (or equivalent) and cleaner separation of
-      concerns would satisfy this rule.
+  common-modules: done
   config-flow-test-coverage: done
   config-flow: done
   dependency-transparency: done
