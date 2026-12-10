@@ -233,7 +233,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def _async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
     """Import the new YAML bridges and ask to remove the YAML."""
-    if failed_reasons := await async_import_new_bridges_from_yaml(hass, config):
+    try:
+        failed_reasons = await async_import_new_bridges_from_yaml(hass, config)
+    except Exception:
+        _LOGGER.exception("Could not import the HomeKit bridges from YAML")
+        failed_reasons = {"unknown"}
+    if failed_reasons:
         for reason in failed_reasons:
             ir.async_create_issue(
                 hass,

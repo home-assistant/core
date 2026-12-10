@@ -606,16 +606,20 @@ class AppleHomeManager:
             return_exceptions=True,
         )
         for (_, entry_id), result in zip(running, results, strict=True):
-            if isinstance(result, Exception) and (
-                entry := self.hass.config_entries.async_get_entry(entry_id)
-            ):
-                _LOGGER.error(failure, entry.title, exc_info=result)
+            if isinstance(result, BaseException):
+                entry = self.hass.config_entries.async_get_entry(entry_id)
+                _LOGGER.error(
+                    failure, entry.title if entry else entry_id, exc_info=result
+                )
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
-        for entry in self._bridge_entries():
-            await self._async_convert(entry)
-        self._converted.set()
+        try:
+            for entry in self._bridge_entries():
+                await self._async_convert(entry)
+        finally:
+            # Bridges wait for this, also when a conversion was cut short
+            self._converted.set()
         self._prune_missing = True
         await self.async_reconcile()
 
@@ -634,6 +638,7 @@ class AppleHomeManager:
         """
         if CONF_RULES in entry.options:
             return
+        previous = self.data.bridges.get(entry.entry_id)
         try:
             rules, shared = async_rules_from_legacy_config(
                 self.hass,
@@ -641,7 +646,15 @@ class AppleHomeManager:
                 await self._async_paired(entry),
                 self.capacity(entry.entry_id),
             )
+            self.data.bridges[entry.entry_id] = shared
+            # Saved before the rules, which mark it converted
+            await self._store.async_save()
+            self._async_write_bridge_rules(entry.entry_id, rules)
         except Exception:
+            if previous is None:
+                self.data.bridges.pop(entry.entry_id, None)
+            else:
+                self.data.bridges[entry.entry_id] = previous
             _LOGGER.exception(
                 "Could not move HomeKit bridge %s to Apple Home, so it does not"
                 " start; Home Assistant tries again when it starts next",
@@ -650,10 +663,6 @@ class AppleHomeManager:
             self._not_converted.add(entry.entry_id)
             async_create_not_converted_issue(self.hass, entry)
             return
-        self.data.bridges[entry.entry_id] = shared
-        # Saved before the rules, which mark it converted
-        await self._store.async_save()
-        self._async_write_bridge_rules(entry.entry_id, rules)
         if entry.entry_id in self._not_converted:
             self._not_converted.discard(entry.entry_id)
             async_delete_not_converted_issue(self.hass, entry.entry_id)

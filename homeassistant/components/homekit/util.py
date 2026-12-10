@@ -925,10 +925,13 @@ async def async_import_new_bridges_from_yaml(
                 exc_info=result,
             )
             reasons.add("unknown")
-        elif result["type"] is FlowResultType.ABORT:
-            reasons.add(result["reason"])
-        else:
+        elif result["type"] is FlowResultType.CREATE_ENTRY:
             known.append(_yaml_key(conf))
+        elif result.get("reason") == "port_name_in_use":
+            reasons.add("port_name_in_use")
+        else:
+            # Only these reasons have an issue of their own
+            reasons.add("unknown")
     manager.async_add_imported_yaml(known)
     return reasons
 
