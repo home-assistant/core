@@ -11,7 +11,7 @@ import time
 from typing import Any, Protocol, override
 import wave
 
-from homeassistant.components import conversation, stt, tts
+from homeassistant.components import stt, tts
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import chat_session
 from homeassistant.util import ulid as ulid_util
@@ -43,6 +43,7 @@ from .models import (
     PipelineStage,
     WakeWordSettings,
 )
+from .pipeline import async_pipeline_agent_handles_audio
 from .runtime import KEY_ASSIST_PIPELINE, PipelineRunDebug
 
 _LOGGER = logging.getLogger(__name__)
@@ -389,25 +390,15 @@ def _async_should_use_agent_pipeline(
     end_stage: PipelineStage,
 ) -> bool:
     """Return whether the run should use the agent pipeline."""
-    if (pipeline.stt_engine is not None) or (pipeline.tts_engine is not None):
-        return False
     needs_agent_audio_input = (start_stage == PipelineStage.STT) and (
         end_stage != PipelineStage.STT
     )
     needs_agent_audio_output = (
         start_stage in (PipelineStage.STT, PipelineStage.INTENT)
     ) and (end_stage == PipelineStage.TTS)
-    if not (needs_agent_audio_input or needs_agent_audio_output):
-        return False
-
-    agent_info = conversation.async_get_agent_info(
-        hass, pipeline.conversation_engine or conversation.HOME_ASSISTANT_AGENT
-    )
     return (
-        (agent_info is not None)
-        and agent_info.supports_audio_input
-        and agent_info.supports_audio_output
-    )
+        needs_agent_audio_input or needs_agent_audio_output
+    ) and async_pipeline_agent_handles_audio(hass, pipeline)
 
 
 def _create_pipeline_processor(run: PipelineRun) -> _PipelineProcessor:

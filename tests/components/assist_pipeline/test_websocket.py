@@ -20,6 +20,9 @@ from homeassistant.components.assist_pipeline.const import (
 )
 from homeassistant.components.assist_pipeline.models import Pipeline
 from homeassistant.components.assist_pipeline.pipeline import (
+    STORAGE_KEY,
+    STORAGE_VERSION,
+    STORAGE_VERSION_MINOR,
     async_get_pipelines,
     async_update_pipeline,
 )
@@ -1277,6 +1280,8 @@ async def test_get_pipeline(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "supports_audio_input": True,
+        "supports_audio_output": True,
     }
 
     # Get conversation agent as pipeline
@@ -1303,6 +1308,8 @@ async def test_get_pipeline(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "supports_audio_input": True,
+        "supports_audio_output": True,
     }
 
     await client.send_json_auto_id(
@@ -1362,6 +1369,8 @@ async def test_get_pipeline(
         "wake_word_entity": "wakeword_entity_1",
         "wake_word_id": "wakeword_id_1",
         "prefer_local_intents": False,
+        "supports_audio_input": True,
+        "supports_audio_output": True,
     }
 
 
@@ -1390,6 +1399,8 @@ async def test_list_pipelines(
                 "wake_word_entity": None,
                 "wake_word_id": None,
                 "prefer_local_intents": False,
+                "supports_audio_input": True,
+                "supports_audio_output": True,
             }
         ],
         "preferred_pipeline": ANY,
@@ -1424,7 +1435,103 @@ async def test_list_pipelines_conversation_entity(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "supports_audio_input": True,
+        "supports_audio_output": True,
     }
+
+
+STORED_PIPELINE = {
+    "conversation_engine": conversation.HOME_ASSISTANT_AGENT,
+    "conversation_language": "en",
+    "language": "en",
+    "stt_engine": None,
+    "stt_language": None,
+    "tts_engine": None,
+    "tts_language": None,
+    "tts_voice": None,
+    "wake_word_entity": None,
+    "wake_word_id": None,
+}
+
+
+@pytest.fixture
+def stored_pipelines(hass_storage: dict[str, Any]) -> None:
+    """Store pipelines that differ in whether they take voice and speak."""
+    hass_storage[STORAGE_KEY] = {
+        "version": STORAGE_VERSION,
+        "minor_version": STORAGE_VERSION_MINOR,
+        "key": STORAGE_KEY,
+        "data": {
+            "items": [
+                STORED_PIPELINE
+                | {
+                    "id": "stt_and_tts",
+                    "name": "Speech-to-text and text-to-speech",
+                    "stt_engine": "stt.mock_stt",
+                    "stt_language": "en-US",
+                    "tts_engine": "tts.test",
+                    "tts_language": "en_US",
+                },
+                STORED_PIPELINE
+                | {
+                    "id": "no_stt",
+                    "name": "Text-to-speech only",
+                    "tts_engine": "tts.test",
+                    "tts_language": "en_US",
+                },
+                STORED_PIPELINE
+                | {
+                    "id": "audio_agent",
+                    "name": "Audio agent without engines",
+                    "conversation_engine": AUDIO_AGENT_ID,
+                },
+                STORED_PIPELINE
+                | {
+                    "id": "audio_agent_with_stt",
+                    "name": "Audio agent with speech-to-text",
+                    "conversation_engine": AUDIO_AGENT_ID,
+                    "stt_engine": "stt.mock_stt",
+                    "stt_language": "en-US",
+                },
+            ],
+            "preferred_item": "stt_and_tts",
+        },
+    }
+
+
+@pytest.mark.usefixtures("stored_pipelines", "init_audio_agent")
+@pytest.mark.parametrize(
+    "pipeline_id",
+    [
+        pytest.param("stt_and_tts", id="stt_and_tts"),
+        pytest.param("no_stt", id="no_stt"),
+        pytest.param(AUDIO_AGENT_ID, id="audio_conversation_entity"),
+        # The agent hears and speaks only when the pipeline has no engines
+        pytest.param("audio_agent", id="stored_audio_agent"),
+        pytest.param("audio_agent_with_stt", id="stored_audio_agent_with_stt"),
+    ],
+)
+async def test_pipeline_audio_support(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    snapshot: SnapshotAssertion,
+    pipeline_id: str,
+) -> None:
+    """Test get and list say whether a pipeline takes voice and speaks."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {"type": "assist_pipeline/pipeline/get", "pipeline_id": pipeline_id}
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    pipeline = msg["result"]
+    assert pipeline == snapshot
+
+    await client.send_json_auto_id({"type": "assist_pipeline/pipeline/list"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert pipeline in msg["result"]["pipelines"]
 
 
 async def test_update_pipeline(
