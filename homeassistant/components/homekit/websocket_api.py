@@ -861,6 +861,12 @@ async def ws_entity_config_update(
     entity_id: str = msg[CONF_ENTITY_ID]
     changes: dict[str, Any] = msg["changes"]
     manager = hass.data[DATA_MANAGER]
+    # As for reading them, so no options stay behind for an entity not there
+    if (state := hass.states.get(entity_id)) is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
+        )
+        return
     if entity_id in manager.option_conflicts:
         connection.send_error(
             msg["id"],
@@ -886,8 +892,7 @@ async def ws_entity_config_update(
     if isinstance(features := values.get(CONF_FEATURE_LIST), list) and all(
         isinstance(feature, str) for feature in features
     ):
-        state = hass.states.get(entity_id)
-        if state is None or state.state == STATE_UNAVAILABLE:
+        if state.state == STATE_UNAVAILABLE:
             if CONF_FEATURE_LIST in changes:
                 connection.send_error(
                     msg["id"],

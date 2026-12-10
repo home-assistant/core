@@ -710,6 +710,22 @@ async def test_new_camera_shows_the_codec_it_starts_with(
     assert result["values"]["video_codec"] == "copy"
 
 
+async def test_options_of_an_entity_not_there_are_refused(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test no options are saved for an entity that is not there."""
+    await async_set_up_apple_home(hass, "empty")
+
+    assert (
+        await ws_client.error(
+            type="homekit/entity_config/update",
+            entity_id="light.gone",
+            changes={CONF_NAME: "Gone"},
+        )
+        == "not_found"
+    )
+
+
 async def test_new_camera_stops_copying_its_stream(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
