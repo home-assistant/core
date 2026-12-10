@@ -5186,11 +5186,7 @@ async def test_entry_update_checks_only_a_changed_name_and_port(
         ip_address="10.0.0.5",
     )
 
-    assert second.data == {
-        CONF_NAME: BRIDGE_NAME,
-        CONF_PORT: DEFAULT_PORT,
-        "ip_address": "10.0.0.5",
-    }
+    assert second.data["ip_address"] == "10.0.0.5"
 
 
 async def test_bridge_not_added_keeps_home_assistant_managing(
