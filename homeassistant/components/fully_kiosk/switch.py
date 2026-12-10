@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import FullyKioskConfigEntry, FullyKioskDataUpdateCoordinator
 from .entity import FullyKioskEntity
+from .helpers import fully_kiosk_exception_handler
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -130,12 +131,14 @@ class FullySwitchEntity(FullyKioskEntity, SwitchEntity):
             self._turned_on_subscription()
 
     @override
+    @fully_kiosk_exception_handler
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
         await self.entity_description.on_action(self.coordinator.fully)
         await self.coordinator.async_refresh()
 
     @override
+    @fully_kiosk_exception_handler
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         await self.entity_description.off_action(self.coordinator.fully)

@@ -4,7 +4,11 @@ from enum import StrEnum
 import logging
 
 from awesomeversion import AwesomeVersion
-from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
+from zwave_js_server.const import (
+    CURRENT_VALUE_PROPERTY,
+    TARGET_VALUE_PROPERTY,
+    CommandClass,
+)
 from zwave_js_server.const.command_class.lock import CURRENT_MODE_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY
 from zwave_js_server.const.command_class.window_covering import (
@@ -279,6 +283,12 @@ class ZWaveJSServiceArgument(StrEnum):
 
 
 # Discovery value schemas used by more than one platform
+
+BASIC_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.BASIC},
+    type={ValueType.NUMBER},
+    property={TARGET_VALUE_PROPERTY},
+)
 
 DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.DOOR_LOCK},

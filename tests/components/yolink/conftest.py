@@ -6,14 +6,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
-from yolink.home_manager import YoLinkHome, YoLinkHomeInfo
+from yolink.auth_mgr import YoLinkAuthMgr
+from yolink.cloud_client import YoLinkCloudClinet
 
 from homeassistant.components.application_credentials import (
     DOMAIN as APPLICATION_CREDENTIALS_DOMAIN,
     ClientCredential,
     async_import_client_credential,
 )
-from homeassistant.components.yolink.api import ConfigEntryAuth
+from homeassistant.components.yolink.api import ConfigEntryAuth, YoLinkHomeInfo
 from homeassistant.components.yolink.const import (
     AUTH_TYPE_OAUTH,
     AUTH_TYPE_UAC,
@@ -35,9 +36,9 @@ TEST_HOME_ID = "home_12345"
 TEST_HOME_NAME = "My Test Home"
 
 
-def build_yolink_home() -> AsyncMock:
+def build_yolink_home(_auth_mgr: YoLinkAuthMgr) -> AsyncMock:
     """Return a mocked YoLink home instance."""
-    return AsyncMock(spec=YoLinkHome)
+    return AsyncMock(spec=YoLinkCloudClinet)
 
 
 @pytest.fixture
@@ -95,9 +96,9 @@ def mock_uac_auth_mgr() -> Generator[MagicMock]:
 def mock_yolink_home() -> Generator[AsyncMock]:
     """Mock YoLink home instance."""
     with patch(
-        "homeassistant.components.yolink.YoLinkHome", autospec=True
+        "homeassistant.components.yolink.YoLinkCloudClinet", autospec=True
     ) as mock_home:
-        mock_home.return_value = build_yolink_home()
+        mock_home.return_value = AsyncMock(spec=YoLinkCloudClinet)
         yield mock_home
 
 
@@ -116,7 +117,7 @@ def mock_get_home_info() -> Generator[AsyncMock]:
     """Mock the home information lookup."""
     with (
         patch(
-            "homeassistant.components.yolink.async_get_home_info",
+            "homeassistant.components.yolink.api.async_get_home_info",
             autospec=True,
             return_value=YoLinkHomeInfo(id=TEST_HOME_ID, name=TEST_HOME_NAME),
         ) as mock_info,
