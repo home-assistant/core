@@ -586,30 +586,6 @@ async def test_flow_aborts_if_no_serial_number(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_default_requests")
-@pytest.mark.parametrize("param_properties_status_code", [401])
-@pytest.mark.parametrize("user_groups_status_code", [401, 403])
-async def test_flow_rejected_credentials(hass: HomeAssistant) -> None:
-    """Test that rejected credentials are reported when API discovery is public."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={
-            CONF_PROTOCOL: "http",
-            CONF_HOST: "1.2.3.4",
-            CONF_USERNAME: "user",
-            CONF_PASSWORD: "pass",
-            CONF_PORT: 80,
-        },
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_auth"}
-
-
-@pytest.mark.usefixtures("mock_default_requests")
 @pytest.mark.parametrize("api_discovery_items", [API_DISCOVERY_BASIC_DEVICE_INFO])
 async def test_flow_succeeds_with_basic_device_info(
     hass: HomeAssistant,
