@@ -52,9 +52,21 @@ class MillDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_method=mill_data_connection.fetch_heater_and_sensor_data,
+            update_method=(
+                self._async_update_local_data
+                if isinstance(mill_data_connection, MillLocal)
+                else mill_data_connection.fetch_heater_and_sensor_data
+            ),
             update_interval=update_interval,
         )
+
+    async def _async_update_local_data(self) -> dict[str, Any]:
+        """Fetch the control status and settings of a local heater."""
+        conn = cast(MillLocal, self.mill_data_connection)
+        data = await conn.fetch_heater_and_sensor_data()
+        data["predictive_heating_type"] = await conn.fetch_predictive_heating_type()
+        data["display_unit"] = await conn.fetch_display_unit()
+        return data
 
 
 type MillConfigEntry = ConfigEntry[MillDataUpdateCoordinator]
