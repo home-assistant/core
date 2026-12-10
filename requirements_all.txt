@@ -246,7 +246,7 @@ aiobotocore==3.10.0
 aiocentriconnect==0.2.3
 
 # homeassistant.components.comelit
-aiocomelit==3.0.0
+aiocomelit==3.0.2
 
 # homeassistant.components.dhcp
 aiodhcpwatcher==1.2.7
@@ -324,7 +324,7 @@ aiohomekit==4.0.1
 aiohortos==0.3.1
 
 # homeassistant.components.hp_printer
-aiohpprinter==3.8.0
+aiohpprinter==3.9.0
 
 # homeassistant.components.mcp_server
 aiohttp_sse==2.2.0
@@ -516,7 +516,7 @@ aiounifi==105
 aiousbwatcher==1.1.2
 
 # homeassistant.components.vitesy
-aiovitesy==1.4.8
+aiovitesy==1.4.9
 
 # homeassistant.components.vlc_telnet
 aiovlc==0.8.0
@@ -1472,7 +1472,7 @@ insteon-frontend-home-assistant==0.8.0
 intellifire4py==4.5.6
 
 # homeassistant.components.intesis_modbus
-intesis-gw-modbus==0.3.2
+intesis-gw-modbus==0.4.0
 
 # homeassistant.components.iometer
 iometer==1.0.2
@@ -1701,7 +1701,7 @@ micloud==0.5
 microBeesPy==0.3.5
 
 # homeassistant.components.midea
-midea-local==15.4.0
+midea-local==15.5.0
 
 # homeassistant.components.mill
 mill-local==0.5.0
@@ -3602,7 +3602,7 @@ xknxproject==3.12.0
 # homeassistant.components.rest
 # homeassistant.components.startca
 # homeassistant.components.ted5000
-xmltodict==1.0.4
+xmltodict==1.0.5
 
 # homeassistant.components.xs1
 xs1-api-client==3.0.0
