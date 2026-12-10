@@ -805,13 +805,13 @@ async def test_coiot_wrong_peer_no_issue_while_receiving_push_updates(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
-async def test_coiot_issue_removed_by_push_update_after_reload(
+async def test_coiot_issue_removed_on_reload(
     hass: HomeAssistant,
     mock_block_device: Mock,
     issue_registry: ir.IssueRegistry,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test a push update removes an issue created before the entry reloaded."""
+    """Test the CoIoT unconfigured issue is removed when the entry reloads."""
     monkeypatch.setitem(
         mock_block_device.settings,
         "coiot",
@@ -824,10 +824,6 @@ async def test_coiot_issue_removed_by_push_update_after_reload(
 
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert issue_registry.async_get_issue(DOMAIN, issue_id)
-
-    mock_block_device.mock_update()
-    await hass.async_block_till_done()
 
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 

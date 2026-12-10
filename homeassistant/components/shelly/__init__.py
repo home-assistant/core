@@ -45,6 +45,7 @@ from .const import (
     BLE_SCANNER_FIRMWARE_UNSUPPORTED_ISSUE_ID,
     BLOCK_EXPECTED_SLEEP_PERIOD,
     BLOCK_WRONG_SLEEP_PERIOD,
+    COIOT_UNCONFIGURED_ISSUE_ID,
     CONF_BLE_SCANNER_MODE,
     CONF_COAP_PORT,
     CONF_SLEEP_PERIOD,
@@ -482,6 +483,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ShellyConfigEntry) -> N
     )
     ir.async_delete_issue(
         hass, DOMAIN, PUSH_UPDATE_ISSUE_ID.format(unique=entry.unique_id)
+    )
+    ir.async_delete_issue(
+        hass, DOMAIN, COIOT_UNCONFIGURED_ISSUE_ID.format(unique=entry.unique_id)
     )
 
     runtime_data = entry.runtime_data
