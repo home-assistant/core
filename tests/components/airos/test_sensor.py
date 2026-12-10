@@ -21,6 +21,15 @@ from homeassistant.helpers import entity_registry as er
 from . import setup_integration
 
 
+@pytest.mark.parametrize(
+    ("ap_status_fixture"),
+    [
+        "airos_loco5ac_ap-ptp.json",  # v8 ptp
+        "airos_GigaBeam_ap-ptp_v1.4.5.json",  # GigaBeam AP
+        "airos_GigaBeam_sta-ptp_v1.5.1.json",  # GigaBeam station
+    ],
+    indirect=True,
+)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_all_entities(
     hass: HomeAssistant,

@@ -19,6 +19,7 @@ from airos.exceptions import (
     AirOSListenerError,
     AirOSTLSCompatibilityError,
 )
+from airos.gigabeam import AirOSGigaBeam
 from airos.helpers import DetectDeviceData, async_get_firmware_data
 import probatio
 
@@ -61,7 +62,7 @@ from .helpers import build_legacy_context
 
 _LOGGER = logging.getLogger(__name__)
 
-AirOSDeviceDetect = AirOS8 | AirOS6
+AirOSDeviceDetect = AirOS8 | AirOS6 | AirOSGigaBeam
 
 # Discovery duration in seconds, airOS announces every 20 seconds
 DISCOVER_INTERVAL: int = 30
