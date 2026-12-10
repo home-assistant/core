@@ -382,6 +382,9 @@
     },
     "restart_required": {
       "fix_flow": {
+        "create_entry": {
+          "default": "Home Assistant is restarting to finish installing or updating {name}."
+        },
         "step": {
           "confirm_restart": {
             "description": "Restart Home Assistant to finish installing or updating {name}.",
@@ -394,6 +397,9 @@
     },
     "restart_required_uninstall": {
       "fix_flow": {
+        "create_entry": {
+          "default": "Home Assistant is restarting to finish uninstalling {name}."
+        },
         "step": {
           "confirm_restart": {
             "description": "Restart Home Assistant to finish uninstalling {name}. It is not fully removed until then.",
