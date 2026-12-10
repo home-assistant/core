@@ -20,7 +20,7 @@ from sonos_websocket import SonosWebsocket
 from sonos_websocket.exception import SonosWebsocketError
 
 from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -29,7 +29,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_send,
     dispatcher_send,
 )
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .alarms import SonosAlarms
@@ -72,6 +72,7 @@ if TYPE_CHECKING:
 
 
 NEVER_TIME = -1200.0
+POSITION_POLL_DELAY = 2.0
 RESUB_COOLDOWN_SECONDS = 10.0
 WAIT_FOR_GROUPS_TIMEOUT = 30.0
 EVENT_CHARGING = {
@@ -141,6 +142,7 @@ class SonosSpeaker:
 
         # Scheduled callback handles
         self._poll_timer: Callable | None = None
+        self._position_poll_timer: CALLBACK_TYPE | None = None
 
         # Dispatcher handles
         self.dispatchers: list[Callable] = []
@@ -462,6 +464,8 @@ class SonosSpeaker:
             self._poll_timer()
             self._poll_timer = None
 
+        self._async_cancel_position_poll()
+
     @callback
     def async_renew_failed(self, exception: Exception) -> None:
         """Handle a failed subscription renewal."""
@@ -598,6 +602,42 @@ class SonosSpeaker:
         self.hass.async_add_executor_job(
             self.media.update_media_from_event, event.variables
         )
+        self._async_schedule_position_poll()
+
+    @callback
+    def _async_schedule_position_poll(self) -> None:
+        """Re-poll the position once the transport change has settled.
+
+        Speakers can report a stale position, such as 0:00:00 while a stream
+        rebuffers, when polled right after a track or transport change.
+        """
+        self._async_cancel_position_poll()
+        self._position_poll_timer = async_call_later(
+            self.hass,
+            POSITION_POLL_DELAY,
+            HassJob(
+                self._async_poll_media_position,
+                "sonos position poll",
+                cancel_on_shutdown=True,
+            ),
+        )
+
+    @callback
+    def _async_cancel_position_poll(self) -> None:
+        """Cancel a pending position poll."""
+        if self._position_poll_timer:
+            self._position_poll_timer()
+            self._position_poll_timer = None
+
+    async def _async_poll_media_position(self, now: dt.datetime) -> None:
+        """Poll the current media position."""
+        self._position_poll_timer = None
+        try:
+            await self.hass.async_add_executor_job(self.media.poll_media_position)
+        except SonosUpdateError as err:
+            _LOGGER.debug(
+                "Could not poll media position for %s: %s", self.zone_name, err
+            )
 
     @callback
     def async_update_volume(self, event: SonosEvent) -> None:
@@ -751,6 +791,8 @@ class SonosSpeaker:
         if self._poll_timer:
             self._poll_timer()
             self._poll_timer = None
+
+        self._async_cancel_position_poll()
 
         await self.async_unsubscribe()
 

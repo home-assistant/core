@@ -6,14 +6,16 @@ from typing import Any
 from unittest.mock import MagicMock, call, patch
 
 from freezegun import freeze_time
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from soco.data_structures import (
     DidlAudioBroadcast,
     DidlAudioLineIn,
     DidlPlaylistContainer,
     SearchResult,
 )
-from soco.exceptions import SoCoUPnPException
+from soco.exceptions import SoCoException, SoCoUPnPException
 from sonos_websocket.exception import SonosWebsocketError
 from syrupy.assertion import SnapshotAssertion
 
@@ -1861,6 +1863,80 @@ async def test_position_updates(
             state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
             == dt_util.utcnow()
         )
+
+
+async def test_position_repolled_after_transport_change(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_autosetup_sonos,
+    media_event: SonosMockEvent,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the position is re-polled once after a transport change settles."""
+    entity_id = "media_player.zone_a"
+
+    # Speaker reports 0:00:00 while the stream rebuffers on resume
+    soco.get_current_track_info.return_value = current_track_info | {
+        "position": "00:00:00"
+    }
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 0
+
+    # A second event within the delay restarts the timer
+    freezer.tick(1)
+    second_event = SonosMockEvent(
+        soco, soco.avTransport, media_event.variables | {"current_play_mode": "SHUFFLE"}
+    )
+    soco.avTransport.subscribe.return_value.callback(second_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    poll_count = soco.get_current_track_info.call_count
+
+    soco.get_current_track_info.return_value = current_track_info | {
+        "position": "00:00:45"
+    }
+    freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_track_info.call_count == poll_count
+
+    freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_track_info.call_count == poll_count + 1
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 45
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == dt_util.utcnow()
+    )
+
+
+async def test_position_repoll_failure(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_autosetup_sonos,
+    media_event: SonosMockEvent,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failed position re-poll keeps the previous position."""
+    entity_id = "media_player.zone_a"
+    soco.get_current_track_info.return_value = current_track_info
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    soco.get_current_track_info.side_effect = SoCoException("Unreachable")
+    freezer.tick(2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 42
+    assert "Error doing job" not in caplog.text
 
 
 @pytest.mark.parametrize(
