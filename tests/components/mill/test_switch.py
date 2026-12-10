@@ -1,7 +1,7 @@
 """Test local Mill lock controls through Home Assistant."""
 
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 from aiohttp import ClientConnectionError
 import pytest
@@ -54,7 +54,10 @@ async def test_unsupported_locks(
     lock_state: str | None,
 ) -> None:
     """Do not expose controls without a supported lock status."""
-    mock_local_api.fetch_heater_and_sensor_data.return_value["lock_active"] = lock_state
+    mock_local_api.fetch_heater_and_sensor_data.return_value = {
+        **mock_local_api.fetch_heater_and_sensor_data.return_value,
+        "lock_active": lock_state,
+    }
     mock_local_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_local_entry.entry_id)
     await hass.async_block_till_done()
@@ -81,7 +84,10 @@ async def test_lock_states(
     commercial: str,
 ) -> None:
     """Both switches follow the device's mutually exclusive lock state."""
-    mock_local_api.fetch_heater_and_sensor_data.return_value["lock_active"] = lock_state
+    mock_local_api.fetch_heater_and_sensor_data.return_value = {
+        **mock_local_api.fetch_heater_and_sensor_data.return_value,
+        "lock_active": lock_state,
+    }
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
     await hass.async_block_till_done()
     assert hass.states.get(CHILD).state == child
@@ -105,17 +111,29 @@ async def test_set_lock(
     lock_state: str,
 ) -> None:
     """Turn locks on and off with immediate readback, including consecutive calls."""
-    mock_local_api.fetch_heater_and_sensor_data.return_value["lock_active"] = lock_state
+    mock_local_api.fetch_heater_and_sensor_data.return_value = {
+        **mock_local_api.fetch_heater_and_sensor_data.return_value,
+        "lock_active": lock_state,
+    }
     await hass.services.async_call(
         SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
     )
     getattr(mock_local_api, method).assert_awaited_once_with(True)
+    mock_local_api.assert_has_calls(
+        [getattr(call, method)(True), call.fetch_heater_and_sensor_data()]
+    )
     assert hass.states.get(entity_id).state == STATE_ON
-    mock_local_api.fetch_heater_and_sensor_data.return_value["lock_active"] = "No lock"
+    mock_local_api.fetch_heater_and_sensor_data.return_value = {
+        **mock_local_api.fetch_heater_and_sensor_data.return_value,
+        "lock_active": "No lock",
+    }
     await hass.services.async_call(
         SWITCH_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
     )
     getattr(mock_local_api, method).assert_awaited_with(False)
+    mock_local_api.assert_has_calls(
+        [getattr(call, method)(False), call.fetch_heater_and_sensor_data()]
+    )
     assert hass.states.get(entity_id).state == STATE_OFF
 
 
@@ -192,3 +210,13 @@ async def test_enabled_setting_survives_reload(
     assert hass.states.get(CHILD).state == STATE_OFF
     mock_local_api.set_child_lock.assert_not_awaited()
     mock_local_api.set_commercial_lock.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_no_cloud_local_controls(
+    setup_cloud: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Do not add local controls to cloud devices."""
+    entries = er.async_entries_for_config_entry(entity_registry, setup_cloud.entry_id)
+    assert not [entry for entry in entries if entry.domain == SWITCH_DOMAIN]
