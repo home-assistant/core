@@ -6,24 +6,32 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.const import CONF_ENTITY_NAMESPACE
+from homeassistant.const import CONF_ENTITY_NAMESPACE, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import GoogleWifiConfigEntry
-from .const import ATTR_STATUS
+from .const import ATTR_STATUS, DOMAIN
 from .coordinator import GoogleWifiCoordinator
 
 PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
-    _: HomeAssistant,
+    hass: HomeAssistant,
     entry: GoogleWifiConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Google Wifi binary sensor."""
+    entity_registry = er.async_get(hass)
+
+    if entity_id := entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{entry.entry_id}_{ATTR_STATUS}"
+    ):
+        entity_registry.async_remove(entity_id)
+
     async_add_entities([GoogleWifiBinarySensor(entry.runtime_data)])
 
 

@@ -124,6 +124,56 @@ async def test_binary_sensor_entities(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
+@pytest.mark.parametrize(
+    "object_id",
+    ["google_wifi_status", "custom_wifi_status"],
+)
+@pytest.mark.usefixtures("mock_success")
+async def test_remove_legacy_status_sensor(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    object_id: str,
+) -> None:
+    """Test removal of the legacy status sensor on setup."""
+    mock_config_entry.add_to_hass(hass)
+    unique_id = f"{mock_config_entry.entry_id}_{const.ATTR_STATUS}"
+
+    old_sensor = entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        const.DOMAIN,
+        unique_id,
+        config_entry=mock_config_entry,
+        suggested_object_id=object_id,
+    )
+
+    assert entity_registry.async_get(old_sensor.entity_id) is not None
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(old_sensor.entity_id) is None
+    assert hass.states.get(old_sensor.entity_id) is None
+
+    binary_sensor = entity_registry.async_get("binary_sensor.google_wifi_status")
+    assert binary_sensor is not None
+    assert binary_sensor.unique_id == unique_id
+    assert binary_sensor.config_entry_id == mock_config_entry.entry_id
+
+    state = hass.states.get(binary_sensor.entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+
+    assert (
+        len(
+            er.async_entries_for_config_entry(
+                entity_registry, mock_config_entry.entry_id
+            )
+        )
+        == ENTITY_COUNT
+    )
+
+
 async def test_invalid_host_on_update(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
