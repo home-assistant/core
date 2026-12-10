@@ -1,7 +1,7 @@
 """Test the Lovelace initialization."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 import os
 from pathlib import Path
 import time
@@ -16,7 +16,6 @@ from homeassistant.components import frontend
 from homeassistant.components.lovelace import DOMAIN, dashboard
 from homeassistant.const import EVENT_LOVELACE_UPDATED
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
 
@@ -452,17 +451,58 @@ async def test_referenced_files_follows_real_includes(tmp_path: Path) -> None:
     assert str(hidden) not in files, "dot files are skipped by the loader"
 
 
+YAML_DASHBOARD = "test-yaml"
+
+type LoadDashboard = Callable[[], Awaitable[dict[str, Any]]]
+
+
 @pytest.fixture
-def yaml_dashboard(
-    hass: HomeAssistant, tmp_path: Path
-) -> Generator[dashboard.LovelaceYAML]:
-    """Return a YAML dashboard backed by a real config directory."""
+async def load_dashboard(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, tmp_path: Path
+) -> AsyncGenerator[LoadDashboard]:
+    """Set up a YAML dashboard in a real config directory.
+
+    The returned function reads the dashboard the way the frontend does,
+    through the ``lovelace/config`` websocket command, so every load goes
+    through the executor, the dashboard's cache and its update event.
+    """
     with patch.object(hass.config, "config_dir", str(tmp_path)):
-        yield dashboard.LovelaceYAML(hass, None, {"filename": "ui-lovelace.yaml"})
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                "lovelace": {
+                    "dashboards": {
+                        YAML_DASHBOARD: {
+                            "mode": "yaml",
+                            "filename": "ui-lovelace.yaml",
+                            "title": "Test",
+                            "show_in_sidebar": False,
+                        }
+                    }
+                }
+            },
+        )
+        client = await hass_ws_client(hass)
+
+        async def load() -> dict[str, Any]:
+            await client.send_json_auto_id(
+                {"type": "lovelace/config", "url_path": YAML_DASHBOARD}
+            )
+            return await client.receive_json()
+
+        yield load
+
+
+async def _read_config(load_dashboard: LoadDashboard) -> dict[str, Any]:
+    """Load the dashboard and return its config, failing on an error."""
+    response = await load_dashboard()
+    assert response["success"], response
+    return response["result"]
 
 
 async def test_yaml_dashboard_reloads_when_included_file_changes(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test editing an included file invalidates the cache."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -470,21 +510,23 @@ async def test_yaml_dashboard_reloads_when_included_file_changes(
     _write(root, "views:\n  - !include lovelace/garage.yaml\n")
     _write(view, "title: original\n")
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"][0]["title"] == "original"
 
+    events = async_capture_events(hass, EVENT_LOVELACE_UPDATED)
     root_mtime = root.stat().st_mtime
     await asyncio.sleep(0.01)
     _write(view, "title: updated\n")
     os.utime(view, (root_mtime + 10, root_mtime + 10))
     assert root.stat().st_mtime == root_mtime
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"][0]["title"] == "updated"
+    assert [event.data for event in events] == [{"url_path": YAML_DASHBOARD}]
 
 
 async def test_yaml_dashboard_reloads_when_scalar_include_changes(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test a scalar !include is tracked even though it carries no annotation."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -492,7 +534,7 @@ async def test_yaml_dashboard_reloads_when_scalar_include_changes(
     _write(root, "views: []\npanel: !include flag.yaml\n")
     _write(flag, "true\n")
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["panel"] is True
 
     root_mtime = root.stat().st_mtime
@@ -500,12 +542,12 @@ async def test_yaml_dashboard_reloads_when_scalar_include_changes(
     os.utime(flag, (root_mtime + 10, root_mtime + 10))
     assert root.stat().st_mtime == root_mtime
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["panel"] is False
 
 
 async def test_yaml_dashboard_reloads_when_file_added_to_include_dir(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test a file added to an included directory invalidates the cache."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -513,7 +555,7 @@ async def test_yaml_dashboard_reloads_when_file_added_to_include_dir(
     _write(root, "views: !include_dir_list views\n")
     _write(views / "garage.yaml", "title: Garage\n")
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert len(config["views"]) == 1
 
     root_mtime = root.stat().st_mtime
@@ -522,7 +564,7 @@ async def test_yaml_dashboard_reloads_when_file_added_to_include_dir(
     os.utime(views, (root_mtime + 10, root_mtime + 10))
     assert root.stat().st_mtime == root_mtime
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert len(config["views"]) == 2
 
 
@@ -530,7 +572,7 @@ async def test_yaml_dashboard_reloads_when_file_added_to_include_dir(
 async def test_yaml_dashboard_reloads_on_nested_include(
     hass: HomeAssistant,
     tmp_path: Path,
-    yaml_dashboard: dashboard.LovelaceYAML,
+    load_dashboard: LoadDashboard,
     depth: int,
 ) -> None:
     """Test includes are followed through several levels of nesting."""
@@ -558,7 +600,7 @@ async def test_yaml_dashboard_reloads_on_nested_include(
             node = node[0]["sub"] if isinstance(node, list) else node
         return node["value"]
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert deepest(config) == "original"
 
     # Touch only the deepest file; the dashboard file is left alone.
@@ -567,12 +609,12 @@ async def test_yaml_dashboard_reloads_on_nested_include(
     os.utime(levels[-1], (root_mtime + 10, root_mtime + 10))
     assert root.stat().st_mtime == root_mtime
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert deepest(config) == "updated"
 
 
 async def test_yaml_dashboard_follows_nested_include_dirs(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test directory includes recurse and may themselves contain directory includes."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -600,7 +642,7 @@ async def test_yaml_dashboard_follows_nested_include_dirs(
     assert str(panel) in files
     assert str(items / "d.yaml") in files
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["extra"]["items"]["d"]["title"] == "D"
 
     # Editing a file two directory-includes deep invalidates the cache.
@@ -609,7 +651,7 @@ async def test_yaml_dashboard_follows_nested_include_dirs(
     os.utime(items / "d.yaml", (root_mtime + 10, root_mtime + 10))
     assert root.stat().st_mtime == root_mtime
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["extra"]["items"]["d"]["title"] == "updated"
 
     # Adding a file to that nested directory is noticed too.
@@ -617,12 +659,12 @@ async def test_yaml_dashboard_follows_nested_include_dirs(
     os.utime(items / "e.yaml", (root_mtime + 20, root_mtime + 20))
     os.utime(items, (root_mtime + 20, root_mtime + 20))
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["extra"]["items"]["e"]["title"] == "E"
 
 
 async def test_yaml_dashboard_follows_absolute_include(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test an include given as an absolute path is tracked."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -633,7 +675,7 @@ async def test_yaml_dashboard_follows_absolute_include(
 
     assert str(view) in dashboard._referenced_files(str(root))
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"][0]["title"] == "original"
 
     root_mtime = root.stat().st_mtime
@@ -641,12 +683,12 @@ async def test_yaml_dashboard_follows_absolute_include(
     os.utime(view, (root_mtime + 10, root_mtime + 10))
     assert root.stat().st_mtime == root_mtime
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"][0]["title"] == "updated"
 
 
 async def test_yaml_dashboard_reloads_when_include_dir_created(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test creating a not-yet-existing include directory invalidates the cache."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -654,7 +696,7 @@ async def test_yaml_dashboard_reloads_when_include_dir_created(
     _write(root, "views: !include_dir_list views\n")
 
     # The directory does not exist yet, so the dashboard loads as empty.
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"] == []
 
     # Its nearest existing ancestor is tracked in its place.
@@ -667,12 +709,12 @@ async def test_yaml_dashboard_reloads_when_include_dir_created(
     os.utime(tmp_path, (root_mtime + 10, root_mtime + 10))
     assert root.stat().st_mtime == root_mtime
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert len(config["views"]) == 1
 
 
 async def test_yaml_dashboard_does_not_mask_edit_made_while_loading(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test an edit made during a load is not masked by the cache timestamp."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -690,16 +732,16 @@ async def test_yaml_dashboard_does_not_mask_edit_made_while_loading(
         return loaded
 
     with patch.object(dashboard, "load_yaml_dict", side_effect=load_then_edit):
-        _, config, _ = yaml_dashboard._load_config(False)
+        config = await _read_config(load_dashboard)
     assert config["views"][0]["title"] == "original"
 
     # The edit landed after the timestamp was taken, so it must be picked up.
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"][0]["title"] == "updated"
 
 
 async def test_yaml_dashboard_normalises_include_paths(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test a file reached by different spellings is tracked once."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -718,19 +760,80 @@ async def test_yaml_dashboard_normalises_include_paths(
     assert str(view) in files
     assert not any(".." in path for path in files)
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"][1]["title"] == "original"
 
     root_mtime = root.stat().st_mtime
     _write(view, "title: updated\n")
     os.utime(view, (root_mtime + 10, root_mtime + 10))
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"][1]["title"] == "updated"
 
 
+async def test_yaml_dashboard_scans_recursive_merge_anchor(
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
+) -> None:
+    """Test a self-referencing anchor does not break the include scan.
+
+    The loader turns it into an ordinary mapping, but the composed node refers
+    back to itself, so a scan that does not track visited nodes never ends.
+    """
+    root = tmp_path / "ui-lovelace.yaml"
+    view = tmp_path / "lovelace" / "garage.yaml"
+    _write(
+        root,
+        "base: &v {<<: *v, title: Base}\nviews:\n  - !include lovelace/garage.yaml\n",
+    )
+    _write(view, "title: original\n")
+
+    config = await _read_config(load_dashboard)
+    assert config["base"]["title"] == "Base"
+    assert config["views"][0]["title"] == "original"
+
+    root_mtime = root.stat().st_mtime
+    _write(view, "title: updated\n")
+    os.utime(view, (root_mtime + 10, root_mtime + 10))
+
+    config = await _read_config(load_dashboard)
+    assert config["views"][0]["title"] == "updated"
+
+
+async def test_yaml_dashboard_follows_include_through_symlink(
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
+) -> None:
+    """Test ``link/..`` is resolved through a symlinked ``link``, as the loader does.
+
+    Normalising the path textually would track ``view.yaml`` beside the
+    dashboard instead of the file that is actually read.
+    """
+    root = tmp_path / "ui-lovelace.yaml"
+    target = tmp_path / "elsewhere" / "nested"
+    target.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(target, target_is_directory=True)
+    decoy = tmp_path / "view.yaml"
+    real = tmp_path / "elsewhere" / "view.yaml"
+    _write(root, "views:\n  - !include link/../view.yaml\n")
+    _write(decoy, "title: decoy\n")
+    _write(real, "title: original\n")
+
+    config = await _read_config(load_dashboard)
+    assert config["views"][0]["title"] == "original"
+
+    files = dashboard._referenced_files(str(root))
+    assert str(real) in files
+    assert str(decoy) not in files
+
+    root_mtime = root.stat().st_mtime
+    _write(real, "title: updated\n")
+    os.utime(real, (root_mtime + 10, root_mtime + 10))
+
+    config = await _read_config(load_dashboard)
+    assert config["views"][0]["title"] == "updated"
+
+
 async def test_yaml_dashboard_reloads_when_included_file_removed(
-    hass: HomeAssistant, tmp_path: Path, yaml_dashboard: dashboard.LovelaceYAML
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:
     """Test a removed included file forces a reload."""
     root = tmp_path / "ui-lovelace.yaml"
@@ -738,13 +841,14 @@ async def test_yaml_dashboard_reloads_when_included_file_removed(
     _write(root, "views:\n  - !include lovelace/garage.yaml\n")
     _write(view, "title: original\n")
 
-    _, config, _ = yaml_dashboard._load_config(False)
+    config = await _read_config(load_dashboard)
     assert config["views"][0]["title"] == "original"
 
     view.unlink()
 
-    with pytest.raises(HomeAssistantError):
-        yaml_dashboard._load_config(False)
+    response = await load_dashboard()
+    assert not response["success"]
+    assert response["error"]["code"] == "error"
 
 
 @pytest.mark.parametrize("url_path", ["test-panel", "test-panel-no-sidebar"])

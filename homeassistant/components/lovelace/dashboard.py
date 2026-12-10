@@ -308,31 +308,46 @@ def _walk_include_dir(directory: str) -> Iterator[tuple[str, list[str]]]:
         )
 
 
-def _scan_includes(node: yaml.nodes.Node, directory: str, files: set[str]) -> None:
-    """Walk a composed YAML node tree, following ``!include`` style tags."""
+def _scan_includes(
+    node: yaml.nodes.Node, directory: str, files: set[str], seen: set[int]
+) -> None:
+    """Walk a composed YAML node tree, following ``!include`` style tags.
+
+    Paths are joined exactly as the loader joins them and left to the
+    filesystem to resolve, so ``link/../x.yaml`` follows a symlinked ``link``
+    the way the loader does. Only the tracked names are resolved, with
+    ``os.path.realpath``, so that one file reached by different spellings is
+    tracked once.
+    """
     if isinstance(node, yaml.nodes.ScalarNode):
         if node.tag in _INCLUDE_FILE_TAGS:
-            _collect_include_graph(
-                os.path.normpath(os.path.join(directory, node.value)), files
-            )
+            _collect_include_graph(os.path.join(directory, node.value), files)
         elif node.tag in _INCLUDE_DIR_TAGS:
-            location = os.path.normpath(os.path.join(directory, node.value))
+            location = os.path.join(directory, node.value)
             # Track the directory itself: adding or removing a file changes its
             # mtime, which the remaining files cannot reveal. A directory that
             # does not exist yet is loaded as empty, so track the nearest
             # existing ancestor instead: creating it changes that ancestor.
-            files.add(_nearest_existing_dir(location))
+            files.add(os.path.realpath(_nearest_existing_dir(location)))
             for root, filenames in _walk_include_dir(location):
-                files.add(root)
+                files.add(os.path.realpath(root))
                 for filename in filenames:
                     _collect_include_graph(filename, files)
-    elif isinstance(node, yaml.nodes.SequenceNode):
+        return
+
+    # Anchors and aliases make the composed tree a graph: a merge key such as
+    # ``view: &v {<<: *v}`` refers back to its own node. Visit each node once.
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+
+    if isinstance(node, yaml.nodes.SequenceNode):
         for child in node.value:
-            _scan_includes(child, directory, files)
+            _scan_includes(child, directory, files, seen)
     elif isinstance(node, yaml.nodes.MappingNode):
         for key, value in node.value:
-            _scan_includes(key, directory, files)
-            _scan_includes(value, directory, files)
+            _scan_includes(key, directory, files, seen)
+            _scan_includes(value, directory, files, seen)
 
 
 def _collect_include_graph(path: str, files: set[str]) -> None:
@@ -342,12 +357,14 @@ def _collect_include_graph(path: str, files: set[str]) -> None:
     secret is resolved; only the tags are inspected. This does not rely on the
     loaded values carrying ``__config_file__``, which scalars cannot do.
     """
-    # Normalise first: the same file reached as ``a/../b.yaml`` and ``b.yaml``
-    # must compare equal, or the cycle check below lets it through twice.
-    path = os.path.normpath(path)
-    if path in files:
+    # Track the resolved name: the same file reached as ``a/../b.yaml`` and
+    # ``b.yaml`` must compare equal, or the cycle check lets it through twice.
+    # The file is still opened, and its own includes resolved, by the name
+    # the loader uses.
+    resolved = os.path.realpath(path)
+    if resolved in files:
         return
-    files.add(path)
+    files.add(resolved)
 
     try:
         with open(path, encoding="utf-8") as config_file:
@@ -358,7 +375,7 @@ def _collect_include_graph(path: str, files: set[str]) -> None:
         return
 
     if node is not None:
-        _scan_includes(node, os.path.dirname(path), files)
+        _scan_includes(node, os.path.dirname(path), files, set())
 
 
 def _referenced_files(path: str) -> frozenset[str]:
