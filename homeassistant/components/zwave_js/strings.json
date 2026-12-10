@@ -118,7 +118,8 @@
       "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "reset_failed": "Failed to reset adapter.",
       "serial_proxy_not_supported": "Z-Wave JS can't use an ESPHome serial proxy. Use the ESPHome Z-Wave proxy instead.",
-      "usb_ports_failed": "Failed to get USB devices."
+      "usb_ports_failed": "Failed to get USB devices.",
+      "usb_supervisor_required": "This adapter can't be set up from the discovery because that needs the Home Assistant Supervisor to install and run the Z-Wave JS app. On this installation, run a Z-Wave JS server yourself ([instructions]({server_instructions})) and then [add the Z-Wave integration]({add_integration_url}) with the URL of the server. If you don't want to set up this adapter, ignore the discovery when it is shown again after a restart or when the adapter is plugged in again."
     },
     "error": {
       "addon_start_failed": "Failed to start the Z-Wave JS app. Check the configuration.",
@@ -266,6 +267,10 @@
       },
       "start_addon": {
         "title": "Configuring app"
+      },
+      "usb_supervisor_required": {
+        "description": "[%key:component::zwave_js::config::abort::usb_supervisor_required%]",
+        "title": "Supervisor required"
       },
       "zeroconf_confirm": {
         "description": "Do you want to add the Z-Wave Server with home ID {home_id} found at {url} to Home Assistant?",
@@ -498,6 +503,9 @@
     "no_nodes_found": {
       "message": "No Z-Wave devices found for the given targets."
     },
+    "server_version_too_new": {
+      "message": "Z-Wave JS Server version {server_version} is too new for this version of Home Assistant. Update Home Assistant to fix this."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: {error}"
     },
@@ -567,6 +575,10 @@
         }
       },
       "title": "An unknown adapter was detected"
+    },
+    "server_version_too_new": {
+      "description": "The Z-Wave JS Server version you are currently running ({server_version}) is too new for this version of Home Assistant. Please update Home Assistant to the latest version to fix this issue. If no update is available yet, go back to the previous version of the Z-Wave JS Server, or restore a backup of the Z-Wave JS app from before its update if you use the app.",
+      "title": "Newer version of Home Assistant needed"
     }
   },
   "selector": {
