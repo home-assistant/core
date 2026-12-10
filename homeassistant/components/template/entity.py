@@ -456,10 +456,20 @@ class AbstractTemplateEntity(Entity):
         elif self._attributes_template:
             # The whole attributes map is templated, so the attribute names
             # are only known from the last state. Restore everything except
-            # built-in and blocked attributes, which are managed separately.
-            blocked_attributes = set[str](EntityCapabilityAttribute) | set[str](
-                EntityStateAttribute
-            )
+            # independently managed and blocked attributes. Permitted
+            # template attributes such as attribution, latitude and
+            # longitude are preserved.
+            blocked_attributes: set[str] = {
+                *EntityCapabilityAttribute,
+                EntityStateAttribute.ASSUMED_STATE,
+                EntityStateAttribute.DEVICE_CLASS,
+                EntityStateAttribute.ENTITY_PICTURE,
+                EntityStateAttribute.FRIENDLY_NAME,
+                EntityStateAttribute.ICON,
+                EntityStateAttribute.RESTORED,
+                EntityStateAttribute.SUPPORTED_FEATURES,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT,
+            }
             if self._blocked_attributes is not None:
                 blocked_attributes |= self._blocked_attributes.blocked(
                     last_state.attributes

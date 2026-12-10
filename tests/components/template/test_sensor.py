@@ -1626,6 +1626,9 @@ async def test_restore_state(
     restored_attributes = {
         "plus_one": 55,
         "state_class": "measurement",
+        "attribution": "Restored attribution",
+        "latitude": 1.5,
+        "longitude": 2.5,
     }
     setup_mock_template_entity_restore_state(
         hass,
@@ -1645,11 +1648,22 @@ async def test_restore_state(
         "is_state('sensor.test_attribute', '2')",
     )
 
+    expected_attributes = {"plus_one": 55, **RESTORE_STATE_SAVED_ATTRIBUTES}
+    if isinstance(config["attributes"], str):
+        # A whole-map attributes template also restores permitted
+        # template attributes which are not managed separately.
+        expected_attributes.update(
+            {
+                "attribution": "Restored attribution",
+                "latitude": 1.5,
+                "longitude": 2.5,
+            }
+        )
     state = assert_state_and_attributes(
         hass,
         TEST_SENSOR,
         "44",
-        {"plus_one": 55, **RESTORE_STATE_SAVED_ATTRIBUTES},
+        expected_attributes,
     )
     assert "plus_two" not in state.attributes
     assert "state_class" not in state.attributes
