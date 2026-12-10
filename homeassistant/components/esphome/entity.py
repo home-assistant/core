@@ -690,13 +690,3 @@ class EsphomeAssistEntity(EsphomeBaseEntity):
         self._attr_device_info = DeviceInfo(
             connections={(dr.CONNECTION_NETWORK_MAC, device_info.mac_address)}
         )
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Register update callback."""
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            self._entry_data.async_subscribe_assist_pipeline_update(
-                self.async_write_ha_state
-            )
-        )
