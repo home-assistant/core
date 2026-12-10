@@ -1,16 +1,20 @@
 """Shared synthetic OAuth helpers for NuHeat tests."""
 
 import base64
+from dataclasses import replace
+from datetime import UTC, datetime
 import json
 from typing import Any
 from unittest.mock import patch
 
+from chemelex_nuheat import HoldUntilStatus, Thermostat
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import config_entries
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.nuheat.const import DOMAIN
+from homeassistant.const import CONF_ACCESS_TOKEN, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -53,11 +57,7 @@ class FakeOAuthImplementation(AbstractOAuth2Implementation):
         domain: str = "test",
     ) -> None:
         """Initialize the implementation with a clearly fake token response."""
-        self._token = token or {
-            "access_token": jwt_access_token(),
-            "refresh_token": "synthetic-refresh-token",
-            "expires_in": 3600,
-        }
+        self._token = token or oauth_data()[CONF_TOKEN]
         self._domain = domain
 
     @property
@@ -184,3 +184,84 @@ def create_customized_registry_records(
         ),
     )
     return entity, device.id
+
+
+ACCOUNT_SUBJECT = "synthetic-account-subject"
+
+
+def thermostat(
+    serial: str = "ABC123",
+    *,
+    mode: int = 2,
+    raw_target_temperature: float | None = 2300,
+    hold_until: datetime | None = datetime(2026, 7, 8, 1, tzinfo=UTC),
+    hold_until_status: HoldUntilStatus = HoldUntilStatus.VALUE,
+    heating: bool = True,
+    online: bool = True,
+) -> Thermostat:
+    """Return a normalized API model for integration tests."""
+    return Thermostat(
+        serial_number=serial,
+        name="Bathroom" if serial == "ABC123" else "Kitchen",
+        current_temperature=21.5,
+        target_temperature=(
+            None
+            if raw_target_temperature in (None, 0)
+            else float(raw_target_temperature) / 100
+        ),
+        heating=heating,
+        online=online,
+        mode=mode,
+        raw_target_temperature=raw_target_temperature,
+        hold_until=hold_until,
+        raw_hold_until=hold_until.isoformat() if hold_until is not None else None,
+        hold_until_status=hold_until_status,
+    )
+
+
+def oauth_data(
+    access_token: str | int | None = None, *, subject: str = ACCOUNT_SUBJECT
+) -> dict[str, Any]:
+    """Return synthetic OAuth config-entry data."""
+    return {
+        "auth_implementation": "test",
+        CONF_TOKEN: {
+            CONF_ACCESS_TOKEN: (
+                jwt_access_token(subject) if access_token is None else access_token
+            ),
+            "refresh_token": "synthetic-refresh-token",
+            "expires_in": 3600,
+        },
+    }
+
+
+def oauth_implementation(
+    access_token: str | int | None = None,
+    *,
+    subject: str = ACCOUNT_SUBJECT,
+    domain: str = "test",
+) -> FakeOAuthImplementation:
+    """Return a synthetic implementation with a valid OAuth token response."""
+    return FakeOAuthImplementation(
+        token=oauth_data(access_token, subject=subject)[CONF_TOKEN],
+        domain=domain,
+    )
+
+
+def permanent(*, target: int = 2300, operating: int | None = 1) -> Thermostat:
+    """Return a confirmed permanent hold or physical Manual sample."""
+    return replace(
+        thermostat(
+            mode=3,
+            raw_target_temperature=target,
+            hold_until=None,
+            hold_until_status=HoldUntilStatus.NULL,
+        ),
+        operating_mode=operating,
+        schedule_mode=3,
+    )
+
+
+def scheduled() -> Thermostat:
+    """Return a scheduled sample."""
+    return thermostat(mode=1, hold_until=None, hold_until_status=HoldUntilStatus.NULL)

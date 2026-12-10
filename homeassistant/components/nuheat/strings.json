@@ -43,9 +43,6 @@
     "authorization_expired": {
       "message": "NuHeat rejected the authorization. Relink your NuHeat account before sending another command."
     },
-    "command_unconfirmed": {
-      "message": "NuHeat has not confirmed the current thermostat settings. Wait for the next update, resume the schedule, enter Standby, or set Heat with an explicit temperature."
-    },
     "legacy_migration_required": {
       "message": "This NuHeat entry must be reconnected through OAuth."
     },

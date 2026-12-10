@@ -47,6 +47,7 @@ class NuHeatCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
 
     @override
     async def _async_update_data(self) -> dict[str, Thermostat]:
+        previous = self.data or {}
         try:
             thermostats = await self.api.list_thermostats()
         except NuHeatAuthError as err:
@@ -58,6 +59,14 @@ class NuHeatCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         except (NuHeatApiError, NuHeatDataError) as err:
             raise UpdateFailed("Unable to update NuHeat thermostats") from err
         fresh = {item.serial_number: item for item in thermostats}
+        # Keep command readbacks published while this list request was in flight.
+        current = self.data or {}
+        if current is not previous:
+            fresh.update(
+                (serial, sample)
+                for serial, sample in current.items()
+                if sample is not previous.get(serial)
+            )
         self._present_serials = set(fresh)
         # Missing devices retain their identities but are unavailable.
         return {**(self.data or {}), **fresh}
