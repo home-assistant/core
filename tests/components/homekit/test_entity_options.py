@@ -114,6 +114,28 @@ async def test_media_player_without_features(
     assert "feature_list" not in {field["name"] for field in result["fields"]}
 
 
+async def test_receiver_has_no_feature_list_default(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a receiver, whose accessory has controls of its own, lists none."""
+    hass.states.async_set(
+        "media_player.receiver",
+        "on",
+        {
+            ATTR_DEVICE_CLASS: "receiver",
+            ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.TURN_ON
+            | MediaPlayerEntityFeature.TURN_OFF,
+        },
+    )
+    await async_set_up_apple_home(hass, "empty")
+
+    result = await ws_client.command(
+        type="homekit/entity_config/get", entity_id="media_player.receiver"
+    )
+
+    assert "feature_list" not in result["defaults"]
+
+
 @pytest.mark.parametrize(
     ("entity_id", "attributes", "picked"),
     [

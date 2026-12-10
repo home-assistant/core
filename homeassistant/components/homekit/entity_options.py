@@ -314,7 +314,7 @@ def entity_option_defaults(state: State) -> dict[str, Any]:
             MediaPlayerDeviceClass.PROJECTOR,
         ):
             defaults[CONF_TYPE] = TYPE_TELEVISION
-        else:
+        elif uses_feature_list(state):
             # The accessory offers every control the player supports
             defaults[CONF_FEATURE_LIST] = get_media_player_features(state)
     elif state.domain == SENSOR_DOMAIN:
