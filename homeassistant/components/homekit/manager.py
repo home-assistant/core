@@ -456,6 +456,11 @@ class AppleHomeManager:
         """Save Apple Home's data now."""
         await self._store.async_save()
 
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Return the lock that keeps changes to the bridges apart."""
+        return self._lock
+
     def aid_lock(self, entry_id: str) -> asyncio.Lock:
         """Return the lock for the stored accessory types and IDs of an entry."""
         return self._aid_locks.setdefault(entry_id, asyncio.Lock())
@@ -1667,7 +1672,10 @@ class AppleHomeManager:
             # manages them
             entry_id = self._rules_entry(entry_id)
             preview = self.async_preview(entry_id, rules)
-            if preview_token is not None and preview.token != preview_token:
+            if (
+                preview_token is not None
+                and self.rules_preview_token(entry_id, preview) != preview_token
+            ):
                 raise ChangeNotApplied("preview_outdated")
             self._user_changes += 1
             if unmatched == Unmatched.KEEP:
@@ -1757,6 +1765,14 @@ class AppleHomeManager:
             return Preview([], [])
         return async_preview_take_over(self)
 
+    def rules_preview_token(self, entry_id: str | None, preview: Preview) -> str:
+        """Return the token of a rules preview, bound to the bridges it covers."""
+        return preview.token(self.data.management, self._rules_entry(entry_id))
+
+    def management_preview_token(self, preview: Preview) -> str:
+        """Return the token of a preview of switching who manages the bridges."""
+        return preview.token(self.data.management, self.data.main_bridge)
+
     async def async_set_management(
         self, management: str, preview_token: str | None = None
     ) -> None:
@@ -1768,9 +1784,9 @@ class AppleHomeManager:
         data = self.data
         # Nothing else changes the bridges while they are planned and moved
         async with self._lock:
-            if (
-                preview_token is not None
-                and self.async_preview_management(management).token != preview_token
+            if preview_token is not None and (
+                self.management_preview_token(self.async_preview_management(management))
+                != preview_token
             ):
                 raise ChangeNotApplied("preview_outdated")
             self._user_changes += 1
@@ -1792,7 +1808,7 @@ class AppleHomeManager:
                 self._async_manage_manually()
                 self._store.async_schedule_save()
             else:
-                await async_take_over(self)
+                await async_take_over(self, preview_token)
         await self.async_reconcile(data.bridges)
 
     async def async_aid_storage(self, entry_id: str) -> AccessoryAidStorage:
