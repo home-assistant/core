@@ -510,7 +510,6 @@ class Repository:
         self.validate = Validate()
         self.releases = RepositoryReleases()
         self.pending_restart = False
-        # Installed before, the install replaces it with another version or the same
         self.installed_before = False
         # The last request for the repository on GitHub could not reach it
         self.unreachable = False
