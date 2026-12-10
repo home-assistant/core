@@ -6,6 +6,7 @@ import copy
 from datetime import timedelta
 import gc
 import logging
+from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -18,6 +19,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_restore_cache,
@@ -2894,3 +2896,23 @@ async def test_remove_script_entity_unloads_script(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     script_unload.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(script, id="script"),
+        pytest.param(script.const, id="script.const"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture, module: ModuleType
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog,
+        module,
+        ScriptEntityStateAttribute.LAST_TRIGGERED,
+        "ATTR_",
+        "2028.2.0",
+    )
