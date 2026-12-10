@@ -1753,7 +1753,8 @@ class AppleHomeManager:
     async def async_share_entity(self, entity_id: str, share: bool) -> None:
         """Turn sharing an entity on or off, as the entity dialog does.
 
-        Raises EntryNotCreated when there is no bridge to share it on.
+        Raises EntryNotCreated when there is no bridge to share it on, or
+        when its own entry for pairing it on its own cannot be created.
         """
         lock = self._accessory_locks.setdefault(entity_id, asyncio.Lock())
 
@@ -1775,13 +1776,7 @@ class AppleHomeManager:
     async def _async_share_entity(self, entity_id: str, share: bool) -> None:
         state = self.hass.states.get(entity_id)
         bridged_on = self.bridges_sharing(entity_id)
-        accessories = [
-            entry
-            for entry in self.hass.config_entries.async_entries(
-                DOMAIN, include_ignore=False
-            )
-            if entry_is_accessory(entry) and accessory_entity_id(entry) == entity_id
-        ]
+        accessories = self.accessory_entries_of(entity_id)
         if state is not None:
             needs_accessory = state_needs_accessory_mode(state)
         else:

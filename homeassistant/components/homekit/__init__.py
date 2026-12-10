@@ -934,7 +934,7 @@ class HomeKit:
 
     @property
     def start_stalled(self) -> bool:
-        """Return if it stopped starting, as an entity it needs has no state."""
+        """Return if it stopped starting, for an entity missing or unsupported."""
         return (
             self.status == STATUS_WAIT
             and self._starting is not None
