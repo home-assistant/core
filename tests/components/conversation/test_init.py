@@ -1,5 +1,6 @@
 """The tests for the Conversation component."""
 
+from enum import StrEnum
 from http import HTTPStatus
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from pytest_homeassistant.common import (
     MockModule,
     MockUser,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -19,6 +21,7 @@ from homeassistant.components import conversation
 from homeassistant.components.conversation import (
     DOMAIN,
     ConversationInput,
+    ConversationService,
     ConversationServiceArgument,
     async_get_agent,
     async_get_chat_log,
@@ -395,3 +398,28 @@ async def test_async_handle_intents(hass: HomeAssistant) -> None:
     ):
         result = await async_handle_intents(hass, user_input2, chat_log)
     assert result is None
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(ConversationServiceArgument.AGENT_ID, "ATTR_", id="ATTR_AGENT_ID"),
+        pytest.param(
+            ConversationServiceArgument.CONVERSATION_ID,
+            "ATTR_",
+            id="ATTR_CONVERSATION_ID",
+        ),
+        pytest.param(ConversationServiceArgument.LANGUAGE, "ATTR_", id="ATTR_LANGUAGE"),
+        pytest.param(ConversationServiceArgument.TEXT, "ATTR_", id="ATTR_TEXT"),
+        pytest.param(ConversationService.PROCESS, "SERVICE_", id="SERVICE_PROCESS"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, conversation.const, replacement, constant_prefix, "2028.2.0"
+    )
