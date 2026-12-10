@@ -44,8 +44,17 @@ def get_chosen_pipeline(
     if pipeline_entity_id is None:
         return None
 
-    state = hass.states.get(pipeline_entity_id)
-    if state is None or state.state == OPTION_PREFERRED:
+    return async_get_selected_pipeline_id(hass, pipeline_entity_id)
+
+
+@callback
+def async_get_selected_pipeline_id(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the ID of the pipeline that a pipeline select entity selects.
+
+    Return None for the preferred pipeline and for a select without state.
+    """
+    # A disabled select entity has no state
+    if (state := hass.states.get(entity_id)) is None:
         return None
 
     return _pipeline_id_by_name(hass, state.state)

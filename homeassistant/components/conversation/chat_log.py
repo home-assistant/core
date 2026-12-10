@@ -613,6 +613,42 @@ class ChatLog:
             )
             yield response_content
 
+    async def _async_read_delta_stream(
+        self,
+        stream: AsyncIterable[AssistantContentDeltaDict | ToolResultContentDeltaDict],
+        deltas: asyncio.Queue[
+            AssistantContentDeltaDict | ToolResultContentDeltaDict | None
+        ],
+        tool_call_tasks: dict[str, asyncio.Task],
+    ) -> None:
+        """Read the stream into the queue and start its tool calls.
+
+        The stream is also read while the results of a message are awaited,
+        so the tool calls of later messages start right away.
+        """
+        try:
+            async for delta in stream:
+                self._async_end_audio_input()
+                # ToolResultContentDeltaDict will always have a role
+                if delta.get("role", "assistant") != "assistant":
+                    deltas.put_nowait(delta)
+                    continue
+
+                tool_calls = cast(AssistantContentDeltaDict, delta).get("tool_calls")
+                for tool_call in tool_calls or ():
+                    if tool_call.external:
+                        continue
+                    if self.llm_api is None:
+                        raise ValueError("No LLM API configured")
+
+                    tool_call_tasks[tool_call.id] = self.hass.async_create_task(
+                        self.llm_api.async_call_tool(tool_call),
+                        name=f"llm_tool_{tool_call.id}",
+                    )
+                deltas.put_nowait(delta)
+        finally:
+            deltas.put_nowait(None)
+
     async def async_add_delta_content_stream(
         self,
         agent_id: str,
@@ -640,55 +676,121 @@ class ChatLog:
         current_tool_calls: list[llm.ToolInput] = []
         tool_call_tasks: dict[str, asyncio.Task] = {}
 
-        async for delta in stream:
-            LOGGER.debug("Received delta: %s", delta)
-            self._async_end_audio_input()
+        deltas: asyncio.Queue[
+            AssistantContentDeltaDict | ToolResultContentDeltaDict | None
+        ] = asyncio.Queue()
 
-            # Indicates update to current message
-            if "role" not in delta:
-                # ToolResultContentDeltaDict will always have a role
-                assistant_delta = cast(AssistantContentDeltaDict, delta)
-                if (delta_content := assistant_delta.get("content")) is not None:
-                    current_content = (current_content or "") + delta_content
-                if delta_thinking_content := assistant_delta.get("thinking_content"):
-                    current_thinking_content += delta_thinking_content
-                if delta_native := assistant_delta.get("native"):
-                    if current_native is not None:
-                        raise RuntimeError(
-                            "Native content already set, cannot overwrite"
-                        )
-                    current_native = delta_native
-                if delta_tool_calls := assistant_delta.get("tool_calls"):
-                    current_tool_calls += delta_tool_calls
+        read_task = self.hass.async_create_task(
+            self._async_read_delta_stream(stream, deltas, tool_call_tasks),
+            name=f"chat_log_stream_{self.conversation_id}",
+        )
+        try:
+            while (delta := await deltas.get()) is not None:
+                LOGGER.debug("Received delta: %s", delta)
 
-                    # Start processing the tool calls as soon as we know about them
-                    for tool_call in delta_tool_calls:
-                        if not tool_call.external:
-                            if self.llm_api is None:
-                                raise ValueError("No LLM API configured")
-
-                            tool_call_tasks[tool_call.id] = self.hass.async_create_task(
-                                self.llm_api.async_call_tool(tool_call),
-                                name=f"llm_tool_{tool_call.id}",
+                # Indicates update to current message
+                if "role" not in delta:
+                    # ToolResultContentDeltaDict will always have a role
+                    assistant_delta = cast(AssistantContentDeltaDict, delta)
+                    if (delta_content := assistant_delta.get("content")) is not None:
+                        current_content = (current_content or "") + delta_content
+                    if delta_thinking_content := assistant_delta.get(
+                        "thinking_content"
+                    ):
+                        current_thinking_content += delta_thinking_content
+                    if delta_native := assistant_delta.get("native"):
+                        if current_native is not None:
+                            raise RuntimeError(
+                                "Native content already set, cannot overwrite"
                             )
-                if self.delta_listener:
-                    if filtered_delta := {
-                        k: v for k, v in assistant_delta.items() if k != "native"
-                    }:
-                        # We do not want to send the native content to the listener
-                        # as it is not JSON serializable
-                        self.delta_listener(self, filtered_delta)
-                continue
+                        current_native = delta_native
+                    if delta_tool_calls := assistant_delta.get("tool_calls"):
+                        current_tool_calls += delta_tool_calls
+                    if self.delta_listener:
+                        if filtered_delta := {
+                            k: v for k, v in assistant_delta.items() if k != "native"
+                        }:
+                            # We do not want to send the native content to the listener
+                            # as it is not JSON serializable
+                            self.delta_listener(self, filtered_delta)
+                    continue
 
-            # Starting a new message
-            # Yield the previous message if it has content
+                # Starting a new message
+                # Yield the previous message if it has content
+                if (
+                    current_content is not None
+                    or current_thinking_content
+                    or current_tool_calls
+                    or current_native
+                ):
+                    content: AssistantContent | ToolResultContent = AssistantContent(
+                        agent_id=agent_id,
+                        content=current_content,
+                        thinking_content=current_thinking_content or None,
+                        tool_calls=current_tool_calls or None,
+                        native=current_native,
+                    )
+                    yield content
+                    async for tool_result in self.async_add_assistant_content(
+                        content, tool_call_tasks=tool_call_tasks
+                    ):
+                        yield tool_result
+                        if self.delta_listener:
+                            self.delta_listener(self, tool_result.as_dict())
+                    current_content = None
+                    current_thinking_content = ""
+                    current_native = None
+                    current_tool_calls = []
+
+                if delta["role"] == "assistant":
+                    current_content = delta.get("content")
+                    current_thinking_content = delta.get("thinking_content") or ""
+                    current_tool_calls = delta.get("tool_calls") or []
+                    current_native = delta.get("native")
+
+                    if self.delta_listener:
+                        if filtered_delta := {
+                            k: v for k, v in delta.items() if k != "native"
+                        }:
+                            self.delta_listener(self, filtered_delta)
+                elif delta["role"] == "tool_result":
+                    if (result := delta.get("result")) is None:
+                        frame.report_usage(
+                            "sets `tool_result` on a tool result delta, which is "
+                            "deprecated; set `result` to a ToolResult instead",
+                            breaks_in_ha_version="2027.11.0",
+                            core_behavior=frame.ReportBehavior.ERROR,
+                            core_integration_behavior=frame.ReportBehavior.ERROR,
+                            custom_integration_behavior=frame.ReportBehavior.LOG,
+                            exclude_integrations={DOMAIN},
+                        )
+                        result = llm.ToolResult(data=delta["tool_result"])
+                    content = ToolResultContent(
+                        agent_id=agent_id,
+                        tool_call_id=delta["tool_call_id"],
+                        tool_name=delta["tool_name"],
+                        result=result,
+                    )
+                    yield content
+                    if self.delta_listener:
+                        self.delta_listener(self, content.as_dict())
+                    self.async_add_assistant_content_without_tools(content)
+                else:
+                    raise ValueError(
+                        "Only assistant and tool_result roles expected."
+                        f" Got {delta['role']}"
+                    )
+
+            # Raises the error that ended the stream
+            await read_task
+
             if (
                 current_content is not None
                 or current_thinking_content
                 or current_tool_calls
                 or current_native
             ):
-                content: AssistantContent | ToolResultContent = AssistantContent(
+                content = AssistantContent(
                     agent_id=agent_id,
                     content=current_content,
                     thinking_content=current_thinking_content or None,
@@ -702,70 +804,14 @@ class ChatLog:
                     yield tool_result
                     if self.delta_listener:
                         self.delta_listener(self, tool_result.as_dict())
-                current_content = None
-                current_thinking_content = ""
-                current_native = None
-                current_tool_calls = []
-
-            if delta["role"] == "assistant":
-                current_content = delta.get("content")
-                current_thinking_content = delta.get("thinking_content") or ""
-                current_tool_calls = delta.get("tool_calls") or []
-                current_native = delta.get("native")
-
-                if self.delta_listener:
-                    if filtered_delta := {
-                        k: v for k, v in delta.items() if k != "native"
-                    }:
-                        self.delta_listener(self, filtered_delta)
-            elif delta["role"] == "tool_result":
-                if (result := delta.get("result")) is None:
-                    frame.report_usage(
-                        "sets `tool_result` on a tool result delta, which is "
-                        "deprecated; set `result` to a ToolResult instead",
-                        breaks_in_ha_version="2027.11.0",
-                        core_behavior=frame.ReportBehavior.ERROR,
-                        core_integration_behavior=frame.ReportBehavior.ERROR,
-                        custom_integration_behavior=frame.ReportBehavior.LOG,
-                        exclude_integrations={DOMAIN},
-                    )
-                    result = llm.ToolResult(data=delta["tool_result"])
-                content = ToolResultContent(
-                    agent_id=agent_id,
-                    tool_call_id=delta["tool_call_id"],
-                    tool_name=delta["tool_name"],
-                    result=result,
-                )
-                yield content
-                if self.delta_listener:
-                    self.delta_listener(self, content.as_dict())
-                self.async_add_assistant_content_without_tools(content)
-            else:
-                raise ValueError(
-                    "Only assistant and tool_result roles expected."
-                    f" Got {delta['role']}"
-                )
-
-        if (
-            current_content is not None
-            or current_thinking_content
-            or current_tool_calls
-            or current_native
-        ):
-            content = AssistantContent(
-                agent_id=agent_id,
-                content=current_content,
-                thinking_content=current_thinking_content or None,
-                tool_calls=current_tool_calls or None,
-                native=current_native,
-            )
-            yield content
-            async for tool_result in self.async_add_assistant_content(
-                content, tool_call_tasks=tool_call_tasks
-            ):
-                yield tool_result
-                if self.delta_listener:
-                    self.delta_listener(self, tool_result.as_dict())
+        finally:
+            # Stop the reader first, so it starts no more tool calls
+            read_task.cancel()
+            await asyncio.gather(read_task, return_exceptions=True)
+            # No tool call keeps running for a turn that ended early
+            for task in tool_call_tasks.values():
+                task.cancel()
+            await asyncio.gather(*tool_call_tasks.values(), return_exceptions=True)
 
     async def _async_expand_prompt_template(
         self,

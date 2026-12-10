@@ -221,8 +221,6 @@ class RuntimeEntryData:
     _storage_contents: StoreData | None = None
     _pending_storage: Callable[[], StoreData] | None = None
     _cleaned_up: bool = False
-    assist_pipeline_update_callbacks: list[CALLBACK_TYPE] = field(default_factory=list)
-    assist_pipeline_state: bool = False
     entity_info_callbacks: dict[
         type[EntityInfo], list[Callable[[list[EntityInfo]], None]]
     ] = field(default_factory=dict)
@@ -282,21 +280,6 @@ class RuntimeEntryData:
         callbacks = self.entity_info_key_updated_callbacks.setdefault(callback_key, [])
         callbacks.append(callback_)
         return partial(callbacks.remove, callback_)
-
-    @callback
-    def async_set_assist_pipeline_state(self, state: bool) -> None:
-        """Set the assist pipeline state."""
-        self.assist_pipeline_state = state
-        for update_callback in self.assist_pipeline_update_callbacks:
-            update_callback()
-
-    @callback
-    def async_subscribe_assist_pipeline_update(
-        self, update_callback: CALLBACK_TYPE
-    ) -> CALLBACK_TYPE:
-        """Subscribe to assist pipeline updates."""
-        self.assist_pipeline_update_callbacks.append(update_callback)
-        return partial(self.assist_pipeline_update_callbacks.remove, update_callback)
 
     @callback
     def async_remove_entities(
