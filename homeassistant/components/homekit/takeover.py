@@ -45,6 +45,7 @@ def async_preview_take_over(manager: AppleHomeManager) -> Preview:
         plan.removed_bridges,
         exceptions,
         sorted(plan.dropped),
+        sorted(plan.device_moves),
     )
 
 
