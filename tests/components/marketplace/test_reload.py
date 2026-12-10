@@ -362,8 +362,8 @@ async def test_restart_repair_follows_a_new_repository_id(
 ) -> None:
     """Test the repair a reload reads the pending restart from moves along."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
     with patch(KNOWN_TO_THE_LOADER):
-        await repository.async_install_repository()
         await repository.async_install_repository()
     old_issue = f"restart_required_{REPOSITORY_INTEGRATION_ID}_{repository.ref}"
     assert issue_registry.async_get_issue(DOMAIN, old_issue)
