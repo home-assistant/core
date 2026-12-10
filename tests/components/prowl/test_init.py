@@ -10,7 +10,11 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import notify
 from homeassistant.components.notify import NotifyService, NotifyServiceArgument
-from homeassistant.components.prowl.const import CONF_LEGACY_SERVICE_NAME, DOMAIN
+from homeassistant.components.prowl.const import (
+    CONF_LEGACY_SERVICE_NAME,
+    DEFAULT_LEGACY_SERVICE_NAME,
+    DOMAIN,
+)
 from homeassistant.components.prowl.notify import ProwlNotificationService
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_API_KEY, CONF_NAME, CONF_PLATFORM
@@ -128,7 +132,7 @@ async def test_yaml_import_without_name(hass: HomeAssistant) -> None:
     assert entries[0].title == "Prowl"
     assert entries[0].data == {
         CONF_API_KEY: TEST_API_KEY,
-        CONF_LEGACY_SERVICE_NAME: notify.SERVICE_NOTIFY,
+        CONF_LEGACY_SERVICE_NAME: DEFAULT_LEGACY_SERVICE_NAME,
     }
     assert hass.services.has_service(notify.DOMAIN, NotifyService.NOTIFY)
 

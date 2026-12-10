@@ -20,7 +20,7 @@ from homeassistant.components.shelly.diagnostics import TO_REDACT
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from . import init_integration, inject_rpc_device_event
+from . import init_integration, inject_rpc_device_event, mutate_rpc_device_status
 from .conftest import MOCK_STATUS_COAP
 
 RELAY_BLOCK_ID = 0
@@ -240,6 +240,29 @@ async def test_rpc_config_entry_diagnostics_no_ws(
     result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
 
     assert result["device_settings"]["ws_outbound"] == "not supported"
+
+
+async def test_rpc_config_entry_diagnostics_redacts_wifi(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test diagnostics redact the SSID and the BSSID of the access point."""
+    mutate_rpc_device_status(monkeypatch, mock_rpc_device, "wifi", "ssid", "Home")
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "wifi", "bssid", "aa:bb:cc:dd:ee:ff"
+    )
+
+    entry = await init_integration(hass, 2)
+
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert result["device_status"]["wifi"] == {
+        "rssi": -63,
+        "ssid": REDACTED,
+        "bssid": REDACTED,
+    }
 
 
 @pytest.mark.parametrize("gen", [1, 2])

@@ -18,16 +18,6 @@ from sonos_websocket.exception import SonosWebsocketError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_PLAYLIST,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_TITLE,
     DOMAIN as MP_DOMAIN,
     MediaPlayerEnqueue,
     MediaPlayerEntityCapabilityAttribute,
@@ -51,7 +41,7 @@ from homeassistant.components.sonos.media_player import (
 )
 from homeassistant.components.sonos.services import SonosService, SonosServiceArgument
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import ATTR_ENTITY_PICTURE, TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -2004,18 +1994,18 @@ async def test_media_info_attributes(
     state = hass.states.get("media_player.zone_a")
 
     snapshot_keys = [
-        ATTR_MEDIA_ALBUM_NAME,
-        ATTR_MEDIA_ARTIST,
-        ATTR_MEDIA_CONTENT_ID,
-        ATTR_MEDIA_CONTENT_TYPE,
-        ATTR_MEDIA_DURATION,
-        ATTR_MEDIA_POSITION,
-        ATTR_MEDIA_TITLE,
+        MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME,
+        MediaPlayerEntityStateAttribute.MEDIA_ARTIST,
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID,
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE,
+        MediaPlayerEntityStateAttribute.MEDIA_DURATION,
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION,
+        MediaPlayerEntityStateAttribute.MEDIA_TITLE,
         ATTR_QUEUE_POSITION,
-        ATTR_ENTITY_PICTURE,
-        ATTR_INPUT_SOURCE,
-        ATTR_MEDIA_PLAYLIST,
-        ATTR_MEDIA_CHANNEL,
+        EntityStateAttribute.ENTITY_PICTURE,
+        MediaPlayerEntityStateAttribute.INPUT_SOURCE,
+        MediaPlayerEntityStateAttribute.MEDIA_PLAYLIST,
+        MediaPlayerEntityStateAttribute.MEDIA_CHANNEL,
     ]
 
     # Create a filtered dict of only those attributes

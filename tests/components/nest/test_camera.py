@@ -13,14 +13,18 @@ import aiohttp
 from freezegun import freeze_time
 from google_nest_sdm.event import EventMessage
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import camera
 from homeassistant.components.camera import CameraState, StreamType
 from homeassistant.components.nest.const import DOMAIN
 from homeassistant.components.websocket_api import TYPE_RESULT
-from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -226,22 +230,21 @@ async def test_camera_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
     setup_platform: PlatformSetup,
     camera_device: None,
 ) -> None:
     """Test a basic camera with a live stream."""
-    await setup_platform()
+    with patch(
+        "homeassistant.components.camera.entity.SystemRandom.getrandbits",
+        return_value=1,
+    ):
+        await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    camera = hass.states.get("camera.my_camera")
-    assert camera is not None
-    assert camera.state == CameraState.STREAMING
-    assert camera.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "My Camera"
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     entry = entity_registry.async_get("camera.my_camera")
-    assert entry.unique_id == f"{DEVICE_ID}-camera"
-    assert entry.domain == "camera"
-
     device = device_registry.async_get(entry.device_id)
     assert device.name == "My Camera"
     assert device.model == "Camera"

@@ -5719,7 +5719,7 @@
         },
         "google_wifi": {
           "integration_type": "hub",
-          "config_flow": false,
+          "config_flow": true,
           "iot_class": "local_polling",
           "categories": [
             "computers_network.routers_network"
@@ -10409,7 +10409,7 @@
       "iot_class": "local_polling"
     },
     "nmbs": {
-      "name": "NMBS",
+      "name": "NMBS/SNCB",
       "integration_type": "service",
       "categories": [
         "vehicles_transport.public_transport"
@@ -14261,7 +14261,7 @@
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "snoo": {
@@ -17813,7 +17813,7 @@
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "zonneplan": {
