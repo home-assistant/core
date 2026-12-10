@@ -1979,6 +1979,24 @@ async def test_serviceregistry_service_that_not_exists(hass: HomeAssistant) -> N
     assert str(exc.value) == "Action test_do_not.exist not found"
 
 
+async def test_serviceregistry_call_from_thread_translated_error(
+    hass: HomeAssistant,
+) -> None:
+    """Test a translated error raised to a thread calling a service has its message."""
+
+    def call_service() -> str:
+        try:
+            hass.services.call("test_do_not", "exist", {}, blocking=True)
+        except ServiceNotFound as err:
+            return str(err)
+        return "no error"
+
+    assert (
+        await hass.async_add_executor_job(call_service)
+        == "Action test_do_not.exist not found"
+    )
+
+
 async def test_serviceregistry_async_service_raise_exception(
     hass: HomeAssistant,
 ) -> None:

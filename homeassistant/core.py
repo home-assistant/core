@@ -2917,18 +2917,25 @@ class ServiceRegistry:
 
         See description of async_call for details.
         """
-        return asyncio.run_coroutine_threadsafe(
-            self.async_call(
-                domain,
-                service,
-                service_data,
-                blocking,
-                context,
-                target,
-                return_response,
-            ),
-            self._hass.loop,
-        ).result()
+
+        async def async_call() -> ServiceResponse:
+            try:
+                return await self.async_call(
+                    domain,
+                    service,
+                    service_data,
+                    blocking,
+                    context,
+                    target,
+                    return_response,
+                )
+            except HomeAssistantError as err:
+                # A translated message can only be rendered in the event loop,
+                # so render it before the error reaches the calling thread
+                str(err)
+                raise
+
+        return asyncio.run_coroutine_threadsafe(async_call(), self._hass.loop).result()
 
     async def async_call(
         self,

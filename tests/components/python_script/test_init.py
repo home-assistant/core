@@ -158,6 +158,23 @@ raise Exception('boom')
     assert "Error executing script (Exception): boom" in str(task.exception())
 
 
+async def test_execute_service_translated_error_with_response(
+    hass: HomeAssistant,
+) -> None:
+    """Test a service's translated error keeps its message."""
+    source = """
+hass.services.call("test_do_not", "exist", {}, blocking=True)
+    """
+
+    task = hass.async_add_executor_job(execute, hass, "test.py", source, {}, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert type(task.exception()) is HomeAssistantError
+    assert str(task.exception()) == (
+        "Error executing script (ServiceNotFound): Action test_do_not.exist not found"
+    )
+
+
 async def test_accessing_async_methods(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
