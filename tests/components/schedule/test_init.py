@@ -17,6 +17,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import schedule
+from homeassistant.components.schedule import ScheduleEntityStateAttribute
 from homeassistant.components.schedule.const import (
     CONF_ALL_DAYS,
     CONF_DATA,
@@ -31,7 +32,6 @@ from homeassistant.components.schedule.const import (
     CONF_WEDNESDAY,
     DOMAIN,
     ScheduleEntityCapabilityAttribute,
-    ScheduleEntityStateAttribute,
 )
 from homeassistant.components.schedule.services import ScheduleService
 from homeassistant.const import (

@@ -31,6 +31,7 @@ from .const import (
     DOMAIN,
     LOGGER,
     WEEKDAY_TO_CONF,
+    ScheduleEntityStateAttribute,
 )
 from .entity import Schedule
 from .schema import (
@@ -58,6 +59,7 @@ __all__ = [
     "STORAGE_SCHEDULE_SCHEMA",
     "WEEKDAY_TO_CONF",
     "Schedule",
+    "ScheduleEntityStateAttribute",
 ]
 
 
