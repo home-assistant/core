@@ -32,6 +32,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
@@ -227,23 +228,29 @@ async def test_yaml_import_monitored_conditions(hass: HomeAssistant) -> None:
     assert entry.options == MOCK_OPTIONS
 
 
-@pytest.mark.usefixtures("mock_zoneminder_client")
+@pytest.mark.usefixtures("mock_zoneminder_client", "mock_hass_config")
+@pytest.mark.parametrize(
+    "hass_config",
+    [
+        {
+            **YAML_CONFIG,
+            "sensor": [
+                {
+                    "platform": DOMAIN,
+                    CONF_INCLUDE_ARCHIVED: True,
+                    CONF_MONITORED_CONDITIONS: ["week"],
+                }
+            ],
+        }
+    ],
+)
 async def test_yaml_import_platform_into_existing_entry(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, hass_config: ConfigType
 ) -> None:
     """Test a YAML platform section is merged into an already imported server."""
     mock_config_entry.add_to_hass(hass)
-    config = {
-        **YAML_CONFIG,
-        "sensor": [
-            {
-                "platform": DOMAIN,
-                CONF_INCLUDE_ARCHIVED: True,
-                CONF_MONITORED_CONDITIONS: ["week"],
-            }
-        ],
-    }
-    await _async_setup_yaml(hass, config)
+    assert await async_setup_component(hass, DOMAIN, hass_config)
+    await hass.async_block_till_done()
 
     assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
     assert mock_config_entry.data == {
