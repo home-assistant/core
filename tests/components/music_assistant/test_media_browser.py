@@ -894,7 +894,7 @@ async def test_browse_root_lists_the_browse_tree(
         "can_expand": True,
         "can_search": False,
         "search_media_classes": None,
-        "thumbnail": None,
+        "thumbnail": "/api/brands/integration/music_assistant/logo.png",
     }
     # the live sources are the ones this player can play
     music_assistant_client.music.browse.assert_awaited_once()

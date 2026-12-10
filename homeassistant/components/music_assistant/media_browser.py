@@ -141,6 +141,7 @@ BROWSE_MEDIA_CLASS_MAP = {
 
 MEDIA_CONTENT_TYPE_FLAC = "audio/flac"
 THUMB_SIZE = 200
+LOGO_URL = "/api/brands/integration/music_assistant/logo.png"
 SORT_NAME = "sort_name"
 LOGGER = logging.getLogger(__name__)
 
@@ -212,18 +213,18 @@ async def build_main_listing(
             media_content_id=library,
             media_content_type=DOMAIN,
             title=LIBRARY_TITLE_MAP[library],
-            thumbnail="/api/brands/integration/music_assistant/logo.png",
+            thumbnail=LOGO_URL,
             children_media_class=media_class,
             can_play=False,
             can_expand=True,
         )
         children.append(child_source)
 
-    children.extend(
-        build_browse_children(
-            mass, await mass.music.browse(player_id=player_id, user=user)
-        )
-    )
+    for child in build_browse_children(
+        mass, await mass.music.browse(player_id=player_id, user=user)
+    ):
+        child.thumbnail = child.thumbnail or LOGO_URL
+        children.append(child)
 
     try:
         item = await media_source.async_browse_media(
