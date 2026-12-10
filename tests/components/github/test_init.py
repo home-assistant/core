@@ -2,15 +2,24 @@
 
 from collections.abc import Callable
 import time
+from types import MappingProxyType
 from unittest.mock import AsyncMock
 
-from aiogithubapi import GitHubAuthenticationException, GitHubException
+from aiogithubapi import (
+    GitHubAuthenticationException,
+    GitHubConnectionException,
+    GitHubException,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.github import CONF_REPOSITORY
-from homeassistant.components.github.const import CONF_REPOSITORIES, DOMAIN
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.components.github.const import (
+    CONF_REPOSITORIES,
+    DOMAIN,
+    SUBENTRY_TYPE_REPOSITORY,
+)
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState, ConfigSubentry
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, icon
@@ -91,6 +100,34 @@ async def test_subscription_error(
     assert [
         flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
     ] == flow_sources
+
+
+async def test_subscription_cleanup_on_failed_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    github_client: AsyncMock,
+) -> None:
+    """Test that a failed setup stops the subscriptions it already started."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_add_subentry(
+        mock_config_entry,
+        ConfigSubentry(
+            data=MappingProxyType({CONF_REPOSITORY: "home-assistant/frontend"}),
+            subentry_type=SUBENTRY_TYPE_REPOSITORY,
+            title="Frontend",
+            unique_id="home-assistant/frontend",
+        ),
+    )
+    github_client.graphql.side_effect = [
+        github_client.graphql.return_value,
+        GitHubConnectionException("Connection lost"),
+    ]
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    github_client.repos.events.subscribe.assert_called_once()
+    github_client.repos.events.unsubscribe.assert_called_once()
 
 
 async def test_subscription_setup_polling_disabled(

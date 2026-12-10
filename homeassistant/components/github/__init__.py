@@ -63,6 +63,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: GithubConfigEntry) -> No
 
         if not entry.pref_disable_polling:
             await coordinator.subscribe()
+            # Also runs when a later repository fails the setup
+            entry.async_on_unload(coordinator.unsubscribe)
 
         repositories[repository_subentry.subentry_id] = coordinator
 
@@ -83,9 +85,6 @@ async def async_update_entry(hass: HomeAssistant, entry: GithubConfigEntry) -> N
 
 async def async_unload_entry(hass: HomeAssistant, entry: GithubConfigEntry) -> None:
     """Unload a config entry."""
-    for coordinator in entry.runtime_data.repositories.values():
-        coordinator.unsubscribe()
-
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
