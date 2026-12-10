@@ -359,12 +359,7 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         state attribute, and Home Assistant drops state attributes while the
         entity is unavailable, which is exactly when the unit is off and idle.
         """
-        last_mode = self._device.get_last_mode()
-        if last_mode is None:
-            # A unit the cloud reports no mode for carries none of its own, and
-            # the mode it resumes to is the account's: without this a disable,
-            # which drops the registry, leaves nothing to come back to.
-            last_mode = self.coordinator.last_confirmed_mode(self._device)
+        last_mode = self.coordinator.mode_to_resume_to(self._device)
         if last_mode is None and not self._shabat_reported:
             return None
 

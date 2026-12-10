@@ -4275,6 +4275,58 @@ async def test_an_account_added_again_while_the_old_entry_settles_queues_on_it(
     assert mock_api.set_state.await_count == 2
 
 
+async def test_a_cancelled_removal_drops_the_state_it_deleted_the_entry_for(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A removal cancelled while it settles leaves nothing of the entry behind.
+
+    The entry is gone from the registry before it is removed, so nothing is
+    loaded again on the state it kept and the state is not held for one: a
+    cancelled removal drops it, where a cancelled disable keeps it, because a
+    disabled entry can be enabled again and a removed one cannot.
+    """
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+
+    async def _send(device: Mock) -> WriteResult:
+        """Hold the write the removal has to wait for."""
+        write_started.set()
+        await release_write.wait()
+        return WriteResult.from_response(ACCEPTED_ANSWER)
+
+    mock_api.set_state = AsyncMock(side_effect=_send)
+    command = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 25},
+            blocking=True,
+        )
+    )
+    await async_wait_until(write_started.is_set)
+
+    removing = asyncio.ensure_future(
+        hass.config_entries.async_remove(config_entry.entry_id)
+    )
+    await async_settle()
+    # The removal is waiting for that command when it is cancelled.
+    assert not removing.done()
+    removing.cancel()
+    await removing
+
+    release_write.set()
+    await command
+
+    # The account added again builds a client on a registry of its own: nothing
+    # of the entry the cancelled removal deleted was kept for it.
+    _, api_cls_again = await _async_add_the_account_again(hass, mock_api, config_entry)
+    assert api_cls_again.call_args.kwargs["writes"] is not registry
+
+
 @pytest.mark.usefixtures("temperature", "freezer")
 async def test_the_state_of_a_device_gone_from_the_account_is_pruned(
     hass: HomeAssistant,

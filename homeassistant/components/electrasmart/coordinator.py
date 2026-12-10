@@ -11,7 +11,7 @@ from typing import override
 from electrasmart.api import ElectraAPI, ElectraApiError, WriteRegistry
 from electrasmart.device import ElectraAirConditioner
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -185,10 +185,21 @@ async def async_forget_entry(
 
         await entry_state.registry.settle_all()
     except asyncio.CancelledError:
-        # The platforms are already unloaded, so this completes the unload
-        # rather than raising: an entry left at UNLOAD_IN_PROGRESS cannot be
-        # loaded again. The state stays, and stays usable.
         entry_state.closing.discard(entry.entry_id)
+        if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            # A disable is recoverable, and the platforms are already unloaded:
+            # this completes the unload rather than raising, because an entry
+            # Home Assistant left at UNLOAD_IN_PROGRESS cannot be loaded again.
+            # The state stays, and stays usable.
+            return
+
+        # A removal is not: the entry is already gone from the registry, so
+        # nothing is loaded again on this state and the drain protects nothing.
+        # It is dropped here rather than left behind holding the writes of an
+        # account that no longer has an entry.
+        states.pop(_account_key(entry), None)
+        if not states:
+            hass.data.pop(ENTRY_STATES, None)
         return
 
     entry_state.closing.discard(entry.entry_id)
@@ -451,15 +462,20 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         """
         return self._entry_state.live is not self
 
-    def last_confirmed_mode(self, device: ElectraAirConditioner) -> str | None:
-        """Return the mode the account last accepted for an AC, if known.
+    def mode_to_resume_to(self, device: ElectraAirConditioner) -> str | None:
+        """Return the mode an AC resumes to, for the entities to store.
 
-        The mode a unit resumes to is the account's rather than the device
-        object's, so a unit the cloud reports no mode for - an off and idle one -
-        has it here. It is what the entities store when the entry is disabled,
-        which drops the registry that keeps it.
+        The device carries the mode of the snapshot it was built from, and a
+        write that went out since is not in that snapshot: for a device whose
+        snapshot the state marks as possibly predating one, the mode the account
+        confirmed is the newer answer. So it is for a device the cloud reports no
+        mode for, which is an off and idle unit - the mode it resumes to is the
+        account's rather than the device object's either way.
         """
-        return self._entry_state.registry.last_confirmed_mode(device.id)
+        mode = device.get_last_mode()
+        if mode is None or device.mac in self._unreconciled_macs:
+            return self._entry_state.registry.last_confirmed_mode(device.id) or mode
+        return mode
 
     def async_reconcile_after_a_write(self, mac: str) -> None:
         """Read an AC back once a write of another coordinator has landed.
