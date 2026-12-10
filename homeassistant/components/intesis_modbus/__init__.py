@@ -5,13 +5,15 @@ from intesis_gw_modbus import MODELS, IntesisSingleUnitGateway, TemperatureForma
 from homeassistant.components.modbus import async_get_unit
 from homeassistant.const import CONF_TYPE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from .const import (
     CONF_MODEL,
     CONF_TEMPERATURE_FORMAT,
     CONF_UNIT_ID,
     DOMAIN,
+    ISSUE_DEVICE_IN_USE,
     TYPE_SERIAL,
 )
 from .coordinator import (
@@ -19,6 +21,7 @@ from .coordinator import (
     IntesisCoordinator,
     IntesisData,
     IntesisUnitCoordinator,
+    async_create_reconfigure_issue,
 )
 from .helpers import create_modbus_params
 
@@ -36,9 +39,21 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> None:
     """Set up Intesis Modbus from a config entry."""
-    unit = async_get_unit(
-        hass, entry, create_modbus_params(entry.data), entry.data[CONF_UNIT_ID]
-    )
+    try:
+        unit = async_get_unit(
+            hass, entry, create_modbus_params(entry.data), entry.data[CONF_UNIT_ID]
+        )
+    except HomeAssistantError as err:
+        # The only failure is a connection in use with other link settings
+        async_create_reconfigure_issue(
+            hass, entry, ISSUE_DEVICE_IN_USE, err.translation_placeholders
+        )
+        raise ConfigEntryError(
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        ) from err
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_DEVICE_IN_USE}_{entry.entry_id}")
     device = IntesisSingleUnitGateway(
         unit,
         brand=MODELS[entry.data[CONF_MODEL]].brand,

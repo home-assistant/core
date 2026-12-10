@@ -4,20 +4,27 @@ from collections.abc import Generator
 from datetime import timedelta
 from http import HTTPStatus
 import re
+from types import ModuleType
 from typing import Any
 
 from freezegun import freeze_time
 import probatio
 import pytest
-from pytest_homeassistant.common import MockUser, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockUser,
+    async_fire_time_changed,
+    import_and_test_deprecated_constant,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import calendar
 from homeassistant.components.calendar import (
     DOMAIN,
     CalendarEntity,
     CalendarEntityDescription,
     CalendarService,
+    CalendarServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
@@ -1103,3 +1110,78 @@ async def test_websocket_subscribe_unauthorized(
     msg = await client.receive_json()
     assert not msg["success"]
     assert msg["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "CREATE_EVENT_SERVICE",
+            "CalendarService.CREATE_EVENT",
+            CalendarService.CREATE_EVENT,
+            id="CREATE_EVENT_SERVICE",
+        ),
+        pytest.param(
+            "EVENT_DURATION",
+            "CalendarServiceArgument.DURATION",
+            CalendarServiceArgument.DURATION,
+            id="EVENT_DURATION",
+        ),
+        pytest.param(
+            "EVENT_END_DATE",
+            "CalendarServiceArgument.END_DATE",
+            CalendarServiceArgument.END_DATE,
+            id="EVENT_END_DATE",
+        ),
+        pytest.param(
+            "EVENT_END_DATETIME",
+            "CalendarServiceArgument.END_DATE_TIME",
+            CalendarServiceArgument.END_DATE_TIME,
+            id="EVENT_END_DATETIME",
+        ),
+        pytest.param(
+            "EVENT_IN",
+            "CalendarServiceArgument.IN",
+            CalendarServiceArgument.IN,
+            id="EVENT_IN",
+        ),
+        pytest.param(
+            "EVENT_START_DATE",
+            "CalendarServiceArgument.START_DATE",
+            CalendarServiceArgument.START_DATE,
+            id="EVENT_START_DATE",
+        ),
+        pytest.param(
+            "EVENT_START_DATETIME",
+            "CalendarServiceArgument.START_DATE_TIME",
+            CalendarServiceArgument.START_DATE_TIME,
+            id="EVENT_START_DATETIME",
+        ),
+        pytest.param(
+            "SERVICE_GET_EVENTS",
+            "CalendarService.GET_EVENTS",
+            CalendarService.GET_EVENTS,
+            id="SERVICE_GET_EVENTS",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "module",
+    [pytest.param(calendar, id="root"), pytest.param(calendar.const, id="const")],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: CalendarService | CalendarServiceArgument,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        module,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
+    )

@@ -18,10 +18,10 @@ from hatasmota.entity import TasmotaEntityConfig
 from hatasmota.models import DiscoveryHashType, TasmotaDeviceConfig
 from hatasmota.mqtt import TasmotaMQTTClient
 from hatasmota.sensor import TasmotaBaseSensorConfig
+from hatasmota.update import TasmotaUpdateConfig
 from hatasmota.utils import get_topic_command, get_topic_stat
 
 from homeassistant.components import sensor
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -32,6 +32,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_registry import async_entries_for_device
 
 from .const import DOMAIN, PLATFORMS
+from .coordinator import TasmotaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ ALREADY_DISCOVERED = "tasmota_discovered_components"
 DISCOVERY_DATA = "tasmota_discovery_data"
 TASMOTA_DISCOVERY_ENTITY_NEW = "tasmota_discovery_entity_new_{}"
 TASMOTA_DISCOVERY_ENTITY_UPDATED = "tasmota_discovery_entity_updated_{}_{}_{}_{}"
+TASMOTA_DISCOVERY_DEVICE_DISCOVERED = "tasmota_discovery_device_discovered"
 TASMOTA_DISCOVERY_INSTANCE = "tasmota_discovery_instance"
 
 MQTT_TOPIC_URL = "https://tasmota.github.io/docs/Home-Assistant/#tasmota-integration"
@@ -127,7 +129,7 @@ class DuplicatedTopicIssueData(TypedDict):
 async def async_start(  # noqa: C901
     hass: HomeAssistant,
     discovery_topic: str,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     tasmota_mqtt: TasmotaMQTTClient,
     setup_device: SetupDeviceCallback,
 ) -> None:
@@ -300,6 +302,13 @@ async def async_start(  # noqa: C901
             tasmota_entities = tasmota_get_entities_for_platform(payload, platform)
             for tasmota_entity_config, discovery_hash in tasmota_entities:
                 _discover_entity(tasmota_entity_config, discovery_hash, platform)
+
+        async_dispatcher_send(
+            hass,
+            TASMOTA_DISCOVERY_DEVICE_DISCOVERED,
+            mac,
+            TasmotaUpdateConfig.from_discovery_message(payload),
+        )
 
     async def async_sensors_discovered(
         sensors: list[tuple[TasmotaBaseSensorConfig, DiscoveryHashType]], mac: str
