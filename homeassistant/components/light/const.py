@@ -9,6 +9,7 @@ import probatio
 
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
     DeprecatedConstantEnum,
     all_with_deprecated_constants,
     check_if_deprecated_constant,
@@ -215,8 +216,10 @@ LIGHT_TURN_OFF_SCHEMA: VolDictType = {
     LightServiceArgument.FLASH: VALID_FLASH,
 }
 
-_DEPRECATED_ATTR_BRIGHTNESS = DeprecatedConstantEnum(
-    LightServiceArgument.BRIGHTNESS, "2028.2.0"
+_DEPRECATED_ATTR_BRIGHTNESS = DeprecatedConstant(
+    LightServiceArgument.BRIGHTNESS,
+    "LightServiceArgument.BRIGHTNESS or LightEntityStateAttribute.BRIGHTNESS",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_BRIGHTNESS_PCT = DeprecatedConstantEnum(
     LightServiceArgument.BRIGHTNESS_PCT, "2028.2.0"
@@ -233,18 +236,24 @@ _DEPRECATED_ATTR_COLOR_MODE = DeprecatedConstantEnum(
 _DEPRECATED_ATTR_COLOR_NAME = DeprecatedConstantEnum(
     LightServiceArgument.COLOR_NAME, "2028.2.0"
 )
-_DEPRECATED_ATTR_COLOR_TEMP_KELVIN = DeprecatedConstantEnum(
-    LightServiceArgument.COLOR_TEMP_KELVIN, "2028.2.0"
+_DEPRECATED_ATTR_COLOR_TEMP_KELVIN = DeprecatedConstant(
+    LightServiceArgument.COLOR_TEMP_KELVIN,
+    "LightServiceArgument.COLOR_TEMP_KELVIN or LightEntityStateAttribute.COLOR_TEMP_KELVIN",
+    "2028.2.0",
 )
-_DEPRECATED_ATTR_EFFECT = DeprecatedConstantEnum(
-    LightServiceArgument.EFFECT, "2028.2.0"
+_DEPRECATED_ATTR_EFFECT = DeprecatedConstant(
+    LightServiceArgument.EFFECT,
+    "LightServiceArgument.EFFECT or LightEntityStateAttribute.EFFECT",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_EFFECT_LIST = DeprecatedConstantEnum(
     LightEntityCapabilityAttribute.EFFECT_LIST, "2028.2.0"
 )
 _DEPRECATED_ATTR_FLASH = DeprecatedConstantEnum(LightServiceArgument.FLASH, "2028.2.0")
-_DEPRECATED_ATTR_HS_COLOR = DeprecatedConstantEnum(
-    LightServiceArgument.HS_COLOR, "2028.2.0"
+_DEPRECATED_ATTR_HS_COLOR = DeprecatedConstant(
+    LightServiceArgument.HS_COLOR,
+    "LightServiceArgument.HS_COLOR or LightEntityStateAttribute.HS_COLOR",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_MAX_COLOR_TEMP_KELVIN = DeprecatedConstantEnum(
     LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN, "2028.2.0"
@@ -255,14 +264,20 @@ _DEPRECATED_ATTR_MIN_COLOR_TEMP_KELVIN = DeprecatedConstantEnum(
 _DEPRECATED_ATTR_PROFILE = DeprecatedConstantEnum(
     LightServiceArgument.PROFILE, "2028.2.0"
 )
-_DEPRECATED_ATTR_RGBWW_COLOR = DeprecatedConstantEnum(
-    LightServiceArgument.RGBWW_COLOR, "2028.2.0"
+_DEPRECATED_ATTR_RGBWW_COLOR = DeprecatedConstant(
+    LightServiceArgument.RGBWW_COLOR,
+    "LightServiceArgument.RGBWW_COLOR or LightEntityStateAttribute.RGBWW_COLOR",
+    "2028.2.0",
 )
-_DEPRECATED_ATTR_RGBW_COLOR = DeprecatedConstantEnum(
-    LightServiceArgument.RGBW_COLOR, "2028.2.0"
+_DEPRECATED_ATTR_RGBW_COLOR = DeprecatedConstant(
+    LightServiceArgument.RGBW_COLOR,
+    "LightServiceArgument.RGBW_COLOR or LightEntityStateAttribute.RGBW_COLOR",
+    "2028.2.0",
 )
-_DEPRECATED_ATTR_RGB_COLOR = DeprecatedConstantEnum(
-    LightServiceArgument.RGB_COLOR, "2028.2.0"
+_DEPRECATED_ATTR_RGB_COLOR = DeprecatedConstant(
+    LightServiceArgument.RGB_COLOR,
+    "LightServiceArgument.RGB_COLOR or LightEntityStateAttribute.RGB_COLOR",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_SUPPORTED_COLOR_MODES = DeprecatedConstantEnum(
     LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES, "2028.2.0"
@@ -271,8 +286,10 @@ _DEPRECATED_ATTR_TRANSITION = DeprecatedConstantEnum(
     LightServiceArgument.TRANSITION, "2028.2.0"
 )
 _DEPRECATED_ATTR_WHITE = DeprecatedConstantEnum(LightServiceArgument.WHITE, "2028.2.0")
-_DEPRECATED_ATTR_XY_COLOR = DeprecatedConstantEnum(
-    LightServiceArgument.XY_COLOR, "2028.2.0"
+_DEPRECATED_ATTR_XY_COLOR = DeprecatedConstant(
+    LightServiceArgument.XY_COLOR,
+    "LightServiceArgument.XY_COLOR or LightEntityStateAttribute.XY_COLOR",
+    "2028.2.0",
 )
 
 __getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
