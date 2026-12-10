@@ -40,7 +40,11 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.iidmanager import AccessoryIIDStorage
 from homeassistant.components.homekit.manager import AppleHomeManager
-from homeassistant.components.homekit.models import ChangeNotApplied, EntryNotCreated
+from homeassistant.components.homekit.models import (
+    ChangeNotApplied,
+    EntryNotCreated,
+    HomeKitConfigEntry,
+)
 from homeassistant.components.homekit.repairs import async_create_new_bridge_issue
 from homeassistant.components.homekit.rules import Rules, async_rules_from_legacy_config
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
@@ -4837,6 +4841,45 @@ async def test_move_is_saved_before_waiting_for_the_accessory(
 
     assert pending == [{result["entry_id"]}]
     assert manager.data.pending_moves == set()
+
+
+async def test_move_finishes_when_its_request_is_cancelled(
+    hass: HomeAssistant,
+) -> None:
+    """Test pairing an entity on its own finishes when its request goes away.
+
+    Its entry is registered before the move off its bridge is recorded.
+    """
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    create_entry = manager._async_create_entry
+    registered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _create_entry(*args: Any) -> HomeKitConfigEntry:
+        entry = await create_entry(*args)
+        registered.set()
+        await release.wait()
+        return entry
+
+    with patch.object(manager, "_async_create_entry", _create_entry):
+        request = hass.async_create_task(
+            manager.async_create_accessory_entry("media_player.tv")
+        )
+        await registered.wait()
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        release.set()
+        await hass.async_block_till_done()
+
+    assert "media_player.tv" in manager.accessory_entries()
+    assert "media_player.tv" not in bridged_entities(hass, bridge.entry_id)
 
 
 async def test_accessory_starts_once_its_entity_returns(
