@@ -679,6 +679,14 @@ class EsphomeAssistSatellite(
             end_stage,
             self._active_audio_channel,
         )
+
+        # Satellites that leave out audio settings send 0, which would silence them
+        volume_multiplier = (
+            audio_settings.volume_multiplier
+            if audio_settings.volume_multiplier > 0
+            else 1.0
+        )
+
         self._pipeline_task = self.config_entry.async_create_background_task(
             self.hass,
             self.async_accept_pipeline_from_satellite(
@@ -690,7 +698,7 @@ class EsphomeAssistSatellite(
                 audio_settings=AudioSettings(
                     noise_suppression_level=audio_settings.noise_suppression_level,
                     auto_gain_dbfs=audio_settings.auto_gain,
-                    volume_multiplier=audio_settings.volume_multiplier,
+                    volume_multiplier=volume_multiplier,
                 ),
             ),
             "esphome_assist_satellite_pipeline",
