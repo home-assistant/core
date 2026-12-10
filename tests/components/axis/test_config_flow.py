@@ -559,7 +559,10 @@ async def test_reconfigure_keeps_input_after_cannot_connect(
 
 
 @pytest.mark.usefixtures("mock_default_requests")
-@pytest.mark.parametrize("param_brand_status_code", [200, 404])
+@pytest.mark.parametrize(
+    ("param_brand_status_code", "basic_device_info_status_code"),
+    [(200, 200), (404, 200), (404, 404)],
+)
 @pytest.mark.parametrize("param_properties_status_code", [404])
 async def test_flow_aborts_if_no_serial_number(hass: HomeAssistant) -> None:
     """Test that config flow aborts if property_handler is not initialized and no serial is found."""
@@ -586,8 +589,18 @@ async def test_flow_aborts_if_no_serial_number(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_default_requests")
-@pytest.mark.parametrize("param_brand_status_code", [401, 403])
-@pytest.mark.parametrize("param_properties_status_code", [401])
+@pytest.mark.parametrize(
+    (
+        "param_brand_status_code",
+        "param_properties_status_code",
+        "basic_device_info_status_code",
+    ),
+    [
+        pytest.param(401, 401, 200, id="rejected"),
+        pytest.param(403, 401, 200, id="brute_force_protection"),
+        pytest.param(404, 404, 401, id="no_parameter_api"),
+    ],
+)
 async def test_flow_rejected_credentials(hass: HomeAssistant) -> None:
     """Test that rejected credentials are reported when API discovery is public."""
     result = await hass.config_entries.flow.async_init(

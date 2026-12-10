@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import axis
+from axis.models.basic_device_info import GetAllPropertiesRequest
 from axis.models.configuration import Configuration
 
 from homeassistant.const import (
@@ -75,6 +76,18 @@ def has_serial_number(api: axis.AxisDevice) -> bool:
     )
 
 
+async def _request_device_information(api: axis.AxisDevice) -> None:
+    """Request the device information that needs authentication."""
+    try:
+        await api.vapix.request(
+            "post",
+            "/axis-cgi/param.cgi",
+            data={"action": "list", "group": "root.Brand"},
+        )
+    except axis.PathNotFound:
+        await api.vapix.api_request(GetAllPropertiesRequest())
+
+
 async def verify_credentials(api: axis.AxisDevice) -> None:
     """Raise Unauthorized if the device rejects the credentials.
 
@@ -83,11 +96,7 @@ async def verify_credentials(api: axis.AxisDevice) -> None:
     devices answer with 403 once failed logins trigger brute force protection.
     """
     try:
-        await api.vapix.request(
-            "post",
-            "/axis-cgi/param.cgi",
-            data={"action": "list", "group": "root.Brand"},
-        )
+        await _request_device_information(api)
     except axis.PathNotFound:
         return
     except axis.Forbidden as err:

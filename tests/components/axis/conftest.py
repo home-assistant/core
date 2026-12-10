@@ -142,6 +142,7 @@ def reset_mock_requests(aioclient_mock: AiohttpClientMocker) -> Generator[None]:
 def fixture_request(
     aioclient_mock: AiohttpClientMocker,
     basic_device_info_payload: dict[str, Any],
+    basic_device_info_status_code: int,
     port_management_payload: dict[str, Any],
     param_brand_payload: str,
     param_properties_payload: str,
@@ -212,6 +213,7 @@ def fixture_request(
         aioclient_mock.post(
             _url_pattern("/axis-cgi/basicdeviceinfo.cgi"),
             json=basic_device_info_payload,
+            status=basic_device_info_status_code,
         )
         aioclient_mock.post(
             _url_pattern("/axis-cgi/io/portmanagement.cgi"),
@@ -311,6 +313,12 @@ def fixture_param_properties_data() -> str:
 def fixture_param_ports_data() -> str:
     """Property parameter data."""
     return PORTS_RESPONSE
+
+
+@pytest.fixture(name="basic_device_info_status_code")
+def fixture_basic_device_info_status_code() -> int:
+    """Basic device info status code."""
+    return 200
 
 
 @pytest.fixture(name="param_brand_status_code")
