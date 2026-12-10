@@ -85,6 +85,7 @@ from .const import (
     Unmatched,
 )
 from .models import (
+    ChangeNotApplied,
     EntryNotCreated,
     HomeKitConfigEntry,
     HomeKitEntryData,
@@ -1492,6 +1493,8 @@ class AppleHomeManager:
             ):
                 data.management = MANAGEMENT_AUTO
                 self._store.async_schedule_save()
+                # What arrived meanwhile waited under the bridges' own rules
+                self.async_schedule_reconcile()
                 self.async_notify()
             raise
         if switched:
@@ -1664,14 +1667,27 @@ class AppleHomeManager:
         )
 
     async def async_set_rules(
-        self, entry_id: str | None, rules: Rules, unmatched: Unmatched
+        self,
+        entry_id: str | None,
+        rules: Rules,
+        unmatched: Unmatched,
+        preview_token: str | None = None,
     ) -> None:
-        """Save the rules of a bridge, or Apple Home, deciding on paired entities."""
-        self._user_changes += 1
-        # The main bridge's rules stand for Apple Home while the user manages them
-        entry_id = self._rules_entry(entry_id)
+        """Save the rules of a bridge, or Apple Home, deciding on paired entities.
+
+        Raises ChangeNotApplied when the bridge is gone, or the preview the
+        user confirmed is no longer what saving does.
+        """
         async with self._lock:
+            if entry_id is not None and entry_id not in self.data.bridges:
+                raise ChangeNotApplied("not_found")
+            # The main bridge's rules stand for Apple Home while the user
+            # manages them
+            entry_id = self._rules_entry(entry_id)
             preview = self.async_preview(entry_id, rules)
+            if preview_token is not None and preview.token != preview_token:
+                raise ChangeNotApplied("preview_outdated")
+            self._user_changes += 1
             if unmatched == Unmatched.KEEP:
                 rules = rules.with_always(preview.no_longer_matching)
             elif entry_id is None or self.data.management == MANAGEMENT_AUTO:
@@ -1759,12 +1775,23 @@ class AppleHomeManager:
             return Preview([], [])
         return async_preview_take_over(self)
 
-    async def async_set_management(self, management: str) -> None:
-        """Switch between Home Assistant and the user managing the bridges."""
-        self._user_changes += 1
+    async def async_set_management(
+        self, management: str, preview_token: str | None = None
+    ) -> None:
+        """Switch between Home Assistant and the user managing the bridges.
+
+        Raises ChangeNotApplied when the preview the user confirmed is no
+        longer what switching does.
+        """
         data = self.data
         # Nothing else changes the bridges while they are planned and moved
         async with self._lock:
+            if (
+                preview_token is not None
+                and self.async_preview_management(management).token != preview_token
+            ):
+                raise ChangeNotApplied("preview_outdated")
+            self._user_changes += 1
             if management == data.management:
                 return
             # Its rules become Apple Home's, which are not known before that
@@ -1817,7 +1844,6 @@ class AppleHomeManager:
 
         Raises EntryNotCreated when there is no bridge to share it on.
         """
-        self._user_changes += 1
         # One at a time with pairing it on its own, which takes it off bridges
         async with self._accessory_locks.setdefault(entity_id, asyncio.Lock()):
             await self._async_share_entity(entity_id, share)
@@ -1848,6 +1874,7 @@ class AppleHomeManager:
                 # Before it stops, so a bridge whose rules pick it does not
                 # take it meanwhile
                 async with self._lock:
+                    self._user_changes += 1
                     self._async_keep_off_bridges([entity_id])
                     self._store.async_schedule_save()
             # Setups from before Apple Home can pair it more than once
@@ -1862,6 +1889,7 @@ class AppleHomeManager:
                 raise EntryNotCreated("not_set_up")
             return
         async with self._lock:
+            self._user_changes += 1
             self._async_share_by_rules(entity_id, state, share, bridged_on)
             self._store.async_schedule_save()
         await self.async_reconcile(bridged_on or self.data.bridges)

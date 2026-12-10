@@ -2,7 +2,7 @@
 
 import asyncio
 from typing import Any
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import ANY, MagicMock, PropertyMock, patch
 from uuid import UUID
 
 from freezegun.api import FrozenDateTimeFactory
@@ -40,7 +40,7 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.iidmanager import AccessoryIIDStorage
 from homeassistant.components.homekit.manager import AppleHomeManager
-from homeassistant.components.homekit.models import EntryNotCreated
+from homeassistant.components.homekit.models import ChangeNotApplied, EntryNotCreated
 from homeassistant.components.homekit.repairs import async_create_new_bridge_issue
 from homeassistant.components.homekit.rules import Rules, async_rules_from_legacy_config
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
@@ -315,11 +315,13 @@ async def test_new_entity_joins_and_sticks(
         "removed_bridges": [],
         "exceptions": [],
         "removed_duplicates": [],
+        "token": ANY,
     }
     await ws_client.command(
         type="homekit/rules/update",
         rules=rules.as_dict(),
         unmatched="keep",
+        preview=preview["token"],
     )
     overview = await ws_client.overview()
     assert overview["rules"]["always"] == [
@@ -572,8 +574,11 @@ async def test_management_switch(
         "removed_bridges": [second],
         "exceptions": [],
         "removed_duplicates": [],
+        "token": ANY,
     }
-    await ws_client.command(type="homekit/management/set", management="auto")
+    await ws_client.command(
+        type="homekit/management/set", management="auto", preview=preview["token"]
+    )
 
     overview = await ws_client.overview()
     assert overview["management"] == MANAGEMENT_AUTO
@@ -5187,6 +5192,183 @@ async def test_entry_update_checks_only_a_changed_name_and_port(
     )
 
     assert second.data["ip_address"] == "10.0.0.5"
+
+
+async def test_rules_not_saved_when_their_preview_changed(
+    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test saving rules is refused when they would now remove what was not shown."""
+    _set_states(hass)
+    bridge_id = await _set_up_recommended(hass, ws_client)
+    rules = Rules(domains=frozenset({"switch"}))
+    preview = await ws_client.command(
+        type="homekit/rules/preview", rules=rules.as_dict()
+    )
+
+    hass.states.async_set("light.garage", "off")
+    await async_reconcile(hass, freezer)
+    assert (
+        await ws_client.error(
+            type="homekit/rules/update",
+            rules=rules.as_dict(),
+            unmatched="remove",
+            preview=preview["token"],
+        )
+        == "preview_outdated"
+    )
+
+    assert "light.garage" in bridged_entities(hass, bridge_id)
+    assert (await ws_client.overview())["rules"] == Rules().as_dict()
+
+
+async def test_management_not_switched_when_its_preview_changed(
+    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test taking over is refused when it would now do what was not shown."""
+    _set_states(hass)
+    main = await _set_up_recommended(hass, ws_client)
+    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
+        "entry_id"
+    ]
+    await ws_client.command(
+        type="homekit/rules/update",
+        entry_id=second,
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    )
+    preview = await ws_client.command(
+        type="homekit/management/preview", management="auto"
+    )
+
+    hass.states.async_set("light.garage", "off")
+    await async_reconcile(hass, freezer)
+    assert (
+        await ws_client.error(
+            type="homekit/management/set",
+            management="auto",
+            preview=preview["token"],
+        )
+        == "preview_outdated"
+    )
+
+    assert (await ws_client.overview())["management"] == MANAGEMENT_MANUAL
+    assert hass.config_entries.async_get_entry(second) is not None
+    assert hass.config_entries.async_get_entry(main) is not None
+
+
+async def test_rules_of_a_bridge_deleted_while_waiting(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test saving the rules of a bridge deleted meanwhile tells it is gone."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
+        "entry_id"
+    ]
+    manager = hass.data[DATA_MANAGER]
+
+    async with manager._lock:
+        saving = hass.async_create_task(
+            manager.async_set_rules(second, Rules(), Unmatched.KEEP)
+        )
+        await asyncio.sleep(0)
+        await hass.config_entries.async_remove(second)
+
+    with pytest.raises(ChangeNotApplied, match="not_found"):
+        await saving
+
+
+async def test_rules_saved_while_a_bridge_is_added_keep_the_user_managing(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test rules saved while a bridge fails to be added are not undone."""
+    _set_states(hass)
+    main = await _set_up_recommended(hass, ws_client)
+    manager = hass.data[DATA_MANAGER]
+    release = asyncio.Event()
+
+    async def _create_bridge_entry(*args: Any) -> None:
+        await release.wait()
+        raise EntryNotCreated("port_name_in_use")
+
+    rules = Rules(domains=frozenset({"switch"}))
+    with patch.object(
+        manager, "async_create_bridge_entry", side_effect=_create_bridge_entry
+    ):
+        async with manager._lock:
+            adding = hass.async_create_task(
+                manager.async_add_bridge_for_user(None, Rules.empty())
+            )
+            await asyncio.sleep(0)
+            saving = hass.async_create_task(
+                manager.async_set_rules(None, rules, Unmatched.KEEP)
+            )
+            await asyncio.sleep(0)
+        await saving
+        release.set()
+        with pytest.raises(EntryNotCreated):
+            await adding
+
+    assert manager.data.management == MANAGEMENT_MANUAL
+    assert manager.bridge_rules(main).domains == rules.domains
+
+
+async def test_bridge_not_added_reconciles_again(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test what arrived while a bridge failed to be added is assigned after it.
+
+    It waited under the bridges' own rules meanwhile.
+    """
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    manager = hass.data[DATA_MANAGER]
+    schedule = MagicMock()
+
+    async def _create_bridge_entry(*args: Any) -> None:
+        # Only what follows the failure counts
+        schedule.reset_mock()
+        raise EntryNotCreated("port_name_in_use")
+
+    with (
+        patch.object(manager, "async_schedule_reconcile", schedule),
+        patch.object(
+            manager, "async_create_bridge_entry", side_effect=_create_bridge_entry
+        ),
+        pytest.raises(EntryNotCreated),
+    ):
+        await manager.async_add_bridge_for_user(None, Rules.empty())
+
+    schedule.assert_called_once()
+
+
+async def test_standalone_accessory_starts_again_after_options_while_unsupported(
+    hass: HomeAssistant,
+) -> None:
+    """Test saving options while its media player is unsupported does not end it.
+
+    It starts again once the player is supported.
+    """
+    hass.states.async_set(
+        "media_player.speaker", "on", {EntityStateAttribute.SUPPORTED_FEATURES: 384}
+    )
+    accessory = _legacy_accessory("media_player.speaker", 21080)
+    accessory.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    homekit = accessory.runtime_data.homekit
+    assert homekit.status == STATUS_RUNNING
+
+    hass.states.async_set("media_player.speaker", "unavailable")
+    await hass.data[DATA_MANAGER].async_set_entity_config(
+        "media_player.speaker", {CONF_NAME: "Speaker"}
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "media_player.speaker", "on", {EntityStateAttribute.SUPPORTED_FEATURES: 384}
+    )
+    await hass.async_block_till_done()
+
+    assert accessory.runtime_data.homekit is not homekit
+    assert accessory.runtime_data.homekit.status == STATUS_RUNNING
 
 
 async def test_bridge_not_added_keeps_home_assistant_managing(
