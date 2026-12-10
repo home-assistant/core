@@ -1,10 +1,12 @@
 """Test Mill local heating power limits through Home Assistant."""
 
+import asyncio
 from datetime import timedelta
 import math
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientConnectionError, ClientResponseError, ContentTypeError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
@@ -27,7 +29,7 @@ async def test_disabled_default(
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Register the disabled number without applying a default."""
+    """Register the disabled number without polling or writing its setting."""
     entity = entity_registry.async_get(ENTITY)
     assert entity == snapshot
     assert entity.device_id == entity_registry.async_get(CLIMATE).device_id
@@ -35,7 +37,7 @@ async def test_disabled_default(
     mock_local_api.fetch_limited_heating_power.assert_awaited_once()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
     await hass.async_block_till_done()
-    assert mock_local_api.fetch_limited_heating_power.await_count == 2
+    mock_local_api.fetch_limited_heating_power.assert_awaited_once()
     mock_local_api.set_limited_heating_power.assert_not_awaited()
     assert await hass.config_entries.async_unload(setup_local.entry_id)
 
@@ -129,6 +131,56 @@ async def test_discover_after_transient_failure(
         == 1
     )
     mock_local_api.set_limited_heating_power.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_rejection_after_discovery(
+    hass: HomeAssistant,
+    setup_local: MockConfigEntry,
+    mock_local_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A missing endpoint is retried once support is known."""
+    mock_local_api.fetch_limited_heating_power.side_effect = ClientResponseError(
+        MagicMock(), (), status=404
+    )
+    freezer.tick(timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).state == STATE_UNAVAILABLE
+    mock_local_api.fetch_limited_heating_power.side_effect = None
+    freezer.tick(timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).state == "65"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_slow_endpoint(
+    hass: HomeAssistant,
+    setup_local: MockConfigEntry,
+    mock_local_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A hanging limit read does not hold back the control status."""
+
+    async def hang() -> int:
+        await asyncio.Event().wait()
+        return 65
+
+    mock_local_api.fetch_limited_heating_power.side_effect = hang
+    mock_local_api.fetch_heater_and_sensor_data.return_value = {
+        **mock_local_api.fetch_heater_and_sensor_data.return_value,
+        "set_temperature": 18,
+    }
+    with patch(
+        "homeassistant.components.mill.coordinator.LIMITED_HEATING_POWER_TIMEOUT", 0
+    ):
+        freezer.tick(timedelta(seconds=15))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(CLIMATE).attributes["temperature"] == 18
+    assert hass.states.get(ENTITY).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

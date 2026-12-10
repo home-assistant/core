@@ -1,5 +1,6 @@
 """Coordinator for the mill component."""
 
+import asyncio
 from datetime import timedelta
 from http import HTTPStatus
 import logging
@@ -27,11 +28,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.unit_conversion import EnergyConverter
 
-from .const import DOMAIN
+from .const import DOMAIN, LIMITED_HEATING_POWER
 
 _LOGGER = logging.getLogger(__name__)
 
 TWO_YEARS_DAYS = 2 * 365
+LIMITED_HEATING_POWER_TIMEOUT = 5
 
 
 class MillDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -67,14 +69,25 @@ class MillDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch the control status and optional settings of a local heater."""
         conn = cast(MillLocal, self.mill_data_connection)
         data = dict(await conn.fetch_heater_and_sensor_data())
-        data["limited_heating_power"] = None
-        if self.supports_limited_heating_power is False:
-            return data
+        data[LIMITED_HEATING_POWER] = await self._async_fetch_limited_heating_power(
+            conn
+        )
+        return data
+
+    async def _async_fetch_limited_heating_power(self, conn: MillLocal) -> int | None:
+        """Probe for the power limit, then read it only while an entity uses it."""
+        supported = self.supports_limited_heating_power
+        if supported is False or (
+            supported and LIMITED_HEATING_POWER not in self.async_contexts()
+        ):
+            return None
         try:
-            value = await conn.fetch_limited_heating_power()
+            async with asyncio.timeout(LIMITED_HEATING_POWER_TIMEOUT):
+                value = await conn.fetch_limited_heating_power()
         except (ClientError, TimeoutError, KeyError, TypeError, ValueError) as err:
             if (
-                isinstance(err, ClientResponseError)
+                supported is None
+                and isinstance(err, ClientResponseError)
                 and err.status == HTTPStatus.NOT_FOUND
             ):
                 self.supports_limited_heating_power = False
@@ -83,10 +96,9 @@ class MillDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             if type(value) is int and 10 <= value <= 100:
                 self.supports_limited_heating_power = True
-                data["limited_heating_power"] = value
-            else:
-                _LOGGER.debug("Invalid heating power limit: %s", value)
-        return data
+                return value
+            _LOGGER.debug("Invalid heating power limit: %s", value)
+        return None
 
 
 type MillConfigEntry = ConfigEntry[MillDataUpdateCoordinator]

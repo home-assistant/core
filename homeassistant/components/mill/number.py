@@ -9,13 +9,20 @@ from mill_local import Mill as MillLocal
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.const import EntityCategory, UnitOfPower, UnitOfRatio
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL, MANUFACTURER
+from .const import (
+    CLOUD,
+    CONNECTION_TYPE,
+    DOMAIN,
+    LIMITED_HEATING_POWER,
+    LOCAL,
+    MANUFACTURER,
+)
 from .coordinator import MillConfigEntry, MillDataUpdateCoordinator
 from .entity import MillBaseEntity
 
@@ -43,18 +50,26 @@ async def async_setup_entry(
         if not connection.mac_address:
             return
 
-        entity_added = False
+        remove_listener: CALLBACK_TYPE | None = None
+
+        @callback
+        def async_stop_listening() -> None:
+            nonlocal remove_listener
+            if remove_listener is not None:
+                remove_listener()
+                remove_listener = None
 
         @callback
         def async_add_power_number() -> None:
-            nonlocal entity_added
-            if entity_added or coordinator.supports_limited_heating_power is not True:
+            if coordinator.supports_limited_heating_power is None:
                 return
-            entity_added = True
-            async_add_entities([MillPowerNumber(coordinator, connection)])
+            async_stop_listening()
+            if coordinator.supports_limited_heating_power:
+                async_add_entities([MillPowerNumber(coordinator, connection)])
 
+        remove_listener = coordinator.async_add_listener(async_add_power_number)
+        entry.async_on_unload(async_stop_listening)
         async_add_power_number()
-        entry.async_on_unload(coordinator.async_add_listener(async_add_power_number))
 
 
 class MillNumber(MillBaseEntity, NumberEntity):
@@ -93,7 +108,7 @@ class MillPowerNumber(CoordinatorEntity[MillDataUpdateCoordinator], NumberEntity
     """Represent the local panel heater's percentage power limit."""
 
     _attr_has_entity_name = True
-    _attr_translation_key = "limited_heating_power"
+    _attr_translation_key = LIMITED_HEATING_POWER
     _attr_entity_category = EntityCategory.CONFIG
     _attr_entity_registry_enabled_default = False
     _attr_native_min_value = 10
@@ -106,9 +121,9 @@ class MillPowerNumber(CoordinatorEntity[MillDataUpdateCoordinator], NumberEntity
         self, coordinator: MillDataUpdateCoordinator, connection: MillLocal
     ) -> None:
         """Initialize the power limit entity."""
-        super().__init__(coordinator)
+        super().__init__(coordinator, context=LIMITED_HEATING_POWER)
         self._connection = connection
-        self._attr_unique_id = f"{connection.mac_address}_limited_heating_power"
+        self._attr_unique_id = f"{connection.mac_address}_{LIMITED_HEATING_POWER}"
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_NETWORK_MAC, connection.mac_address)},
             configuration_url=connection.url,
@@ -128,7 +143,7 @@ class MillPowerNumber(CoordinatorEntity[MillDataUpdateCoordinator], NumberEntity
     @override
     def native_value(self) -> int | None:
         """Return the configured power limit."""
-        return self.coordinator.data["limited_heating_power"]
+        return self.coordinator.data[LIMITED_HEATING_POWER]
 
     @override
     async def async_set_native_value(self, value: float) -> None:
