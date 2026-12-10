@@ -381,7 +381,7 @@ aiomelcloudhome==0.3.3
 aiomodernforms==0.3.2
 
 # homeassistant.components.yamaha_musiccast
-aiomusiccast==0.15.0
+aiomusiccast==0.16.0
 
 # homeassistant.components.nanoleaf
 aionanoleaf2==1.2.1
@@ -510,7 +510,7 @@ aiotractive==2.1.1
 aiotrimlight==0.4.0
 
 # homeassistant.components.unifi
-aiounifi==103
+aiounifi==105
 
 # homeassistant.components.usb
 aiousbwatcher==1.1.2
@@ -531,7 +531,7 @@ aiowaqi==3.1.0
 aiowatttime==2024.6.0
 
 # homeassistant.components.webdav
-aiowebdav2==1.0.3
+aiowebdav2==1.0.4
 
 # homeassistant.components.webostv
 aiowebostv==2.0.1
@@ -2877,7 +2877,7 @@ python-opensky==1.0.1
 
 # homeassistant.components.otbr
 # homeassistant.components.thread
-python-otbr-api==3.1.0
+python-otbr-api==3.2.0
 
 # homeassistant.components.overseerr
 python-overseerr==0.10.1
@@ -2980,7 +2980,7 @@ pyvlx==0.2.36
 pyvolumio==0.1.5
 
 # homeassistant.components.waze_travel_time
-pywaze==1.2.6
+pywaze==2.0.0
 
 # homeassistant.components.weatherflow
 pyweatherflowudp==1.7.0

@@ -1,7 +1,7 @@
 {
   "preview_features": {
     "new_states_tool": {
-      "description": "Replaces the States tool in Settings > Tools with a new version: a searchable table with filters, sorting and column settings, and a dialog for each entity's details and setting its state.\n\nWe're gathering feedback before it replaces the current States tool.",
+      "description": "Replaces the States tool in Settings > Tools with a new version.\n\nWe're gathering feedback before it replaces the current States tool.",
       "disable_confirmation": "The States tool will go back to the current version after a reload. You can re-enable the new one at any time in Labs settings.",
       "enable_confirmation": "The new States tool will show after a reload. You can switch back at any time in Labs settings.",
       "name": "New States tool"
