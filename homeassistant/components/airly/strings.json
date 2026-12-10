@@ -42,7 +42,78 @@
   "entity": {
     "sensor": {
       "caqi": {
-        "name": "Common air quality index"
+        "name": "Common air quality index",
+        "state_attributes": {
+          "advice": {
+            "name": "Advice"
+          },
+          "description": {
+            "name": "Description"
+          },
+          "level": {
+            "name": "Level"
+          }
+        }
+      },
+      "co": {
+        "state_attributes": {
+          "limit": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::limit::name%]"
+          },
+          "percent": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::percent::name%]"
+          }
+        }
+      },
+      "no2": {
+        "state_attributes": {
+          "limit": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::limit::name%]"
+          },
+          "percent": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::percent::name%]"
+          }
+        }
+      },
+      "o3": {
+        "state_attributes": {
+          "limit": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::limit::name%]"
+          },
+          "percent": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::percent::name%]"
+          }
+        }
+      },
+      "pm10": {
+        "state_attributes": {
+          "limit": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::limit::name%]"
+          },
+          "percent": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::percent::name%]"
+          }
+        }
+      },
+      "pm25": {
+        "state_attributes": {
+          "limit": {
+            "name": "Limit"
+          },
+          "percent": {
+            "name": "Percent"
+          }
+        }
+      },
+      "so2": {
+        "state_attributes": {
+          "limit": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::limit::name%]"
+          },
+          "percent": {
+            "name": "[%key:component::airly::entity::sensor::pm25::state_attributes::percent::name%]"
+          }
+        }
       }
     }
   },
