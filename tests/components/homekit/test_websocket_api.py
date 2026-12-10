@@ -3439,6 +3439,35 @@ async def test_bridge_added_after_taking_over_goes_away(
     ]
 
 
+@pytest.mark.usefixtures("bridge_size")
+async def test_bridge_added_after_every_other_was_removed_goes_away(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge still being added when the user removes every other one is removed again."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "empty")
+    create = AppleHomeManager.async_create_bridge_entry
+
+    async def _create(manager: AppleHomeManager, *args: Any) -> MockConfigEntry:
+        entry = await create(manager, *args)
+        await hass.config_entries.async_remove(main)
+        return entry
+
+    with patch.object(AppleHomeManager, "async_create_bridge_entry", _create):
+        await ws_client.command(type="homekit/rules/update", rules=Rules().as_dict())
+        await async_reconcile(hass, freezer)
+
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    assert not [
+        issue_id
+        for (domain, issue_id) in issue_registry.issues
+        if domain == DOMAIN and issue_id.startswith("new_bridge_to_pair")
+    ]
+
+
 async def test_disabled_main_bridge_takes_nothing_when_taking_over(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
