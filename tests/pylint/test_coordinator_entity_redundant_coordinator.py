@@ -181,6 +181,18 @@ class MyEntity(MyBaseEntity):
         ),
         pytest.param(
             """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class MyEntity(CoordinatorEntity[MyCoordinator]):
+    def __init__(self, coordinator: MyCoordinator) -> None:
+        self.coordinator = coordinator
+        super().__init__(coordinator, context=self.coordinator.data)
+""",
+            _MODULE,
+            id="assigned_before_parent_init",
+        ),
+        pytest.param(
+            """
 class MyEntity:
     def __init__(self, coordinator: MyCoordinator) -> None:
         self._coordinator = coordinator

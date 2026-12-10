@@ -14,7 +14,8 @@ coordinator that is not passed to ``CoordinatorEntity``, or a parameter that
 is assigned again in ``__init__`` is not flagged. ``super()`` is followed along
 the MRO of the checked entity. Entities whose MRO can't be worked out, and
 ``__init__`` methods with more than one parent ``__init__`` call or with
-``super(...)`` arguments, are skipped.
+``super(...)`` arguments, are skipped. Assignments before the parent
+``__init__`` call are not flagged, as the call may read them.
 
 ``W7471`` (``home-assistant-coordinator-entity-redundant-coordinator``)
 """
@@ -201,18 +202,22 @@ class CoordinatorEntityRedundantCoordinatorChecker(BaseChecker):
             mro = c3_mro(node)
         except UnresolvedMroError:
             return
-        if (param := _coordinator_param(node, init, mro)) is None:
+        if (param := _coordinator_param(node, init, mro)) is None or (
+            parent := _parent_init_call(node, init, mro)
+        ) is None:
             return
+        parent_call_end = parent[0].tolineno
 
         for assign in init.nodes_of_class(
             nodes.AssignAttr, skip_klass=nodes.FunctionDef
         ):
             match assign:
+                # Before the parent call, the assignment may still be needed
                 case nodes.AssignAttr(
                     expr=nodes.Name(name="self"),
                     parent=nodes.Assign(value=nodes.Name(name=value))
                     | nodes.AnnAssign(value=nodes.Name(name=value)),
-                ) if value == param:
+                ) if value == param and assign.fromlineno > parent_call_end:
                     self.add_message(
                         "home-assistant-coordinator-entity-redundant-coordinator",
                         node=assign.parent,
