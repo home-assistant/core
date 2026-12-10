@@ -472,7 +472,6 @@ class ShellyBlockCoordinator(ShellyCoordinatorBase[BlockDevice]):
                 eager_start=True,
             )
         elif update_type is BlockUpdateType.COAP_PERIODIC:
-            # Issues can outlive the failure counter, which resets on entry reload
             ir.async_delete_issue(
                 self.hass,
                 DOMAIN,
