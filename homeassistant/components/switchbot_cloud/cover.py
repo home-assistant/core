@@ -134,6 +134,7 @@ class SwitchBotCloudCoverCurtainN(SwitchBotCloudCoverCurtain):
         | CoverEntityFeature.SPEED
     )
     _attr_supported_speeds = list(CURTAIN_MODE_MAP)
+    _attr_translation_key = "curtain"
 
 
 class SwitchBotCloudCoverRollerShade(SwitchBotCloudCover):

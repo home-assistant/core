@@ -1,6 +1,6 @@
 """Test for the switchbot_cloud Cover."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from switchbot_api import (
@@ -11,7 +11,11 @@ from switchbot_api import (
     RollerShadeCommands,
 )
 
-from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverService
+from homeassistant.components.cover import (
+    DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
+    CoverService,
+)
 from homeassistant.components.switchbot_cloud import SwitchBotAPI
 from homeassistant.components.switchbot_cloud.const import (
     CURTAIN_MODE_NORMAL,
@@ -176,13 +180,13 @@ async def test_cover_set_attributes_coordinator_is_none(
 )
 async def test_curtain_features(
     hass: HomeAssistant,
-    mock_list_devices,
-    mock_get_status,
-    device_type,
-    service,
-    command,
-    args,
-    param,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    service: str,
+    command: CommonCommands | CurtainCommands,
+    args: dict[str, str | int],
+    param: str,
 ) -> None:
     """Test curtain features."""
     mock_list_devices.return_value = [
@@ -195,17 +199,13 @@ async def test_curtain_features(
         ),
     ]
 
-    mock_get_status.side_effect = [
-        {
-            "slidePosition": 95,
-        },
-    ]
+    mock_get_status.return_value = {"slidePosition": 95}
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
     cover_id = "cover.cover_1"
-    service_data = {TargetKey.ENTITY_ID: cover_id}
-    service_data.update(args)
+    mock_get_status.return_value = {"slidePosition": 75}
+    service_data = {TargetKey.ENTITY_ID: cover_id, **args}
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             COVER_DOMAIN,
@@ -213,7 +213,11 @@ async def test_curtain_features(
             service_data,
             blocking=True,
         )
-    mock_send_command.assert_called_once_with("cover-id-1", command, "command", param)
+    mock_send_command.assert_awaited_once_with("cover-id-1", command, "command", param)
+    state = hass.states.get(cover_id)
+    assert state is not None
+    assert state.state == STATE_OPEN
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 25
 
 
 async def test_blind_tilt_features(
