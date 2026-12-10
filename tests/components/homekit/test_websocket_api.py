@@ -6175,6 +6175,68 @@ async def test_bridge_converted_after_taking_over_keeps_what_it_paired(
     assert hass.data[DATA_MANAGER].data.bridges[other.entry_id] == ["switch.fountain"]
 
 
+@pytest.mark.parametrize(
+    ("rules", "allocations"),
+    [
+        pytest.param(
+            Rules(domains=frozenset({"light"}), never=("switch.fountain",)),
+            {"switch.fountain": 2},
+            id="paired_never_shared",
+        ),
+        pytest.param(
+            Rules(domains=frozenset({"light"}), never_globs=("switch.*",)),
+            {"switch.fountain": 2},
+            id="paired_never_shared_pattern",
+        ),
+        pytest.param(
+            Rules(
+                domains=frozenset({"light"}),
+                always=("switch.fountain",),
+                never_globs=("switch.*",),
+            ),
+            {},
+            id="always_shared_beats_pattern",
+        ),
+    ],
+)
+async def test_bridge_converted_after_taking_over_keeps_paired_and_always_shared(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    rules: Rules,
+    allocations: dict[str, int],
+) -> None:
+    """Test a bridge converting late keeps what it paired, and what is always shared.
+
+    What it paired stays, so the Apple Home app keeps it; an entity named to
+    always share wins over a pattern, as the rules do.
+    """
+    _set_states(hass)
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other.add_to_hass(hass)
+    key = f"{DOMAIN}.{other.entry_id}.aids"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"allocations": allocations},
+    }
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        {main.entry_id: ["light.kitchen", "light.porch"], other.entry_id: []},
+        rules=rules.as_dict(),
+    )
+
+    await async_setup_homekit(hass)
+
+    assert bridged_entities(hass, other.entry_id) == {"switch.fountain"}
+
+
 async def test_waiting_accessory_starts_once_its_options_are_fixed(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
