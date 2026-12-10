@@ -1,5 +1,6 @@
 """Tests for the Kodi notify platform."""
 
+from datetime import timedelta
 import math
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -8,8 +9,13 @@ from freezegun.api import FrozenDateTimeFactory
 import jsonrpc_async
 from jsonrpc_base.jsonrpc import TransportError
 import probatio
+from pykodi import CannotConnectError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.kodi.const import DOMAIN
@@ -191,6 +197,39 @@ async def test_kodi_send_message_action_invalid(
         )
 
     mock_kodi.send_notification.assert_not_called()
+
+
+@pytest.mark.parametrize("can_subscribe", [pytest.param(True, id="websocket")])
+async def test_notify_entity_reconnects_websocket(
+    hass: HomeAssistant,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the websocket reconnects for the notify entity without a media player."""
+
+    async def connect() -> None:
+        mock_connection.connected = True
+
+    mock_connection.connected = False
+    mock_connection.connect.side_effect = CannotConnectError
+    with patch("homeassistant.components.kodi.PLATFORMS", [Platform.NOTIFY]):
+        await setup_integration(hass, mock_config_entry)
+    mock_connection.connect.side_effect = connect
+
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_connection.connected
+    await hass.services.async_call(
+        NOTIFY_DOMAIN,
+        SERVICE_SEND_MESSAGE,
+        {ATTR_ENTITY_ID: ENTITY_ID, "message": "Hello"},
+        blocking=True,
+    )
+    mock_kodi.send_notification.assert_called_once()
 
 
 @pytest.mark.parametrize("domain", [NOTIFY_DOMAIN, DOMAIN])
