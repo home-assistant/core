@@ -89,7 +89,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         data = hass.data[DOMAIN][host[CONF_HOST]] = Iperf3Data(hass, host)
 
         if not conf[CONF_MANUAL]:
-            async_track_time_interval(hass, data.update, conf[CONF_SCAN_INTERVAL])
+            async_track_time_interval(hass, data.update, DEFAULT_INTERVAL)
 
     async_setup_services(hass)
 
