@@ -381,6 +381,7 @@ async def test_snapshot_unavailable_without_recording(
         pytest.param(b"", id="empty"),
         pytest.param(ring_doorbell.RingTimeout(), id="timeout"),
         pytest.param(TimeoutError(), id="body_read_timeout"),
+        pytest.param(ring_doorbell.RingError(), id="truncated_snapshot"),
     ],
 )
 async def test_live_view_snapshot_falls_back_to_recording(
