@@ -10,9 +10,11 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
+    MockConfigEntry,
     MockUser,
     async_capture_events,
     async_fire_time_changed,
+    async_test_home_assistant,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -40,6 +42,7 @@ from homeassistant.components.timer.const import (
     TimerServiceArgument,
 )
 from homeassistant.const import (
+    CONF_DEVICE_ID,
     CONF_ENTITY_ID,
     CONF_ID,
     EVENT_STATE_CHANGED,
@@ -48,7 +51,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, CoreState, Event, HomeAssistant, State, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
-from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.restore_state import StoredState, async_get
 from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
@@ -150,6 +157,153 @@ async def test_config_options(hass: HomeAssistant) -> None:
         TimerEntityStateAttribute.EDITABLE: False,
         TimerEntityStateAttribute.LAST_TRANSITION: None,
     }
+
+
+async def test_ws_create_with_device_id_links_entity_to_device(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    storage_setup,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a timer created with a device_id is attached to that device."""
+    assert await storage_setup(items=[])
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "device")}
+    )
+
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {
+            "id": 1,
+            "type": f"{DOMAIN}/create",
+            CONF_NAME: "New Timer",
+            CONF_DEVICE_ID: device.id,
+        }
+    )
+    resp = await client.receive_json()
+    assert resp["success"]
+    await hass.async_block_till_done()
+
+    entity_entry = entity_registry.async_get("timer.new_timer")
+    assert entity_entry is not None
+    assert entity_entry.device_id == device.id
+
+    await client.send_json(
+        {
+            "id": 2,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+            CONF_DEVICE_ID: "deleted-device",
+        }
+    )
+    resp = await client.receive_json()
+    assert not resp["success"]
+
+    await client.send_json(
+        {
+            "id": 3,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+            CONF_DEVICE_ID: None,
+        }
+    )
+    resp = await client.receive_json()
+    assert resp["success"]
+    assert resp["result"][CONF_DEVICE_ID] is None
+    entity_entry = entity_registry.async_get("timer.new_timer")
+    assert entity_entry is not None
+    assert entity_entry.device_id is None
+
+    await client.send_json(
+        {
+            "id": 4,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+            CONF_DEVICE_ID: device.id,
+        }
+    )
+    resp = await client.receive_json()
+    assert resp["success"]
+    entity_entry = entity_registry.async_get("timer.new_timer")
+    assert entity_entry is not None
+    assert entity_entry.device_id == device.id
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+        }
+    )
+    resp = await client.receive_json()
+    assert resp["success"]
+    assert resp["result"][CONF_DEVICE_ID] == device.id
+
+    await hass.async_stop()
+    assert hass_storage[DOMAIN]["data"]["items"][0][CONF_DEVICE_ID] == device.id
+
+    async with async_test_home_assistant(
+        config_dir=hass.config.config_dir, load_registries=False
+    ) as restarted_hass:
+        MockConfigEntry(domain="test", entry_id=entry.entry_id).add_to_hass(
+            restarted_hass
+        )
+        dr.async_setup(restarted_hass)
+        await dr.async_load(restarted_hass)
+        await er.async_load(restarted_hass)
+
+        restarted_entity_registry = er.async_get(restarted_hass)  # pylint: disable=home-assistant-tests-registry-fixtures
+        entity_entry = restarted_entity_registry.async_get("timer.new_timer")
+        assert entity_entry is not None
+        assert entity_entry.device_id == device.id
+        restarted_entity_registry.async_update_entity("timer.new_timer", device_id=None)
+
+        assert await async_setup_component(restarted_hass, DOMAIN, {DOMAIN: {}})
+        await restarted_hass.async_block_till_done()
+
+        entity_entry = restarted_entity_registry.async_get("timer.new_timer")
+        assert entity_entry is not None
+        assert entity_entry.device_id == device.id
+
+
+async def test_stale_device_id_does_not_prevent_startup(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a stale device ID in storage does not prevent timer setup."""
+    hass_storage[DOMAIN] = {
+        "key": DOMAIN,
+        "version": 1,
+        "data": {
+            "items": [
+                {
+                    CONF_ID: "stale_device",
+                    CONF_NAME: "Stale device timer",
+                    CONF_DURATION: "0:00:00",
+                    CONF_RESTORE: False,
+                    CONF_DEVICE_ID: "deleted-device",
+                }
+            ]
+        },
+    }
+
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done()
+
+    assert hass.states.get("timer.stale_device_timer") is not None
+    entity_entry = entity_registry.async_get("timer.stale_device_timer")
+    assert entity_entry is not None
+    assert entity_entry.device_id is None
 
 
 @pytest.mark.freeze_time("2023-06-05 17:47:50")
