@@ -19,12 +19,10 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.kodi.const import DOMAIN
-from homeassistant.components.notify import (
-    DOMAIN as NOTIFY_DOMAIN,
-    SERVICE_SEND_MESSAGE,
-)
+from homeassistant.components.kodi.services import KodiService
+from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN, NotifyService
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntryDisabler
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -124,8 +122,8 @@ async def test_notify_entity_send_message(
 
     await hass.services.async_call(
         NOTIFY_DOMAIN,
-        SERVICE_SEND_MESSAGE,
-        {ATTR_ENTITY_ID: ENTITY_ID, "message": "Hello", "title": "Test"},
+        NotifyService.SEND_MESSAGE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, "message": "Hello", "title": "Test"},
         blocking=True,
     )
 
@@ -169,8 +167,8 @@ async def test_kodi_send_message_action(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SEND_MESSAGE,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        KodiService.SEND_MESSAGE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -191,8 +189,8 @@ async def test_kodi_send_message_action_invalid(
     with pytest.raises(probatio.Invalid):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SEND_MESSAGE,
-            {ATTR_ENTITY_ID: ENTITY_ID, "message": "Hello", "displaytime": 1000},
+            KodiService.SEND_MESSAGE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, "message": "Hello", "displaytime": 1000},
             blocking=True,
         )
 
@@ -225,20 +223,27 @@ async def test_notify_entity_reconnects_websocket(
     assert mock_connection.connected
     await hass.services.async_call(
         NOTIFY_DOMAIN,
-        SERVICE_SEND_MESSAGE,
-        {ATTR_ENTITY_ID: ENTITY_ID, "message": "Hello"},
+        NotifyService.SEND_MESSAGE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, "message": "Hello"},
         blocking=True,
     )
     mock_kodi.send_notification.assert_called_once()
 
 
-@pytest.mark.parametrize("domain", [NOTIFY_DOMAIN, DOMAIN])
+@pytest.mark.parametrize(
+    ("domain", "service"),
+    [
+        pytest.param(NOTIFY_DOMAIN, NotifyService.SEND_MESSAGE, id="notify"),
+        pytest.param(DOMAIN, KodiService.SEND_MESSAGE, id="kodi"),
+    ],
+)
 @pytest.mark.usefixtures("mock_connection")
 async def test_notify_entity_send_message_error(
     hass: HomeAssistant,
     mock_kodi: MagicMock,
     mock_config_entry: MockConfigEntry,
     domain: str,
+    service: str,
 ) -> None:
     """Test an unreachable Kodi raises an error from the notify entity."""
     await setup_integration(hass, mock_config_entry)
@@ -247,8 +252,8 @@ async def test_notify_entity_send_message_error(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             domain,
-            SERVICE_SEND_MESSAGE,
-            {ATTR_ENTITY_ID: ENTITY_ID, "message": "Hello"},
+            service,
+            {TargetKey.ENTITY_ID: ENTITY_ID, "message": "Hello"},
             blocking=True,
         )
 
