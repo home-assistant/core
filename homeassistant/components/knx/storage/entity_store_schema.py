@@ -32,7 +32,7 @@ from ..const import (
     FanZeroMode,
     SelectConf,
 )
-from ..dpt import get_supported_dpts, raw_payload_length
+from ..dpt import get_sensor_enum_dpts, get_supported_dpts, raw_payload_length
 from ..validation import (
     entity_category_supported,
     parse_entity_category,
@@ -1227,7 +1227,7 @@ class SensorKnxConfig:
             write=False,
             state_required=True,
             dpt=["numeric", "string"],
-            valid_dpt=["20.102", "20.105", "20.107", "20.116"],  # DPT 20 enums
+            valid_dpt=get_sensor_enum_dpts(),
             dpa_state=[
                 dpa.FB180.TEMP_DHW,
                 dpa.FB187.TEMP_COLLECTOR,
