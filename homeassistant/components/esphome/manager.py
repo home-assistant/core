@@ -121,6 +121,7 @@ from .sendspin import async_sendspin_on_connect
 
 DEVICE_CONFLICT_ISSUE_FORMAT = "device_conflict-{}"
 UNPACK_UINT32_BE = struct.Struct(">I").unpack_from
+VOICE_ASSISTANT_SPEAKER_BREAKS_IN_HA_VERSION = "2027.7.0"
 
 
 @callback
@@ -254,6 +255,48 @@ def _async_check_using_api_password(
         translation_placeholders={
             "name": device_info.name,
         },
+        config_entry_id=entry.entry_id,
+    )
+
+
+@callback
+def _async_check_voice_assistant_speaker(
+    hass: HomeAssistant,
+    entry: ESPHomeConfigEntry,
+    device_info: EsphomeDeviceInfo,
+    voice_assistant_flags: int,
+) -> None:
+    """Create or delete the voice_assistant_speaker_deprecated issue."""
+    issue = f"voice_assistant_speaker_deprecated-{device_info.mac_address}"
+    # A speaker without API audio uses UDP, which is deprecated with its own issue
+    if not (
+        voice_assistant_flags & VoiceAssistantFeature.SPEAKER
+        and voice_assistant_flags & VoiceAssistantFeature.API_AUDIO
+    ):
+        async_delete_issue(hass, DOMAIN, issue)
+        return
+    name = device_info.friendly_name or device_info.name
+    existing = ir.async_get(hass).async_get_issue(DOMAIN, issue)
+    # Issues are restored inactive after a restart, so this warns once per run
+    if existing is None or not existing.active:
+        _LOGGER.warning(
+            "%s plays voice assistant responses on a speaker (voice_assistant: "
+            "speaker:). Streaming responses to it is deprecated and stops working "
+            "in Home Assistant %s; use a speaker media player (voice_assistant: "
+            "media_player:) in the firmware of the device instead",
+            name,
+            VOICE_ASSISTANT_SPEAKER_BREAKS_IN_HA_VERSION,
+        )
+    async_create_issue(
+        hass,
+        DOMAIN,
+        issue,
+        is_fixable=False,
+        severity=IssueSeverity.WARNING,
+        breaks_in_ha_version=VOICE_ASSISTANT_SPEAKER_BREAKS_IN_HA_VERSION,
+        learn_more_url="https://esphome.io/components/media_player/speaker/",
+        translation_key="voice_assistant_speaker_deprecated",
+        translation_placeholders={"name": name},
         config_entry_id=entry.entry_id,
     )
 
@@ -896,6 +939,9 @@ class ESPHomeManager:
         entry_data.async_save_to_store()
         _async_check_firmware_version(hass, entry, device_info, api_version)
         _async_check_using_api_password(hass, entry, device_info, bool(self.password))
+        _async_check_voice_assistant_speaker(
+            hass, entry, device_info, voice_assistant_flags
+        )
 
     def _async_zwave_proxy_request(self, request: ZWaveProxyRequest) -> None:
         """Handle a request to create a zwave_js config flow."""
