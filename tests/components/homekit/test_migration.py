@@ -2433,6 +2433,7 @@ async def test_entity_without_unique_id_missing_at_the_upgrade_is_removed(
                 entry
                 for entry in (first, second)
                 if "media_player.speaker" in bridges[entry.entry_id]
+                and "media_player.speaker" in bridged_entities(hass, entry.entry_id)
             ]
         )
         == 1
