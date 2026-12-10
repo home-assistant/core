@@ -3,7 +3,6 @@
   "name": "Brunt Blind Engine",
   "categories": ["blinds_curtains"],
   "codeowners": [],
-  "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/brunt",
   "integration_type": "hub",
