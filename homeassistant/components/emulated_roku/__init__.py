@@ -20,7 +20,6 @@ from .const import (
     CONF_LISTEN_PORT,
     CONF_SERVERS,
     CONF_UPNP_BIND_MULTICAST,
-    DEFAULT_NAME,
     DOMAIN,
 )
 
@@ -74,7 +73,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up an emulated roku server from a config entry."""
     config = entry.data
-    name: str = config.get(CONF_NAME, entry.title or DEFAULT_NAME)
+    name: str = config[CONF_NAME]
     listen_port: int = config[CONF_LISTEN_PORT]
     host_ip: str = config.get(CONF_HOST_IP) or await async_get_source_ip(hass)
     advertise_ip: str | None = config.get(CONF_ADVERTISE_IP)

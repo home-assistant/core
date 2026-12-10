@@ -15,8 +15,7 @@ from .const import CONF_LISTEN_PORT, DEFAULT_NAME, DEFAULT_PORT, DOMAIN
 def configured_servers(hass: HomeAssistant) -> set[str]:
     """Return a set of the configured servers."""
     return {
-        entry.data.get(CONF_NAME, entry.title)
-        for entry in hass.config_entries.async_entries(DOMAIN)
+        entry.data[CONF_NAME] for entry in hass.config_entries.async_entries(DOMAIN)
     }
 
 
@@ -47,11 +46,7 @@ class EmulatedRokuFlowHandler(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             name = user_input.get(CONF_NAME) or default_server_name(self.hass)
-            data = (
-                {**user_input, CONF_NAME: name}
-                if CONF_NAME in user_input
-                else user_input
-            )
+            data = {**user_input, CONF_NAME: name}
             return self.async_create_entry(title=name, data=data)
 
         servers_num = len(configured_servers(self.hass))
