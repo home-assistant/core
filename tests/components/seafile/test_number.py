@@ -3,7 +3,12 @@
 import dataclasses
 from unittest.mock import AsyncMock, patch
 
-from aioseafile import SeafileConnectionError
+from aioseafile import (
+    SeafileConnectionError,
+    SeafileError,
+    SeafileNotFoundError,
+    SeafilePermissionError,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -259,6 +264,30 @@ async def test_set_auto_delete_days_error(
     assert exc_info.value.translation_key == "api_error"
     assert (state := hass.states.get(AUTO_DELETE_DAYS))
     assert state.state == "0"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(SeafileNotFoundError("Not found"), id="not_found"),
+        pytest.param(SeafilePermissionError("Permission denied"), id="permission"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_no_auto_delete_days_without_setting(
+    hass: HomeAssistant,
+    mock_seafile_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    error: SeafileError,
+) -> None:
+    """Test a server without the auto-delete setting keeps the other entities."""
+    mock_seafile_client.get_library_history_limit.return_value = 45
+    mock_seafile_client.get_library_auto_delete_days.side_effect = error
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(AUTO_DELETE_DAYS) is None
+    assert (state := hass.states.get(HISTORY_DAYS))
+    assert state.state == "45"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

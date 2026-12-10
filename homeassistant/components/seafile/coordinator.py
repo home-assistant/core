@@ -11,6 +11,7 @@ from aioseafile import (
     SeafileAuthenticationError,
     SeafileConnectionError,
     SeafileError,
+    SeafileNotFoundError,
     SeafilePermissionError,
     SeafileTimeoutError,
 )
@@ -114,7 +115,7 @@ class SeafileDataUpdateCoordinator(DataUpdateCoordinator[SeafileData]):
                 ),
                 asyncio.gather(
                     *(
-                        self.client.get_library_auto_delete_days(library_id)
+                        self._async_get_auto_delete_days(library_id)
                         for library_id in owned_library_ids
                     )
                 ),
@@ -147,9 +148,13 @@ class SeafileDataUpdateCoordinator(DataUpdateCoordinator[SeafileData]):
                     )
                     if keep_days is not None
                 },
-                auto_delete_days=dict(
-                    zip(owned_library_ids, auto_delete_days, strict=True)
-                ),
+                auto_delete_days={
+                    library_id: days
+                    for library_id, days in zip(
+                        owned_library_ids, auto_delete_days, strict=True
+                    )
+                    if days is not None
+                },
             )
 
     @callback
@@ -207,4 +212,12 @@ class SeafileDataUpdateCoordinator(DataUpdateCoordinator[SeafileData]):
             return await self.client.get_library_history_limit(library_id)
         except SeafilePermissionError:
             # Virtual libraries have no history setting.
+            return None
+
+    async def _async_get_auto_delete_days(self, library_id: str) -> int | None:
+        """Return the auto-delete days of a library, if the server has the setting."""
+        try:
+            return await self.client.get_library_auto_delete_days(library_id)
+        except SeafileNotFoundError, SeafilePermissionError:
+            # The setting is optional, so it must not fail the refresh.
             return None
