@@ -1227,6 +1227,8 @@ class HomeKit:
         # when its start was cut short
         if self.aid_storage:
             await self.aid_storage.async_save_pending()
+        if self.iid_storage:
+            await self.iid_storage.async_save_pending()
 
     @callback
     def _async_configure_linked_sensors(
