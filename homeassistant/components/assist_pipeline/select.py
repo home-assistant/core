@@ -144,6 +144,12 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
             ).async_remove
         )
 
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._entity_registry_updated
+            )
+        )
+
         if (extra_data := await self.async_get_last_extra_data()) is not None:
             self._pipeline_id = extra_data.as_dict().get("pipeline_id")
         elif (state := await self.async_get_last_state()) is not None:
@@ -183,6 +189,18 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
         self._update_options()
         if previous != (self._attr_options, self._attr_current_option):
             self.async_write_ha_state()
+
+    @callback
+    def _entity_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Follow the chosen conversation entity to its new entity ID."""
+        if (
+            event.data["action"] == "update"
+            and "old_entity_id" in event.data
+            and event.data["old_entity_id"] == self._pipeline_id
+        ):
+            self._pipeline_id = event.data["entity_id"]
 
     @callback
     def _update_options(self) -> None:

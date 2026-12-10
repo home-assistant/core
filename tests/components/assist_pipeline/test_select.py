@@ -400,8 +400,22 @@ async def test_select_entity_conversation_entity(
     assert state.state == "Audio Agent"
     assert async_get_selected_pipeline_id(hass, pipeline_entity_id) == AUDIO_AGENT_ID
 
+    # The select follows the conversation entity to a new entity ID
+    entity_registry.async_update_entity(
+        AUDIO_AGENT_ID, new_entity_id="conversation.renamed"
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(pipeline_entity_id)
+    assert state is not None
+    assert state.state == "Audio Agent"
+    assert (
+        async_get_selected_pipeline_id(hass, pipeline_entity_id)
+        == "conversation.renamed"
+    )
+
     # The select drops a conversation entity that is removed
-    entity_registry.async_remove(AUDIO_AGENT_ID)
+    entity_registry.async_remove("conversation.renamed")
     await hass.async_block_till_done()
 
     state = hass.states.get(pipeline_entity_id)

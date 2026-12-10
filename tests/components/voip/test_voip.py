@@ -13,7 +13,12 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 from voip_utils import CallInfo
 
-from homeassistant.components import assist_pipeline, assist_satellite, voip
+from homeassistant.components import (
+    assist_pipeline,
+    assist_satellite,
+    conversation,
+    voip,
+)
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState
@@ -156,6 +161,48 @@ async def test_satellite_prepared(
         patch(
             "homeassistant.components.voip.voip.async_get_pipeline",
             return_value=pipeline,
+        ),
+    ):
+        protocol = make_protocol(hass, voip_devices, call_info)
+        assert protocol == satellite
+
+
+async def test_satellite_prepared_conversation_entity_handles_audio(
+    hass: HomeAssistant,
+    voip_devices: VoIPDevices,
+    voip_device: VoIPDevice,
+    call_info: CallInfo,
+    satellite: VoipAssistSatellite,
+) -> None:
+    """Test a call with a conversation entity that hears and speaks itself."""
+    pipeline = assist_pipeline.Pipeline(
+        conversation_engine="conversation.audio_agent",
+        conversation_language="en",
+        language="en",
+        name="test",
+        stt_engine=None,
+        stt_language=None,
+        tts_engine=None,
+        tts_language=None,
+        tts_voice=None,
+        wake_word_entity=None,
+        wake_word_id=None,
+    )
+
+    with (
+        patch(
+            "homeassistant.components.voip.voip.async_get_pipeline",
+            return_value=pipeline,
+        ),
+        patch(
+            "homeassistant.components.voip.voip.conversation.async_get_agent_info",
+            return_value=conversation.AgentInfo(
+                id="conversation.audio_agent",
+                name="Audio Agent",
+                supports_streaming=True,
+                supports_audio_input=True,
+                supports_audio_output=True,
+            ),
         ),
     ):
         protocol = make_protocol(hass, voip_devices, call_info)
