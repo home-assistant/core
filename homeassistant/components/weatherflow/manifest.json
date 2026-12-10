@@ -9,5 +9,6 @@
   "integration_type": "hub",
   "iot_class": "local_push",
   "loggers": ["pyweatherflowudp"],
-  "requirements": ["pyweatherflowudp==1.7.0"]
+  "requirements": ["pyweatherflowudp==1.7.0"],
+  "single_config_entry": true
 }
