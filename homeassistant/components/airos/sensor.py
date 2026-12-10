@@ -10,8 +10,11 @@ from airos.data import (
     AirOSDataBaseClass,
     DerivedWirelessMode,
     DerivedWirelessRole,
+    GBEBand,
+    GigaBeamData,
     NetRole,
 )
+from airos.gigabeam import is_gigabeam
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -22,6 +25,8 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
     UnitOfDataRate,
     UnitOfFrequency,
     UnitOfLength,
@@ -30,6 +35,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
 from .coordinator import AirOSConfigEntry, AirOSDataUpdateCoordinator
 from .entity import AirOSEntity
@@ -39,6 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 NETROLE_OPTIONS = [mode.value for mode in NetRole]
 WIRELESS_MODE_OPTIONS = [mode.value for mode in DerivedWirelessMode]
 WIRELESS_ROLE_OPTIONS = [mode.value for mode in DerivedWirelessRole]
+GIGABEAM_BAND_OPTIONS = [band.value for band in GBEBand]
 
 PARALLEL_UPDATES = 0
 
@@ -53,6 +60,23 @@ class AirOSSensorEntityDescription[AirOSDataModel: AirOSDataBaseClass](
 
 
 AirOS8SensorEntityDescription = AirOSSensorEntityDescription[AirOS8Data]
+GigaBeamSensorEntityDescription = AirOSSensorEntityDescription[GigaBeamData]
+
+
+def _ntp_sync_age(data: GigaBeamData) -> int | None:
+    """Return seconds between the device clock and its last NTP sync.
+
+    Both are device local time without a timezone, so their difference is
+    reliable even when the device timezone differs from Home Assistant.
+    """
+    if data.ntpclient is None or not data.ntpclient.last_sync:
+        return None
+    now = dt_util.parse_datetime(data.host.time)
+    last_sync = dt_util.parse_datetime(data.ntpclient.last_sync)
+    if now is None or last_sync is None:
+        return None
+    return int((now - last_sync).total_seconds())
+
 
 COMMON_SENSORS: tuple[AirOSSensorEntityDescription, ...] = (
     AirOSSensorEntityDescription(
@@ -173,6 +197,146 @@ AIROS8_SENSORS: tuple[AirOS8SensorEntityDescription, ...] = (
 )
 
 
+GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
+    GigaBeamSensorEntityDescription(
+        key="wireless_active_band",
+        translation_key="wireless_active_band",
+        device_class=SensorDeviceClass.ENUM,
+        options=GIGABEAM_BAND_OPTIONS,
+        value_fn=lambda data: (
+            band.value if (band := data.wireless.active_band) else None
+        ),
+    ),
+    GigaBeamSensorEntityDescription(
+        key="wireless_link_availability",
+        translation_key="wireless_link_availability",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=lambda data: data.wireless.link_availability,
+    ),
+    # 60 GHz main radio (frequency and capacity are in the common sensors)
+    GigaBeamSensorEntityDescription(
+        key="radio_60ghz_signal",
+        translation_key="radio_60ghz_signal",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data.wireless.radio_60ghz.signal,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_60ghz_snr",
+        translation_key="radio_60ghz_snr",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data.wireless.radio_60ghz.snr,
+        entity_registry_enabled_default=False,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_60ghz_uptime",
+        translation_key="radio_60ghz_uptime",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        device_class=SensorDeviceClass.DURATION,
+        suggested_display_precision=0,
+        suggested_unit_of_measurement=UnitOfTime.HOURS,
+        value_fn=lambda data: data.wireless.radio_60ghz.uptime,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_60ghz_connected_time",
+        translation_key="radio_60ghz_connected_time",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=0,
+        suggested_unit_of_measurement=UnitOfTime.HOURS,
+        value_fn=lambda data: data.wireless.radio_60ghz.connected_time,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_60ghz_availability",
+        translation_key="radio_60ghz_availability",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=lambda data: data.wireless.radio_60ghz.availability,
+    ),
+    # 5 GHz backup radio
+    GigaBeamSensorEntityDescription(
+        key="radio_5ghz_frequency",
+        translation_key="radio_5ghz_frequency",
+        native_unit_of_measurement=UnitOfFrequency.MEGAHERTZ,
+        device_class=SensorDeviceClass.FREQUENCY,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data.wireless.radio_5ghz.frequency,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_5ghz_signal",
+        translation_key="radio_5ghz_signal",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data.wireless.radio_5ghz.signal,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_5ghz_dl_capacity",
+        translation_key="radio_5ghz_dl_capacity",
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        value_fn=lambda data: data.wireless.radio_5ghz.dl_capacity,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_5ghz_ul_capacity",
+        translation_key="radio_5ghz_ul_capacity",
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        value_fn=lambda data: data.wireless.radio_5ghz.ul_capacity,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_5ghz_uptime",
+        translation_key="radio_5ghz_uptime",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        device_class=SensorDeviceClass.DURATION,
+        suggested_display_precision=0,
+        suggested_unit_of_measurement=UnitOfTime.HOURS,
+        value_fn=lambda data: data.wireless.radio_5ghz.uptime,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_5ghz_connected_time",
+        translation_key="radio_5ghz_connected_time",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=0,
+        suggested_unit_of_measurement=UnitOfTime.HOURS,
+        value_fn=lambda data: data.wireless.radio_5ghz.connected_time,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="radio_5ghz_availability",
+        translation_key="radio_5ghz_availability",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=lambda data: data.wireless.radio_5ghz.availability,
+    ),
+    GigaBeamSensorEntityDescription(
+        key="ntp_sync_age",
+        translation_key="ntp_sync_age",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=_ntp_sync_age,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: AirOSConfigEntry,
@@ -183,7 +347,11 @@ async def async_setup_entry(
 
     entities = [AirOSSensor(coordinator, description) for description in COMMON_SENSORS]
 
-    if coordinator.device_data["fw_major"] == 8:
+    if is_gigabeam(coordinator.device_data["devmodel"]):
+        entities.extend(
+            AirOSSensor(coordinator, description) for description in GIGABEAM_SENSORS
+        )
+    elif coordinator.device_data["fw_major"] == 8:
         entities.extend(
             AirOSSensor(coordinator, description) for description in AIROS8_SENSORS
         )

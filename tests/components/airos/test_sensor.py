@@ -18,7 +18,7 @@ from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import setup_integration
+from . import AirOSData, setup_integration
 
 
 @pytest.mark.parametrize(
@@ -92,3 +92,37 @@ async def test_sensor_update_exception_handling(
 
     signal_state = hass.states.get(expected_entity_id)
     assert signal_state.state == "13", f"Expected state 13, got {signal_state.state}"
+
+
+@pytest.mark.parametrize(
+    ("ap_status_fixture"), ["airos_GigaBeam_sta-ptp_v1.5.1.json"], indirect=True
+)
+@pytest.mark.parametrize(
+    ("host_time", "last_sync", "expected"),
+    [
+        ("2026-12-09 19:52:23", "2026-12-09 19:47:31", "292"),
+        # Clock fell back after losing NTP (seen in python-airos#291)
+        ("2023-01-01 00:00:00", "2026-12-09 19:47:31", "-124314451"),
+        ("2026-12-09 19:52:23", None, "unknown"),
+        ("2026-12-09 19:52:23", "never", "unknown"),
+    ],
+)
+async def test_gigabeam_ntp_sync_age(
+    hass: HomeAssistant,
+    mock_airos_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_async_get_firmware_data: AsyncMock,
+    ap_status_fixture: AirOSData,
+    host_time: str,
+    last_sync: str | None,
+    expected: str,
+) -> None:
+    """Test the GigaBeam time since NTP sync uses the device clock."""
+    ap_status_fixture.host.time = host_time
+    ap_status_fixture.ntpclient.last_sync = last_sync
+
+    await setup_integration(hass, mock_config_entry, [Platform.SENSOR])
+
+    state = hass.states.get("sensor.redacted_time_since_ntp_sync")
+    assert state is not None
+    assert state.state == expected
