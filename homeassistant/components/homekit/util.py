@@ -901,8 +901,7 @@ async def async_import_new_bridges_from_yaml(
         if place_unknown or index in taken_places:
             reasons.add("ambiguous")
             continue
-        conf[CONF_ENTRY_INDEX] = index
-        imports.append(conf)
+        imports.append({**conf, CONF_ENTRY_INDEX: index})
     results = await asyncio.gather(
         *(
             hass.async_create_task(
