@@ -1139,9 +1139,7 @@ async def test_occupancy_binary_sensor(hass: HomeAssistant, device_class: str) -
             "agentUserId": "test-agent",
             "devices": [
                 {
-                    "attributes": {
-                        "occupancySensorConfiguration": [{"occupancySensorType": "PIR"}]
-                    },
+                    "attributes": {},
                     "id": "binary_sensor.office_occupancy",
                     "name": {"name": "Office occupancy"},
                     "traits": ["action.devices.traits.OccupancySensing"],

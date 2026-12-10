@@ -3238,8 +3238,8 @@ class OccupancySensingTrait(_Trait):
     @override
     def sync_attributes(self) -> dict[str, Any]:
         """Return OccupancySensing attributes for a sync request."""
-        # Google requires a sensor type, but the detection method is unknown.
-        return {"occupancySensorConfiguration": [{"occupancySensorType": "PIR"}]}
+        # The detection method is unknown, so no sensor configuration is sent.
+        return {}
 
     @override
     def query_attributes(self) -> dict[str, Any]:

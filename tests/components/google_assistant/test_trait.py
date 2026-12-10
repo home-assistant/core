@@ -4671,9 +4671,7 @@ async def test_occupancy_sensing(
         BASIC_CONFIG,
     )
 
-    assert trt.sync_attributes() == {
-        "occupancySensorConfiguration": [{"occupancySensorType": "PIR"}]
-    }
+    assert trt.sync_attributes() == {}
     assert trt.query_attributes() == {"occupancy": occupancy}
 
 
