@@ -1,5 +1,6 @@
 """Tests for the HomeKit AID manager."""
 
+import asyncio
 from datetime import timedelta
 import os
 from typing import Any
@@ -846,3 +847,31 @@ async def test_save_pending_after_a_scheduled_save(
     await aid_storage.async_save_pending()
 
     assert hass_storage[key]["data"]["allocations"] == {"light.porch": aid}
+
+
+async def test_save_pending_waits_for_a_save_still_writing(
+    hass: HomeAssistant,
+) -> None:
+    """Test saving what is pending also waits for a save that is still writing."""
+    aid_storage = AccessoryAidStorage(hass, "entry")
+    await aid_storage.async_initialize()
+    assert aid_storage.store is not None
+    release = asyncio.Event()
+    writes: list[Any] = []
+
+    async def _write(data: Any) -> None:
+        writes.append(data)
+        await release.wait()
+
+    with patch.object(aid_storage.store, "async_save", side_effect=_write):
+        saving = hass.async_create_task(aid_storage.async_save())
+        await asyncio.sleep(0)
+        pending = hass.async_create_task(aid_storage.async_save_pending())
+        await asyncio.sleep(0)
+
+        assert not pending.done()
+        release.set()
+        await saving
+        await pending
+
+    assert len(writes) == 2
