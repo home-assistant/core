@@ -313,6 +313,28 @@ async def test_last_recording_image(
     device.async_take_snapshot.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")
+async def test_video_intercom_live_view(
+    hass: HomeAssistant,
+    mock_ring_devices: Mock,
+) -> None:
+    """A video intercom supplies snapshots and a live stream."""
+    device = mock_ring_devices.other[0]
+    device.kind = "intercom_handset_video"
+    device.has_subscription = True
+    device.async_take_snapshot.return_value = SMALLEST_VALID_JPEG_BYTES
+    mock_ring_devices.live_view_devices.append(device)
+    await setup_platform(hass, Platform.CAMERA)
+
+    assert hass.states.get("camera.ingress_last_recording") is None
+    entity_id = "camera.ingress_live_view"
+    image = await async_get_image(hass, entity_id)
+    assert image.content == SMALLEST_VALID_JPEG_BYTES
+    camera = get_camera_from_entity_id(hass, entity_id)
+    await camera.async_handle_async_webrtc_offer("offer", "session", Mock())
+    device.generate_async_webrtc_stream.assert_awaited_once()
+
+
 @pytest.mark.usefixtures("mock_ring_client")
 @pytest.mark.parametrize("has_subscription", [True, False])
 async def test_live_view_snapshot(
