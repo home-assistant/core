@@ -242,6 +242,7 @@ async def test_new_accessory_repair_when_it_does_not_start(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test the repair says so when the accessory did not start in time."""
     issue_id = await _setup_with_new_lock(hass, freezer)
@@ -250,7 +251,7 @@ async def test_new_accessory_repair_when_it_does_not_start(
 
     with (
         patch("homeassistant.components.homekit.HomeKit.async_start"),
-        patch.object(AppleHomeManager, "async_wait_running"),
+        patch.object(AppleHomeManager, "async_wait_running", return_value=False),
     ):
         data = await process_repair_fix_flow(
             client, data["flow_id"], json={"next_step_id": "add"}
@@ -258,6 +259,8 @@ async def test_new_accessory_repair_when_it_does_not_start(
 
     assert data["type"] == "abort"
     assert data["reason"] == "not_running"
+    # Which the abort asks to check
+    assert "did not start in time" in caplog.text
 
 
 async def test_new_accessory_repair_while_switched_off(
