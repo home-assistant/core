@@ -61,13 +61,20 @@ from .entity_options import (
 from .linked_sensors import async_detect_linked_sensors
 from .manager import AppleHomeManager, accessory_entity_id
 from .models import (
+    ChangeNotApplied,
     EntryNotCreated,
     HomeKitConfigEntry,
     entry_config,
     entry_is_accessory,
     loaded_entry_data,
 )
-from .rules import LocationLookup, Rules, async_state_is_bridgeable, entry_is_hidden
+from .rules import (
+    LocationLookup,
+    Preview,
+    Rules,
+    async_state_is_bridgeable,
+    entry_is_hidden,
+)
 from .util import (
     async_get_trigger_devices,
     async_port_is_available,
@@ -140,6 +147,11 @@ def _bridge_found(
     return False
 
 
+def _preview_result(preview: Preview) -> dict[str, Any]:
+    """Return a preview with the token that confirms it."""
+    return {**asdict(preview), "token": preview.token}
+
+
 def _entry_status(entry: HomeKitConfigEntry, paused: bool) -> dict[str, Any]:
     """Return the settings and pairing state of a bridge or accessory.
 
@@ -150,8 +162,8 @@ def _entry_status(entry: HomeKitConfigEntry, paused: bool) -> dict[str, Any]:
     status: dict[str, Any] = {
         "entry_id": entry.entry_id,
         "title": entry.title,
-        CONF_NAME: config.get(CONF_NAME),
-        CONF_PORT: config.get(CONF_PORT),
+        CONF_NAME: config[CONF_NAME],
+        CONF_PORT: config[CONF_PORT],
         CONF_IP_ADDRESS: config.get(CONF_IP_ADDRESS),
         CONF_ADVERTISE_IP: config.get(CONF_ADVERTISE_IP, []),
         "disabled": entry.disabled_by is not None,
@@ -450,7 +462,7 @@ def ws_rules_preview(
     if not _bridge_found(manager, connection, msg):
         return
     connection.send_result(
-        msg["id"], asdict(manager.async_preview(entry_id, msg["rules"]))
+        msg["id"], _preview_result(manager.async_preview(entry_id, msg["rules"]))
     )
 
 
@@ -461,6 +473,8 @@ def ws_rules_preview(
         probatio.Optional("entry_id"): probatio.Any(None, str),
         probatio.Required("rules"): RULES_FIELD,
         probatio.Optional("unmatched", default=Unmatched.KEEP): UNMATCHED_FIELD,
+        # The token of the preview the user confirmed
+        probatio.Optional("preview"): str,
     }
 )
 @websocket_api.async_response
@@ -469,9 +483,13 @@ async def ws_rules_update(
 ) -> None:
     """Save the rules of a bridge, or of Apple Home as a whole."""
     manager = hass.data[DATA_MANAGER]
-    if not _bridge_found(manager, connection, msg):
+    try:
+        await manager.async_set_rules(
+            msg.get("entry_id"), msg["rules"], msg["unmatched"], msg.get("preview")
+        )
+    except ChangeNotApplied as err:
+        connection.send_error(msg["id"], err.reason, "The rules were not saved")
         return
-    await manager.async_set_rules(msg.get("entry_id"), msg["rules"], msg["unmatched"])
     connection.send_result(msg["id"])
 
 
@@ -489,7 +507,9 @@ def ws_management_preview(
     """Return what switching who manages the bridges would do."""
     connection.send_result(
         msg["id"],
-        asdict(hass.data[DATA_MANAGER].async_preview_management(msg["management"])),
+        _preview_result(
+            hass.data[DATA_MANAGER].async_preview_management(msg["management"])
+        ),
     )
 
 
@@ -498,6 +518,8 @@ def ws_management_preview(
     {
         probatio.Required("type"): "homekit/management/set",
         probatio.Required("management"): MANAGEMENT_FIELD,
+        # The token of the preview the user confirmed
+        probatio.Optional("preview"): str,
     }
 )
 @websocket_api.async_response
@@ -505,7 +527,13 @@ async def ws_management_set(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Switch between Home Assistant and the user managing the bridges."""
-    await hass.data[DATA_MANAGER].async_set_management(msg["management"])
+    try:
+        await hass.data[DATA_MANAGER].async_set_management(
+            msg["management"], msg.get("preview")
+        )
+    except ChangeNotApplied as err:
+        connection.send_error(msg["id"], err.reason, "The bridges were not changed")
+        return
     connection.send_result(msg["id"])
 
 
@@ -616,14 +644,14 @@ async def ws_entry_update(
     ]
     # Only what changes, so a clash from before does not block other edits
     if data[CONF_NAME] != old_name and any(
-        other.get(CONF_NAME) == data[CONF_NAME] for other in others
+        other[CONF_NAME] == data[CONF_NAME] for other in others
     ):
         connection.send_error(
             msg["id"], ERR_NAME_IN_USE, "Another bridge or accessory has this name"
         )
         return
     if data[CONF_PORT] != old_port and any(
-        other.get(CONF_PORT) == data[CONF_PORT] for other in others
+        other[CONF_PORT] == data[CONF_PORT] for other in others
     ):
         connection.send_error(
             msg["id"], ERR_PORT_IN_USE, "Another bridge or accessory uses this port"

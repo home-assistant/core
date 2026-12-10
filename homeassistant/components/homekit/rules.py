@@ -1,7 +1,9 @@
 """Rules that decide which entities Apple Home shares through a bridge."""
 
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from hashlib import sha256
+import json
 from typing import Any, Self
 
 import probatio
@@ -333,6 +335,11 @@ class Preview:
     exceptions: list[str] = field(default_factory=list)
     # Entities also shared by another bridge, whose extra copy goes away
     removed_duplicates: list[str] = field(default_factory=list)
+
+    @property
+    def token(self) -> str:
+        """Return what the preview shows as a token, to tell when it changed."""
+        return sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
 
 
 @callback
