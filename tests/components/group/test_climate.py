@@ -13,13 +13,11 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     CONF_ENTITIES,
     CONF_UNIQUE_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -154,7 +152,7 @@ async def test_combined_ranges(hass: HomeAssistant) -> None:
         MEMBER_ONE,
         "heat",
         {
-            ATTR_SUPPORTED_FEATURES: features,
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
             "temperature": 20,
             "min_temp": 5,
             "max_temp": 30,
@@ -169,7 +167,7 @@ async def test_combined_ranges(hass: HomeAssistant) -> None:
         MEMBER_TWO,
         "heat",
         {
-            ATTR_SUPPORTED_FEATURES: features,
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
             "temperature": 23,
             "min_temp": 10,
             "max_temp": 35,
@@ -256,8 +254,8 @@ async def test_combined_ranges(hass: HomeAssistant) -> None:
             {ClimateServiceArgument.SWING_HORIZONTAL_MODE: "rangefull"},
             id="set_swing_horizontal_mode",
         ),
-        pytest.param(SERVICE_TURN_ON, {}, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, {}, id="turn_off"),
+        pytest.param(ClimateService.TURN_ON, {}, id="turn_on"),
+        pytest.param(ClimateService.TURN_OFF, {}, id="turn_off"),
     ],
 )
 async def test_services(
@@ -290,7 +288,7 @@ async def test_set_mode_with_member_without_mode_list(hass: HomeAssistant) -> No
         MEMBER_ONE,
         "heat",
         {
-            ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
             "fan_modes": None,
         },
     )

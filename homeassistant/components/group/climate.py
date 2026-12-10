@@ -23,16 +23,14 @@ from homeassistant.components.climate import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ENTITIES,
     CONF_NAME,
     CONF_UNIQUE_ID,
     PRECISION_TENTHS,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
@@ -340,14 +338,14 @@ class ClimateGroup(GroupEntity, ClimateEntity):
     async def async_turn_on(self) -> None:
         """Turn the entities on."""
         await self._async_call_supported_entities(
-            SERVICE_TURN_ON, self._climates[ClimateEntityFeature.TURN_ON], {}
+            ClimateService.TURN_ON, self._climates[ClimateEntityFeature.TURN_ON], {}
         )
 
     @override
     async def async_turn_off(self) -> None:
         """Turn the entities off."""
         await self._async_call_supported_entities(
-            SERVICE_TURN_OFF, self._climates[ClimateEntityFeature.TURN_OFF], {}
+            ClimateService.TURN_OFF, self._climates[ClimateEntityFeature.TURN_OFF], {}
         )
 
     def _entities_with_mode(
@@ -368,7 +366,7 @@ class ClimateGroup(GroupEntity, ClimateEntity):
         await self.hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {**data, ATTR_ENTITY_ID: entity_ids},
+            {**data, TargetKey.ENTITY_ID: entity_ids},
             blocking=True,
             context=self._context,
         )
