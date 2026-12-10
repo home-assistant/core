@@ -646,6 +646,30 @@ async def test_tts_rest_refused(
     assert len(list(flows)) == reauth_flows
 
 
+async def test_tts_old_key_rejected_after_reload_no_reauth(
+    hass: HomeAssistant,
+    tts_entity: tts.TextToSpeechEntity,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a request still using a replaced client doesn't start reauth.
+
+    A request queued before a reload can be rejected for the old key after
+    the new one is in place.
+    """
+    mock_fishaudio_client.tts.convert.side_effect = AuthenticationError(
+        401, "Invalid API key"
+    )
+    mock_config_entry.runtime_data = MagicMock()
+
+    with pytest.raises(HomeAssistantError, match="Invalid Fish Audio API key"):
+        await tts_entity.async_get_tts_audio(message="Hello", language="en", options={})
+    await hass.async_block_till_done()
+
+    flows = mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})
+    assert not list(flows)
+
+
 async def test_tts_stream_unknown_error(
     tts_entity: tts.TextToSpeechEntity,
     mock_fishaudio_client: AsyncMock,

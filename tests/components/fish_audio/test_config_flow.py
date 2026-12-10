@@ -1114,3 +1114,91 @@ async def test_subflow_parent_unloaded_while_open(
     assert result["reason"] == "entry_not_loaded"
     mock_fishaudio_client.voices.get.assert_not_called()
     mock_fishaudio_client.voices.list.assert_not_called()
+
+
+async def test_subflow_model_parent_unloaded_while_open(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the voice settings form aborts if the account is unloaded meanwhile."""
+    subentry_id = next(
+        subentry.subentry_id
+        for subentry in mock_config_entry.subentries.values()
+        if subentry.title == "Test Voice"
+    )
+    result = await _start_reconfigure(hass, mock_config_entry, subentry_id)
+    assert result["step_id"] == "model"
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_fishaudio_client.voices.get.reset_mock()
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VOICE_ID: "typed-voice-id",
+            CONF_BACKEND: "s1",
+            CONF_LATENCY: "normal",
+            CONF_NAME: "Test Voice",
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_loaded"
+    mock_fishaudio_client.voices.get.assert_not_called()
+
+
+@pytest.mark.parametrize("source", [SOURCE_USER, "reconfigure"])
+async def test_subflow_rejects_pair_of_migrated_voice(
+    hass: HomeAssistant, mock_fishaudio_client: AsyncMock, source: str
+) -> None:
+    """Test a voice and model already used by a migrated voice can't be added.
+
+    The migrated voice's unique ID still names its old model.
+    """
+    entry = _entry_with_voice("s3-pro-free", "voice-123-s2.1-pro-free")
+    entry.add_to_hass(hass)
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(
+                {
+                    CONF_VOICE_ID: "voice-456",
+                    CONF_BACKEND: "s1",
+                    CONF_LATENCY: "balanced",
+                }
+            ),
+            subentry_type="tts",
+            title="Other Voice",
+            subentry_id="other-subentry",
+            unique_id="voice-456-s1",
+        ),
+    )
+    if source == SOURCE_USER:
+        await hass.config_entries.async_setup(entry.entry_id)
+        result = await hass.config_entries.subentries.async_init(
+            (entry.entry_id, "tts"), context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "init"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+    else:
+        result = await _start_reconfigure(hass, entry, "other-subentry")
+    assert result["step_id"] == "model"
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VOICE_ID: "voice-123",
+            CONF_BACKEND: "s3-pro-free",
+            CONF_LATENCY: "balanced",
+            CONF_NAME: "Duplicate Voice",
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(entry.subentries) == 2
+    assert entry.subentries["other-subentry"].data[CONF_VOICE_ID] == "voice-456"

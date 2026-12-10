@@ -398,6 +398,14 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
             for voice in voices
         ]
 
+    def _voice_configured(self, voice_id: str, backend: str) -> bool:
+        """Return whether another voice already uses this voice and model."""
+        return any(
+            subentry.data.get(CONF_VOICE_ID) == voice_id
+            and subentry.data.get(CONF_BACKEND) == backend
+            for subentry in self._get_entry().subentries.values()
+        )
+
     async def _async_get_voice(self, voice_id: str) -> Voice:
         """Look up one voice by ID."""
         try:
@@ -517,9 +525,11 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         reconfigure = self.source != SOURCE_USER
 
+        # The account can be unloaded while the form is open.
+        if not self._parent_loaded():
+            return self.async_abort(reason="entry_not_loaded")
+
         if not self.models:
-            if not self._parent_loaded():
-                return self.async_abort(reason="entry_not_loaded")
             try:
                 self.models = await self._async_get_models(
                     self_only=self.config_data.get(CONF_SELF_ONLY, False),
@@ -556,14 +566,19 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
                 if not errors:
                     self.config_data.update(user_input)
                     unique_id = f"{voice_id}-{backend}"
-                    if reconfigure:
-                        subentry = self._get_reconfigure_subentry()
-                        unchanged = voice_id == subentry.data.get(
-                            CONF_VOICE_ID
-                        ) and backend == subentry.data.get(CONF_BACKEND)
-                        if unchanged and subentry.unique_id is not None:
+                    current = self._get_reconfigure_subentry() if reconfigure else None
+                    if (
+                        current is not None
+                        and voice_id == current.data.get(CONF_VOICE_ID)
+                        and backend == current.data.get(CONF_BACKEND)
+                    ):
+                        if current.unique_id is not None:
                             # Keep the ID: a migrated voice can have an older one.
-                            unique_id = subentry.unique_id
+                            unique_id = current.unique_id
+                    elif self._voice_configured(voice_id, backend):
+                        # A migrated voice's ID can name its old model, so the
+                        # unique ID alone doesn't catch every duplicate.
+                        return self.async_abort(reason="already_configured")
 
                     if not reconfigure:
                         return self.async_create_entry(

@@ -275,9 +275,14 @@ class FishAudioTTSEntity(TextToSpeechEntity):
 
         return "mp3", audio
 
+    def _current_client(self) -> bool:
+        """Return whether this entity's client is the account's current one."""
+        return getattr(self._entry, "runtime_data", None) is self.client
+
     def _request_error(self, err: Exception) -> HomeAssistantError:
         """Translate an SDK error, starting reauth for a rejected key."""
-        if isinstance(err, AuthenticationError):
+        # A request queued before a reload can still use the old key.
+        if isinstance(err, AuthenticationError) and self._current_client():
             self._entry.async_start_reauth(self.hass)
         for error_type, message in _API_ERRORS.items():
             if isinstance(err, error_type):
