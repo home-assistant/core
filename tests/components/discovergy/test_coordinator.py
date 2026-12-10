@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 from functools import partial
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 from pydiscovergy.const import Resolution
@@ -13,12 +13,15 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.discovergy.const import DOMAIN
 from homeassistant.components.recorder.statistics import (
     get_metadata,
     statistics_during_period,
 )
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 ELECTRICITY_METER_ID = "f8d610b7a8cc4e73939fa33b990ded54"
@@ -222,15 +225,27 @@ async def test_resume_after_restart(
 
 
 @pytest.mark.usefixtures("fake_api")
-async def test_import_without_sensors(
+async def test_import_with_disabled_sensors(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     discovergy: AsyncMock,
+    entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test statistics keep updating when no sensor listens to the coordinator."""
-    with patch("homeassistant.components.discovergy.PLATFORMS", []):
-        await _setup(hass, config_entry)
+    """Test statistics keep updating when all sensors are disabled."""
+    config_entry.add_to_hass(hass)
+    for unique_id in ("abc123-energy", "abc123-energyOut", "def456-volume"):
+        entity_registry.async_get_or_create(
+            SENSOR_DOMAIN,
+            DOMAIN,
+            unique_id,
+            config_entry=config_entry,
+            disabled_by=er.RegistryEntryDisabler.USER,
+        )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await _wait_import(hass)
+    # No sensor entity is added that could keep the coordinators polling
+    assert hass.states.async_all() == []
     discovergy.meter_readings.reset_mock()
 
     await _next_poll(hass, freezer, timedelta(hours=1))
