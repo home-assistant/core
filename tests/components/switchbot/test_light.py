@@ -14,15 +14,12 @@ from switchbot import SwitchbotOperationError
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -54,32 +51,35 @@ COMMON_PARAMETERS = (
     "expected_args",
 )
 TURN_ON_PARAMETERS = (
-    SERVICE_TURN_ON,
+    LightService.TURN_ON,
     {},
     "turn_on",
     {},
 )
 TURN_OFF_PARAMETERS = (
-    SERVICE_TURN_OFF,
+    LightService.TURN_OFF,
     {},
     "turn_off",
     {},
 )
 SET_BRIGHTNESS_PARAMETERS = (
-    SERVICE_TURN_ON,
-    {ATTR_BRIGHTNESS: 128},
+    LightService.TURN_ON,
+    {LightServiceArgument.BRIGHTNESS: 128},
     "set_brightness",
     (round(128 / 255 * 100),),
 )
 SET_RGB_PARAMETERS = (
-    SERVICE_TURN_ON,
-    {ATTR_BRIGHTNESS: 128, ATTR_RGB_COLOR: (255, 0, 0)},
+    LightService.TURN_ON,
+    {LightServiceArgument.BRIGHTNESS: 128, LightServiceArgument.RGB_COLOR: (255, 0, 0)},
     "set_rgb",
     (round(128 / 255 * 100), 255, 0, 0),
 )
 SET_COLOR_TEMP_PARAMETERS = (
-    SERVICE_TURN_ON,
-    {ATTR_BRIGHTNESS: 128, ATTR_COLOR_TEMP_KELVIN: 4000},
+    LightService.TURN_ON,
+    {
+        LightServiceArgument.BRIGHTNESS: 128,
+        LightServiceArgument.COLOR_TEMP_KELVIN: 4000,
+    },
     "set_color_temp",
     (round(128 / 255 * 100), 4000),
 )
@@ -92,8 +92,8 @@ BULB_PARAMETERS = (
         SET_RGB_PARAMETERS,
         SET_COLOR_TEMP_PARAMETERS,
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "breathing"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "breathing"},
             "set_effect",
             ("breathing",),
         ),
@@ -116,8 +116,8 @@ STRIP_LIGHT_PARAMETERS = (
         SET_BRIGHTNESS_PARAMETERS,
         SET_RGB_PARAMETERS,
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "halloween"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "halloween"},
             "set_effect",
             ("halloween",),
         ),
@@ -132,8 +132,8 @@ FLOOR_LAMP_PARAMETERS = (
         SET_RGB_PARAMETERS,
         SET_COLOR_TEMP_PARAMETERS,
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "halloween"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "halloween"},
             "set_effect",
             ("halloween",),
         ),
@@ -157,8 +157,8 @@ RGBIC_NEON_LIGHT_PARAMETERS = (
         SET_BRIGHTNESS_PARAMETERS,
         SET_RGB_PARAMETERS,
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "party"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "party"},
             "set_effect",
             ("party",),
         ),
@@ -169,13 +169,13 @@ AIR_PURIFIER_LIGHT_PARAMETERS = (
     COMMON_PARAMETERS,
     [
         (
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {},
             "turn_led_on",
             (),
         ),
         (
-            SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
             {},
             "turn_led_off",
             (),
@@ -215,7 +215,7 @@ async def test_bulb_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -253,7 +253,7 @@ async def test_bulb_services_exception(
             await hass.services.async_call(
                 LIGHT_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -287,7 +287,7 @@ async def test_ceiling_light_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -325,7 +325,7 @@ async def test_ceiling_light_services_exception(
             await hass.services.async_call(
                 LIGHT_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -359,7 +359,7 @@ async def test_strip_light_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -397,7 +397,7 @@ async def test_strip_light_services_exception(
             await hass.services.async_call(
                 LIGHT_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -453,7 +453,7 @@ async def test_floor_lamp_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -498,7 +498,7 @@ async def test_floor_lamp_services_exception(
             await hass.services.async_call(
                 LIGHT_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -532,7 +532,7 @@ async def test_candle_warmer_lamp_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -568,7 +568,7 @@ async def test_candle_warmer_lamp_services_exception(
             await hass.services.async_call(
                 LIGHT_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -607,7 +607,7 @@ async def test_rgbic_neon_light_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -643,7 +643,7 @@ async def test_rgbic_neon_light_services_exception(
             await hass.services.async_call(
                 LIGHT_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -690,7 +690,7 @@ async def test_air_purifier_light_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -729,18 +729,33 @@ async def test_air_purifier_light_restore_state(
         state = hass.states.get(entity_id)
         assert state.state == STATE_ON
 
-        assert state.attributes.get(ATTR_BRIGHTNESS) == 13
-        assert state.attributes.get(ATTR_RGB_COLOR) == (2, 3, 4)
+        assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 13
+        assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (2, 3, 4)
 
 
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method", "expected_kwargs"),
     [
-        (SERVICE_TURN_ON, {}, "turn_on_light", {"low": False}),
-        (SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 255}, "turn_on_light", {"low": False}),
-        (SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 128}, "turn_on_light", {"low": True}),
-        (SERVICE_TURN_ON, {ATTR_BRIGHTNESS: 100}, "turn_on_light", {"low": True}),
-        (SERVICE_TURN_OFF, {}, "turn_off_light", {}),
+        (LightService.TURN_ON, {}, "turn_on_light", {"low": False}),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 255},
+            "turn_on_light",
+            {"low": False},
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 128},
+            "turn_on_light",
+            {"low": True},
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 100},
+            "turn_on_light",
+            {"low": True},
+        ),
+        (LightService.TURN_OFF, {}, "turn_off_light", {}),
     ],
 )
 async def test_circulator_fan_pro_light_services(
@@ -773,7 +788,7 @@ async def test_circulator_fan_pro_light_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -817,7 +832,10 @@ async def test_circulator_fan_pro_light_state(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == expected_state
-        assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
+        assert (
+            state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+            == expected_brightness
+        )
         assert hass.states.get("sensor.test_name_battery") is not None
         assert (
             entity_registry.async_get("sensor.test_name_bluetooth_signal") is not None
@@ -827,17 +845,17 @@ async def test_circulator_fan_pro_light_state(
 RGBICWW_CEILING_MAIN_PARAMETERS = (
     COMMON_PARAMETERS,
     [
-        (SERVICE_TURN_ON, {}, "turn_on_main", ()),
-        (SERVICE_TURN_OFF, {}, "turn_off_main", ()),
+        (LightService.TURN_ON, {}, "turn_on_main", ()),
+        (LightService.TURN_OFF, {}, "turn_off_main", ()),
         (
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 128},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 128},
             "set_main_brightness",
             (round(128 / 255 * 100),),
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            LightService.TURN_ON,
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             "set_main_color_temp",
             (4000,),
         ),
@@ -846,13 +864,13 @@ RGBICWW_CEILING_MAIN_PARAMETERS = (
 RGBICWW_CEILING_COLOR_PARAMETERS = (
     COMMON_PARAMETERS,
     [
-        (SERVICE_TURN_ON, {}, "turn_on_color", ()),
-        (SERVICE_TURN_OFF, {}, "turn_off_color", ()),
+        (LightService.TURN_ON, {}, "turn_on_color", ()),
+        (LightService.TURN_OFF, {}, "turn_off_color", ()),
         SET_BRIGHTNESS_PARAMETERS,
         SET_RGB_PARAMETERS,
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "halloween"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "halloween"},
             "set_effect",
             ("halloween",),
         ),
@@ -889,7 +907,7 @@ async def test_rgbicww_ceiling_light_main_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -921,11 +939,11 @@ async def test_rgbicww_ceiling_light_main_brightness_and_color_temp(
 
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_BRIGHTNESS: 128,
-                ATTR_COLOR_TEMP_KELVIN: 4000,
+                TargetKey.ENTITY_ID: entity_id,
+                LightServiceArgument.BRIGHTNESS: 128,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 4000,
             },
             blocking=True,
         )
@@ -964,7 +982,7 @@ async def test_rgbicww_ceiling_light_color_services(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -1067,15 +1085,15 @@ async def test_ceiling_channel_attributes(
         await hass.async_block_till_done(wait_background_tasks=True)
     main = hass.states.get("light.test_name_main_light")
     color = hass.states.get("light.test_name_color_light")
-    assert main.attributes[ATTR_BRIGHTNESS] == 82
-    assert main.attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
-    assert color.attributes[ATTR_BRIGHTNESS] == 76
-    assert color.attributes[ATTR_RGB_COLOR] == (40, 80, 120)
+    assert main.attributes[LightServiceArgument.BRIGHTNESS] == 82
+    assert main.attributes[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
+    assert color.attributes[LightServiceArgument.BRIGHTNESS] == 76
+    assert color.attributes[LightServiceArgument.RGB_COLOR] == (40, 80, 120)
 
 
 @pytest.mark.parametrize(
     ("service", "method"),
-    [(SERVICE_TURN_ON, "turn_on"), (SERVICE_TURN_OFF, "turn_off")],
+    [(LightService.TURN_ON, "turn_on"), (LightService.TURN_OFF, "turn_off")],
 )
 async def test_ceiling_master_services(
     hass: HomeAssistant,
@@ -1104,8 +1122,68 @@ async def test_ceiling_master_services(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         await hass.services.async_call(
-            LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: "light.test_name"}, blocking=True
+            LIGHT_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "light.test_name"},
+            blocking=True,
         )
     operations[method].assert_awaited_once_with()
     for name in operations.keys() - {method}:
         operations[name].assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "attributes", "first_method", "first_args", "brightness_method"),
+    [
+        pytest.param(
+            "light.test_name_main_light",
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
+            "set_main_color_temp",
+            (4000,),
+            "set_main_brightness",
+            id="color-temperature-and-brightness",
+        ),
+        pytest.param(
+            "light.test_name_color_light",
+            {LightServiceArgument.EFFECT: "halloween"},
+            "set_effect",
+            ("halloween",),
+            "set_brightness",
+            id="effect-and-brightness",
+        ),
+    ],
+)
+async def test_ceiling_combined_brightness(
+    hass: HomeAssistant,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+    entity_id: str,
+    attributes: dict[str, Any],
+    first_method: str,
+    first_args: tuple[Any, ...],
+    brightness_method: str,
+) -> None:
+    """Apply brightness together with a color temperature or effect request."""
+    inject_bluetooth_service_info(hass, RGBICWW_CEILING_LIGHT_SERVICE_INFO)
+    entry = mock_entry_encrypted_factory("rgbicww_ceiling_light")
+    entry.add_to_hass(hass)
+    first_command = AsyncMock(return_value=True)
+    brightness_command = AsyncMock(return_value=True)
+    with patch.multiple(
+        "switchbot.SwitchbotRgbicwwCeilingLight",
+        update=AsyncMock(return_value=None),
+        **{first_method: first_command, brightness_method: brightness_command},
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                LightServiceArgument.BRIGHTNESS: 128,
+                **attributes,
+            },
+            blocking=True,
+        )
+    first_command.assert_awaited_once_with(*first_args)
+    brightness_command.assert_awaited_once_with(50)

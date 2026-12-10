@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
+from music_assistant_client.exceptions import InvalidServerVersion
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.constants import PLAYER_CONTROL_NONE
@@ -14,7 +15,7 @@ from music_assistant_models.enums import (
 )
 from music_assistant_models.errors import UserNotFoundError
 from music_assistant_models.media_items import SearchResults, Track
-from music_assistant_models.player import PlayerMedia
+from music_assistant_models.player import PlayerMedia, PlayerSource
 import probatio
 import pytest
 from pytest_homeassistant.common import (
@@ -28,59 +29,25 @@ from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import paths
 
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEARCH_QUERY,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
-    SERVICE_JOIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SEARCH_MEDIA,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_UNJOIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
-from homeassistant.components.music_assistant.const import (
-    ATTR_ALBUM,
-    ATTR_MEDIA_TYPE,
-    ATTR_RADIO_MODE,
-    DOMAIN,
+from homeassistant.components.music_assistant.const import DOMAIN
+from homeassistant.components.music_assistant.media_player import (
+    PLAY_MEDIA_ROUTING_SCHEMA_VERSION,
+    MusicAssistantPlayer,
 )
-from homeassistant.components.music_assistant.media_player import MusicAssistantPlayer
 from homeassistant.components.music_assistant.services import (
     MusicAssistantService,
     MusicAssistantServiceArgument,
 )
 from homeassistant.components.tts import DATA_TTS_MANAGER
 from homeassistant.config_entries import ConfigFlow, HomeAssistantError
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import ServiceValidationError
@@ -89,6 +56,7 @@ from homeassistant.setup import async_setup_component
 
 from .common import (
     create_players_from_fixture,
+    load_and_parse_fixture,
     setup_integration_from_fixtures,
     snapshot_music_assistant_entities,
     trigger_subscription_callback,
@@ -184,19 +152,19 @@ async def test_media_player_basic_actions(
     state = hass.states.get(entity_id)
     assert state
     for action, cmd in (
-        (SERVICE_MEDIA_PLAY, "play"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next"),
-        (SERVICE_VOLUME_UP, "volume_up"),
-        (SERVICE_VOLUME_DOWN, "volume_down"),
+        (MediaPlayerService.MEDIA_PLAY, "play"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next"),
+        (MediaPlayerService.VOLUME_UP, "volume_up"),
+        (MediaPlayerService.VOLUME_DOWN, "volume_down"),
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             action,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
@@ -222,8 +190,8 @@ async def test_media_player_seek_action(
         MEDIA_PLAYER_DOMAIN,
         "media_seek",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_MEDIA_SEEK_POSITION: 100,
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.SEEK_POSITION: 100,
         },
         blocking=True,
     )
@@ -234,9 +202,21 @@ async def test_media_player_seek_action(
     )
 
 
+@pytest.mark.parametrize(
+    ("volume_level", "expected_volume"),
+    [
+        (0.5, 50),
+        # these would land 1% low if truncated (0.29 * 100 == 28.999...)
+        (0.29, 29),
+        (0.57, 57),
+        (0.58, 58),
+    ],
+)
 async def test_media_player_volume_set_action(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
+    volume_level: float,
+    expected_volume: int,
 ) -> None:
     """Test media_player entity volume_set action."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
@@ -246,16 +226,18 @@ async def test_media_player_volume_set_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_SET,
+        MediaPlayerService.VOLUME_SET,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_MEDIA_VOLUME_LEVEL: 0.5,
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.VOLUME_LEVEL: volume_level,
         },
         blocking=True,
     )
     assert music_assistant_client.send_command.call_count == 1
     assert music_assistant_client.send_command.call_args == call(
-        "players/cmd/volume_set", player_id=mass_player_id, volume_level=50
+        "players/cmd/volume_set",
+        player_id=mass_player_id,
+        volume_level=expected_volume,
     )
 
 
@@ -271,10 +253,10 @@ async def test_media_player_volume_mute_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
+        MediaPlayerService.VOLUME_MUTE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_MEDIA_VOLUME_MUTED: True,
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
         },
         blocking=True,
     )
@@ -295,14 +277,14 @@ async def test_media_player_turn_on_off_actions(
     state = hass.states.get(entity_id)
     assert state
     for action, pwr in (
-        (SERVICE_TURN_ON, True),
-        (SERVICE_TURN_OFF, False),
+        (MediaPlayerService.TURN_ON, True),
+        (MediaPlayerService.TURN_OFF, False),
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             action,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
@@ -325,10 +307,10 @@ async def test_media_player_shuffle_set_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SHUFFLE_SET,
+        MediaPlayerService.SHUFFLE_SET,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_MEDIA_SHUFFLE: True,
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.SHUFFLE: True,
         },
         blocking=True,
     )
@@ -353,10 +335,10 @@ async def test_media_player_repeat_set_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_REPEAT_SET,
+        MediaPlayerService.REPEAT_SET,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_MEDIA_REPEAT: "one",
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.REPEAT: "one",
         },
         blocking=True,
     )
@@ -381,10 +363,12 @@ async def test_media_player_join_players_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_JOIN,
+        MediaPlayerService.JOIN,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_GROUP_MEMBERS: ["media_player.my_super_test_player_2"],
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.GROUP_MEMBERS: [
+                "media_player.my_super_test_player_2"
+            ],
         },
         blocking=True,
     )
@@ -401,10 +385,10 @@ async def test_media_player_join_players_action(
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_JOIN,
+            MediaPlayerService.JOIN,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_GROUP_MEMBERS: ["media_player.blah_blah"],
+                TargetKey.ENTITY_ID: entity_id,
+                MediaPlayerServiceArgument.GROUP_MEMBERS: ["media_player.blah_blah"],
             },
             blocking=True,
         )
@@ -422,9 +406,9 @@ async def test_media_player_unjoin_player_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_UNJOIN,
+        MediaPlayerService.UNJOIN,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
@@ -446,9 +430,9 @@ async def test_media_player_clear_playlist_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_CLEAR_PLAYLIST,
+        MediaPlayerService.CLEAR_PLAYLIST,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
@@ -479,7 +463,7 @@ async def test_media_player_play_media_action_legacy(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
         },
         blocking=True,
@@ -497,6 +481,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -506,9 +491,9 @@ async def test_media_player_play_media_action_legacy(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
-            ATTR_MEDIA_ENQUEUE: "add",
+            MusicAssistantServiceArgument.ENQUEUE: "add",
         },
         blocking=True,
     )
@@ -525,6 +510,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -534,9 +520,9 @@ async def test_media_player_play_media_action_legacy(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
-            ATTR_RADIO_MODE: True,
+            MusicAssistantServiceArgument.RADIO_MODE: True,
         },
         blocking=True,
     )
@@ -553,6 +539,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -563,9 +550,9 @@ async def test_media_player_play_media_action_legacy(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "1",
-            ATTR_MEDIA_TYPE: "track",
+            MusicAssistantServiceArgument.MEDIA_TYPE: "track",
         },
         blocking=True,
     )
@@ -586,6 +573,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -596,10 +584,10 @@ async def test_media_player_play_media_action_legacy(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "test",
             MusicAssistantServiceArgument.ARTIST: "artist",
-            ATTR_ALBUM: "album",
+            MusicAssistantServiceArgument.ALBUM: "album",
         },
         blocking=True,
     )
@@ -624,6 +612,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -634,9 +623,9 @@ async def test_media_player_play_media_action_legacy(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
-            ATTR_MEDIA_ENQUEUE: "add",
+            MusicAssistantServiceArgument.ENQUEUE: "add",
             MusicAssistantServiceArgument.USERNAME: "user_user",
         },
         blocking=True,
@@ -655,6 +644,7 @@ async def test_media_player_play_media_action_legacy(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -683,7 +673,7 @@ async def test_media_player_play_media_action(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
         },
         blocking=True,
@@ -701,6 +691,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -710,9 +701,9 @@ async def test_media_player_play_media_action(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
-            ATTR_MEDIA_ENQUEUE: "add",
+            MusicAssistantServiceArgument.ENQUEUE: "add",
         },
         blocking=True,
     )
@@ -729,6 +720,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -738,9 +730,9 @@ async def test_media_player_play_media_action(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
-            ATTR_RADIO_MODE: True,
+            MusicAssistantServiceArgument.RADIO_MODE: True,
         },
         blocking=True,
     )
@@ -757,6 +749,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -767,10 +760,10 @@ async def test_media_player_play_media_action(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "1",
-            ATTR_MEDIA_TYPE: "audiobook",
-            ATTR_MEDIA_ENQUEUE: "add",
+            MusicAssistantServiceArgument.MEDIA_TYPE: "audiobook",
+            MusicAssistantServiceArgument.ENQUEUE: "add",
             MusicAssistantServiceArgument.USERNAME: "user_user",
         },
         blocking=True,
@@ -789,6 +782,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -801,10 +795,10 @@ async def test_media_player_play_media_action(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "test",
             MusicAssistantServiceArgument.ARTIST: "artist",
-            ATTR_ALBUM: "album",
+            MusicAssistantServiceArgument.ALBUM: "album",
         },
         blocking=True,
     )
@@ -829,6 +823,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -840,9 +835,9 @@ async def test_media_player_play_media_action(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
-            ATTR_MEDIA_ENQUEUE: "add",
+            MusicAssistantServiceArgument.ENQUEUE: "add",
             MusicAssistantServiceArgument.USERNAME: "user_user",
         },
         blocking=True,
@@ -861,6 +856,7 @@ async def test_media_player_play_media_action(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -886,7 +882,7 @@ async def test_media_player_play_media_default_user(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
         },
         blocking=True,
@@ -905,6 +901,7 @@ async def test_media_player_play_media_default_user(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -927,7 +924,7 @@ async def test_media_player_play_media_default_user_older_server(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
         },
         blocking=True,
@@ -945,6 +942,7 @@ async def test_media_player_play_media_default_user_older_server(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -965,7 +963,7 @@ async def test_media_player_play_media_explicit_user_override(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
             MusicAssistantServiceArgument.USERNAME: "user_admin",
         },
@@ -985,6 +983,7 @@ async def test_media_player_play_media_explicit_user_override(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -1008,7 +1007,7 @@ async def test_media_player_play_media_unknown_username(
             DOMAIN,
             MusicAssistantService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
                 MusicAssistantServiceArgument.USERNAME: "nobody",
             },
@@ -1037,7 +1036,7 @@ async def test_media_player_play_media_user_not_found_without_username(
             DOMAIN,
             MusicAssistantService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
             },
             blocking=True,
@@ -1051,7 +1050,7 @@ async def test_media_player_play_media_user_not_found_without_username(
         pytest.param(
             {
                 MusicAssistantServiceArgument.MEDIA_ID: "spotify://podcast/1234",
-                ATTR_MEDIA_TYPE: "podcast",
+                MusicAssistantServiceArgument.MEDIA_TYPE: "podcast",
                 MusicAssistantServiceArgument.START_ITEM: "latest",
             },
             ["spotify://podcast/1234"],
@@ -1061,7 +1060,7 @@ async def test_media_player_play_media_user_not_found_without_username(
         pytest.param(
             {
                 MusicAssistantServiceArgument.MEDIA_ID: "2",
-                ATTR_MEDIA_TYPE: "podcast",
+                MusicAssistantServiceArgument.MEDIA_TYPE: "podcast",
                 MusicAssistantServiceArgument.START_ITEM: "newest",
             },
             ["library://podcast/2"],
@@ -1114,7 +1113,7 @@ async def test_media_player_play_media_start_item(
     await hass.services.async_call(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
     assert music_assistant_client.send_command.call_count == 1
@@ -1130,6 +1129,7 @@ async def test_media_player_play_media_start_item(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
     )
 
@@ -1146,7 +1146,7 @@ async def test_media_player_play_media_start_item_invalid(
             DOMAIN,
             MusicAssistantService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: "media_player.test_player_1",
+                TargetKey.ENTITY_ID: "media_player.test_player_1",
                 MusicAssistantServiceArgument.MEDIA_ID: "spotify://podcast/1234",
                 MusicAssistantServiceArgument.START_ITEM: ["latest", "newest"],
             },
@@ -1172,9 +1172,9 @@ async def test_media_player_play_media_shuffle(
         DOMAIN,
         MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MEDIA_ID: "spotify://playlist/1234",
-            ATTR_MEDIA_SHUFFLE: shuffle,
+            MusicAssistantServiceArgument.SHUFFLE: shuffle,
         },
         blocking=True,
     )
@@ -1191,8 +1191,39 @@ async def test_media_player_play_media_shuffle(
         sort_direction=None,
         shuffle=shuffle,
         start_from_beginning=False,
+        start_position=None,
         require_schema=51,
     )
+
+
+async def test_media_player_play_media_radio_mode_string(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test that radio mode accepts a boolean string and rejects an invalid value."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    service_data = {
+        TargetKey.ENTITY_ID: "media_player.test_player_1",
+        MusicAssistantServiceArgument.MEDIA_ID: "spotify://playlist/1234",
+    }
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.PLAY_MEDIA,
+            {**service_data, MusicAssistantServiceArgument.RADIO_MODE: "maybe"},
+            blocking=True,
+        )
+    assert music_assistant_client.send_command.call_count == 0
+
+    await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.PLAY_MEDIA,
+        {**service_data, MusicAssistantServiceArgument.RADIO_MODE: "false"},
+        blocking=True,
+    )
+    assert music_assistant_client.send_command.call_count == 1
+    assert music_assistant_client.send_command.call_args.kwargs["radio_mode"] is False
 
 
 async def test_media_player_standard_play_media_default_user(
@@ -1209,11 +1240,11 @@ async def test_media_player_standard_play_media_default_user(
     user = MockUser(is_owner=True).add_to_hass(hass)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_MEDIA_CONTENT_ID: "spotify://track/1234",
-            ATTR_MEDIA_CONTENT_TYPE: "music",
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify://track/1234",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
         },
         blocking=True,
         context=Context(user_id=user.id),
@@ -1231,7 +1262,190 @@ async def test_media_player_standard_play_media_default_user(
         sort_direction=None,
         shuffle=None,
         start_from_beginning=False,
+        start_position=None,
         require_schema=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("enqueue", "option"),
+    [
+        pytest.param("play", QueueOption.PLAY, id="play"),
+        pytest.param("replace", QueueOption.REPLACE, id="replace"),
+        pytest.param("add", QueueOption.ADD, id="add"),
+        pytest.param("next", QueueOption.NEXT, id="next"),
+    ],
+)
+async def test_media_player_standard_play_media_grouped_player(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    enqueue: str,
+    option: QueueOption,
+) -> None:
+    """Test that play_media on a player that plays its group's queue targets that player."""
+    music_assistant_client.server_info.schema_version = (
+        PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+    )
+    music_assistant_client.music.verify_item_uri = AsyncMock(return_value=True)
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.players._players[
+        "00:00:00:00:00:01"
+    ].active_source = "test_group_player_1"
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.PLAY_MEDIA,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify://track/1234",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.ENQUEUE: enqueue,
+        },
+        blocking=True,
+    )
+    assert music_assistant_client.send_command.call_args == call(
+        "player_queues/play_media",
+        queue_id="00:00:00:00:00:01",
+        media=["spotify://track/1234"],
+        option=option,
+        radio_mode=False,
+        start_item=None,
+        sort_by=None,
+        sort_field=None,
+        sort_direction=None,
+        shuffle=None,
+        start_from_beginning=False,
+        start_position=None,
+        require_schema=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("enqueue", "option"),
+    [
+        pytest.param("play", QueueOption.PLAY, id="play"),
+        pytest.param("replace", QueueOption.REPLACE, id="replace"),
+        pytest.param("add", QueueOption.ADD, id="add"),
+        pytest.param("next", QueueOption.NEXT, id="next"),
+        pytest.param("replace_next", QueueOption.REPLACE_NEXT, id="replace_next"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("radio_mode", "media"),
+    [
+        pytest.param(False, "spotify://track/1234", id="no_radio"),
+        # the client sends radio mode as a radio playlist
+        pytest.param(
+            True, "radio_playlist://playlist/spotify://track/1234", id="radio"
+        ),
+    ],
+)
+async def test_media_player_play_media_action_grouped_player(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    enqueue: str,
+    option: QueueOption,
+    radio_mode: bool,
+    media: str,
+) -> None:
+    """Test that the play_media action on a player that plays its group's queue targets that player."""
+    music_assistant_client.server_info.schema_version = (
+        PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+    )
+    music_assistant_client.music.verify_item_uri = AsyncMock(return_value=True)
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.players._players[
+        "00:00:00:00:00:01"
+    ].active_source = "test_group_player_1"
+
+    await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.PLAY_MEDIA,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
+            MusicAssistantServiceArgument.ENQUEUE: enqueue,
+            MusicAssistantServiceArgument.RADIO_MODE: radio_mode,
+        },
+        blocking=True,
+    )
+    assert music_assistant_client.send_command.call_args == call(
+        "player_queues/play_media",
+        queue_id="00:00:00:00:00:01",
+        media=[media],
+        option=option,
+        radio_mode=False,
+        start_item=None,
+        sort_by=None,
+        sort_field=None,
+        sort_direction=None,
+        shuffle=None,
+        start_from_beginning=False,
+        start_position=None,
+        require_schema=None,
+    )
+
+
+@pytest.mark.parametrize("enqueue", ["play", "add"])
+async def test_media_player_play_media_ungrouped_player(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    enqueue: str,
+) -> None:
+    """Test that play_media on a player that plays its own queue targets that queue."""
+    music_assistant_client.server_info.schema_version = (
+        PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+    )
+    music_assistant_client.music.verify_item_uri = AsyncMock(return_value=True)
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.PLAY_MEDIA,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify://track/1234",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.ENQUEUE: enqueue,
+        },
+        blocking=True,
+    )
+    assert (
+        music_assistant_client.send_command.call_args.kwargs["queue_id"]
+        == "00:00:00:00:00:01"
+    )
+
+
+@pytest.mark.parametrize("enqueue", ["play", "add"])
+async def test_media_player_play_media_grouped_player_old_server(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    enqueue: str,
+) -> None:
+    """Test that play_media on a grouped player targets its group's queue on an older server."""
+    music_assistant_client.server_info.schema_version = (
+        PLAY_MEDIA_ROUTING_SCHEMA_VERSION - 1
+    )
+    music_assistant_client.music.verify_item_uri = AsyncMock(return_value=True)
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.players._players[
+        "00:00:00:00:00:01"
+    ].active_source = "test_group_player_1"
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.PLAY_MEDIA,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify://track/1234",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.ENQUEUE: enqueue,
+        },
+        blocking=True,
+    )
+    assert (
+        music_assistant_client.send_command.call_args.kwargs["queue_id"]
+        == "test_group_player_1"
     )
 
 
@@ -1249,7 +1463,7 @@ async def test_media_player_play_announcement_action(
         DOMAIN,
         MusicAssistantService.PLAY_ANNOUNCEMENT,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.URL: "http://blah.com/announcement.mp3",
             MusicAssistantServiceArgument.USE_PRE_ANNOUNCE: True,
             MusicAssistantServiceArgument.PRE_ANNOUNCE_URL: "http://blah.com/chime.mp3",
@@ -1270,6 +1484,42 @@ async def test_media_player_play_announcement_action(
         tts_engine=None,
         language=None,
     )
+
+
+async def test_media_player_play_announcement_use_pre_announce_string(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test that use_pre_announce accepts a boolean string and rejects an invalid value."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    service_data = {
+        TargetKey.ENTITY_ID: "media_player.test_player_1",
+        MusicAssistantServiceArgument.URL: "http://blah.com/announcement.mp3",
+    }
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.PLAY_ANNOUNCEMENT,
+            {
+                **service_data,
+                MusicAssistantServiceArgument.USE_PRE_ANNOUNCE: "maybe",
+            },
+            blocking=True,
+        )
+    assert music_assistant_client.send_command.call_count == 0
+
+    await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.PLAY_ANNOUNCEMENT,
+        {
+            **service_data,
+            MusicAssistantServiceArgument.USE_PRE_ANNOUNCE: "false",
+        },
+        blocking=True,
+    )
+    assert music_assistant_client.send_command.call_count == 1
+    assert music_assistant_client.send_command.call_args.kwargs["pre_announce"] is False
 
 
 @pytest.mark.parametrize(
@@ -1294,7 +1544,7 @@ async def test_media_player_play_announcement_action_with_message(
         DOMAIN,
         MusicAssistantService.PLAY_ANNOUNCEMENT,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.MESSAGE: "Dinner is ready!",
             MusicAssistantServiceArgument.TTS_ENTITY_ID: tts_entity_id,
             MusicAssistantServiceArgument.USE_PRE_ANNOUNCE: True,
@@ -1362,7 +1612,7 @@ async def test_media_player_play_announcement_action_invalid_input(
             DOMAIN,
             MusicAssistantService.PLAY_ANNOUNCEMENT,
             {
-                ATTR_ENTITY_ID: "media_player.test_player_1",
+                TargetKey.ENTITY_ID: "media_player.test_player_1",
                 **announcement_data,
             },
             blocking=True,
@@ -1388,7 +1638,7 @@ async def test_media_player_play_announcement_action_unusable_tts_entity(
             DOMAIN,
             MusicAssistantService.PLAY_ANNOUNCEMENT,
             {
-                ATTR_ENTITY_ID: "media_player.test_player_1",
+                TargetKey.ENTITY_ID: "media_player.test_player_1",
                 MusicAssistantServiceArgument.MESSAGE: "Dinner is ready!",
                 MusicAssistantServiceArgument.TTS_ENTITY_ID: tts_entity_id,
             },
@@ -1411,7 +1661,7 @@ async def test_media_player_transfer_queue_action(
         DOMAIN,
         MusicAssistantService.TRANSFER_QUEUE,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             MusicAssistantServiceArgument.SOURCE_PLAYER: "media_player.my_super_test_player_2",
             MusicAssistantServiceArgument.AUTO_PLAY: True,
         },
@@ -1432,7 +1682,7 @@ async def test_media_player_transfer_queue_action(
             DOMAIN,
             MusicAssistantService.TRANSFER_QUEUE,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 MusicAssistantServiceArgument.SOURCE_PLAYER: "media_player.blah_blah",
             },
             blocking=True,
@@ -1443,7 +1693,7 @@ async def test_media_player_transfer_queue_action(
         DOMAIN,
         MusicAssistantService.TRANSFER_QUEUE,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
@@ -1457,26 +1707,222 @@ async def test_media_player_transfer_queue_action(
     )
 
 
+async def test_media_player_transfer_queue_auto_play_string(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test that auto_play accepts a boolean string and rejects an invalid value."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    service_data = {
+        TargetKey.ENTITY_ID: "media_player.test_player_1",
+        MusicAssistantServiceArgument.SOURCE_PLAYER: (
+            "media_player.my_super_test_player_2"
+        ),
+    }
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.TRANSFER_QUEUE,
+            {**service_data, MusicAssistantServiceArgument.AUTO_PLAY: "maybe"},
+            blocking=True,
+        )
+    assert music_assistant_client.send_command.call_count == 0
+
+    await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.TRANSFER_QUEUE,
+        {**service_data, MusicAssistantServiceArgument.AUTO_PLAY: "false"},
+        blocking=True,
+    )
+    assert music_assistant_client.send_command.call_count == 1
+    assert music_assistant_client.send_command.call_args.kwargs["auto_play"] is False
+
+
 async def test_media_player_get_queue_action(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test media_player get_queue action."""
+    # even a calling user on a current server keeps a call without a limit cache-only
+    music_assistant_client.server_info.schema_version = 101
     await setup_integration_from_fixtures(hass, music_assistant_client)
+    user = MockUser(is_owner=True).add_to_hass(hass)
     entity_id = "media_player.test_group_player_1"
     response = await hass.services.async_call(
         DOMAIN,
         MusicAssistantService.GET_QUEUE,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
         return_response=True,
+        context=Context(user_id=user.id),
     )
     # no call is made, this info comes from the cached queue data
     assert music_assistant_client.send_command.call_count == 0
     assert response == snapshot(exclude=paths(f"{entity_id}.elapsed_time"))
+
+
+async def test_media_player_get_queue_action_items(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test media_player get_queue action returns the requested queue items."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    queue = next(
+        queue
+        for queue in load_and_parse_fixture("player_queues")
+        if queue["queue_id"] == "test_group_player_1"
+    )
+    music_assistant_client.send_command.return_value = [
+        queue["current_item"],
+        queue["next_item"],
+    ]
+    entity_id = "media_player.test_group_player_1"
+    response = await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.GET_QUEUE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            MusicAssistantServiceArgument.LIMIT: 2,
+            MusicAssistantServiceArgument.OFFSET: 25,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    # the queue details come from the cached queue data, only its items are requested
+    assert music_assistant_client.send_command.call_args == call(
+        "player_queues/items",
+        queue_id="test_group_player_1",
+        limit=2,
+        offset=25,
+        require_schema=None,
+    )
+    assert response == snapshot(exclude=paths(f"{entity_id}.elapsed_time"))
+
+
+@pytest.mark.parametrize(
+    ("schema_version", "extra_data", "expected_user", "expected_schema"),
+    [
+        pytest.param(
+            101,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            "john",
+            101,
+            id="given_user",
+        ),
+        pytest.param(
+            101,
+            {},
+            {"provider": "homeassistant", "user_id": "ha_user_1", "required": False},
+            101,
+            id="calling_user",
+        ),
+        pytest.param(
+            100,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            "john",
+            101,
+            id="given_user_older_server",
+        ),
+        pytest.param(100, {}, None, None, id="older_server"),
+    ],
+)
+async def test_media_player_get_queue_action_user(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    schema_version: int,
+    extra_data: dict[str, Any],
+    expected_user: str | dict[str, Any] | None,
+    expected_schema: int | None,
+) -> None:
+    """Test the queue items are requested as a user only where the server supports it."""
+    music_assistant_client.server_info.schema_version = schema_version
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.send_command.return_value = []
+    MockUser(id="ha_user_1", is_owner=True).add_to_hass(hass)
+    await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.GET_QUEUE,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+            MusicAssistantServiceArgument.LIMIT: 5,
+        }
+        | extra_data,
+        blocking=True,
+        return_response=True,
+        context=Context(user_id="ha_user_1"),
+    )
+    sent = music_assistant_client.send_command.call_args.kwargs
+    assert sent.get("user") == expected_user
+    assert sent["require_schema"] == expected_schema
+
+
+async def test_media_player_get_queue_action_older_server(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test get_queue as a given user on a server that can't act as a user."""
+    music_assistant_client.server_info.schema_version = 100
+    music_assistant_client.send_command.side_effect = InvalidServerVersion(
+        "Command requires schema 101"
+    )
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.GET_QUEUE,
+            {
+                TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+                MusicAssistantServiceArgument.LIMIT: 5,
+                MusicAssistantServiceArgument.USERNAME: "john",
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert err.value.translation_key == "server_too_old"
+
+
+async def test_media_player_get_queue_action_no_active_queue(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test get_queue raises a translated error when the player has no active queue."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.player_queues._queues.pop("test_group_player_1")
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.GET_QUEUE,
+            {TargetKey.ENTITY_ID: "media_player.test_group_player_1"},
+            blocking=True,
+            return_response=True,
+        )
+    assert err.value.translation_key == "no_active_queue"
+
+
+async def test_media_player_get_queue_action_offset_without_limit(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test get_queue refuses an offset without a limit instead of ignoring it."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.GET_QUEUE,
+            {
+                TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+                MusicAssistantServiceArgument.OFFSET: 10,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert err.value.translation_key == "offset_needs_limit"
+    music_assistant_client.send_command.assert_not_called()
 
 
 async def test_media_player_select_source_action(
@@ -1491,16 +1937,69 @@ async def test_media_player_select_source_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
+        MediaPlayerService.SELECT_SOURCE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_INPUT_SOURCE: "Line-In",
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.SOURCE: "Line-In",
         },
         blocking=True,
     )
     assert music_assistant_client.send_command.call_count == 1
     assert music_assistant_client.send_command.call_args == call(
         "players/cmd/select_source", player_id=mass_player_id, source="linein"
+    )
+
+
+@pytest.mark.parametrize(
+    ("owner_player_id", "source_name"),
+    [
+        pytest.param(
+            "00:00:00:00:00:02", "Line-In (My Super Test Player 2)", id="known_owner"
+        ),
+        pytest.param("unknown_player", "Line-In (unknown_player)", id="unknown_owner"),
+    ],
+)
+async def test_media_player_same_named_sources(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    owner_player_id: str,
+    source_name: str,
+) -> None:
+    """Test another player's source named like one of the player's own sources."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    entity_id = "media_player.test_player_1"
+    mass_player_id = "00:00:00:00:00:01"
+    source_id = f"linein@{owner_player_id}"
+    player = music_assistant_client.players._players[mass_player_id]
+    player.source_list.append(
+        PlayerSource(id=source_id, name="Line-In", owner_player_id=owner_player_id)
+    )
+    player.active_source = source_id
+    player.powered = True
+
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.PLAYER_UPDATED, mass_player_id
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "Music Assistant Queue",
+        "Line-In",
+        source_name,
+    ]
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source_name
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.SOURCE: source_name,
+        },
+        blocking=True,
+    )
+    assert music_assistant_client.send_command.call_args == call(
+        "players/cmd/select_source", player_id=mass_player_id, source=source_id
     )
 
 
@@ -1516,10 +2015,10 @@ async def test_media_player_select_sound_mode_action(
     assert state
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
+        MediaPlayerService.SELECT_SOUND_MODE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_SOUND_MODE: "munich_translation",
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.SOUND_MODE: "munich_translation",
         },
         blocking=True,
     )
@@ -1740,10 +2239,10 @@ async def test_search_media_acts_as_calling_user(
     ) as search:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SEARCH_MEDIA,
+            MediaPlayerService.SEARCH_MEDIA,
             {
-                ATTR_ENTITY_ID: "media_player.test_player_1",
-                ATTR_MEDIA_SEARCH_QUERY: "nina chuba",
+                TargetKey.ENTITY_ID: "media_player.test_player_1",
+                MediaPlayerServiceArgument.SEARCH_QUERY: "nina chuba",
             },
             blocking=True,
             return_response=True,
@@ -1769,10 +2268,10 @@ async def test_websocket_search_media_acts_as_calling_user(
     ) as search:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SEARCH_MEDIA,
+            MediaPlayerService.SEARCH_MEDIA,
             {
-                ATTR_ENTITY_ID: "media_player.test_player_1",
-                ATTR_MEDIA_SEARCH_QUERY: "artist a",
+                TargetKey.ENTITY_ID: "media_player.test_player_1",
+                MediaPlayerServiceArgument.SEARCH_QUERY: "artist a",
             },
             blocking=True,
             return_response=True,
@@ -1793,3 +2292,105 @@ async def test_websocket_search_media_acts_as_calling_user(
         user_id=hass_admin_user.id,
         required=False,
     )
+
+
+@pytest.mark.parametrize(
+    ("schema_version", "extra_data", "expected_user", "expected_schema"),
+    [
+        pytest.param(
+            101,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            "john",
+            101,
+            id="given_user",
+        ),
+        pytest.param(
+            101,
+            {},
+            {"provider": "homeassistant", "user_id": "ha_user_1", "required": False},
+            101,
+            id="calling_user",
+        ),
+        pytest.param(
+            100,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            "john",
+            101,
+            id="given_user_older_server",
+        ),
+        pytest.param(100, {}, None, None, id="older_server"),
+    ],
+)
+async def test_media_player_play_queue_item_action(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    schema_version: int,
+    extra_data: dict[str, Any],
+    expected_user: str | dict[str, Any] | None,
+    expected_schema: int | None,
+) -> None:
+    """Test play_queue_item runs on the active queue as a user where the server supports it."""
+    music_assistant_client.server_info.schema_version = schema_version
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    MockUser(id="ha_user_1", is_owner=True).add_to_hass(hass)
+    await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.PLAY_QUEUE_ITEM,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+            MusicAssistantServiceArgument.QUEUE_ITEM_ID: "queue_item_1",
+        }
+        | extra_data,
+        blocking=True,
+        context=Context(user_id="ha_user_1"),
+    )
+    sent = music_assistant_client.send_command.call_args
+    assert sent.args == ("player_queues/play_index",)
+    assert sent.kwargs["queue_id"] == "test_group_player_1"
+    assert sent.kwargs["index"] == "queue_item_1"
+    assert sent.kwargs.get("user") == expected_user
+    assert sent.kwargs["require_schema"] == expected_schema
+
+
+async def test_media_player_play_queue_item_action_older_server(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test play_queue_item as a given user on a server that can't act as a user."""
+    music_assistant_client.server_info.schema_version = 100
+    music_assistant_client.send_command.side_effect = InvalidServerVersion(
+        "Command requires schema 101"
+    )
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.PLAY_QUEUE_ITEM,
+            {
+                TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+                MusicAssistantServiceArgument.QUEUE_ITEM_ID: "queue_item_1",
+                MusicAssistantServiceArgument.USERNAME: "john",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "server_too_old"
+
+
+async def test_media_player_play_queue_item_action_no_active_queue(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test play_queue_item raises a translated error when the player has no active queue."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.player_queues._queues.pop("test_group_player_1")
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.PLAY_QUEUE_ITEM,
+            {
+                TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+                MusicAssistantServiceArgument.QUEUE_ITEM_ID: "queue_item_1",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "no_active_queue"

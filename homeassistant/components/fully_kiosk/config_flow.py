@@ -4,7 +4,7 @@ import asyncio
 import json
 from typing import Any, override
 
-from aiohttp.client_exceptions import ClientConnectorError
+from aiohttp import ClientError
 from fullykiosk import FullyKiosk
 from fullykiosk.exceptions import FullyKioskError
 import probatio
@@ -42,7 +42,7 @@ async def _validate_input(hass: HomeAssistant, data: dict[str, Any]) -> Any:
         async with asyncio.timeout(15):
             device_info = await fully.getDeviceInfo()
     except (
-        ClientConnectorError,
+        ClientError,
         FullyKioskError,
         TimeoutError,
     ) as error:
@@ -131,7 +131,7 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle dhcp discovery."""
         mac = format_mac(discovery_info.macaddress)
 
-        for entry in self._async_current_entries():
+        for entry in self._async_current_entries(include_ignore=False):
             if entry.data[CONF_MAC] == mac:
                 self.hass.config_entries.async_update_entry(
                     entry,

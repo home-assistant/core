@@ -31,18 +31,19 @@ from homeassistant.components.libre_hardware_monitor.const import (
     DOMAIN,
 )
 from homeassistant.components.libre_hardware_monitor.sensor import (
+    DEVICE_CLASSES,
     MISSING_SENSOR_REMOVAL_UPDATES,
     STATE_MAX_VALUE,
     STATE_MIN_VALUE,
+    TRANSLATION_KEYS,
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfConductivity,
     UnitOfDataRate,
     UnitOfElectricCurrent,
@@ -326,8 +327,12 @@ async def test_sensor_device_class_mapping(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == expected_device_class
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == expected_device_class
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
 
 
 async def test_min_max_follow_selected_conductivity_unit(
@@ -359,7 +364,7 @@ async def test_min_max_follow_selected_conductivity_unit(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == (
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == (
         UnitOfConductivity.MILLISIEMENS_PER_CM
     )
     assert float(state.state) == pytest.approx(0.042)
@@ -466,6 +471,15 @@ async def test_sensors_are_updated(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == state_value
+
+
+async def test_all_sensor_types_have_a_translation_key() -> None:
+    """Test that all sensor types have a translation key."""
+    types_with_translation_keys = DEVICE_CLASSES.keys() | TRANSLATION_KEYS.keys()
+
+    for sensor_type in SensorType:
+        if sensor_type not in types_with_translation_keys:
+            raise AssertionError(f"Sensor type {sensor_type} has no translation key")
 
 
 async def test_integration_dynamically_adds_new_devices(
