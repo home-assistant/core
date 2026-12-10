@@ -255,6 +255,10 @@ class IcloudAccount:
         # Set once the entry is unloaded, so a poll still running by then
         # cannot leave a session or a timer behind.
         self._closed = False
+        # Held while the timer is armed or torn down, so close() cannot slip in
+        # between a poll's closed check and the timer it registers. Only taken in
+        # the executor: arming the timer waits on the event loop.
+        self._fetch_lock = threading.Lock()
         self.listeners: list[CALLBACK_TYPE] = []
 
         # Built in async_setup_entry, before the platforms are forwarded.
@@ -899,8 +903,9 @@ class IcloudAccount:
         account closed when it schedules its next fetch and stops the session
         it created then.
         """
-        self._closed = True
-        self.cancel_fetch()
+        with self._fetch_lock:
+            self._closed = True
+            self.cancel_fetch()
         if self.api is not None:
             stop_find_my_monitor(self.api)
 
@@ -917,19 +922,20 @@ class IcloudAccount:
             self._unsub_fetch = None
 
     def _schedule_next_fetch(self) -> None:
-        self.cancel_fetch()
-        if self._closed:
-            # Every poll ends here, so this catches the one that was in flight
-            # when close() ran: it may have created its session after that.
-            if self.api is not None:
-                stop_find_my_monitor(self.api)
-            return
-        if not self._config_entry.pref_disable_polling:
-            self._unsub_fetch = track_point_in_utc_time(
-                self.hass,
-                self.keep_alive,
-                utcnow() + timedelta(minutes=self._fetch_interval),
-            )
+        with self._fetch_lock:
+            self.cancel_fetch()
+            if not self._closed:
+                if not self._config_entry.pref_disable_polling:
+                    self._unsub_fetch = track_point_in_utc_time(
+                        self.hass,
+                        self.keep_alive,
+                        utcnow() + timedelta(minutes=self._fetch_interval),
+                    )
+                return
+        # Every poll ends here, so this catches the one that was in flight when
+        # close() ran: it may have created its session after that.
+        if self.api is not None:
+            stop_find_my_monitor(self.api)
 
     def _reauth_pending(self) -> bool:
         """Return whether the user is already being asked to log in again.

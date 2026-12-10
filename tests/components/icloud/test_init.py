@@ -256,12 +256,42 @@ async def test_poll_in_flight_at_unload_stops_its_keep_alive(
     assert account._unsub_fetch is None
 
 
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_unload_while_a_poll_arms_its_timer_leaves_no_timer(
+    hass: HomeAssistant, devices_config_entry: MockConfigEntry
+) -> None:
+    """Test that closing the account mid-registration still cancels the timer."""
+    devices_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(devices_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    account = devices_config_entry.runtime_data
+    unsub = Mock()
+    closing = threading.Thread(target=account.close)
+
+    def _arm_while_closing(*args: Any) -> Mock:
+        # close() starts while this poll is still registering its timer.
+        closing.start()
+        closing.join(0.1)
+        return unsub
+
+    with patch(
+        "homeassistant.components.icloud.account.track_point_in_utc_time",
+        side_effect=_arm_while_closing,
+    ):
+        await hass.async_add_executor_job(account._schedule_next_fetch)
+    await hass.async_add_executor_job(closing.join)
+
+    unsub.assert_called_once()
+    assert account._unsub_fetch is None
+
+
 @pytest.mark.parametrize(
     ("polling_disabled", "refresh_interval"), [(True, None), (False, 300)]
 )
 async def test_find_my_keep_alive_follows_the_polling_preference(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    devices_config_entry: MockConfigEntry,
     mock_icloud_service: MagicMock,
     polling_disabled: bool,
     refresh_interval: int | None,
@@ -271,12 +301,14 @@ async def test_find_my_keep_alive_follows_the_polling_preference(
     pyicloud refreshes Find My from its own thread, which would otherwise keep
     contacting iCloud for a user who turned polling off.
     """
-    config_entry.add_to_hass(hass)
+    # This entry polls every 15 minutes: with no interval, the enabled case
+    # would keep rescheduling an immediate poll and never let the test settle.
+    devices_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
-        config_entry, pref_disable_polling=polling_disabled
+        devices_config_entry, pref_disable_polling=polling_disabled
     )
 
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    assert await hass.config_entries.async_setup(devices_config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_icloud_service.call_args.kwargs["refresh_interval"] == refresh_interval
