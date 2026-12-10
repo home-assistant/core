@@ -34,7 +34,7 @@ from homeassistant.components.electrasmart.const import (
     SCAN_INTERVAL_SEC,
 )
 from homeassistant.components.electrasmart.coordinator import ENTRY_STATES
-from homeassistant.config_entries import ConfigEntryDisabler
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_TOKEN, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -49,6 +49,7 @@ from . import (
 
 ENTITY_ID = "climate.living_room"
 OTHER_ENTITY_ID = "climate.bedroom"
+LOST_MAC = "a8032ab00000"
 
 
 @pytest.mark.usefixtures("setup_integration")
@@ -879,21 +880,22 @@ async def test_a_command_that_arrives_while_the_entry_is_forgotten_is_refused(
     mock_api.set_state.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("temperature")
 async def test_a_cancelled_forget_leaves_the_entry_usable(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     mock_api: Mock,
-    temperature: dict[str, int],
 ) -> None:
     """A cleanup cancelled before it drops the state leaves the entry usable.
 
     The entry is gone only once that state is dropped: a disable or a removal
     cancelled while it waits for the command still running leaves the state of an
     entry that can be loaded again, and the commands of that entry are not
-    refused by an attempt that did not finish.
+    refused by an attempt that did not finish. The unload still finishes rather
+    than raising, because an entry Home Assistant left at UNLOAD_IN_PROGRESS has
+    no way back.
     """
     await _async_setup_climate(hass, config_entry, mock_api)
-    entity = hass.data[CLIMATE_DOMAIN].get_entity(ENTITY_ID)
     write_started = asyncio.Event()
     release_write = asyncio.Event()
 
@@ -923,16 +925,35 @@ async def test_a_cancelled_forget_leaves_the_entry_usable(
     # The cleanup is waiting for that command when it is cancelled.
     assert not disabling.done()
     disabling.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await disabling
+    await disabling
+
+    # The unload completed, so the entry is not left in the one state it cannot
+    # be loaded from.
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
 
     release_write.set()
     await command
 
-    # The entry's commands are not refused: the state they queue on was never
-    # dropped, because the cleanup did not get to it.
+    # Enabling it again works, and its commands are not refused: the state they
+    # queue on was never dropped, because the cleanup did not get to it.
     mock_api.set_state.reset_mock()
-    await entity.async_set_temperature(temperature=27)
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, None
+        )
+        await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 27},
+        blocking=True,
+    )
 
     assert mock_api.set_state.await_count == 1
 
@@ -1050,7 +1071,6 @@ async def test_a_cancelled_command_does_not_hold_the_entry_open(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     mock_api: Mock,
-    mock_device: Mock,
 ) -> None:
     """A command cancelled before it takes its lock still lets the entry unload.
 
@@ -3808,6 +3828,28 @@ async def test_a_snapshot_read_before_a_write_was_answered_still_asks_the_cloud(
     assert mock_api.get_last_telemtry.await_count >= 1
 
 
+async def test_a_read_back_is_not_started_for_an_ac_the_coordinator_lost(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_api: Mock,
+) -> None:
+    """An AC this coordinator does not hold is not read back.
+
+    A read-back runs as a command, so one for an AC the account no longer
+    reports would leave command state for a MAC this coordinator does not own -
+    and what the entry keeps is the state of the ACs it does.
+    """
+    await _async_setup_climate(hass, config_entry, mock_api)
+    mock_api.get_last_telemtry.reset_mock()
+    writes = hass.data[ENTRY_STATES][config_entry.entry_id].writes
+
+    config_entry.runtime_data.async_reconcile_after_a_write(LOST_MAC)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_api.get_last_telemtry.assert_not_awaited()
+    assert LOST_MAC not in writes
+
+
 @pytest.mark.usefixtures("freezer")
 async def test_a_read_back_of_one_coordinator_does_not_answer_for_the_next(
     hass: HomeAssistant,
@@ -3933,7 +3975,6 @@ async def test_a_read_back_of_one_coordinator_does_not_answer_for_the_next(
 async def test_a_poll_does_not_wait_for_the_read_back_after_a_write(
     hass: HomeAssistant,
     mock_api: Mock,
-    mock_device: Mock,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:

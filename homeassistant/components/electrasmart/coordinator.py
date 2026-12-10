@@ -132,9 +132,7 @@ async def async_forget_entry(hass: HomeAssistant, entry_id: str) -> None:
     if entry_state is None:
         return
 
-    # Nothing new enters while this runs: a command that came in behind the last
-    # check would be left holding a lock this drops, and the next entry would
-    # have one of its own for the same AC.
+    # Nothing new enters while this runs.
     entry_state.closing = True
 
     try:
@@ -143,18 +141,16 @@ async def async_forget_entry(hass: HomeAssistant, entry_id: str) -> None:
             if not busy:
                 break
 
-            # Waiting for the counts to drop rather than taking the locks: a
-            # command cancelled before it took its lock is not on it, and what
-            # ends it is the cleanup its own task runs.
+            # The counts, not the locks: a cancelled command is not on one.
             await asyncio.gather(*(state.idle.wait() for state in busy))
 
         await entry_state.registry.settle_all()
-    except BaseException:
-        # Cancelled before the state was dropped, so it is still the state of an
-        # entry that can be loaded again: refusing its commands is only right
-        # for as long as this runs.
+    except asyncio.CancelledError:
+        # The platforms are already unloaded, so this completes the unload
+        # rather than raising: an entry left at UNLOAD_IN_PROGRESS cannot be
+        # loaded again. The state stays, and stays usable.
         entry_state.closing = False
-        raise
+        return
 
     states.pop(entry_id, None)
     if not states:
@@ -168,6 +164,8 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
     the coordinator fetches the telemetry and the entities read their state
     from the device they belong to.
     """
+
+    config_entry: ElectraSmartConfigEntry
 
     def __init__(
         self,
@@ -415,8 +413,16 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         left is published for the entities of this coordinator. Without it the
         AC reports the snapshot until the next poll, even though the write the
         service call made was accepted.
+
+        The task belongs to the entry, so an unload cancels a read-back that is
+        still queued for the lock or still fetching, rather than leaving it to
+        outlive the coordinator and the client it holds.
         """
-        self.hass.async_create_task(self._async_reconcile_after_a_write(mac))
+        self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_reconcile_after_a_write(mac),
+            f"{DOMAIN} reconcile {mac}",
+        )
 
     async def _async_reconcile_after_a_write(self, mac: str) -> None:
         """Read an AC back and publish what it reports.
@@ -429,7 +435,12 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         mark where it was, for the next command to clear by reading the cloud
         back itself.
         """
-        with suppress(HomeAssistantError, KeyError):
+        if mac not in self._device_by_mac:
+            # An AC this coordinator does not hold has nothing to read back, and
+            # a command of it would be command state of its own.
+            return
+
+        with suppress(HomeAssistantError):
             async with self.async_command(mac):
                 pass
 
