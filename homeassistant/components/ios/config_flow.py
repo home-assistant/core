@@ -1,9 +1,11 @@
-"""Config flow for iOS."""
+"""Config flow for the Home Assistant iOS integration."""
 
-from homeassistant.helpers import config_entry_flow
+from homeassistant.config_entries import ConfigFlow
 
 from .const import DOMAIN
 
-config_entry_flow.register_discovery_flow(
-    DOMAIN, "Home Assistant iOS", lambda hass: True
-)
+
+class IOSFlowHandler(ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for Home Assistant iOS."""
+
+    VERSION = 1

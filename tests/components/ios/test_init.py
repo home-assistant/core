@@ -1,83 +1,57 @@
-"""Tests for the iOS init file."""
+"""Tests for the Home Assistant iOS integration."""
 
-from http import HTTPStatus
-from unittest.mock import patch
+from pytest_homeassistant.common import MockConfigEntry
 
-import pytest
-from pytest_homeassistant.common import mock_component
-from pytest_homeassistant.typing import ClientSessionGenerator
-
-from homeassistant.components import ios
+from homeassistant.components.ios import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
-from homeassistant.util.file import WriteError
 
 
-@pytest.fixture(autouse=True)
-def mock_load_json():
-    """Mock load_json."""
-    with patch("homeassistant.components.ios.load_json_object", return_value={}):
-        yield
-
-
-@pytest.fixture(autouse=True)
-def mock_dependencies(hass: HomeAssistant) -> None:
-    """Mock dependencies loaded."""
-    mock_component(hass, "zeroconf")
-    mock_component(hass, "device_tracker")
-
-
-async def test_creating_entry_sets_up_sensor(hass: HomeAssistant) -> None:
-    """Test setting up iOS loads the sensor component."""
-    with patch(
-        "homeassistant.components.ios.sensor.async_setup_entry",
-        return_value=None,
-    ) as mock_setup:
-        assert await async_setup_component(hass, ios.DOMAIN, {ios.DOMAIN: {}})
-        await hass.async_block_till_done()
-
-    assert len(mock_setup.mock_calls) == 1
-
-
-async def test_configuring_ios_creates_entry(hass: HomeAssistant) -> None:
-    """Test that specifying config will create an entry."""
-    with patch(
-        "homeassistant.components.ios.async_setup_entry",
-        return_value=None,
-    ) as mock_setup:
-        await async_setup_component(hass, ios.DOMAIN, {"ios": {"push": {}}})
-        await hass.async_block_till_done()
-
-    assert len(mock_setup.mock_calls) == 1
-
-
-async def test_not_configuring_ios_not_creates_entry(hass: HomeAssistant) -> None:
-    """Test that no config will not create an entry."""
-    with patch(
-        "homeassistant.components.ios.async_setup_entry",
-        return_value=None,
-    ) as mock_setup:
-        await async_setup_component(hass, ios.DOMAIN, {"foo": "bar"})
-        await hass.async_block_till_done()
-
-    assert len(mock_setup.mock_calls) == 0
-
-
-async def test_identify_device_save_fails(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    caplog: pytest.LogCaptureFixture,
+async def test_integration_removed_repair_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
-    """Test the identify view logs why saving the device failed."""
-    assert await async_setup_component(hass, "http", {})
-    assert await async_setup_component(hass, ios.DOMAIN, {ios.DOMAIN: {}})
+    """Test the repair issue is kept while an entry is loaded and deleted on removal."""
+    config_entry_1 = MockConfigEntry(title="Example 1", domain=DOMAIN)
+    config_entry_1.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry_1.entry_id)
     await hass.async_block_till_done()
-    client = await hass_client()
+    assert config_entry_1.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
 
-    with patch(
-        "homeassistant.components.ios.save_json", side_effect=WriteError("Disk full")
-    ):
-        resp = await client.post("/api/ios/identify", json={"deviceId": "device_1"})
+    config_entry_2 = MockConfigEntry(title="Example 2", domain=DOMAIN)
+    config_entry_2.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry_2.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry_2.state is ConfigEntryState.LOADED
 
-    assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR
-    assert "Error saving device: Disk full" in caplog.text
+    await hass.config_entries.async_remove(config_entry_1.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry_1.state is ConfigEntryState.NOT_LOADED
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
+
+    await hass.config_entries.async_remove(config_entry_2.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry_2.state is ConfigEntryState.NOT_LOADED
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN) is None
+
+
+async def test_yaml_repair_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test the repair issue is created when YAML configuration is present."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
+
+
+async def test_no_repair_issue_without_configuration(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test no repair issue is created without YAML configuration or entries."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN) is None
