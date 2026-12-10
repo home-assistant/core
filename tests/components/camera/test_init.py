@@ -2,9 +2,11 @@
 
 import asyncio
 from collections.abc import Callable
+from enum import StrEnum
 import errno
 from http import HTTPStatus
 import io
+from types import ModuleType
 from typing import Any
 from unittest.mock import ANY, AsyncMock, Mock, PropertyMock, mock_open, patch
 
@@ -12,12 +14,19 @@ from aiohttp import hdrs
 import pytest
 from pytest_homeassistant.common import (
     async_fire_time_changed,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     setup_test_component_platform,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components import camera
-from homeassistant.components.camera import Camera, async_register_webrtc_provider
+from homeassistant.components.camera import (
+    Camera,
+    CameraService,
+    CameraServiceArgument,
+    async_register_webrtc_provider,
+)
 from homeassistant.components.camera.const import (
     DOMAIN,
     PREF_ORIENTATION,
@@ -30,9 +39,9 @@ from homeassistant.components.camera.prefs import get_dynamic_camera_stream_sett
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.websocket_api import TYPE_RESULT
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
@@ -185,9 +194,10 @@ async def test_get_image_without_exists_camera(hass: HomeAssistant) -> None:
             "homeassistant.helpers.entity_component.EntityComponent.get_entity",
             return_value=None,
         ),
-        pytest.raises(HomeAssistantError),
+        pytest.raises(HomeAssistantError) as exc_info,
     ):
         await camera.async_get_image(hass, "camera.demo_camera")
+    assert exc_info.value.translation_key == "camera_not_found"
 
 
 @pytest.mark.usefixtures("image_mock_url")
@@ -222,9 +232,10 @@ async def test_get_image_with_timeout(hass: HomeAssistant) -> None:
             "homeassistant.components.demo.camera.DemoCamera.async_camera_image",
             side_effect=TimeoutError,
         ),
-        pytest.raises(HomeAssistantError),
+        pytest.raises(HomeAssistantError) as exc_info,
     ):
         await camera.async_get_image(hass, "camera.demo_camera")
+    assert exc_info.value.translation_key == "image_unavailable"
 
 
 @pytest.mark.usefixtures("image_mock_url")
@@ -235,9 +246,10 @@ async def test_get_image_fails(hass: HomeAssistant) -> None:
             "homeassistant.components.demo.camera.DemoCamera.async_camera_image",
             return_value=None,
         ),
-        pytest.raises(HomeAssistantError),
+        pytest.raises(HomeAssistantError) as exc_info,
     ):
         await camera.async_get_image(hass, "camera.demo_camera")
+    assert exc_info.value.translation_key == "image_unavailable"
 
 
 @pytest.mark.usefixtures("mock_camera")
@@ -254,10 +266,10 @@ async def test_snapshot_service(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_SNAPSHOT,
+            CameraService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "camera.demo_camera",
-                camera.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -284,10 +296,10 @@ async def test_snapshot_service_entity_id_variable_removed(hass: HomeAssistant) 
     ):
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_SNAPSHOT,
+            CameraService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "camera.demo_camera",
-                camera.ATTR_FILENAME: "/test/snapshot_{{ entity_id }}.jpg",
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.FILENAME: "/test/snapshot_{{ entity_id }}.jpg",
             },
             blocking=True,
         )
@@ -312,10 +324,10 @@ async def test_snapshot_service_not_allowed_path(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_SNAPSHOT,
+            CameraService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "camera.demo_camera",
-                camera.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -348,10 +360,10 @@ async def test_snapshot_service_write_error(
     ):
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_SNAPSHOT,
+            CameraService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "camera.demo_camera",
-                camera.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -376,10 +388,10 @@ async def test_snapshot_service_timeout(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_SNAPSHOT,
+            CameraService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "camera.demo_camera",
-                camera.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -628,13 +640,13 @@ async def test_prefs_follow_entity_id_change(
 async def test_play_stream_service_no_source(hass: HomeAssistant) -> None:
     """Test camera play_stream service."""
     data = {
-        ATTR_ENTITY_ID: "camera.demo_camera",
-        camera.ATTR_MEDIA_PLAYER: "media_player.test",
+        TargetKey.ENTITY_ID: "camera.demo_camera",
+        CameraServiceArgument.MEDIA_PLAYER: "media_player.test",
     }
     with pytest.raises(HomeAssistantError):
         # Call service
         await hass.services.async_call(
-            camera.DOMAIN, camera.SERVICE_PLAY_STREAM, data, blocking=True
+            camera.DOMAIN, CameraService.PLAY_STREAM, data, blocking=True
         )
 
 
@@ -655,10 +667,10 @@ async def test_handle_play_stream_service(
         # Call service
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_PLAY_STREAM,
+            CameraService.PLAY_STREAM,
             {
-                ATTR_ENTITY_ID: "camera.demo_camera",
-                camera.ATTR_MEDIA_PLAYER: "media_player.test",
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.MEDIA_PLAYER: "media_player.test",
             },
             blocking=True,
         )
@@ -718,10 +730,10 @@ async def test_record_service_not_supported(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_RECORD,
+            CameraService.RECORD,
             {
-                ATTR_ENTITY_ID: "camera.demo_camera",
-                camera.CONF_FILENAME: "/test/recording.mp4",
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.FILENAME: "/test/recording.mp4",
             },
             blocking=True,
         )
@@ -743,10 +755,10 @@ async def test_record_service(hass: HomeAssistant) -> None:
         # Call service
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_RECORD,
+            CameraService.RECORD,
             {
-                ATTR_ENTITY_ID: "camera.demo_camera",
-                camera.ATTR_FILENAME: "/test/recording.mpg",
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.FILENAME: "/test/recording.mpg",
             },
             blocking=True,
         )
@@ -1275,10 +1287,10 @@ async def test_snapshot_service_webrtc_provider(
         # WebRTC is not supporting get_image and the default implementation returns None
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_SNAPSHOT,
+            CameraService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: camera_obj.entity_id,
-                camera.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: camera_obj.entity_id,
+                CameraServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -1294,10 +1306,10 @@ async def test_snapshot_service_webrtc_provider(
         webrtc_get_image_mock.return_value = b"Images bytes"
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_SNAPSHOT,
+            CameraService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: camera_obj.entity_id,
-                camera.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: camera_obj.entity_id,
+                CameraServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -1315,10 +1327,10 @@ async def test_snapshot_service_webrtc_provider(
 
         await hass.services.async_call(
             camera.DOMAIN,
-            camera.SERVICE_SNAPSHOT,
+            CameraService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: camera_obj.entity_id,
-                camera.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: camera_obj.entity_id,
+                CameraServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -1492,3 +1504,91 @@ async def test_camera_prefs_update_provider_callback_error(
     assert msg["success"]
     assert msg["result"][PREF_PRELOAD_STREAM] is True
     mock_prefs_update.assert_called_once_with(camera_obj)
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(CameraServiceArgument.FILENAME, "ATTR_", id="ATTR_FILENAME"),
+        pytest.param(CameraServiceArgument.DURATION, "CONF_", id="CONF_DURATION"),
+        pytest.param(CameraServiceArgument.LOOKBACK, "CONF_", id="CONF_LOOKBACK"),
+        pytest.param(CameraServiceArgument.FORMAT, "ATTR_", id="ATTR_FORMAT"),
+        pytest.param(
+            CameraServiceArgument.MEDIA_PLAYER, "ATTR_", id="ATTR_MEDIA_PLAYER"
+        ),
+        pytest.param(CameraService.PLAY_STREAM, "SERVICE_", id="SERVICE_PLAY_STREAM"),
+        pytest.param(CameraService.RECORD, "SERVICE_", id="SERVICE_RECORD"),
+        pytest.param(CameraService.SNAPSHOT, "SERVICE_", id="SERVICE_SNAPSHOT"),
+    ],
+)
+@pytest.mark.parametrize("module", [camera, camera.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "SERVICE_DISABLE_MOTION",
+            "CameraService.DISABLE_MOTION_DETECTION",
+            CameraService.DISABLE_MOTION_DETECTION,
+            id="SERVICE_DISABLE_MOTION",
+        ),
+        pytest.param(
+            "SERVICE_ENABLE_MOTION",
+            "CameraService.ENABLE_MOTION_DETECTION",
+            CameraService.ENABLE_MOTION_DETECTION,
+            id="SERVICE_ENABLE_MOTION",
+        ),
+    ],
+)
+@pytest.mark.parametrize("module", [camera, camera.const])
+def test_deprecated_renamed_constants(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: CameraService,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants that do not match the enum member name."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(CameraService.TURN_OFF, id="SERVICE_TURN_OFF"),
+        pytest.param(CameraService.TURN_ON, id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: CameraService,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, camera, replacement, "SERVICE_", "2028.2.0"
+    )
+
+
+def test_deprecated_conf_filename(caplog: pytest.LogCaptureFixture) -> None:
+    """Test the deprecated re-export of CONF_FILENAME."""
+    import_and_test_deprecated_constant(
+        caplog,
+        camera,
+        "CONF_FILENAME",
+        "CameraServiceArgument.FILENAME",
+        CameraServiceArgument.FILENAME,
+        "2028.2.0",
+    )

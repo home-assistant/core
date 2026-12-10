@@ -23,14 +23,22 @@ _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 0
 
 _COMMAND_CODE_TO_EVENT_TYPE: dict[LGTVCode, str] = {
+    LGTVCode.APP: "app",
     LGTVCode.ASPECT: "aspect",
+    LGTVCode.AUDIO_DESCRIPTION: "audio_description",
+    LGTVCode.AUTO_CONFIG: "auto_config",
+    LGTVCode.AV_MODE: "av_mode",
     LGTVCode.BACK: "back",
     LGTVCode.BLUE: "blue",
     LGTVCode.CHANNEL_DOWN: "channel_down",
+    LGTVCode.CHANNEL_LIST: "channel_list",
     LGTVCode.CHANNEL_UP: "channel_up",
+    LGTVCode.DASH: "dash",
     LGTVCode.EXIT: "exit",
     LGTVCode.EZ_ADJUST: "ez_adjust",
     LGTVCode.FAST_FORWARD: "fast_forward",
+    LGTVCode.FAVORITE: "favorite",
+    LGTVCode.FLASHBACK: "flashback",
     LGTVCode.GREEN: "green",
     LGTVCode.GUIDE: "guide",
     LGTVCode.HDMI_1: "hdmi_1",
@@ -42,8 +50,10 @@ _COMMAND_CODE_TO_EVENT_TYPE: dict[LGTVCode, str] = {
     LGTVCode.INPUT: "input",
     LGTVCode.IN_START: "in_start",
     LGTVCode.LIST: "list",
+    LGTVCode.LIVE_MENU: "live_menu",
     LGTVCode.MENU: "menu",
     LGTVCode.MUTE: "mute",
+    LGTVCode.MY_APPS: "my_apps",
     LGTVCode.NAV_DOWN: "down",
     LGTVCode.NAV_LEFT: "left",
     LGTVCode.NAV_RIGHT: "right",
@@ -60,17 +70,30 @@ _COMMAND_CODE_TO_EVENT_TYPE: dict[LGTVCode, str] = {
     LGTVCode.NUM_9: "num_9",
     LGTVCode.OK: "ok",
     LGTVCode.PAUSE: "pause",
+    LGTVCode.PICTURE_MODE: "picture_mode",
+    LGTVCode.PIP: "pip",
     LGTVCode.PLAY: "play",
     LGTVCode.POWER: "power",
     LGTVCode.POWER_OFF: "power_off",
     LGTVCode.POWER_ON: "power_on",
+    LGTVCode.PROGRAM_GUIDE: "program_guide",
+    LGTVCode.RECENT: "recent",
+    LGTVCode.RECORD: "record",
     LGTVCode.RED: "red",
     LGTVCode.REWIND: "rewind",
     LGTVCode.SAP: "sap",
     LGTVCode.SETTINGS: "settings",
+    LGTVCode.SIMPLINK: "simplink",
+    LGTVCode.SLEEP: "sleep",
+    LGTVCode.SOUND_MODE: "sound_mode",
     LGTVCode.STOP: "stop",
     LGTVCode.SUBTITLE: "subtitle",
     LGTVCode.TEXT: "text",
+    LGTVCode.TEXT_OPTION: "text_option",
+    LGTVCode.THREE_D: "three_d",
+    LGTVCode.TV: "tv",
+    LGTVCode.TV_PC: "tv_pc",
+    LGTVCode.USER_GUIDE: "user_guide",
     LGTVCode.VOLUME_DOWN: "volume_down",
     LGTVCode.VOLUME_UP: "volume_up",
     LGTVCode.YELLOW: "yellow",
@@ -105,14 +128,14 @@ class LgIrReceivedCommandEvent(LgIrEntity, InfraredReceiverConsumerEntity, Event
 
     @callback
     @override
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Handle a received IR signal."""
         nec_command = NECCommand.from_raw_timings(signal.timings)
         if nec_command is None:
-            return
+            return False
 
         if nec_command.address != LG_ADDRESS:
-            return
+            return False
 
         try:
             command_code = LGTVCode(nec_command.command)
@@ -131,3 +154,4 @@ class LgIrReceivedCommandEvent(LgIrEntity, InfraredReceiverConsumerEntity, Event
 
         self._trigger_event(event_type)
         self.async_write_ha_state()
+        return True

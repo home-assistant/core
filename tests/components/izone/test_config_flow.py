@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Generator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, _Call, call, patch
 
 import pizone
 from pizone import ControllerEndpoint
@@ -13,6 +13,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.components.izone import config_flow, discovery as izone_discovery
 from homeassistant.components.izone.const import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -908,10 +909,22 @@ async def test_homekit_resolves_uid_via_discover_endpoint(
     assert result["result"].unique_id == "000000001"
 
 
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        pytest.param(pizone.VerifyFailure.NO_REPLY, "cannot_connect", id="no-reply"),
+        pytest.param(
+            pizone.VerifyFailure.UNREADABLE, "unreadable_reply", id="unreadable"
+        ),
+        pytest.param(
+            pizone.VerifyFailure.OTHER_UID, "other_controller", id="other-uid"
+        ),
+    ],
+)
 async def test_homekit_aborts_when_controller_does_not_verify(
-    hass: HomeAssistant,
+    hass: HomeAssistant, failure: pizone.VerifyFailure, reason: str
 ) -> None:
-    """HomeKit aborts with cannot_connect when the UID's address fails the HTTP check."""
+    """HomeKit aborts with the reason the UID's address failed the HTTP check."""
     with (
         patch(
             "homeassistant.components.izone.discovery.async_discover_all_endpoints",
@@ -921,7 +934,7 @@ async def test_homekit_aborts_when_controller_does_not_verify(
             "homeassistant.components.izone.discovery.async_discover_endpoint",
             new=AsyncMock(
                 side_effect=pizone.EndpointVerifyError(
-                    "192.0.2.1", pizone.VerifyFailure.NO_REPLY, uid="000000001"
+                    "192.0.2.1", failure, uid="000000001"
                 )
             ),
         ),
@@ -933,7 +946,7 @@ async def test_homekit_aborts_when_controller_does_not_verify(
         )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
+    assert result["reason"] == reason
 
 
 async def test_homekit_aborts_when_discovery_bind_fails(hass: HomeAssistant) -> None:
@@ -1324,38 +1337,6 @@ async def test_homekit_aborts_for_ignored_uid(
     mock_discover_one.assert_not_called()
 
 
-async def test_async_migrate_entry_discovers_legacy_domain(
-    hass: HomeAssistant,
-    mock_create_discovery: AsyncMock,
-    mock_discovery_service: Mock,
-) -> None:
-    """v1→v2.2 migrate discovers and writes UID + CONF_HOST (ConfigEntryNotReady retries)."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        version=1,
-        unique_id=DOMAIN,
-        title="iZone Aircon",
-        data={"host": "192.0.2.1"},
-    )
-    entry.add_to_hass(hass)
-    mock_discovery_service.discover_all = AsyncMock(
-        return_value=[ControllerEndpoint(uid="000000001", host="192.0.2.10")]
-    )
-
-    with patch(
-        "homeassistant.components.izone.async_setup_entry",
-        return_value=None,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert entry.version == 2
-    assert entry.minor_version == 2
-    assert entry.unique_id == "000000001"
-    assert entry.data == {CONF_HOST: "192.0.2.10"}
-    assert entry.title == "iZone 000000001"
-
-
 @pytest.mark.usefixtures("mock_entry_setup")
 async def test_user_menu_always_offers_search_and_host(
     hass: HomeAssistant,
@@ -1549,20 +1530,39 @@ async def test_user_manual_host_ignored_uid_confirms_without_unique_id(
     assert entries[0].source != config_entries.SOURCE_IGNORE
 
 
+INVALID_HOST_CASES = [
+    pytest.param("   ", {CONF_HOST: "required"}, id="empty"),
+    pytest.param("http://192.0.2.1", {CONF_HOST: "invalid_host"}, id="url"),
+    pytest.param("192.0.2.1:80", {CONF_HOST: "invalid_host"}, id="port"),
+    pytest.param("2001:db8::1", {CONF_HOST: "ipv6_not_supported"}, id="ipv6"),
+    pytest.param(
+        "[2001:db8::1]", {CONF_HOST: "ipv6_not_supported"}, id="ipv6-brackets"
+    ),
+]
+
+
 @pytest.mark.usefixtures("mock_entry_setup")
-async def test_user_manual_host_empty_rejected_by_schema(hass: HomeAssistant) -> None:
-    """Whitespace-only host is a required-field error."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await async_choose_manual_host(hass, result)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: "   "}
-    )
+@pytest.mark.parametrize(("typed_host", "errors"), INVALID_HOST_CASES)
+async def test_user_manual_host_invalid_rejected(
+    hass: HomeAssistant, typed_host: str, errors: dict[str, str]
+) -> None:
+    """A host that can't be probed is a field error, without a probe."""
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(),
+    ) as mock_probe:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_choose_manual_host(hass, result)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: typed_host}
+        )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "manual_host"
-    assert result["errors"] == {CONF_HOST: "required"}
+    assert result["errors"] == errors
+    mock_probe.assert_not_awaited()
 
     await _async_submit_reachable_host(
         hass, result, create_mock_controller("000000001", "192.0.2.55")
@@ -1570,15 +1570,25 @@ async def test_user_manual_host_empty_rejected_by_schema(hass: HomeAssistant) ->
 
 
 @pytest.mark.usefixtures("mock_entry_setup")
-async def test_user_manual_host_unreachable(hass: HomeAssistant) -> None:
-    """Unreachable host redisplays the form with cannot_connect."""
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        pytest.param(pizone.VerifyFailure.NO_REPLY, "cannot_connect", id="no-reply"),
+        pytest.param(
+            pizone.VerifyFailure.UNRESOLVED, "host_unresolved", id="unresolved"
+        ),
+        pytest.param(
+            pizone.VerifyFailure.UNREADABLE, "unreadable_reply", id="unreadable"
+        ),
+    ],
+)
+async def test_user_manual_host_unreachable(
+    hass: HomeAssistant, failure: pizone.VerifyFailure, error: str
+) -> None:
+    """A host that fails the HTTP check redisplays the form with the reason."""
     with patch(
         "homeassistant.components.izone.discovery.async_discover_by_host",
-        new=AsyncMock(
-            side_effect=pizone.EndpointVerifyError(
-                "192.0.2.99", pizone.VerifyFailure.NO_REPLY
-            )
-        ),
+        new=AsyncMock(side_effect=pizone.EndpointVerifyError("192.0.2.99", failure)),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -1590,41 +1600,162 @@ async def test_user_manual_host_unreachable(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "manual_host"
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": error}
 
     await _async_submit_reachable_host(
         hass, result, create_mock_controller("000000001", "192.0.2.99")
     )
 
 
-@pytest.mark.usefixtures("mock_entry_setup")
-async def test_user_manual_host_already_configured_stays_on_form(
-    hass: HomeAssistant,
-) -> None:
-    """Loaded entry for the probed UID redisplays Enter host with an error."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="000000001",
-        data={CONF_HOST: "10.0.0.90"},
-        version=2,
-    ).add_to_hass(hass)
-    controller = create_mock_controller("000000001", "10.0.0.90")
-
-    with patch_discovered_controllers(controller):
+async def _async_manual_host_for_configured(
+    hass: HomeAssistant, typed_host: str
+) -> config_entries.ConfigFlowResult:
+    """Submit Enter host with a host that reaches controller 000000001."""
+    endpoint = ControllerEndpoint(uid="000000001", host="192.0.2.1")
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(return_value=endpoint),
+    ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
         )
         result = await async_choose_manual_host(hass, result)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_HOST: "10.0.0.90"}
+        return await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: typed_host}
         )
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "manual_host"
-    assert result["errors"] == {"base": "already_configured"}
 
-    await _async_submit_reachable_host(
-        hass, result, create_mock_controller("000000002", "10.0.0.91")
+@pytest.mark.usefixtures("mock_entry_setup")
+async def test_user_manual_host_configured_same_host_aborts(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Enter host with a configured controller's stored host aborts unchanged."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await _async_manual_host_for_configured(hass, "192.0.2.1")
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data == {CONF_HOST: "192.0.2.1"}
+    mock_reload.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+@pytest.mark.parametrize(
+    ("state", "host_name_calls", "reloaded"),
+    [
+        pytest.param(
+            ConfigEntryState.LOADED,
+            [call("000000001", "izone.example")],
+            False,
+            id="loaded",
+        ),
+        pytest.param(ConfigEntryState.SETUP_RETRY, [], True, id="setup-retry"),
+    ],
+)
+async def test_user_manual_host_configured_new_host_updates_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    state: ConfigEntryState,
+    host_name_calls: list[_Call],
+    reloaded: bool,
+) -> None:
+    """Enter host with a new host for a configured controller offers to save it."""
+    mock_config_entry.add_to_hass(hass)
+    mock_config_entry.mock_state(hass, state)
+
+    result = await _async_manual_host_for_configured(hass, "izone.example")
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_update_host"
+    assert result["description_placeholders"] == {
+        "controller_uid": "000000001",
+        "title": "iZone 000000001",
+        "old_host": "192.0.2.1",
+        "new_host": "izone.example",
+    }
+
+    service = Mock()
+    with (
+        patch(
+            "homeassistant.components.izone.discovery.async_ensure_discovery",
+            new=AsyncMock(return_value=service),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert result["description_placeholders"] == {"title": "iZone 000000001"}
+    assert mock_config_entry.data == {CONF_HOST: "izone.example"}
+    assert service.set_host_name.call_args_list == host_name_calls
+    assert mock_reload.called is reloaded
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+async def test_user_manual_host_configured_without_host_saves_it(
+    hass: HomeAssistant,
+) -> None:
+    """Enter host saves the host of an upgraded entry that has none, unasked."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="iZone 000000001",
+        unique_id="000000001",
+        data={},
+        version=2,
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await _async_manual_host_for_configured(hass, "izone.example")
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert result["description_placeholders"] == {"title": "iZone 000000001"}
+    assert entry.data == {CONF_HOST: "izone.example"}
+    mock_reload.assert_called_once_with(entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_user_manual_host_fixes_entry_in_setup_retry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_controller: Mock,
+    mock_discovery_service: Mock,
+) -> None:
+    """Saving a working host for an entry that can't connect loads it at once."""
+    mock_discovery_service.create_controller.side_effect = [
+        pizone.EndpointVerifyError("192.0.2.1", pizone.VerifyFailure.NO_REPLY),
+        mock_controller,
+    ]
+    mock_config_entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    mock_discovery_service.discover_by_host = AsyncMock(
+        return_value=ControllerEndpoint(uid="000000001", host="192.0.2.77")
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "izone.example"}
+    )
+    assert result["step_id"] == "confirm_update_host"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data == {CONF_HOST: "izone.example"}
+    assert mock_discovery_service.create_controller.await_args.args == (
+        "000000001",
+        "izone.example",
     )
 
 
@@ -1652,30 +1783,6 @@ async def test_user_manual_host_unpaired_stays_on_form(hass: HomeAssistant) -> N
     )
 
 
-@pytest.mark.usefixtures("mock_entry_setup")
-async def test_user_manual_host_claimed_stays_on_form(hass: HomeAssistant) -> None:
-    """Claimed controller on the discovery service redisplays Enter host."""
-    with patch(
-        "homeassistant.components.izone.discovery.async_discover_by_host",
-        new=AsyncMock(side_effect=pizone.ControllerAlreadyClaimedError("claimed")),
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": config_entries.SOURCE_USER}
-        )
-        result = await async_choose_manual_host(hass, result)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_HOST: "192.0.2.1"}
-        )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "manual_host"
-    assert result["errors"] == {"base": "already_configured"}
-
-    await _async_submit_reachable_host(
-        hass, result, create_mock_controller("000000001", "192.0.2.1")
-    )
-
-
 async def test_user_manual_host_discovery_bind_fails(hass: HomeAssistant) -> None:
     """UDP bind failure during Enter host probe aborts discovery_failed."""
     with patch(
@@ -1695,10 +1802,10 @@ async def test_user_manual_host_discovery_bind_fails(hass: HomeAssistant) -> Non
 
 
 @pytest.mark.usefixtures("mock_entry_setup")
-async def test_user_manual_host_handoff_by_uid_when_typed_host_differs(
+async def test_user_manual_host_typed_name_replaces_shelf_card(
     hass: HomeAssistant,
 ) -> None:
-    """Typed alias that probes to the shelf host hands off without replacing the card."""
+    """A typed name for a controller on the shelf replaces its card, keeping the name."""
     controller = create_mock_controller("000000001", "192.0.2.55")
     endpoint = endpoint_from_controller(controller)
     with (
@@ -1723,10 +1830,94 @@ async def test_user_manual_host_handoff_by_uid_when_typed_host_differs(
             host_form["flow_id"], {CONF_HOST: "izone.example"}
         )
 
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "continue_setup"
+        assert shelf_flow_id not in hass.config_entries.flow._progress
+        result = await hass.config_entries.flow.async_configure(
+            result["next_flow"][1], {}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "000000001"
+    assert result["data"] == {CONF_HOST: "izone.example"}
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+async def test_user_manual_host_typed_ip_replaces_name_shelf_card(
+    hass: HomeAssistant,
+) -> None:
+    """A typed IP replaces a card an earlier Enter host shelved with a name."""
+    shelf = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000001",
+        },
+        data={CONF_HOST: "izone.example"},
+    )
+    endpoint = ControllerEndpoint(uid="000000001", host="192.0.2.55")
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(return_value=endpoint),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_choose_manual_host(hass, result)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.55"}
+        )
+
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "continue_setup"
-    assert result["next_flow"] == (config_entries.FlowType.CONFIG_FLOW, shelf_flow_id)
-    assert shelf_flow_id in hass.config_entries.flow._progress
+    assert shelf["flow_id"] not in hass.config_entries.flow._progress
+    result = await hass.config_entries.flow.async_configure(result["next_flow"][1], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "000000001"
+    assert result["data"] == {CONF_HOST: "192.0.2.55"}
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+async def test_user_manual_host_probe_shelved_same_host(hass: HomeAssistant) -> None:
+    """A card the probe itself shelved at the typed host is kept and handed off."""
+    endpoint = ControllerEndpoint(uid="000000001", host="192.0.2.55")
+    shelf_flow_ids: list[str] = []
+
+    async def _probe_and_discover(hass: HomeAssistant, host: str) -> ControllerEndpoint:
+        shelf = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "unique_id": endpoint.uid,
+            },
+            data={CONF_HOST: host},
+        )
+        shelf_flow_ids.append(shelf["flow_id"])
+        return endpoint
+
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(side_effect=_probe_and_discover),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_choose_manual_host(hass, result)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.55"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "continue_setup"
+    assert result["next_flow"] == (
+        config_entries.FlowType.CONFIG_FLOW,
+        shelf_flow_ids[0],
+    )
+    assert [
+        flow["flow_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    ] == shelf_flow_ids
 
 
 @pytest.mark.usefixtures("mock_entry_setup")
@@ -1763,3 +1954,382 @@ async def test_user_manual_host_shelve_miss_stays_on_form(
     await _async_submit_reachable_host(
         hass, result, create_mock_controller("000000001", "192.0.2.55")
     )
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+@pytest.mark.parametrize(
+    "typed_host",
+    [
+        pytest.param("192.0.2.77", id="ip"),
+        pytest.param("izone.example", id="hostname"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("state", "host_name_called", "reloaded"),
+    [
+        pytest.param(ConfigEntryState.LOADED, True, False, id="loaded"),
+        pytest.param(ConfigEntryState.SETUP_RETRY, False, True, id="setup-retry"),
+    ],
+)
+async def test_reconfigure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    typed_host: str,
+    state: ConfigEntryState,
+    host_name_called: bool,
+    reloaded: bool,
+) -> None:
+    """Reconfigure stores the typed host when it reaches the same controller."""
+    mock_config_entry.add_to_hass(hass)
+    mock_config_entry.mock_state(hass, state)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["description_placeholders"] == {"controller_uid": "000000001"}
+
+    endpoint = ControllerEndpoint(uid="000000001", host="192.0.2.77")
+    service = Mock()
+    with (
+        patch(
+            "homeassistant.components.izone.discovery.async_discover_by_host",
+            new=AsyncMock(return_value=endpoint),
+        ) as mock_probe,
+        patch(
+            "homeassistant.components.izone.discovery.async_ensure_discovery",
+            new=AsyncMock(return_value=service),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: f" {typed_host} "}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data == {CONF_HOST: typed_host}
+    mock_probe.assert_awaited_once_with(hass, typed_host)
+    assert service.set_host_name.call_args_list == (
+        [call("000000001", typed_host)] if host_name_called else []
+    )
+    assert mock_reload.called is reloaded
+
+
+async def _async_reconfigure_to_original_controller(
+    hass: HomeAssistant,
+    result: config_entries.ConfigFlowResult,
+    entry: MockConfigEntry,
+) -> None:
+    """Submit an address that reaches the entry's controller and assert success."""
+    endpoint = ControllerEndpoint(uid="000000001", host="192.0.2.77")
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(return_value=endpoint),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.77"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {CONF_HOST: "192.0.2.77"}
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+@pytest.mark.parametrize(
+    ("lookup", "errors"),
+    [
+        pytest.param(
+            AsyncMock(
+                side_effect=pizone.EndpointVerifyError(
+                    "192.0.2.99", pizone.VerifyFailure.NO_REPLY
+                )
+            ),
+            {"base": "cannot_connect"},
+            id="no-reply",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=pizone.EndpointVerifyError(
+                    "192.0.2.99", pizone.VerifyFailure.UNRESOLVED
+                )
+            ),
+            {"base": "host_unresolved"},
+            id="unresolved",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=pizone.EndpointVerifyError(
+                    "192.0.2.99", pizone.VerifyFailure.UNREADABLE
+                )
+            ),
+            {"base": "unreadable_reply"},
+            id="unreadable",
+        ),
+        pytest.param(
+            AsyncMock(side_effect=pizone.UnpairedBridgeError("unpaired")),
+            {"base": "unpaired_bridge"},
+            id="unpaired",
+        ),
+    ],
+)
+async def test_reconfigure_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    lookup: AsyncMock,
+    errors: dict[str, str],
+) -> None:
+    """Probe failures stay on the reconfigure form and leave the entry unchanged."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=lookup,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.99"}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == errors
+    assert mock_config_entry.data == {CONF_HOST: "192.0.2.1"}
+
+    await _async_reconfigure_to_original_controller(hass, result, mock_config_entry)
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+@pytest.mark.parametrize(("typed_host", "errors"), INVALID_HOST_CASES)
+async def test_reconfigure_invalid_host(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    typed_host: str,
+    errors: dict[str, str],
+) -> None:
+    """A host that can't be probed is a field error, without a probe."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(),
+    ) as mock_probe:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: typed_host}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == errors
+    mock_probe.assert_not_awaited()
+
+    await _async_reconfigure_to_original_controller(hass, result, mock_config_entry)
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+@pytest.mark.parametrize(
+    ("source", "data", "error"),
+    [
+        pytest.param(
+            config_entries.SOURCE_USER,
+            {CONF_HOST: "192.0.2.88"},
+            "wrong_controller_configured",
+            id="configured-same-host",
+        ),
+        pytest.param(
+            config_entries.SOURCE_IGNORE,
+            {},
+            "wrong_controller_ignored",
+            id="ignored",
+        ),
+    ],
+)
+async def test_reconfigure_other_known_controller(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+    data: dict[str, str],
+    error: str,
+) -> None:
+    """A known controller already at the typed host is reported and left unchanged."""
+    mock_config_entry.add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN, unique_id="000000002", source=source, data=data, version=2
+    )
+    other.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    endpoint = ControllerEndpoint(uid="000000002", host="192.0.2.88")
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(return_value=endpoint),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.88"}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+    assert result["description_placeholders"] == {
+        "controller_uid": "000000001",
+        "host": "192.0.2.88",
+        "found_uid": "000000002",
+    }
+    assert other.data == data
+    assert mock_config_entry.data == {CONF_HOST: "192.0.2.1"}
+
+    await _async_reconfigure_to_original_controller(hass, result, mock_config_entry)
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+@pytest.mark.parametrize(
+    ("other_data", "state", "host_name_calls", "reloaded"),
+    [
+        pytest.param(
+            {CONF_HOST: "192.0.2.88"},
+            ConfigEntryState.LOADED,
+            [call("000000002", "izone2.example")],
+            False,
+            id="loaded",
+        ),
+        pytest.param(
+            {CONF_HOST: "192.0.2.88"},
+            ConfigEntryState.SETUP_RETRY,
+            [],
+            True,
+            id="setup-retry",
+        ),
+        pytest.param({}, ConfigEntryState.SETUP_RETRY, [], True, id="no-host"),
+    ],
+)
+async def test_reconfigure_other_configured_new_host_updates_it(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    other_data: dict[str, str],
+    state: ConfigEntryState,
+    host_name_calls: list[_Call],
+    reloaded: bool,
+) -> None:
+    """A new host for another configured controller is saved to that controller."""
+    mock_config_entry.add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        title="iZone 000000002",
+        unique_id="000000002",
+        data=other_data,
+        version=2,
+    )
+    other.add_to_hass(hass)
+    other.mock_state(hass, state)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    endpoint = ControllerEndpoint(uid="000000002", host="192.0.2.88")
+    service = Mock()
+    with (
+        patch(
+            "homeassistant.components.izone.discovery.async_discover_by_host",
+            new=AsyncMock(return_value=endpoint),
+        ),
+        patch(
+            "homeassistant.components.izone.discovery.async_ensure_discovery",
+            new=AsyncMock(return_value=service),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "izone2.example"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert result["description_placeholders"] == {"title": "iZone 000000002"}
+    assert other.data == {CONF_HOST: "izone2.example"}
+    assert mock_config_entry.data == {CONF_HOST: "192.0.2.1"}
+    assert service.set_host_name.call_args_list == host_name_calls
+    assert mock_reload.called is reloaded
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+async def test_reconfigure_new_controller(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """A new controller at the typed host is reported and shelved with that host."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    endpoint = ControllerEndpoint(uid="000000002", host="192.0.2.88")
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(return_value=endpoint),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "izone2.example"}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "wrong_controller_new"}
+    shelf = [
+        flow
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        if flow["context"]["source"] == config_entries.SOURCE_INTEGRATION_DISCOVERY
+    ]
+    assert [
+        (flow["context"]["unique_id"], flow["context"]["title_placeholders"]["host"])
+        for flow in shelf
+    ] == [("000000002", "izone2.example")]
+
+    await _async_reconfigure_to_original_controller(hass, result, mock_config_entry)
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+async def test_reconfigure_new_controller_already_shelved(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """A shelf card that already has the typed host is kept, not replaced."""
+    mock_config_entry.add_to_hass(hass)
+    shelf = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000002",
+        },
+        data={CONF_HOST: "192.0.2.88"},
+    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    endpoint = ControllerEndpoint(uid="000000002", host="192.0.2.88")
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(return_value=endpoint),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.88"}
+        )
+
+    assert result["errors"] == {"base": "wrong_controller_new"}
+    assert [
+        flow["flow_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        if flow["context"]["source"] == config_entries.SOURCE_INTEGRATION_DISCOVERY
+    ] == [shelf["flow_id"]]
+
+    await _async_reconfigure_to_original_controller(hass, result, mock_config_entry)
+
+
+async def test_reconfigure_discovery_bind_fails(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """UDP bind failure during the reconfigure probe aborts discovery_failed."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    with patch(
+        "homeassistant.components.izone.discovery.async_discover_by_host",
+        new=AsyncMock(side_effect=OSError("bind failed")),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.77"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "discovery_failed"
+    assert mock_config_entry.data == {CONF_HOST: "192.0.2.1"}

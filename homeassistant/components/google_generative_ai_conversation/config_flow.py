@@ -5,10 +5,10 @@ from functools import partial
 import logging
 from typing import Any, cast, override
 
+import aiohttp
 from google import genai
 from google.genai.errors import APIError, ClientError
 import probatio
-from requests.exceptions import Timeout
 
 from homeassistant import data_entry_flow
 from homeassistant.config_entries import (
@@ -49,8 +49,10 @@ from .const import (
     CONF_TOP_K,
     CONF_TOP_P,
     CONF_USE_GOOGLE_SEARCH_TOOL,
+    CONF_VOICE,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_STT_PROMPT,
     DEFAULT_TITLE,
@@ -60,6 +62,7 @@ from .const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
+    RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_STT_MODEL,
     RECOMMENDED_STT_OPTIONS,
@@ -71,7 +74,9 @@ from .const import (
     RECOMMENDED_TTS_MODEL,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_USE_GOOGLE_SEARCH_TOOL,
+    RECOMMENDED_VOICE,
     TIMEOUT_MILLIS,
+    VOICES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -91,21 +96,24 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
     client = await hass.async_add_executor_job(
         partial(genai.Client, api_key=data[CONF_API_KEY])
     )
-    await client.aio.models.list(
-        config={
-            "http_options": {
-                "timeout": TIMEOUT_MILLIS,
-            },
-            "query_base": True,
-        }
-    )
+    try:
+        await client.aio.models.list(
+            config={
+                "http_options": {
+                    "timeout": TIMEOUT_MILLIS,
+                },
+                "query_base": True,
+            }
+        )
+    finally:
+        await client.aio.aclose()
 
 
 class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Google Generative AI Conversation."""
 
     VERSION = 2
-    MINOR_VERSION = 4
+    MINOR_VERSION = 5
 
     async def async_step_api(
         self, user_input: dict[str, Any] | None = None
@@ -116,7 +124,7 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
             self._async_abort_entries_match(user_input)
             try:
                 await validate_input(self.hass, user_input)
-            except (APIError, Timeout) as err:
+            except (APIError, TimeoutError, aiohttp.ClientError) as err:
                 if isinstance(err, ClientError) and "API_KEY_INVALID" in str(err):
                     errors["base"] = "invalid_auth"
                 else:
@@ -156,6 +164,12 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
                             "subentry_type": "stt",
                             "data": RECOMMENDED_STT_OPTIONS,
                             "title": DEFAULT_STT_NAME,
+                            "unique_id": None,
+                        },
+                        {
+                            "subentry_type": "live",
+                            "data": RECOMMENDED_LIVE_OPTIONS,
+                            "title": DEFAULT_LIVE_NAME,
                             "unique_id": None,
                         },
                     ],
@@ -210,6 +224,7 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
             "stt": LLMSubentryFlowHandler,
             "tts": LLMSubentryFlowHandler,
             "ai_task_data": LLMSubentryFlowHandler,
+            "live": LLMSubentryFlowHandler,
         }
 
 
@@ -245,6 +260,8 @@ class LLMSubentryFlowHandler(ConfigSubentryFlow):
                     options = RECOMMENDED_AI_TASK_OPTIONS.copy()
                 elif self._subentry_type == "stt":
                     options = RECOMMENDED_STT_OPTIONS.copy()
+                elif self._subentry_type == "live":
+                    options = RECOMMENDED_LIVE_OPTIONS.copy()
                 else:
                     options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
             else:
@@ -316,6 +333,8 @@ async def google_generative_ai_config_option_schema(
             default_name = DEFAULT_AI_TASK_NAME
         elif subentry_type == "stt":
             default_name = DEFAULT_STT_NAME
+        elif subentry_type == "live":
+            default_name = DEFAULT_LIVE_NAME
         else:
             default_name = DEFAULT_CONVERSATION_NAME
         schema: dict[probatio.Required | probatio.Optional, Any] = {
@@ -326,7 +345,7 @@ async def google_generative_ai_config_option_schema(
     else:
         schema = {}
 
-    if subentry_type == "conversation":
+    if subentry_type in ("conversation", "live"):
         schema.update(
             {
                 probatio.Optional(
@@ -358,6 +377,22 @@ async def google_generative_ai_config_option_schema(
                 ): TemplateSelector(),
             }
         )
+
+    if subentry_type == "live":
+        schema[
+            probatio.Required(
+                CONF_VOICE, default=options.get(CONF_VOICE, RECOMMENDED_VOICE)
+            )
+        ] = SelectSelector(
+            SelectSelectorConfig(
+                mode=SelectSelectorMode.DROPDOWN,
+                options=[
+                    SelectOptionDict(label=voice, value=voice.split(" ", 1)[0].lower())
+                    for voice in VOICES
+                ],
+            )
+        )
+        return schema
 
     schema.update(
         {
