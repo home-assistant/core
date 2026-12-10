@@ -12,6 +12,7 @@ from aiopvapi.helpers.aiorequest import AioRequest, PvApiMaintenance
 from aiopvapi.hub import Hub
 from aiopvapi.resources.automation import Automation
 from aiopvapi.resources.shade_data import PowerviewShadeData
+from aiopvapi.scenes import Scenes
 from aiopvapi.shades import Shades
 
 from homeassistant.core import HomeAssistant, callback
@@ -107,7 +108,7 @@ class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automat
         entry: PowerviewConfigEntry,
         request: AioRequest,
         hub: Hub,
-        scenes: Mapping[str, Scene],
+        initial_scenes: Mapping[str, Scene],
     ) -> None:
         """Initialize the schedule coordinator."""
         super().__init__(
@@ -119,20 +120,26 @@ class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automat
         )
         self.hub = hub
         self._automations = Automations(request)
-        self._scenes = scenes
+        self._scene_request = Scenes(request)
+        self._scene_data: Mapping[str, Scene] | None = initial_scenes
         self._schedule_lock = asyncio.Lock()
 
     @override
     async def _async_update_data(self) -> dict[int, Automation]:
-        """Fetch schedules and associate them with cached scenes."""
+        """Fetch schedules and associate them with the current scenes."""
+        # fetch scene data only as required then update the automation with processed results
         async with self._schedule_lock:
             try:
                 data = await self._automations.get_automations(fetch_scene_data=False)
+                scenes = self._scene_data
+                if scenes is None:
+                    scenes = (await self._scene_request.get_scenes()).processed
             except HUB_EXCEPTIONS as err:
                 raise UpdateFailed(err) from err
+            self._scene_data = None
         schedules: dict[int, Automation] = {}
         for schedule_id, automation in data.processed.items():
-            if (scene := self._scenes.get(automation.scene_id)) is not None:
+            if (scene := scenes.get(automation.scene_id)) is not None:
                 automation.set_associated_scene_data(scene)
                 schedules[schedule_id] = automation
         return schedules
@@ -144,10 +151,25 @@ class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automat
                 raise HomeAssistantError(
                     "The PowerView schedule is no longer available"
                 )
-            # The library changes the enabled flag before sending the request.
-            updated_schedule = copy(schedule)
-            updated_schedule.raw_data = schedule.raw_data
             try:
+                data = await self._automations.get_automations(fetch_scene_data=False)
+                if (current := data.processed.get(schedule_id)) is None:
+                    raise HomeAssistantError(
+                        "The PowerView schedule is no longer available"
+                    )
+
+                # The hub replaces the full schedule when changing the enabled flag.
+                if current.scene_id == schedule.scene_id:
+                    updated_schedule = copy(schedule)
+                    updated_schedule.raw_data = current.raw_data
+                else:
+                    scenes = (await self._scene_request.get_scenes()).processed
+                    if (scene := scenes.get(current.scene_id)) is None:
+                        raise HomeAssistantError(
+                            "The scene for the PowerView schedule is no longer available"
+                        )
+                    current.set_associated_scene_data(scene)
+                    updated_schedule = current
                 await updated_schedule.set_state(enabled)
             except HUB_EXCEPTIONS as err:
                 raise HomeAssistantError(

@@ -78,6 +78,7 @@ async def test_switch_action(
     api_version: int,
     schedule_id: int,
     service: SwitchService,
+    automation_json: JsonObjectType,
     before: str,
     after: str,
 ) -> None:
@@ -92,6 +93,13 @@ async def test_switch_action(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == before
 
+    schedule = next(
+        item
+        for item in automation_json["scheduledEventData"]
+        if item["id"] == schedule_id
+    )
+    schedule["hour"] = 9
+
     with patch("aiopvapi.helpers.aiorequest.AioRequest.put") as mock_put:
         await hass.services.async_call(
             SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
@@ -100,7 +108,7 @@ async def test_switch_action(
     mock_put.assert_awaited_once()
     path, data = mock_put.call_args.args
     assert path.endswith(f"/scheduledevents/{schedule_id}")
-    assert data["scheduledEvent"]["enabled"] == (after == STATE_ON)
+    assert data["scheduledEvent"] == {**schedule, "enabled": after == STATE_ON}
     assert hass.states.get(entity_id).state == after
 
 
@@ -112,6 +120,7 @@ async def test_switch_refresh(
     mock_config_entry: MockConfigEntry,
     api_version: int,
     automation_json: JsonObjectType,
+    scene_json: JsonObjectType,
 ) -> None:
     """Test that scheduled polling picks up changes made on the hub."""
     mock_config_entry.add_to_hass(hass)
@@ -130,6 +139,10 @@ async def test_switch_refresh(
     schedule = next(
         item for item in automation_json["scheduledEventData"] if item["id"] == 38971
     )
+    scene = next(
+        item for item in scene_json["sceneData"] if item["id"] == schedule["sceneId"]
+    )
+    scene["name_unicode"] = "Open Guest Room"
     schedule.update(enabled=True, hour=8, daySaturday=True, daySunday=True)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1, seconds=1))
     await hass.async_block_till_done()
@@ -137,12 +150,17 @@ async def test_switch_refresh(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.name.endswith("Open Bed 3 Every Day at 8:00 AM")
+    assert state.name.endswith("Open Guest Room Every Day at 8:00 AM")
 
-    schedule["sceneId"] = 24626
+    new_scene_id = 65000
+    scene_json["sceneIds"].append(new_scene_id)
+    scene_json["sceneData"].append(
+        {**scene, "id": new_scene_id, "name_unicode": "Open Study"}
+    )
+    schedule["sceneId"] = new_scene_id
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=2, seconds=2))
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.name.endswith("Close All Every Day at 8:00 AM")
+    assert state.name.endswith("Open Study Every Day at 8:00 AM")
