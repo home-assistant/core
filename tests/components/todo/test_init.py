@@ -3,24 +3,31 @@
 import dataclasses
 import datetime as dt
 from datetime import timedelta
+from types import ModuleType
 from typing import Any
 import zoneinfo
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    import_and_test_deprecated_alias,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import todo
 from homeassistant.components.todo import (
     DOMAIN,
     TodoItem,
     TodoItemStatus,
     TodoListEntity,
     TodoListEntityFeature,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
     serialize_todo_item,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -135,7 +142,7 @@ async def test_get_items_service(
 
     result = await hass.services.async_call(
         DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         service_data,
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -186,7 +193,7 @@ async def test_add_item_service(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: new_item_name},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -213,7 +220,7 @@ async def test_add_item_service_raises(
     with pytest.raises(HomeAssistantError, match="Ooops"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TodoServiceArgument.ITEM: "New item"},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -270,7 +277,7 @@ async def test_add_item_service_invalid_input(
     with pytest.raises(expected_exception) as exc:
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             item_data,
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -359,7 +366,7 @@ async def test_add_item_service_extended_fields(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "New item", **item_data},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -390,7 +397,7 @@ async def test_update_todo_item_service_by_id(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: "1",
             TodoServiceArgument.RENAME: new_item_name,
@@ -419,7 +426,7 @@ async def test_update_todo_item_service_by_id_status_only(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: "1", TodoServiceArgument.STATUS: "completed"},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -444,7 +451,7 @@ async def test_update_todo_item_service_by_id_rename(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: "1", "rename": "Updated item"},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -469,7 +476,7 @@ async def test_update_todo_item_service_raises(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: "1",
             "rename": "Updated item",
@@ -483,7 +490,7 @@ async def test_update_todo_item_service_raises(
     with pytest.raises(HomeAssistantError, match="Ooops"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
                 TodoServiceArgument.ITEM: "1",
                 "rename": "Updated item",
@@ -504,7 +511,7 @@ async def test_update_todo_item_service_by_summary(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: "Item #1",
             "rename": "Something else",
@@ -533,7 +540,7 @@ async def test_update_todo_item_service_by_summary_only_status(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: "Item #1", "rename": "Something else"},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -559,7 +566,7 @@ async def test_update_todo_item_service_by_summary_not_found(
     with pytest.raises(ServiceValidationError, match="Unable to find"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {TodoServiceArgument.ITEM: "Item #7", "status": "completed"},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -618,7 +625,7 @@ async def test_update_todo_item_field_unsupported(
     with pytest.raises(ServiceValidationError, match="does not support"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {TodoServiceArgument.ITEM: "1", **update_data},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -675,7 +682,7 @@ async def test_update_todo_item_extended_fields(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: "1", **update_data},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -766,7 +773,7 @@ async def test_update_todo_item_extended_fields_overwrite_existing_values(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: "1", **update_data},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -788,7 +795,7 @@ async def test_remove_todo_item_service_by_id(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TodoServiceArgument.ITEM: ["1", "2"]},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -811,7 +818,7 @@ async def test_remove_todo_item_service_raises(
     with pytest.raises(HomeAssistantError, match="Ooops"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TodoServiceArgument.ITEM: ["1", "2"]},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -829,7 +836,7 @@ async def test_remove_todo_item_service_invalid_input(
     with pytest.raises(probatio.Invalid, match=r"required key not provided at 'item'"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -846,7 +853,7 @@ async def test_remove_todo_item_service_by_summary(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TodoServiceArgument.ITEM: ["Item #1"]},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -868,7 +875,7 @@ async def test_remove_todo_item_service_by_summary_not_found(
     with pytest.raises(ServiceValidationError, match="Unable to find"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TodoServiceArgument.ITEM: ["Item #7"]},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -976,26 +983,26 @@ async def test_move_todo_item_service_invalid_input(
     ("service_name", "payload"),
     [
         (
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {
                 TodoServiceArgument.ITEM: "New item",
             },
         ),
         (
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {
                 TodoServiceArgument.ITEM: ["1"],
             },
         ),
         (
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
                 TodoServiceArgument.ITEM: "1",
                 TodoServiceArgument.RENAME: "Updated item",
             },
         ),
         (
-            TodoServices.REMOVE_COMPLETED_ITEMS,
+            TodoService.REMOVE_COMPLETED_ITEMS,
             None,
         ),
     ],
@@ -1059,7 +1066,7 @@ async def test_remove_completed_items_service(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_COMPLETED_ITEMS,
+        TodoService.REMOVE_COMPLETED_ITEMS,
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -1073,7 +1080,7 @@ async def test_remove_completed_items_service(
     # calling service multiple times will not call the entity method
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_COMPLETED_ITEMS,
+        TodoService.REMOVE_COMPLETED_ITEMS,
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -1092,7 +1099,7 @@ async def test_remove_completed_items_service_raises(
     with pytest.raises(HomeAssistantError, match="Ooops"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.REMOVE_COMPLETED_ITEMS,
+            TodoService.REMOVE_COMPLETED_ITEMS,
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
         )
@@ -1478,3 +1485,71 @@ async def test_subscribe_duplicate_state_write_does_not_broadcast(
     assert msg["id"] == subscription_id
     assert msg["type"] == "event"
     assert len(msg["event"]["items"]) == 3
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(todo, id="todo"),
+        pytest.param(todo.const, id="todo.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(TodoServiceArgument.DESCRIPTION, id="ATTR_DESCRIPTION"),
+        pytest.param(TodoServiceArgument.DUE_DATE, id="ATTR_DUE_DATE"),
+        pytest.param(TodoServiceArgument.DUE_DATETIME, id="ATTR_DUE_DATETIME"),
+        pytest.param(TodoServiceArgument.ITEM, id="ATTR_ITEM"),
+        pytest.param(TodoServiceArgument.RENAME, id="ATTR_RENAME"),
+        pytest.param(TodoServiceArgument.STATUS, id="ATTR_STATUS"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: TodoServiceArgument,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(todo, id="todo"),
+        pytest.param(todo.const, id="todo.const"),
+    ],
+)
+def test_deprecated_constant_without_enum_member(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test the deprecated constant without enum member."""
+    import_and_test_deprecated_constant(
+        caplog, module, "ATTR_DUE", '"due"', "due", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(todo, id="todo"),
+        pytest.param(todo.const, id="todo.const"),
+    ],
+)
+def test_deprecated_todo_services_alias(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test the deprecated TodoServices alias."""
+    import_and_test_deprecated_alias(
+        caplog,
+        module,
+        "TodoServices",
+        TodoService,
+        "2028.2.0",
+        replacement_name="homeassistant.components.todo.TodoService",
+    )
