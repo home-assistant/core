@@ -4766,6 +4766,43 @@ async def test_move_is_saved_before_waiting_for_the_accessory(
     assert manager.data.pending_moves == set()
 
 
+async def test_move_waits_when_rules_bridged_it_while_it_was_created(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test pairing an entity on its own waits for it to start, when rules saved meanwhile bridged it."""
+    _set_states(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    create_entry = manager._async_create_entry
+    waited: list[set[str]] = []
+
+    async def _create_entry(*args: Any) -> HomeKitConfigEntry:
+        await manager.async_set_rules(
+            bridge.entry_id,
+            manager.bridge_rules(bridge.entry_id).with_always(["media_player.tv"]),
+            Unmatched.KEEP,
+        )
+        return await create_entry(*args)
+
+    async def _wait_running(_manager: AppleHomeManager, entry_id: str) -> bool:
+        waited.append(set(bridged_entities(hass, bridge.entry_id)))
+        return True
+
+    with (
+        patch.object(manager, "_async_create_entry", _create_entry),
+        patch.object(AppleHomeManager, "async_wait_running", _wait_running),
+    ):
+        await ws_client.command(
+            type="homekit/accessory/create", entity_id="media_player.tv"
+        )
+
+    # It stayed on the bridge until its accessory ran
+    assert waited == [{"light.kitchen", "media_player.tv"}]
+    assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen"}
+
+
 async def test_move_finishes_when_its_request_is_cancelled(
     hass: HomeAssistant,
 ) -> None:
