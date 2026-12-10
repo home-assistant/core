@@ -880,6 +880,170 @@ async def test_get_entities(hass: HomeAssistant, client: MockHAClientWebSocket) 
     }
 
 
+async def _assert_no_event(client: MockHAClientWebSocket) -> None:
+    """Assert that the next message is the answer to a ping, not an event."""
+    await client.send_json_auto_id({"type": "ping"})
+    msg = await client.receive_json()
+    assert msg["type"] == "pong"
+
+
+async def test_subscribe_entries(
+    hass: HomeAssistant,
+    client: MockHAClientWebSocket,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test subscribing to entries sends the entries, then only the changes."""
+    entry = entity_registry.async_get_or_create(
+        "test_domain", "test_platform", "1234", suggested_object_id="name"
+    )
+    entity_registry.async_get_or_create(
+        "test_domain", "test_platform", "5678", suggested_object_id="unwatched"
+    )
+
+    await client.send_json_auto_id(
+        {
+            "type": "config/entity_registry/subscribe_entries",
+            "entity_ids": [
+                "test_domain.name",
+                "test_domain.name",
+                "test_domain.later",
+                "not an entity id",
+            ],
+        }
+    )
+    msg = await client.receive_json()
+    subscribe_id = msg["id"]
+    assert msg["type"] == "result"
+    assert msg["success"]
+
+    # The first event holds every requested ID, once
+    msg = await client.receive_json()
+    assert msg["id"] == subscribe_id
+    assert msg["type"] == "event"
+    assert msg["event"] == {
+        "test_domain.name": entry.extended_dict,
+        "test_domain.later": None,
+        "not an entity id": None,
+    }
+
+    # An unwatched change sends nothing
+    entity_registry.async_update_entity("test_domain.unwatched", name="Other")
+    await _assert_no_event(client)
+
+    # Update
+    entry = entity_registry.async_update_entity("test_domain.name", name="New name")
+    msg = await client.receive_json()
+    assert msg["id"] == subscribe_id
+    assert msg["event"] == {"test_domain.name": entry.extended_dict}
+
+    # Create
+    later = entity_registry.async_get_or_create(
+        "test_domain", "test_platform", "9999", suggested_object_id="later"
+    )
+    msg = await client.receive_json()
+    assert msg["event"] == {"test_domain.later": later.extended_dict}
+
+    # Remove
+    entity_registry.async_remove("test_domain.name")
+    msg = await client.receive_json()
+    assert msg["event"] == {"test_domain.name": None}
+
+
+async def test_subscribe_entries_rename(
+    hass: HomeAssistant,
+    client: MockHAClientWebSocket,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a rename reports the old ID as removed and the new ID as created."""
+    entity_registry.async_get_or_create(
+        "test_domain", "test_platform", "1234", suggested_object_id="old"
+    )
+
+    # Both IDs watched
+    await client.send_json_auto_id(
+        {
+            "type": "config/entity_registry/subscribe_entries",
+            "entity_ids": ["test_domain.old", "test_domain.new"],
+        }
+    )
+    await client.receive_json()
+    msg = await client.receive_json()
+    assert msg["event"]["test_domain.new"] is None
+
+    entry = entity_registry.async_update_entity(
+        "test_domain.old", new_entity_id="test_domain.new"
+    )
+    msg = await client.receive_json()
+    assert msg["event"] == {
+        "test_domain.old": None,
+        "test_domain.new": entry.extended_dict,
+    }
+
+    # Only the old ID watched
+    await client.send_json_auto_id(
+        {
+            "type": "config/entity_registry/subscribe_entries",
+            "entity_ids": ["test_domain.new"],
+        }
+    )
+    await client.receive_json()
+    await client.receive_json()
+    entity_registry.async_update_entity(
+        "test_domain.new", new_entity_id="test_domain.newer"
+    )
+    # Both subscriptions get the rename, the second one only the old ID
+    msg = await client.receive_json()
+    msg2 = await client.receive_json()
+    events = {msg["id"]: msg["event"], msg2["id"]: msg2["event"]}
+    assert list(events.values()) == [
+        {"test_domain.new": None},
+        {"test_domain.new": None},
+    ]
+
+    # Only the new ID watched
+    await client.send_json_auto_id(
+        {
+            "type": "config/entity_registry/subscribe_entries",
+            "entity_ids": ["test_domain.final"],
+        }
+    )
+    await client.receive_json()
+    await client.receive_json()
+    entry = entity_registry.async_update_entity(
+        "test_domain.newer", new_entity_id="test_domain.final"
+    )
+    msg = await client.receive_json()
+    assert msg["event"] == {"test_domain.final": entry.extended_dict}
+
+
+async def test_subscribe_entries_unsubscribe(
+    hass: HomeAssistant,
+    client: MockHAClientWebSocket,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test unsubscribing stops the events."""
+    entity_registry.async_get_or_create(
+        "test_domain", "test_platform", "1234", suggested_object_id="name"
+    )
+    await client.send_json_auto_id(
+        {
+            "type": "config/entity_registry/subscribe_entries",
+            "entity_ids": ["test_domain.name"],
+        }
+    )
+    subscribe_id = (await client.receive_json())["id"]
+    await client.receive_json()
+
+    await client.send_json_auto_id(
+        {"type": "unsubscribe_events", "subscription": subscribe_id}
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+
+    entity_registry.async_update_entity("test_domain.name", name="New name")
+    await _assert_no_event(client)
+
+
 @pytest.mark.usefixtures("areas_and_labels")
 async def test_update_entity(
     hass: HomeAssistant,
