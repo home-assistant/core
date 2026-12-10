@@ -516,7 +516,7 @@ aiounifi==105
 aiousbwatcher==1.1.2
 
 # homeassistant.components.vitesy
-aiovitesy==1.4.8
+aiovitesy==1.4.9
 
 # homeassistant.components.vlc_telnet
 aiovlc==0.8.0
