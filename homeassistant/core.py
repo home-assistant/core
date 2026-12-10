@@ -17,6 +17,7 @@ from collections.abc import (
     ValuesView,
 )
 import concurrent.futures
+from contextlib import suppress
 from dataclasses import dataclass
 import datetime as dt
 import enum
@@ -2934,7 +2935,9 @@ class ServiceRegistry:
                 # so render every one a traceback of the error would format,
                 # walking it as the traceback module does (causes, contexts
                 # and exception group members), before the error reaches the
-                # calling thread
+                # calling thread. A message that fails to render is left as it
+                # is, for the traceback to show as it would have, and never
+                # replaces the service's error
                 seen: set[int] = set()
                 stack: list[BaseException | None] = [err]
                 while stack:
@@ -2942,7 +2945,8 @@ class ServiceRegistry:
                         continue
                     seen.add(id(exc))
                     if isinstance(exc, HomeAssistantError):
-                        str(exc)
+                        with suppress(Exception):
+                            str(exc)
                     stack += (exc.__cause__, exc.__context__)
                     if isinstance(exc, BaseExceptionGroup):
                         stack += exc.exceptions

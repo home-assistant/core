@@ -2074,6 +2074,46 @@ async def test_serviceregistry_call_from_thread_translated_error_group(
     assert "str() failed" not in formatted
 
 
+async def test_serviceregistry_call_from_thread_error_failing_to_render(
+    hass: HomeAssistant,
+) -> None:
+    """Test an error whose message fails to render reaches the calling thread."""
+
+    class UnrenderableError(HomeAssistantError):
+        """An error whose message fails to render."""
+
+        def __str__(self) -> str:
+            raise ValueError("Cannot render")
+
+    async def raise_unrenderable_error(call: ServiceCall) -> None:
+        err = UnrenderableError()
+        err.__cause__ = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_no_space",
+            translation_placeholders={"path": "/config/cause"},
+        )
+        raise ExceptionGroup("Writes failed", [err, UnrenderableError()])
+
+    hass.services.async_register(
+        "test_domain", "test_service", raise_unrenderable_error
+    )
+
+    def call_service() -> str:
+        try:
+            hass.services.call("test_domain", "test_service", {}, blocking=True)
+        except ExceptionGroup as err:
+            return "".join(traceback.format_exception(err))
+        return "no error"
+
+    formatted = await hass.async_add_executor_job(call_service)
+    assert "ExceptionGroup: Writes failed" in formatted
+    assert (
+        "HomeAssistantError: Cannot write /config/cause: "
+        "no space left on the device" in formatted
+    )
+    assert formatted.count("UnrenderableError: <exception str() failed>") == 2
+
+
 async def test_serviceregistry_async_service_raise_exception(
     hass: HomeAssistant,
 ) -> None:
