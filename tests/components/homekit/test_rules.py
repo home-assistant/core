@@ -297,8 +297,6 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     hass.states.async_set("light.kitchen", "on")
     hass.states.async_set("light.porch", "on")
     hass.states.async_set("switch.fountain", "off")
-    bridges = {"main": ["light.kitchen"], "other": ["switch.fountain"]}
-
     hass.states.async_set("media_player.speaker", "unavailable")
     bridges = {
         "main": ["light.kitchen", "media_player.speaker"],
