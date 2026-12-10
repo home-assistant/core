@@ -436,6 +436,29 @@ async def test_bad_config_validation_critical(
             " 'sequence[1].then[0].service'. Got 'not_a_service'",
             "validation_failed_schema",
         ),
+        (
+            # Old-style conditions with their fields in options
+            "bad_script",
+            {
+                "sequence": [
+                    {"condition": "state", "options": {"state": "on"}},
+                    {
+                        "if": [{"condition": "template", "options": {}}],
+                        "then": [
+                            {"condition": "time", "options": {"after": "invalid"}}
+                        ],
+                    },
+                ],
+            },
+            "could not be validated",
+            "required key not provided at 'sequence[0].options.entity_id'."
+            " Got None\n"
+            "required key not provided at"
+            " 'sequence[1].if[0].options.value_template'. Got None\n"
+            "Invalid time specified: invalid at"
+            " 'sequence[1].then[0].options.after'. Got 'invalid'",
+            "validation_failed_schema",
+        ),
     ],
 )
 async def test_bad_config_validation(
