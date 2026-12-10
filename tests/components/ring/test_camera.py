@@ -375,6 +375,36 @@ async def test_snapshot_unavailable_without_recording(
 
 
 @pytest.mark.usefixtures("mock_ring_client")
+async def test_snapshot_authentication_failure(
+    hass: HomeAssistant,
+    mock_ring_devices: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Start reauthentication even when a recording is available."""
+    await setup_platform(hass, Platform.CAMERA)
+    entry = hass.config_entries.async_entries("ring")[0]
+    device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    device.async_take_snapshot.side_effect = ring_doorbell.AuthenticationError()
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("camera.front_live_view").attributes["video_url"]
+    assert not any(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    with (
+        patch(
+            "homeassistant.components.ring.camera.ffmpeg.async_get_image"
+        ) as get_frame,
+        pytest.raises(HomeAssistantError) as exc,
+    ):
+        await async_get_image(hass, "camera.front_live_view")
+    assert exc.value.translation_key == "api_authentication"
+    get_frame.assert_not_called()
+    await hass.async_block_till_done()
+    assert any(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+@pytest.mark.usefixtures("mock_ring_client")
 @pytest.mark.parametrize(
     "snapshot_result",
     [
