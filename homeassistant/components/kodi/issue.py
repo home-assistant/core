@@ -9,7 +9,7 @@ import probatio
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
-    SERVICE_NOTIFY,
+    NotifyService,
 )
 from homeassistant.config import config_per_platform
 from homeassistant.const import (
@@ -59,7 +59,7 @@ class YamlNotifyConfig:
     @property
     def service_name(self) -> str:
         """Return the name of the legacy notify action, as the notify loader sets it."""
-        return slugify(self.name or SERVICE_NOTIFY)
+        return slugify(self.name or NotifyService.NOTIFY)
 
     def matches(self, data: Mapping[str, Any]) -> bool:
         """Return if a config entry is for the same Kodi host, port and credentials."""
