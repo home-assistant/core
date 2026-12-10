@@ -469,3 +469,4 @@ STATUS_WAIT = 3
 # Errors the Apple Home page gets
 ERR_PAUSED = "paused"
 ERR_OPTION_CONFLICT = "option_conflict"
+ERR_PREVIEW_OUTDATED = "preview_outdated"

@@ -72,6 +72,7 @@ from .const import (
     DOMAIN,
     ERR_OPTION_CONFLICT,
     ERR_PAUSED,
+    ERR_PREVIEW_OUTDATED,
     EXTRA_BRIDGE_NAMES,
     FIRST_BRIDGE_NAME,
     MANAGEMENT_AUTO,
@@ -1701,7 +1702,7 @@ class AppleHomeManager:
                 preview_token is not None
                 and self.rules_preview_token(entry_id, preview) != preview_token
             ):
-                raise ChangeNotApplied("preview_outdated")
+                raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
             self._user_changes += 1
             if unmatched == Unmatched.KEEP:
                 rules = rules.with_always(preview.no_longer_matching)
@@ -1813,7 +1814,7 @@ class AppleHomeManager:
                 self.management_preview_token(self.async_preview_management(management))
                 != preview_token
             ):
-                raise ChangeNotApplied("preview_outdated")
+                raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
             self._user_changes += 1
             if management == data.management:
                 return
