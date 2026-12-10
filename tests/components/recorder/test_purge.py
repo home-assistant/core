@@ -1,5 +1,6 @@
 """Test data purging."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Generator
 from datetime import datetime, timedelta
 import json
@@ -12,15 +13,19 @@ import pytest
 from pytest_homeassistant.components.recorder.common import (
     async_recorder_block_till_done,
     async_wait_purge_done,
+    async_wait_recorder,
     async_wait_recording_done,
     convert_pending_events_to_event_types,
     convert_pending_states_to_meta,
 )
-from pytest_homeassistant.typing import RecorderInstanceContextManager
+from pytest_homeassistant.typing import (
+    RecorderInstanceContextManager,
+    RecorderInstanceGenerator,
+)
 from sqlalchemy.exc import DatabaseError, OperationalError
 from sqlalchemy.orm.session import Session
 
-from homeassistant.components.recorder import DOMAIN, Recorder
+from homeassistant.components.recorder import DOMAIN, Recorder, get_instance
 from homeassistant.components.recorder.const import SupportedDialect
 from homeassistant.components.recorder.db_schema import (
     Events,
@@ -43,7 +48,7 @@ from homeassistant.components.recorder.services import (
     RecorderService,
     RecorderServiceArgument,
 )
-from homeassistant.components.recorder.tasks import PurgeTask
+from homeassistant.components.recorder.tasks import PurgeEntitiesTask, PurgeTask
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -51,8 +56,9 @@ from homeassistant.const import (
     EVENT_THEMES_UPDATED,
     STATE_ON,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import recorder as recorder_helper
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1856,6 +1862,32 @@ async def test_purge_entities_statistics_only(
 
     with session_scope(hass=hass, read_only=True) as session:
         assert session.query(StatisticsMeta).count() == 2
+
+
+async def test_purge_entities_before_recorder_ready(
+    hass: HomeAssistant,
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+) -> None:
+    """Test purge_entities only queues the purge before the recorder is ready."""
+    hass.set_state(CoreState.not_running)
+    recorder_helper.async_initialize_recorder(hass)
+    hass.async_create_task(async_setup_recorder_instance(hass))
+    await async_wait_recorder(hass)
+    instance = get_instance(hass)
+    assert not instance.async_recorder_ready.is_set()
+
+    with patch.object(instance, "queue_task", wraps=instance.queue_task) as queue_task:
+        # The recorder does not process its queue yet, so waiting on it would hang
+        async with asyncio.timeout(5):
+            await hass.services.async_call(
+                DOMAIN,
+                RecorderService.PURGE_ENTITIES,
+                {"entity_id": "sensor.orphan"},
+                blocking=True,
+            )
+    assert [type(call.args[0]) for call in queue_task.call_args_list] == [
+        PurgeEntitiesTask
+    ]
 
 
 @pytest.mark.parametrize(
