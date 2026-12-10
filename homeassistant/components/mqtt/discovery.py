@@ -17,8 +17,9 @@ from homeassistant.config_entries import (
     ConfigEntry,
     signal_discovered_config_entry_removed,
 )
-from homeassistant.const import CONF_DEVICE, CONF_PLATFORM
+from homeassistant.const import CONF_DEVICE, CONF_NAME, CONF_PLATFORM, CONF_UNIQUE_ID
 from homeassistant.core import HassJobType, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     device_registry as dr,
     discovery_flow,
@@ -35,7 +36,7 @@ from homeassistant.util.json import json_loads_object
 from homeassistant.util.signal_type import SignalTypeFormat
 
 from .abbreviations import ABBREVIATIONS, DEVICE_ABBREVIATIONS, ORIGIN_ABBREVIATIONS
-from .client import async_subscribe_internal
+from .client import async_publish, async_subscribe_internal
 from .const import (
     ATTR_DISCOVERY_HASH,
     ATTR_DISCOVERY_PAYLOAD,
@@ -69,6 +70,7 @@ from .schemas import (
     validate_device_discovery_components,
 )
 from .util import (
+    async_cleanup_device_registry,
     async_cleanup_removed_component_device,
     async_forward_entry_setup_and_setup_discovery,
 )
@@ -327,6 +329,147 @@ def _async_get_known_device_components(
                 known_components[discovery_hash] = payload
                 break
     return {discovery_hash for discovery_hash, p in known_components.items() if p}
+
+
+async def async_clear_removed_device_discovery_topic(
+    hass: HomeAssistant, config_entry_id: str, device_entry: dr.AnyDeviceEntry
+) -> None:
+    """Clear the device discovery topics of a device the user removes.
+
+    Clearing the retained payloads prevents the device from being discovered again.
+    More than one device discovery topic can describe the same device. A child
+    device can only be removed when no other components share its topics. A device
+    with entities from YAML or a subentry is kept, only its discovery topics are
+    cleared.
+    """
+    main_device_id = device_entry.id
+    child_identifiers: set[str] = set()
+    if isinstance(device_entry, dr.ChildDeviceEntry):
+        main_device_id = device_entry.parent_device_id
+        child_identifiers = {
+            identifier
+            for domain, identifier in device_entry.identifiers
+            if domain == DOMAIN
+        }
+    device_registry = dr.async_get(hass)
+    mqtt_data = hass.data[DATA_MQTT]
+    topics: set[str] = set()
+    # The topics that describe the removed child device, with their origin
+    child_device_topics: dict[str, str] = {}
+    topics_with_other_components: set[str] = set()
+    # A pending component can already have entities, while its platform is loaded
+    for payload in chain(
+        (
+            disabled.discovery_data[ATTR_DISCOVERY_PAYLOAD]
+            for disabled in mqtt_data.discovery_discovered_and_disabled.values()
+        ),
+        (
+            discovery_data[ATTR_DISCOVERY_PAYLOAD]
+            for discovery_data in mqtt_data.discovery_already_discovered.values()
+        ),
+        (
+            payload
+            for pending in mqtt_data.discovery_pending_discovered.values()
+            for payload in (*pending["pending"], pending["processing"])
+        ),
+    ):
+        if not payload or not payload.device_discovery:
+            continue
+        device_config = payload[CONF_DEVICE]
+        if main_device_id not in {
+            device.id
+            for device in device_registry.async_get_devices(
+                identifiers={
+                    (DOMAIN, identifier)
+                    for identifier in device_config[CONF_IDENTIFIERS]
+                },
+                connections={
+                    (connection_type, value)
+                    for connection_type, value in device_config[CONF_CONNECTIONS]
+                },
+                config_entry_id=config_entry_id,
+            )
+        }:
+            continue
+        topic: str = payload.discovery_data[ATTR_DISCOVERY_TOPIC]
+        topics.add(topic)
+        if (
+            child_device := device_config.get(CONF_CHILD_DEVICE)
+        ) and child_identifiers.intersection(child_device[CONF_IDENTIFIERS]):
+            # The origin is not validated yet, so its name can be a number
+            child_device_topics[topic] = str(payload[CONF_ORIGIN][CONF_NAME])
+        else:
+            topics_with_other_components.add(topic)
+    if not (
+        child_device_topics if isinstance(device_entry, dr.ChildDeviceEntry) else topics
+    ):
+        return
+    # Removing a device also removes its child devices
+    device_ids = [device_entry.id]
+    if not isinstance(device_entry, dr.ChildDeviceEntry):
+        device_ids.extend(
+            child_device.id
+            for child_device in dr.async_entries_for_parent_device(
+                device_registry, device_entry.id
+            )
+        )
+    # The YAML is not validated yet, so a unique ID can be a number
+    yaml_unique_ids = {
+        (domain, str(config[CONF_UNIQUE_ID]))
+        for config_item in mqtt_data.config
+        for domain, configs in config_item.items()
+        for config in configs
+        if CONF_UNIQUE_ID in config
+    }
+    entity_registry = er.async_get(hass)
+    # Entities from YAML or a subentry add the device again
+    configured_entity_ids = sorted(
+        entity_entry.entity_id
+        for device_id in device_ids
+        for entity_entry in er.async_entries_for_device(
+            entity_registry, device_id, include_disabled_entities=True
+        )
+        if entity_entry.config_entry_id == config_entry_id
+        and (
+            entity_entry.config_subentry_id is not None
+            or (entity_entry.domain, entity_entry.unique_id) in yaml_unique_ids
+        )
+    )
+    if isinstance(device_entry, dr.ChildDeviceEntry):
+        if shared_topics := sorted(
+            child_device_topics.keys() & topics_with_other_components
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="child_device_removal_not_possible",
+                translation_placeholders={
+                    "device": device_entry.name or device_entry.id,
+                    "application": ", ".join(
+                        sorted({child_device_topics[topic] for topic in shared_topics})
+                    ),
+                    "topic": ", ".join(shared_topics),
+                },
+            )
+        cleared_topics = set(child_device_topics)
+        if not configured_entity_ids:
+            # Remove the child device first, so its parent device can be cleaned up
+            device_registry.async_remove_device(device_entry.id)
+            await async_cleanup_device_registry(hass, main_device_id, config_entry_id)
+            if device_registry.async_get(main_device_id) is None:
+                cleared_topics = topics
+        topics = cleared_topics
+    for topic in sorted(topics):
+        await async_publish(hass, topic, None, retain=True)
+    if configured_entity_ids:
+        # The cleared topics remove the discovered components of the device
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="device_removal_not_possible",
+            translation_placeholders={
+                "device": device_entry.name or device_entry.id,
+                "entities": ", ".join(configured_entity_ids),
+            },
+        )
 
 
 @callback

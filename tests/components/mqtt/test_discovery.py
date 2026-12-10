@@ -3732,12 +3732,15 @@ async def test_remove_device_component_from_registry(
 
 async def test_remove_device_discovered_device(
     hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test removing a device discovered device clears the discovery topic."""
     mqtt_mock = await mqtt_mock_entry()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
     async_fire_mqtt_message(
         hass,
         "homeassistant/device/bla/config",
@@ -3750,17 +3753,228 @@ async def test_remove_device_discovered_device(
     assert device_entry is not None
     mqtt_mock.async_publish.reset_mock()
 
-    device_registry.async_remove_device(device_entry.id)
+    response = await ws_client.remove_device(device_entry.id)
+    assert response["success"]
     await hass.async_block_till_done()
     assert not entity_registry.async_is_registered("sensor.bla_enabled")
     assert not entity_registry.async_is_registered("sensor.bla_disabled")
-    mqtt_mock.async_publish.assert_any_call(
+    mqtt_mock.async_publish.assert_called_once_with(
         "homeassistant/device/bla/config",
         None,
         0,
         True,
         message_expiry_interval=None,
     )
+
+
+async def test_remove_device_receiving_cleared_topic_while_publishing(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removing a device when the broker returns the cleared topic early.
+
+    The empty payload removes the components and the device through discovery,
+    before the device triggers and the device are removed after the publish.
+    """
+    mqtt_mock = await mqtt_mock_entry()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload(
+            {"trigger": DESIRED_STATE_TRIGGER, "sw1": DESIRED_STATE_SWITCH_1}
+        ),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+    assert await mqtt.device_trigger.async_get_triggers(hass, device_id)
+    assert entity_registry.async_is_registered("switch.parent_switch_1")
+    mqtt_mock.async_publish.reset_mock()
+
+    async def _receive_cleared_topic(topic: str, *args: Any, **kwargs: Any) -> None:
+        async_fire_mqtt_message(hass, topic, "")
+
+    mqtt_mock.async_publish.side_effect = _receive_cleared_topic
+
+    response = await ws_client.remove_device(device_id)
+    assert response["success"]
+    await hass.async_block_till_done()
+    assert _desired_state_device_id(hass, device_registry) is None
+    assert not entity_registry.async_is_registered("switch.parent_switch_1")
+    assert not await mqtt.device_trigger.async_get_triggers(hass, device_id)
+    mqtt_mock.async_publish.assert_called_once_with(
+        DESIRED_STATE_DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
+    )
+
+
+@pytest.mark.parametrize(
+    "component",
+    [
+        pytest.param(DESIRED_STATE_TRIGGER, id="device_trigger"),
+        pytest.param({"p": "tag", "topic": "tag/scanned"}, id="tag"),
+    ],
+)
+async def test_remove_device_clears_device_discovery_topic_once(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    component: dict[str, Any],
+) -> None:
+    """Test a device trigger or tag leaves the device discovery topic to the hook."""
+    mqtt_mock = await mqtt_mock_entry()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"item": component, "sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+    mqtt_mock.async_publish.reset_mock()
+
+    # The broker does not return the cleared topic before the device is removed
+    with patch("homeassistant.components.mqtt.discovery.async_publish") as hook_publish:
+        response = await ws_client.remove_device(device_id)
+        assert response["success"]
+        await hass.async_block_till_done()
+    assert _desired_state_device_id(hass, device_registry) is None
+    hook_publish.assert_called_once_with(
+        hass, DESIRED_STATE_DEVICE_TOPIC, None, retain=True
+    )
+    mqtt_mock.async_publish.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "other_component",
+    [
+        pytest.param(DESIRED_STATE_SWITCH_2, id="switch"),
+        pytest.param(DESIRED_STATE_TRIGGER, id="device_trigger"),
+        pytest.param({"p": "tag", "topic": "tag/scanned"}, id="tag"),
+    ],
+)
+async def test_remove_device_clears_all_device_discovery_topics(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    other_component: dict[str, Any],
+) -> None:
+    """Test removing a device clears every device discovery topic of the device."""
+    mqtt_mock = await mqtt_mock_entry()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
+    other_topic = "homeassistant/device/other/config"
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    async_fire_mqtt_message(
+        hass, other_topic, _desired_state_payload({"item": other_component})
+    )
+    # A device discovery topic of another device is kept
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device/unrelated/config",
+        _desired_state_payload(
+            {"sw3": DESIRED_STATE_SWITCH_2 | {"uniq_id": "sw3"}},
+            {"ids": ["unrelated"], "name": "Other"},
+        ),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+    mqtt_mock.async_publish.reset_mock()
+
+    # The broker does not return the cleared topics before the device is removed
+    with patch("homeassistant.components.mqtt.discovery.async_publish") as hook_publish:
+        response = await ws_client.remove_device(device_id)
+        assert response["success"]
+        await hass.async_block_till_done()
+    assert _desired_state_device_id(hass, device_registry) is None
+    assert hook_publish.mock_calls == [
+        call(hass, other_topic, None, retain=True),
+        call(hass, DESIRED_STATE_DEVICE_TOPIC, None, retain=True),
+    ]
+    mqtt_mock.async_publish.assert_not_called()
+
+
+async def test_remove_device_clears_topic_of_pending_component(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removing a device with a component waiting for its platform."""
+    await mqtt_mock_entry()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
+    other_topic = "homeassistant/device/other/config"
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+    # The entity of the pending sensor is registered before a restart
+    entity_registry.async_get_or_create(
+        "sensor",
+        mqtt.DOMAIN,
+        "sens1",
+        config_entry=hass.config_entries.async_entries(mqtt.DOMAIN)[0],
+        device_id=device_id,
+    )
+    setup_started = asyncio.Event()
+    platform_setup = asyncio.Event()
+    forward_entry_setup = mqtt.discovery.async_forward_entry_setup_and_setup_discovery
+
+    async def _wait_for_platform_setup(*args: Any) -> None:
+        setup_started.set()
+        await platform_setup.wait()
+        await forward_entry_setup(*args)
+
+    with patch(
+        "homeassistant.components.mqtt.discovery.async_forward_entry_setup_and_setup_discovery",
+        side_effect=_wait_for_platform_setup,
+    ):
+        async_fire_mqtt_message(
+            hass,
+            other_topic,
+            _desired_state_payload(
+                {"sens1": {"p": "sensor", "stat_t": "sens1/state", "uniq_id": "sens1"}}
+            ),
+        )
+        await setup_started.wait()
+        assert ("sensor", "other sens1") in hass.data[
+            DATA_MQTT
+        ].discovery_pending_discovered
+
+        # The broker does not return the cleared topics before the device is removed
+        with patch(
+            "homeassistant.components.mqtt.discovery.async_publish"
+        ) as hook_publish:
+            response = await ws_client.remove_device(device_id)
+            assert response["success"]
+        assert hook_publish.mock_calls == [
+            call(hass, other_topic, None, retain=True),
+            call(hass, DESIRED_STATE_DEVICE_TOPIC, None, retain=True),
+        ]
+        async_fire_mqtt_message(hass, other_topic, "")
+        platform_setup.set()
+        await hass.async_block_till_done()
+    assert _desired_state_device_id(hass, device_registry) is None
+    assert not entity_registry.async_get_entity_id("sensor", mqtt.DOMAIN, "sens1")
 
 
 @pytest.mark.parametrize(
@@ -3992,7 +4206,10 @@ async def test_remove_last_device_component_from_registry(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test removing the last device component from the registry removes the device."""
+    """Test removing the last device component from the registry removes the device.
+
+    The topic is cleared, as the device has no components left.
+    """
     mqtt_mock = await mqtt_mock_entry()
     device_config = copy.deepcopy(DISABLED_COMPONENT_DEVICE_CONFIG)
     del device_config["cmps"]["sens2"]
@@ -4010,7 +4227,9 @@ async def test_remove_last_device_component_from_registry(
     assert not device_registry.async_get_device_by_identifier(
         ("mqtt", "bla"), config_entry_id
     )
-    mqtt_mock.async_publish.assert_not_called()
+    mqtt_mock.async_publish.assert_called_once_with(
+        "homeassistant/device/bla/config", None, 0, True, message_expiry_interval=None
+    )
 
     # The component and device are added again with the next discovery payload
     async_fire_mqtt_message(hass, "homeassistant/device/bla/config", payload)
