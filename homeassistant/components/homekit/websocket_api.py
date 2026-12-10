@@ -21,7 +21,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant, callback, split_entity_id
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.json import json_bytes, json_fragment
 from homeassistant.util.hass_dict import HassKey
@@ -770,11 +770,18 @@ async def ws_entity_share(
     """Turn sharing an entity with Apple Home on or off."""
     manager = hass.data[DATA_MANAGER]
     entity_id = msg[CONF_ENTITY_ID]
+    state = hass.states.get(entity_id)
+    # A disabled entity has no state, but can be shared once it is enabled
     if (
         msg["share"]
-        and (state := hass.states.get(entity_id))
-        and not async_state_is_bridgeable(state)
+        and state is None
+        and er.async_get(hass).async_get(entity_id) is None
     ):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
+        )
+        return
+    if msg["share"] and state is not None and not async_state_is_bridgeable(state):
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_SUPPORTED, "HomeKit cannot share this"
         )
