@@ -185,6 +185,7 @@ async def test_async_enable_logging_log_file_disable_control(
     ):
         await bootstrap.async_enable_logging(hass)
         assert config_log_file.is_file() is log_file_enabled
+        assert not old_log_file.exists()
         assert hass.data.get(bootstrap.DATA_LOGGING) == data_logging
         assert (
             hass.data.get(bootstrap.DATA_LOGGING_DISABLED_REASON)
@@ -196,11 +197,8 @@ async def test_async_enable_logging_log_file_disable_control(
         mock_async_activate_log_queue_handler.assert_called_once()
         mock_async_activate_log_queue_handler.reset_mock()
 
-        # Check that if the log file exists, it is renamed
-        await hass.async_add_executor_job(config_log_file.write_text, "test", "utf-8")
-        assert config_log_file.is_file()
-        assert not old_log_file.exists()
-
+        # Simulate a log left by a previous run.
+        await hass.async_add_executor_job(config_log_file.touch)
         await bootstrap.async_enable_logging(hass)
         assert config_log_file.is_file() is log_file_enabled
         assert old_log_file.is_file() is not log_file_enabled
