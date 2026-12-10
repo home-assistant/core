@@ -1426,11 +1426,7 @@ async def test_basic_cc_sensor(
 @pytest.mark.parametrize(
     ("unique_id_suffix", "entity_id"),
     [
-        pytest.param(
-            "43-135-0-Test-Sensor",
-            "sensor.this_is_a_fake_device_sensor",
-            id="indicator_read_only_number",
-        ),
+        pytest.param("43-135-0-Test-Sensor", None, id="indicator_read_only_number"),
         pytest.param("4-135-0-0-1", None, id="indicator_writeable_number"),
         pytest.param(
             "52-32-0-currentValue", "sensor.foo_basic", id="basic_without_target"
@@ -1466,31 +1462,120 @@ async def test_basic_with_target_value_no_sensor(
     )
 
 
-async def test_indicator_sensor(
+@pytest.mark.parametrize(
+    ("unique_id_suffix", "entity_id"),
+    [
+        pytest.param(
+            "23-156-0-severity-0",
+            "sensor.2nd_floor_sensor_general_purpose_severity",
+            id="severity",
+        ),
+        pytest.param(
+            "23-156-0-duration-0",
+            "sensor.2nd_floor_sensor_general_purpose_duration",
+            id="duration",
+        ),
+        pytest.param("23-156-0-text-0", None, id="string"),
+        pytest.param("23-156-0-level-0", None, id="other_number"),
+    ],
+)
+@pytest.mark.usefixtures("zooz_zse44_sensor_alarm", "integration")
+async def test_sensor_alarm_sensor_discovery(
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    unique_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test which Sensor Alarm CC values get a sensor."""
+    unique_id = f"{client.driver.controller.home_id}.{unique_id_suffix}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "friendly_name", "expected_state", "unit"),
+    [
+        pytest.param(
+            "sensor.2nd_floor_sensor_general_purpose_severity",
+            "2nd Floor Sensor General Purpose severity",
+            "50.0",
+            PERCENTAGE,
+            id="severity",
+        ),
+        pytest.param(
+            "sensor.2nd_floor_sensor_general_purpose_duration",
+            "2nd Floor Sensor General Purpose duration",
+            "30.0",
+            UnitOfTime.SECONDS,
+            id="duration",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("zooz_zse44_sensor_alarm", "integration")
+async def test_sensor_alarm_sensor(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
-    indicator_test: Node,
-    integration: MockConfigEntry,
+    entity_id: str,
+    friendly_name: str,
+    expected_state: str,
+    unit: str,
 ) -> None:
-    """Test an Indicator CC sensor."""
-    entity_id = "sensor.this_is_a_fake_device_sensor"
+    """Test Sensor Alarm CC severity and duration sensors."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == friendly_name
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == unit
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
-    assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
-    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-    assert entity_entry.unit_of_measurement is None
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
     assert entity_entry.original_device_class is None
     assert entity_entry.capabilities is None
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_indicator_sensor_state(
-    hass: HomeAssistant, indicator_test: Node, integration: MockConfigEntry
+async def test_sensor_alarm_sensor_state_update(
+    hass: HomeAssistant,
+    zooz_zse44_sensor_alarm: Node,
+    integration: MockConfigEntry,
 ) -> None:
-    """Test an Indicator CC sensor state."""
-    state = hass.states.get("sensor.this_is_a_fake_device_sensor")
+    """Test a Sensor Alarm CC sensor state update."""
+    entity_id = "sensor.2nd_floor_sensor_general_purpose_severity"
+    state = hass.states.get(entity_id)
     assert state
-    assert state.state == "0.0"
+    assert state.state == "50.0"
+
+    zooz_zse44_sensor_alarm.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": zooz_zse44_sensor_alarm.node_id,
+                "args": {
+                    "commandClassName": "Alarm Sensor",
+                    "commandClass": 156,
+                    "endpoint": 0,
+                    "property": "severity",
+                    "propertyKey": 0,
+                    "newValue": 75,
+                    "prevValue": 50,
+                    "propertyName": "severity",
+                    "propertyKeyName": "General Purpose",
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "75.0"
 
 
 async def test_config_parameter_sensor(

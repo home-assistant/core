@@ -385,9 +385,7 @@ async def test_zooz_zen72(
     assert args["value"] is True
 
 
-@pytest.mark.parametrize(
-    "platforms", [[Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]]
-)
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR, Platform.SWITCH]])
 async def test_indicator_test(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -401,19 +399,15 @@ async def test_indicator_test(
     This test covers indicators that we don't already have device fixtures for.
     """
     binary_sensor_entity_id = "binary_sensor.this_is_a_fake_device_binary_sensor"
-    sensor_entity_id = "sensor.this_is_a_fake_device_sensor"
     switch_entity_id = "switch.this_is_a_fake_device_switch"
 
-    for entity_id in (
-        binary_sensor_entity_id,
-        sensor_entity_id,
-    ):
-        entity_entry = entity_registry.async_get(entity_id)
-        assert entity_entry
-        assert entity_entry.entity_category == EntityCategory.DIAGNOSTIC
-        assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-        assert hass.states.get(entity_id) is None  # disabled by default
-        entity_registry.async_update_entity(entity_id, disabled_by=None)
+    entity_id = binary_sensor_entity_id
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category == EntityCategory.DIAGNOSTIC
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get(entity_id) is None  # disabled by default
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
 
     entity_id = switch_entity_id
     entity_entry = entity_registry.async_get(entity_id)
@@ -434,11 +428,6 @@ async def test_indicator_test(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-
-    entity_id = sensor_entity_id
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "0.0"
 
     entity_id = switch_entity_id
     state = hass.states.get(entity_id)
