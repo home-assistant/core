@@ -140,24 +140,16 @@ class RingListenCoordinator(BaseDataUpdateCoordinatorProtocol):
         """Initialize my coordinator."""
         self.hass = hass
         self.logger = _LOGGER
-        self.ring_api: Ring = ring_api
         self.event_listener = RingEventListener(
             ring_api, listen_credentials, listen_credentials_updater
         )
+        self.event: RingEvent | None = None
         self._listeners: dict[CALLBACK_TYPE, tuple[CALLBACK_TYPE, object | None]] = {}
         self._listen_callback_id: int | None = None
 
         self.config_entry = config_entry
         self.start_timeout = 10
         self.config_entry.async_on_unload(self.async_shutdown)
-        self.index_alerts()
-
-    def index_alerts(self) -> None:
-        "Index the active alerts."
-        self.alerts = {
-            (alert.doorbot_id, alert.kind): alert
-            for alert in self.ring_api.active_alerts()
-        }
 
     async def async_shutdown(self) -> None:
         """Cancel any scheduled call, and ignore new runs."""
@@ -185,14 +177,16 @@ class RingListenCoordinator(BaseDataUpdateCoordinatorProtocol):
         self._listen_callback_id = self.event_listener.add_notification_callback(
             self._on_event
         )
-        self.index_alerts()
         # Update the listeners so they switch from Unavailable to Unknown
         self._async_update_listeners()
 
     def _on_event(self, event: RingEvent) -> None:
         self.logger.debug("Ring event received: %s", event)
-        self.index_alerts()
-        self._async_update_listeners(event.doorbot_id)
+        self.event = event
+        try:
+            self._async_update_listeners(event.doorbot_id)
+        finally:
+            self.event = None
 
     @callback
     def _async_update_listeners(self, doorbot_id: int | None = None) -> None:

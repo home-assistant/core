@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Generic, override
 
-from ring_doorbell import RingCapability, RingEvent as RingAlert
+from ring_doorbell import RingCapability
 from ring_doorbell.const import KIND_DING, KIND_INTERCOM_UNLOCK, KIND_MOTION
 
 from homeassistant.components.event import (
@@ -92,19 +92,18 @@ class RingEvent(RingBaseEntity[RingListenCoordinator, RingDeviceT], EventEntity)
         """Handle the event."""
         self._trigger_event(event)
 
-    def _get_coordinator_alert(self) -> RingAlert | None:
-        return self.coordinator.alerts.get(
-            (self._device.device_api_id, self.entity_description.key)
-        )
-
     @callback
     @override
     def _handle_coordinator_update(self) -> None:
-        if (alert := self._get_coordinator_alert()) and not alert.is_update:
-            if alert.kind == KIND_DING:
+        if (
+            (event := self.coordinator.event) is not None
+            and event.kind == self.entity_description.key
+            and not event.is_update
+        ):
+            if event.kind == KIND_DING:
                 self._async_handle_event(DoorbellEventType.RING)
             else:
-                self._async_handle_event(alert.kind)
+                self._async_handle_event(event.kind)
         super()._handle_coordinator_update()
 
     @property
