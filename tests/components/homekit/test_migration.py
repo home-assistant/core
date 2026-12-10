@@ -45,6 +45,7 @@ from homeassistant.components.homekit.const import (
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
     MANAGEMENT_MANUAL,
+    SuggestionReason,
 )
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
@@ -69,6 +70,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     CONF_DEVICES,
+    CONF_ENTITY_ID,
     CONF_IP_ADDRESS,
     CONF_NAME,
     CONF_PORT,
@@ -578,7 +580,8 @@ async def test_new_entities_follow_the_legacy_filter(
     """Test entities added after the migration join the bridge as legacy HomeKit's filter took them.
 
     Legacy HomeKit took them at its next start. New TVs, cameras and locks are suggested
-    to pair on their own instead, also for bridges that took them before.
+    to pair on their own instead, also for bridges that took them before, unless the
+    filter names them.
     """
     _set_home(hass, entity_registry)
     bridge = _legacy_bridge(
@@ -595,6 +598,77 @@ async def test_new_entities_follow_the_legacy_filter(
     assert bridged_entities(hass, bridge.entry_id) == expected - accessory_mode
     # Those are suggested to pair on their own instead, whatever the filter
     assert set(hass.data[DATA_MANAGER].data.new_accessories) == accessory_mode
+
+
+@pytest.mark.parametrize(
+    ("exclude_accessory_mode", "bridged", "suggested"),
+    [
+        pytest.param(
+            False,
+            {
+                "light.garage",
+                "media_player.bedroom_tv",
+                "lock.back_door",
+                "camera.garden",
+            },
+            set(),
+            id="bridges_accessory_mode",
+        ),
+        pytest.param(
+            True,
+            {"light.garage"},
+            {"media_player.bedroom_tv", "lock.back_door", "camera.garden"},
+            id="excludes_accessory_mode",
+        ),
+    ],
+)
+async def test_named_new_entities_follow_the_legacy_filter(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    exclude_accessory_mode: bool,
+    bridged: set[str],
+    suggested: set[str],
+) -> None:
+    """Test TVs, cameras and locks the filter names, added after the migration, go where legacy HomeKit put them.
+
+    Legacy HomeKit bridged them unless it paired those on their own; then they are
+    suggested to pair on their own. The TV's integration has not loaded yet, so only its
+    registry entry tells it is a TV; cameras and locks are known by their domain.
+    """
+    _set_home(hass, entity_registry)
+    entity_registry.async_get_or_create(
+        "media_player",
+        "test",
+        "bedroom_tv",
+        suggested_object_id="bedroom_tv",
+        original_device_class=MediaPlayerDeviceClass.TV,
+    )
+    names = [
+        "light.garage",
+        "media_player.bedroom_tv",
+        "lock.back_door",
+        "camera.garden",
+    ]
+    bridge = _legacy_bridge(
+        "Bridge",
+        21063,
+        {CONF_INCLUDE_ENTITIES: names},
+        exclude_accessory_mode=exclude_accessory_mode,
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+
+    _add_new_entities(hass, entity_registry)
+    await async_reconcile(hass, freezer)
+
+    assert bridged_entities(hass, bridge.entry_id) == bridged
+    assert {
+        suggestion[CONF_ENTITY_ID]
+        for suggestion in hass.data[DATA_MANAGER].async_suggestions()
+        if suggestion["reason"] == SuggestionReason.NOT_SHARED
+    }.intersection(names) == suggested
 
 
 async def test_never_share_pattern_wins_for_new_entities(
