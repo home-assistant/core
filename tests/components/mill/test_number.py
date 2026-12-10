@@ -2,9 +2,9 @@
 
 from datetime import timedelta
 import math
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
-from aiohttp import ClientConnectionError
+from aiohttp import ClientConnectionError, ClientResponseError, ContentTypeError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
@@ -27,28 +27,34 @@ async def test_disabled_default(
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Register the optional number without polling or applying a default."""
+    """Register the disabled number without applying a default."""
     entity = entity_registry.async_get(ENTITY)
     assert entity == snapshot
     assert entity.device_id == entity_registry.async_get(CLIMATE).device_id
     assert hass.states.get(ENTITY) is None
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1))
+    mock_local_api.fetch_limited_heating_power.assert_awaited_once()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
     await hass.async_block_till_done()
-    mock_local_api.fetch_limited_heating_power.assert_not_awaited()
+    assert mock_local_api.fetch_limited_heating_power.await_count == 2
     mock_local_api.set_limited_heating_power.assert_not_awaited()
     assert await hass.config_entries.async_unload(setup_local.entry_id)
 
 
-@pytest.mark.parametrize("model", ["Mill HeaterGen4Socket", "MillOilHeater", "Unknown"])
-async def test_unsupported_model(
+@pytest.mark.parametrize(
+    "local_model", ["Mill HeaterGen4Socket", "Mill HeaterGen3Socket", "Unknown model"]
+)
+@pytest.mark.parametrize("error_type", [ClientResponseError, ContentTypeError])
+async def test_unsupported_endpoint(
     hass: HomeAssistant,
     mock_local_entry: MockConfigEntry,
     mock_local_api: AsyncMock,
     entity_registry: er.EntityRegistry,
-    model: str,
+    error_type: type[ClientResponseError],
 ) -> None:
-    """Only offer the panel percentage API on the verified model family."""
-    mock_local_api.name = model
+    """A missing endpoint creates no number and is not polled again."""
+    mock_local_api.fetch_limited_heating_power.side_effect = error_type(
+        MagicMock(), (), status=404
+    )
     mock_local_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_local_entry.entry_id)
     await hass.async_block_till_done()
@@ -59,7 +65,70 @@ async def test_unsupported_model(
         )
         if e.domain == Platform.NUMBER
     ]
-    mock_local_api.fetch_limited_heating_power.assert_not_awaited()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=45))
+    await hass.async_block_till_done()
+    mock_local_api.fetch_limited_heating_power.assert_awaited_once()
+    mock_local_api.set_limited_heating_power.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "local_model", ["Mill HeaterGen4Panel", "panel heater gen. 3", "Unknown model"]
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_supported_endpoint(
+    hass: HomeAssistant,
+    setup_local: MockConfigEntry,
+    mock_local_api: AsyncMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Discover support from the endpoint independently of the reported model."""
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.NUMBER, "mill", "aa:bb:cc:dd:ee:ff_limited_heating_power"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "65"
+    mock_local_api.set_limited_heating_power.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "error", [TimeoutError(), ClientResponseError(MagicMock(), (), status=503)]
+)
+async def test_discover_after_transient_failure(
+    hass: HomeAssistant,
+    mock_local_entry: MockConfigEntry,
+    mock_local_api: AsyncMock,
+    entity_registry: er.EntityRegistry,
+    error: Exception,
+) -> None:
+    """Retry a failed capability read without blocking the climate entry."""
+    mock_local_api.fetch_limited_heating_power.side_effect = error
+    mock_local_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_local_entry.entry_id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(ENTITY) is None
+    assert hass.states.get(CLIMATE).state == "heat"
+    mock_local_api.fetch_limited_heating_power.side_effect = None
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+    await hass.async_block_till_done()
+    assert (
+        entity_registry.async_get(ENTITY).disabled_by
+        is er.RegistryEntryDisabler.INTEGRATION
+    )
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
+    await hass.async_block_till_done()
+    assert (
+        len(
+            [
+                e
+                for e in er.async_entries_for_config_entry(
+                    entity_registry, mock_local_entry.entry_id
+                )
+                if e.domain == Platform.NUMBER
+            ]
+        )
+        == 1
+    )
+    mock_local_api.set_limited_heating_power.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -227,3 +296,32 @@ async def test_enabled_setting_survives_reload(
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == "65"
     mock_local_api.set_limited_heating_power.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_control_status_failure(
+    hass: HomeAssistant,
+    setup_local: MockConfigEntry,
+    mock_local_api: AsyncMock,
+) -> None:
+    """The number follows a shared coordinator failure and recovery."""
+    mock_local_api.fetch_heater_and_sensor_data.side_effect = ClientConnectionError()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).state == STATE_UNAVAILABLE
+    mock_local_api.fetch_heater_and_sensor_data.side_effect = None
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).state == "65"
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_no_cloud_local_controls(
+    setup_cloud: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Do not add local controls to cloud devices."""
+    entries = er.async_entries_for_config_entry(entity_registry, setup_cloud.entry_id)
+    assert not [
+        entry for entry in entries if entry.translation_key == "limited_heating_power"
+    ]

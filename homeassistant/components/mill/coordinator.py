@@ -1,10 +1,11 @@
 """Coordinator for the mill component."""
 
 from datetime import timedelta
+from http import HTTPStatus
 import logging
 from typing import Any, cast, override
 
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError
 from mill import Heater, Mill
 from mill_local import Mill as MillLocal
 
@@ -22,7 +23,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.unit_conversion import EnergyConverter
 
@@ -47,15 +48,45 @@ class MillDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         """Initialize global Mill data updater."""
         self.mill_data_connection = mill_data_connection
+        self.supports_limited_heating_power: bool | None = None
 
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_method=mill_data_connection.fetch_heater_and_sensor_data,
+            update_method=(
+                self._async_update_local_data
+                if isinstance(mill_data_connection, MillLocal)
+                else mill_data_connection.fetch_heater_and_sensor_data
+            ),
             update_interval=update_interval,
         )
+
+    async def _async_update_local_data(self) -> dict[str, Any]:
+        """Fetch the control status and optional settings of a local heater."""
+        conn = cast(MillLocal, self.mill_data_connection)
+        data = dict(await conn.fetch_heater_and_sensor_data())
+        data["limited_heating_power"] = None
+        if self.supports_limited_heating_power is False:
+            return data
+        try:
+            value = await conn.fetch_limited_heating_power()
+        except (ClientError, TimeoutError, KeyError, TypeError, ValueError) as err:
+            if (
+                isinstance(err, ClientResponseError)
+                and err.status == HTTPStatus.NOT_FOUND
+            ):
+                self.supports_limited_heating_power = False
+            else:
+                _LOGGER.debug("Unable to read the heating power limit: %s", err)
+        else:
+            if type(value) is int and 10 <= value <= 100:
+                self.supports_limited_heating_power = True
+                data["limited_heating_power"] = value
+            else:
+                _LOGGER.debug("Invalid heating power limit: %s", value)
+        return data
 
 
 type MillConfigEntry = ConfigEntry[MillDataUpdateCoordinator]
@@ -164,39 +195,3 @@ class MillHistoricDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
             )
             async_add_external_statistics(self.hass, metadata, statistics)
-
-
-class MillPowerUpdateCoordinator(DataUpdateCoordinator[int]):
-    """Fetch the optional power limit independently of climate status."""
-
-    def __init__(
-        self, hass: HomeAssistant, entry: MillConfigEntry, connection: MillLocal
-    ) -> None:
-        """Initialize the power limit coordinator."""
-        self.connection = connection
-        super().__init__(
-            hass,
-            _LOGGER,
-            config_entry=entry,
-            name="Mill heating power limit",
-            update_interval=timedelta(seconds=30),
-        )
-
-    @override
-    async def _async_update_data(self) -> int:
-        """Read the heater's configured power limit."""
-        try:
-            value = await self.connection.fetch_limited_heating_power()
-        except (ClientError, TimeoutError) as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="read_power_limit_failed"
-            ) from err
-        except (KeyError, TypeError, ValueError) as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="invalid_power_limit"
-            ) from err
-        if type(value) is not int or not 10 <= value <= 100:
-            raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="invalid_power_limit"
-            )
-        return value

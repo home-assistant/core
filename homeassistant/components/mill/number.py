@@ -16,11 +16,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL, MANUFACTURER
-from .coordinator import (
-    MillConfigEntry,
-    MillDataUpdateCoordinator,
-    MillPowerUpdateCoordinator,
-)
+from .coordinator import MillConfigEntry, MillDataUpdateCoordinator
 from .entity import MillBaseEntity
 
 PARALLEL_UPDATES = 1
@@ -42,9 +38,23 @@ async def async_setup_entry(
         )
 
     elif entry.data.get(CONNECTION_TYPE) == LOCAL:
-        connection = cast(MillLocal, entry.runtime_data.mill_data_connection)
-        if connection.name == "Mill HeaterGen3Panel" and connection.mac_address:
-            async_add_entities([MillPowerNumber(hass, entry, connection)])
+        coordinator = entry.runtime_data
+        connection = cast(MillLocal, coordinator.mill_data_connection)
+        if not connection.mac_address:
+            return
+
+        entity_added = False
+
+        @callback
+        def async_add_power_number() -> None:
+            nonlocal entity_added
+            if entity_added or coordinator.supports_limited_heating_power is not True:
+                return
+            entity_added = True
+            async_add_entities([MillPowerNumber(coordinator, connection)])
+
+        async_add_power_number()
+        entry.async_on_unload(coordinator.async_add_listener(async_add_power_number))
 
 
 class MillNumber(MillBaseEntity, NumberEntity):
@@ -79,7 +89,7 @@ class MillNumber(MillBaseEntity, NumberEntity):
         await self.coordinator.mill_data_connection.max_heating_power(self._id, value)
 
 
-class MillPowerNumber(CoordinatorEntity[MillPowerUpdateCoordinator], NumberEntity):
+class MillPowerNumber(CoordinatorEntity[MillDataUpdateCoordinator], NumberEntity):
     """Represent the local panel heater's percentage power limit."""
 
     _attr_has_entity_name = True
@@ -93,10 +103,11 @@ class MillPowerNumber(CoordinatorEntity[MillPowerUpdateCoordinator], NumberEntit
     _attr_mode = NumberMode.BOX
 
     def __init__(
-        self, hass: HomeAssistant, entry: MillConfigEntry, connection: MillLocal
+        self, coordinator: MillDataUpdateCoordinator, connection: MillLocal
     ) -> None:
         """Initialize the power limit entity."""
-        super().__init__(MillPowerUpdateCoordinator(hass, entry, connection))
+        super().__init__(coordinator)
+        self._connection = connection
         self._attr_unique_id = f"{connection.mac_address}_limited_heating_power"
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_NETWORK_MAC, connection.mac_address)},
@@ -107,17 +118,17 @@ class MillPowerNumber(CoordinatorEntity[MillPowerUpdateCoordinator], NumberEntit
             sw_version=connection.version,
         )
 
+    @property
     @override
-    async def async_added_to_hass(self) -> None:
-        """Start reading the optional endpoint only when the entity is enabled."""
-        await super().async_added_to_hass()
-        await self.coordinator.async_request_refresh()
+    def available(self) -> bool:
+        """Return whether a valid power limit was received."""
+        return super().available and self.native_value is not None
 
     @property
     @override
     def native_value(self) -> int | None:
         """Return the configured power limit."""
-        return self.coordinator.data
+        return self.coordinator.data["limited_heating_power"]
 
     @override
     async def async_set_native_value(self, value: float) -> None:
@@ -128,13 +139,13 @@ class MillPowerNumber(CoordinatorEntity[MillPowerUpdateCoordinator], NumberEntit
                 translation_domain=DOMAIN, translation_key="non_integer_power_limit"
             )
         try:
-            await self.coordinator.connection.set_limited_heating_power(int(value))
+            await self._connection.set_limited_heating_power(int(value))
         except (ClientError, TimeoutError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="set_power_limit_failed"
             ) from err
         await self.coordinator.async_refresh()
-        if not self.coordinator.last_update_success or self.native_value != value:
+        if not self.available or self.native_value != value:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="power_limit_not_confirmed"
             )

@@ -1,9 +1,9 @@
 """Common fixtures for the mill tests."""
 
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from unittest.mock import AsyncMock, patch
 
-from mill import Heater, Sensor, Socket
+from mill import Heater
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
@@ -22,11 +22,11 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_local_api() -> Generator[AsyncMock]:
+def mock_local_api(local_model: str) -> Generator[AsyncMock]:
     """Mock a local panel heater."""
     with patch("homeassistant.components.mill.MillLocal", autospec=True) as mock:
         client = mock.return_value
-        client.name = "Mill HeaterGen3Panel"
+        client.name = local_model
         client.mac_address = "aa:bb:cc:dd:ee:ff"
         client.url = "http://192.0.2.1"
         client.version = "0x261023"
@@ -60,32 +60,31 @@ async def setup_local(
 
 
 @pytest.fixture
-def mock_cloud_api() -> Generator[AsyncMock]:
-    """Mock cloud devices without enabling network access."""
-    with patch("homeassistant.components.mill.Mill", autospec=True) as mock:
-        client = mock.return_value
-        heater = Heater(name="Cloud heater", device_id="panel", available=True)
-        heater.room_name = "Living room"
-        heater.room_avg_temp = 21
-        heater.data = {"deviceSettings": {"reported": {"max_heater_power": 700}}}
-        client.devices = {
-            "panel": heater,
-            "socket": Socket(name="Cloud socket", device_id="socket", available=True),
-            "sensor": Sensor(name="Cloud sensor", device_id="sensor", available=True),
-        }
-        client.devices["socket"].data = {
-            "deviceSettings": {"reported": {"max_heater_power": 1000}}
-        }
-        client.connect.return_value = True
-        client.fetch_heater_and_sensor_data.return_value = client.devices
-        client.fetch_historic_energy_usage.return_value = {}
-        yield client
+def local_model() -> str:
+    """Return the model reported by the local API."""
+    return "Mill HeaterGen3Panel"
 
 
 @pytest.fixture
-def mock_cloud_entry() -> MockConfigEntry:
-    """Return a cloud Mill entry."""
-    return MockConfigEntry(
-        domain=DOMAIN,
-        data={CONNECTION_TYPE: CLOUD, CONF_USERNAME: "user", CONF_PASSWORD: "password"},
-    )
+async def setup_cloud(hass: HomeAssistant) -> AsyncGenerator[MockConfigEntry]:
+    """Set up a cloud heater to check the scope of local-only controls."""
+    with patch("homeassistant.components.mill.Mill", autospec=True) as mock:
+        client = mock.return_value
+        heater = Heater(name="Cloud heater", device_id="panel", available=True)
+        heater.data = {"deviceSettings": {"reported": {"max_heater_power": 700}}}
+        client.devices = {"panel": heater}
+        client.connect.return_value = True
+        client.fetch_heater_and_sensor_data.return_value = client.devices
+        client.fetch_historic_energy_usage.return_value = {}
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONNECTION_TYPE: CLOUD,
+                CONF_USERNAME: "user",
+                CONF_PASSWORD: "password",
+            },
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        yield entry
