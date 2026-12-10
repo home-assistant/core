@@ -22,6 +22,20 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "battery_heating": {
+        "name": "Battery heating"
+      },
+      "bypass": {
+        "name": "Bypass"
+      },
+      "reverse_flow": {
+        "name": "Reverse flow"
+      },
+      "soc_calibration": {
+        "name": "Battery calibration"
+      }
+    },
     "sensor": {
       "battery_charge_power": {
         "name": "Battery charge power"

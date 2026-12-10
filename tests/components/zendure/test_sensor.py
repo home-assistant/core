@@ -1,8 +1,9 @@
 """Tests for the Zendure sensor platform."""
 
+from collections.abc import Generator
 from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -13,11 +14,20 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import build_snapshot
+
+
+@pytest.fixture(autouse=True)
+def only_sensor_platform() -> Generator[None]:
+    """Load only the sensor platform so the snapshot covers one platform."""
+    with patch(
+        "homeassistant.components.zendure.PLATFORMS", [Platform.SENSOR]
+    ):
+        yield
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
