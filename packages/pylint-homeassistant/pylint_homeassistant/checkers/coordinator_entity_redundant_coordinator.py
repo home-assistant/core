@@ -168,10 +168,7 @@ class CoordinatorEntityRedundantCoordinatorChecker(BaseChecker):
     priority = -1
     msgs = {
         "W7471": (
-            (
-                "The coordinator is already stored as `self.coordinator` by "
-                "`CoordinatorEntity.__init__`, use that instead"
-            ),
+            "`self.coordinator` is already set by `CoordinatorEntity.__init__`, %s",
             "home-assistant-coordinator-entity-redundant-coordinator",
             (
                 "Used when a CoordinatorEntity assigns the coordinator it "
@@ -219,6 +216,11 @@ class CoordinatorEntityRedundantCoordinatorChecker(BaseChecker):
                     self.add_message(
                         "home-assistant-coordinator-entity-redundant-coordinator",
                         node=assign.parent,
+                        args=(
+                            "remove this assignment"
+                            if assign.attrname == "coordinator"
+                            else f"use it instead of `self.{assign.attrname}`",
+                        ),
                     )
 
 

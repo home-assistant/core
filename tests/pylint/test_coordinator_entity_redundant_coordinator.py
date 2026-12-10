@@ -216,7 +216,7 @@ def test_no_warning(
 
 
 @pytest.mark.parametrize(
-    "code",
+    ("code", "args"),
     [
         pytest.param(
             """
@@ -228,6 +228,7 @@ class MyEntity(CoordinatorEntity[MyCoordinator], ClimateEntity):
         super().__init__(coordinator)
         self._coordinator = coordinator
 """,
+            ("use it instead of `self._coordinator`",),
             id="super_init",
         ),
         pytest.param(
@@ -239,6 +240,7 @@ class MyEntity(CoordinatorEntity[MyCoordinator]):
         super().__init__(coordinator)
         self._coordinator: MyCoordinator = coordinator
 """,
+            ("use it instead of `self._coordinator`",),
             id="annotated",
         ),
         pytest.param(
@@ -250,6 +252,7 @@ class MyEntity(CoordinatorEntity[MyCoordinator]):
         super().__init__(coordinator=data_handler)
         self.data_handler = data_handler
 """,
+            ("use it instead of `self.data_handler`",),
             id="other_name_keyword",
         ),
         pytest.param(
@@ -261,6 +264,7 @@ class MyEntity(CoordinatorEntity[MyCoordinator]):
         CoordinatorEntity.__init__(self, coordinator)
         self._coordinator = coordinator
 """,
+            ("use it instead of `self._coordinator`",),
             id="explicit_coordinator_entity_init",
         ),
         pytest.param(
@@ -276,7 +280,20 @@ class MyEntity(MyBaseEntity):
         super().__init__(device, coordinator)
         self._coordinator = coordinator
 """,
+            ("use it instead of `self._coordinator`",),
             id="through_base_entity",
+        ),
+        pytest.param(
+            """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class MyEntity(CoordinatorEntity[MyCoordinator]):
+    def __init__(self, coordinator: MyCoordinator) -> None:
+        super().__init__(coordinator)
+        self.coordinator = coordinator
+""",
+            ("remove this assignment",),
+            id="same_attribute",
         ),
     ],
 )
@@ -284,6 +301,7 @@ def test_redundant_coordinator(
     linter: UnittestLinter,
     checker: CoordinatorEntityRedundantCoordinatorChecker,
     code: str,
+    args: tuple[str],
 ) -> None:
     """Test storing the coordinator passed to CoordinatorEntity is flagged."""
     root = astroid.parse(code, _MODULE)
@@ -295,6 +313,7 @@ def test_redundant_coordinator(
         MessageTest(
             msg_id="home-assistant-coordinator-entity-redundant-coordinator",
             node=assign,
+            args=args,
             line=assign.lineno,
             col_offset=assign.col_offset,
             end_line=assign.end_lineno,

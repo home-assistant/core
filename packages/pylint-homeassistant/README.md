@@ -570,6 +570,9 @@ class MyClimate(CoordinatorEntity[MyCoordinator], ClimateEntity):
         self._coordinator = coordinator  # use self.coordinator instead
 ```
 
+Assigning it to `self.coordinator` again is flagged as well, as that
+assignment can be removed.
+
 Only the coordinator that reaches `CoordinatorEntity.__init__` is flagged, also
 when it is passed through a base entity. Values derived from it, such as
 `coordinator.data`, and other coordinators of the entity are not flagged.
