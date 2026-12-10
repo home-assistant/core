@@ -280,6 +280,7 @@ async def test_sensor_entity_availability(
     entity_ids = [
         "sensor.dishwasher_operation_state",
         "sensor.dishwasher_salt_nearly_empty",
+        "sensor.dishwasher_program_progress",
     ]
     assert await integration_setup(client)
     assert config_entry.state is ConfigEntryState.LOADED
@@ -346,7 +347,7 @@ ENTITY_ID_STATES = {
         "2021-01-09T12:00:00+00:00",
         "2021-01-09T12:00:20+00:00",
         STATE_UNKNOWN,
-        STATE_UNAVAILABLE,
+        STATE_UNKNOWN,
     ),
     "sensor.dishwasher_program_progress": (
         "0",
@@ -354,7 +355,7 @@ ENTITY_ID_STATES = {
         "80",
         "99",
         "99",
-        STATE_UNAVAILABLE,
+        STATE_UNKNOWN,
     ),
 }
 
@@ -431,7 +432,7 @@ async def test_program_sensors(
     [
         (
             "BSH.Common.EnumType.OperationState.Ready",
-            STATE_UNAVAILABLE,
+            STATE_UNKNOWN,
             (EventType.STATUS, EventType.EVENT),
             (STATE_UNKNOWN, "60"),
         ),
@@ -511,8 +512,8 @@ PROGRAM_SEQUENCE_EDGE_CASE = [
 ENTITY_ID_EDGE_CASE_STATES = [
     "2021-01-09T12:00:30+00:00",
     "2021-01-09T12:00:01+00:00",
-    STATE_UNAVAILABLE,
-    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    STATE_UNKNOWN,
 ]
 
 
@@ -1514,7 +1515,7 @@ async def test_program_running_time(
     """Test the program running time is rounded to whole minutes."""
     assert await integration_setup(client)
     assert config_entry.state is ConfigEntryState.LOADED
-    assert hass.states.is_state(OVEN_RUNNING_TIME_ENTITY_ID, STATE_UNAVAILABLE)
+    assert hass.states.is_state(OVEN_RUNNING_TIME_ENTITY_ID, STATE_UNKNOWN)
 
     for events, expected_state in (
         (
@@ -1568,7 +1569,7 @@ async def test_program_running_time(
                     )
                 }
             },
-            STATE_UNAVAILABLE,
+            STATE_UNKNOWN,
         ),
     ):
         await client.add_events(
