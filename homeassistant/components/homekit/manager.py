@@ -1532,7 +1532,13 @@ class AppleHomeManager:
                 self.async_notify()
             raise
         if switched:
-            await self.async_reconcile(data.bridges)
+            # The bridge is there, so a retry must not add another one; the
+            # next reconcile catches up
+            try:
+                await self.async_reconcile(data.bridges)
+            except Exception:
+                _LOGGER.exception("Could not share with the new HomeKit bridge yet")
+                self.async_schedule_reconcile()
         return entry
 
     async def async_create_bridge_entry(
