@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 import copy
 from datetime import timedelta
+from enum import StrEnum
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -18,6 +19,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_restore_cache,
@@ -33,6 +35,7 @@ from homeassistant.components.automation import (
     EVENT_AUTOMATION_RELOADED,
     EVENT_AUTOMATION_TRIGGERED,
     AutomationEntity,
+    AutomationEntityStateAttribute,
 )
 from homeassistant.components.automation.const import (
     AutomationService,
@@ -350,6 +353,65 @@ async def test_two_conditions_with_and(
     assert len(calls) == 1
 
     hass.states.async_set(entity_id, 151)
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
+async def test_conditions_with_options(
+    hass: HomeAssistant, calls: list[ServiceCall]
+) -> None:
+    """Test old-style conditions with their fields in options."""
+    entity_id = "test.entity"
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "triggers": [
+                    {"platform": "event", "event_type": "test_event", "id": "event"}
+                ],
+                "conditions": [
+                    {"condition": "trigger", "options": {"id": "event"}},
+                    {
+                        "or": [
+                            {
+                                "condition": "state",
+                                "options": {"entity_id": entity_id, "state": "100"},
+                            },
+                            {
+                                "condition": "template",
+                                "enabled": "{{ false }}",
+                                "options": {"value_template": "{{ true }}"},
+                            },
+                        ]
+                    },
+                ],
+                "actions": [
+                    {
+                        "condition": "numeric_state",
+                        "options": {"entity_id": entity_id, "below": 150},
+                    },
+                    {
+                        "if": [
+                            {
+                                "condition": "time",
+                                "options": {"after": "00:00:00"},
+                            }
+                        ],
+                        "then": [{"action": "test.automation"}],
+                    },
+                ],
+            }
+        },
+    )
+
+    hass.states.async_set(entity_id, 100)
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+    hass.states.async_set(entity_id, 101)
     hass.bus.async_fire("test_event")
     await hass.async_block_till_done()
     assert len(calls) == 1
@@ -2127,6 +2189,43 @@ def _error_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
             " 'actions[0].service'. Got 5\n"
             "Service not_a_service does not match format <domain>.<name> at"
             " 'actions[1].then[0].service'. Got 'not_a_service'",
+            "validation_failed_schema",
+        ),
+        (
+            # Old-style conditions with their fields in options
+            {
+                "triggers": [],
+                "conditions": [
+                    {"condition": "state", "options": {"state": "on"}},
+                    {
+                        "and": [
+                            {
+                                "condition": "numeric_state",
+                                "options": {
+                                    "entity_id": "sensor.test",
+                                    "above": "invalid",
+                                },
+                            }
+                        ]
+                    },
+                ],
+                "actions": [
+                    {
+                        "if": [{"condition": "template", "options": {}}],
+                        "then": [
+                            {"condition": "time", "options": {"after": "invalid"}}
+                        ],
+                    }
+                ],
+            },
+            "could not be validated",
+            "required key not provided at 'conditions[0].options.entity_id'."
+            " Got None\n"
+            "expected float at 'conditions[1].and[0].options.above'. Got 'invalid'\n"
+            "required key not provided at"
+            " 'actions[0].if[0].options.value_template'. Got None\n"
+            "Invalid time specified: invalid at"
+            " 'actions[0].then[0].options.after'. Got 'invalid'",
             "validation_failed_schema",
         ),
         (
@@ -6043,3 +6142,28 @@ async def test_not_triggered_trace_isolated_from_chained_run(
     child_trace = await _get_only_trace("child")
     assert child_trace["not_triggered"] is True
     assert set(child_trace["trace"]) == {"trigger/0"}
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(
+            AutomationEntityStateAttribute.LAST_TRIGGERED,
+            "ATTR_",
+            id="ATTR_LAST_TRIGGERED",
+        ),
+        pytest.param(AutomationService.RELOAD, "SERVICE_", id="SERVICE_RELOAD"),
+        pytest.param(AutomationService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
+        pytest.param(AutomationService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(AutomationService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, automation, replacement, constant_prefix, "2028.2.0"
+    )
