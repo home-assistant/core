@@ -38,32 +38,18 @@ from pytest_homeassistant.components.infrared.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
-    ATTR_SWING_HORIZONTAL_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_SWING_HORIZONTAL_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.infrared import InfraredReceivedSignal
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -125,7 +111,7 @@ async def _call(hass: HomeAssistant, service: str, data: dict[str, Any]) -> None
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, **data},
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, **data},
         blocking=True,
     )
 
@@ -165,41 +151,71 @@ async def test_availability_follows_sources(
     ("calls", "expected"),
     [
         pytest.param(
-            [(SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL})],
+            [
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                )
+            ],
             _COOL_24,
             id="cool",
         ),
         pytest.param(
-            [(SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.HEAT_COOL})],
+            [
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL},
+                )
+            ],
             DaikinAcState(mode=DaikinAcMode.AUTO, temperature=24),
             id="heat_cool_is_auto",
         ),
         pytest.param(
-            [(SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.DRY})],
+            [
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.DRY},
+                )
+            ],
             DaikinAcState(mode=DaikinAcMode.DRY, temperature=None),
             id="dry_has_no_setpoint",
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.HEAT}),
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.OFF}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+                ),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+                ),
             ],
             DaikinAcState(power=False, mode=DaikinAcMode.HEAT, temperature=24),
             id="off_keeps_mode",
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.HEAT}),
-                (SERVICE_TURN_OFF, {}),
-                (SERVICE_TURN_ON, {}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+                ),
+                (ClimateService.TURN_OFF, {}),
+                (ClimateService.TURN_ON, {}),
             ],
             DaikinAcState(mode=DaikinAcMode.HEAT, temperature=24),
             id="turn_on_resumes_mode",
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 20.4}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (
+                    ClimateService.SET_TEMPERATURE,
+                    {ClimateServiceArgument.TEMPERATURE: 20.4},
+                ),
             ],
             DaikinAcState(mode=DaikinAcMode.COOL, temperature=20.5),
             id="temperature_rounds_to_half_degree",
@@ -207,8 +223,11 @@ async def test_availability_follows_sources(
         pytest.param(
             [
                 (
-                    SERVICE_SET_TEMPERATURE,
-                    {ATTR_TEMPERATURE: 30, ATTR_HVAC_MODE: HVACMode.HEAT},
+                    ClimateService.SET_TEMPERATURE,
+                    {
+                        ClimateServiceArgument.TEMPERATURE: 30,
+                        ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+                    },
                 ),
             ],
             DaikinAcState(mode=DaikinAcMode.HEAT, temperature=30),
@@ -216,10 +235,16 @@ async def test_availability_follows_sources(
         ),
         pytest.param(
             [
-                (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 20}),
                 (
-                    SERVICE_SET_TEMPERATURE,
-                    {ATTR_TEMPERATURE: 25, ATTR_HVAC_MODE: HVACMode.OFF},
+                    ClimateService.SET_TEMPERATURE,
+                    {ClimateServiceArgument.TEMPERATURE: 20},
+                ),
+                (
+                    ClimateService.SET_TEMPERATURE,
+                    {
+                        ClimateServiceArgument.TEMPERATURE: 25,
+                        ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+                    },
                 ),
             ],
             DaikinAcState(power=False, mode=DaikinAcMode.COOL, temperature=25),
@@ -227,29 +252,62 @@ async def test_availability_follows_sources(
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 30}),
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.HEAT}),
-                (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 20}),
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.DRY}),
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (
+                    ClimateService.SET_TEMPERATURE,
+                    {ClimateServiceArgument.TEMPERATURE: 30},
+                ),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+                ),
+                (
+                    ClimateService.SET_TEMPERATURE,
+                    {ClimateServiceArgument.TEMPERATURE: 20},
+                ),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.DRY},
+                ),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
             ],
             DaikinAcState(mode=DaikinAcMode.COOL, temperature=30),
             id="each_mode_keeps_its_setpoint",
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.HEAT}),
-                (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 10}),
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+                ),
+                (
+                    ClimateService.SET_TEMPERATURE,
+                    {ClimateServiceArgument.TEMPERATURE: 10},
+                ),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
             ],
             DaikinAcState(mode=DaikinAcMode.COOL, temperature=18),
             id="setpoint_clamped_to_new_mode",
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: "silence"}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (
+                    ClimateService.SET_FAN_MODE,
+                    {ClimateServiceArgument.FAN_MODE: "silence"},
+                ),
             ],
             DaikinAcState(
                 mode=DaikinAcMode.COOL, temperature=24, fan=DaikinAcFanSpeed.SILENT
@@ -258,8 +316,11 @@ async def test_availability_follows_sources(
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: "3"}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (ClimateService.SET_FAN_MODE, {ClimateServiceArgument.FAN_MODE: "3"}),
             ],
             DaikinAcState(
                 mode=DaikinAcMode.COOL, temperature=24, fan=DaikinAcFanSpeed.LEVEL_3
@@ -268,9 +329,18 @@ async def test_availability_follows_sources(
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_SWING_MODE, {ATTR_SWING_MODE: "on"}),
-                (SERVICE_SET_SWING_HORIZONTAL_MODE, {ATTR_SWING_HORIZONTAL_MODE: "on"}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (
+                    ClimateService.SET_SWING_MODE,
+                    {ClimateServiceArgument.SWING_MODE: "on"},
+                ),
+                (
+                    ClimateService.SET_SWING_HORIZONTAL_MODE,
+                    {ClimateServiceArgument.SWING_HORIZONTAL_MODE: "on"},
+                ),
             ],
             DaikinAcState(
                 mode=DaikinAcMode.COOL, temperature=24, swing_v=True, swing_h=True
@@ -279,36 +349,72 @@ async def test_availability_follows_sources(
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_ECO}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (
+                    ClimateService.SET_PRESET_MODE,
+                    {ClimateServiceArgument.PRESET_MODE: PRESET_ECO},
+                ),
             ],
             DaikinAcState(mode=DaikinAcMode.COOL, temperature=24, econo=True),
             id="eco",
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_ECO}),
-                (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_BOOST}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (
+                    ClimateService.SET_PRESET_MODE,
+                    {ClimateServiceArgument.PRESET_MODE: PRESET_ECO},
+                ),
+                (
+                    ClimateService.SET_PRESET_MODE,
+                    {ClimateServiceArgument.PRESET_MODE: PRESET_BOOST},
+                ),
             ],
             DaikinAcState(mode=DaikinAcMode.COOL, temperature=24, powerful=True),
             id="boost_clears_eco",
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_ECO}),
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.FAN_ONLY}),
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (
+                    ClimateService.SET_PRESET_MODE,
+                    {ClimateServiceArgument.PRESET_MODE: PRESET_ECO},
+                ),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY},
+                ),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
             ],
             DaikinAcState(mode=DaikinAcMode.COOL, temperature=24, econo=True),
             id="eco_kept_through_fan_only",
         ),
         pytest.param(
             [
-                (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL}),
-                (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_BOOST}),
-                (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_NONE}),
+                (
+                    ClimateService.SET_HVAC_MODE,
+                    {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+                ),
+                (
+                    ClimateService.SET_PRESET_MODE,
+                    {ClimateServiceArgument.PRESET_MODE: PRESET_BOOST},
+                ),
+                (
+                    ClimateService.SET_PRESET_MODE,
+                    {ClimateServiceArgument.PRESET_MODE: PRESET_NONE},
+                ),
             ],
             _COOL_24,
             id="preset_none",
@@ -342,7 +448,11 @@ async def test_command_carries_local_clock(
     freezer.move_to(dt_util.as_utc(dt_util.parse_datetime("2026-10-29 04:07:30")))
     now = dt_util.now()
 
-    await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL})
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+    )
 
     command = _last_command(mock_infrared_emitter_entity)
     assert command.clock == DaikinAcClock(
@@ -355,21 +465,29 @@ async def test_command_carries_local_clock(
 @pytest.mark.usefixtures("init_integration")
 async def test_target_temperature_follows_mode(hass: HomeAssistant) -> None:
     """Test the setpoint range follows the mode, and dry and fan only have none."""
-    await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.HEAT})
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+    )
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert (state.attributes["min_temp"], state.attributes["max_temp"]) == (10, 30)
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & ClimateEntityFeature.TARGET_TEMPERATURE
     )
 
-    await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.FAN_ONLY})
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        {ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY},
+    )
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert ATTR_TEMPERATURE not in state.attributes
+    assert ClimateEntityStateAttribute.TARGET_TEMPERATURE not in state.attributes
     assert not (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & ClimateEntityFeature.TARGET_TEMPERATURE
     )
 
@@ -382,22 +500,30 @@ async def test_boost_ends_after_twenty_minutes(
     mock_infrared_emitter_entity: MockInfraredEmitterEntity,
 ) -> None:
     """Test boost clears itself without sending, as the unit leaves it on its own."""
-    await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL})
-    await _call(hass, SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_BOOST})
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+    )
+    await _call(
+        hass,
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: PRESET_BOOST},
+    )
 
     freezer.tick(timedelta(minutes=19))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
     assert len(mock_infrared_emitter_entity.send_command_calls) == 2
 
 
@@ -407,9 +533,21 @@ async def test_boost_timer_cancelled_by_other_preset(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test leaving boost before it ends cancels its timer."""
-    await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL})
-    await _call(hass, SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_BOOST})
-    await _call(hass, SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_ECO})
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+    )
+    await _call(
+        hass,
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: PRESET_BOOST},
+    )
+    await _call(
+        hass,
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: PRESET_ECO},
+    )
 
     freezer.tick(timedelta(minutes=20))
     async_fire_time_changed(hass)
@@ -417,15 +555,17 @@ async def test_boost_timer_cancelled_by_other_preset(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
 
 
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        pytest.param(SERVICE_TURN_OFF, {}, id="turn_off"),
+        pytest.param(ClimateService.TURN_OFF, {}, id="turn_off"),
         pytest.param(
-            SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.OFF}, id="hvac_mode_off"
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            id="hvac_mode_off",
         ),
     ],
 )
@@ -438,8 +578,16 @@ async def test_boost_ends_when_turned_off(
     data: dict[str, Any],
 ) -> None:
     """Test turning the unit off ends boost, as the unit leaves powerful mode."""
-    await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL})
-    await _call(hass, SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_BOOST})
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+    )
+    await _call(
+        hass,
+        ClimateService.SET_PRESET_MODE,
+        {ClimateServiceArgument.PRESET_MODE: PRESET_BOOST},
+    )
     await _call(hass, service, data)
 
     # The off frame goes out without powerful, as the remote sends it
@@ -448,10 +596,10 @@ async def test_boost_ends_when_turned_off(
     )
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
     # Turning back on must not bring boost back
-    await _call(hass, SERVICE_TURN_ON, {})
+    await _call(hass, ClimateService.TURN_ON, {})
 
     assert _last_command(mock_infrared_emitter_entity).state == _COOL_24
 
@@ -470,13 +618,18 @@ async def test_send_failure_keeps_state(
         ),
         pytest.raises(HomeAssistantError),
     ):
-        await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL})
+        await _call(
+            hass,
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+        )
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize(
     "split",
     [
@@ -514,13 +667,17 @@ async def test_receiver_updates_state(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 21
-    assert state.attributes[ATTR_FAN_MODE] == "2"
-    assert state.attributes[ATTR_SWING_MODE] == "off"
-    assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == "on"
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "2"
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == "off"
+    assert state.attributes[ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE] == "on"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
 
-    await _call(hass, SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 22})
+    await _call(
+        hass, ClimateService.SET_TEMPERATURE, {ClimateServiceArgument.TEMPERATURE: 22}
+    )
 
     command = _last_command(mock_infrared_emitter_entity)
     assert command.state == DaikinAcState(
@@ -535,6 +692,7 @@ async def test_receiver_updates_state(
     assert command.comfort == remote_comfort
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_applies_comfort_frame_on_its_own(
     hass: HomeAssistant,
@@ -544,13 +702,27 @@ async def test_receiver_applies_comfort_frame_on_its_own(
     """Test a lone comfort frame is passed on, while leaving the state alone."""
     remote_comfort = DaikinAcComfort(comfort=True)
     wake_up, comfort, clock, _ = _frames(_remote(_COOL_24, remote_comfort))
-    _receive(mock_infrared_receiver_entity, [wake_up, comfort, clock, [9000, -4500]])
+    _receive(mock_infrared_receiver_entity, [wake_up])
+
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == STATE_UNKNOWN
+
+    _receive(mock_infrared_receiver_entity, [comfort])
+
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
+
+    _receive(mock_infrared_receiver_entity, [clock, [9000, -4500]])
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
 
-    await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL})
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+    )
 
     assert _last_command(mock_infrared_emitter_entity).comfort == remote_comfort
 
@@ -572,7 +744,7 @@ async def test_receiver_boost_ends_after_twenty_minutes(
     )
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
     freezer.tick(timedelta(minutes=20))
     async_fire_time_changed(hass)
@@ -580,7 +752,7 @@ async def test_receiver_boost_ends_after_twenty_minutes(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
 
 _STORED = {
@@ -621,10 +793,14 @@ async def test_restore_state(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 21
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
-    await _call(hass, SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.COOL})
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+    )
 
     command = _last_command(mock_infrared_emitter_entity)
     assert command.state == DaikinAcState(

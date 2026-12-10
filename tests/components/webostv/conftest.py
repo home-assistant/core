@@ -19,6 +19,23 @@ from .const import (
 )
 
 
+@pytest.fixture(autouse=True)
+def ssdp_scanner_mock() -> Generator[MagicMock]:
+    """Mock the SSDP scanner."""
+    with patch("homeassistant.components.ssdp.Scanner", autospec=True) as mock_scanner:
+        mock_scanner.return_value.async_register_callback.return_value = Mock(
+            return_value=None
+        )
+        yield mock_scanner.return_value
+
+
+@pytest.fixture(autouse=True)
+def ssdp_server_mock() -> Generator[None]:
+    """Mock the SSDP server."""
+    with patch("homeassistant.components.ssdp.Server", autospec=True):
+        yield
+
+
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""

@@ -58,6 +58,7 @@ _CHARGING_STATE_MAP = {
     ChargingState.CONSERVING: "conserving",
     ChargingState.DISCHARGING: "discharging",
     ChargingState.CHARGING_INTERRUPTED: "charging_interrupted",
+    ChargingState.CHARGING_ERROR: "charging_error",
 }
 
 _CHARGE_TYPE_MAP = {
@@ -338,6 +339,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
             "conserving",
             "discharging",
             "charging_interrupted",
+            "charging_error",
         ],
         icon="mdi:battery-charging",
         required_capabilities=frozenset({VehicleCapability.CHARGING}),

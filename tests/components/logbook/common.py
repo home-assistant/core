@@ -14,11 +14,11 @@ from homeassistant.components.recorder.models import (
 from homeassistant.const import (
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
     ATTR_SERVICE,
     EVENT_CALL_SERVICE,
     STATE_OFF,
     STATE_ON,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -77,7 +77,7 @@ def setup_thermostat_context_test_entities(hass_: HomeAssistant) -> None:
     hass_.states.async_set(
         "climate.living_room",
         "off",
-        {ATTR_FRIENDLY_NAME: "Living Room Thermostat"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Living Room Thermostat"},
     )
     hass_.states.async_set("switch.heater", STATE_OFF)
 
@@ -126,13 +126,13 @@ def simulate_thermostat_context_chain(
     hass_.states.async_set(
         "climate.living_room",
         "heat",
-        {ATTR_FRIENDLY_NAME: "Living Room Thermostat"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Living Room Thermostat"},
         context=parent_context,
     )
     hass_.states.async_set(
         "switch.heater",
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Heater"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Heater"},
         context=child_context,
     )
     return parent_context, child_context

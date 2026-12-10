@@ -2,7 +2,7 @@
 
 from typing import override
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -60,7 +60,7 @@ class TellstickLight(TellstickDevice, LightEntity):
     @override
     def _parse_ha_data(self, kwargs):
         """Turn the value from HA into something useful."""
-        return kwargs.get(ATTR_BRIGHTNESS)
+        return kwargs.get(LightServiceArgument.BRIGHTNESS)
 
     @override
     def _parse_tellcore_data(self, tellcore_data):

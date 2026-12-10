@@ -81,7 +81,7 @@ dependencies = [
   "typing-extensions>=4.16.0,<5.0",
   "ulid-transform==2.2.9",
   "urllib3>=2.0",
-  "uv==0.13.9",
+  "uv==0.13.10",
   "probatio==0.13.0",
   "yarl==1.25.1",
   "webrtc-models==0.3.0",
@@ -117,13 +117,13 @@ init-hook = """\
     from pylint.config import find_default_config_files; \
 
     sys.path.extend([ \
-        str(Path(next(find_default_config_files())).parent.joinpath('packages/pylint-home-assistant'))\
+        str(Path(next(find_default_config_files())).parent.joinpath('packages/pylint-homeassistant'))\
     ]) \
     """
 load-plugins = [
   "pylint.extensions.code_style",
   "pylint.extensions.typing",
-  "pylint_home_assistant",
+  "pylint_homeassistant",
   "pylint_per_file_ignores",
 ]
 persistent = false
@@ -448,7 +448,7 @@ ha_test_config_dir = "tests/testing_config"
 pythonpath = [
   ".",
   "packages/hassfest",
-  "packages/pylint-home-assistant",
+  "packages/pylint-homeassistant",
   "packages/pytest-homeassistant",
 ]
 # The respx plugin imports httpx before tests/__init__.py can alias it to
