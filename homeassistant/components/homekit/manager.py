@@ -775,7 +775,7 @@ class AppleHomeManager:
             homekit = entry_data.homekit
             if homekit.status == STATUS_RUNNING and entry_id in self.data.bridges:
                 # Catch up with what Apple Home decided while the bridge started
-                self.hass.async_create_task(self.async_reconcile([entry_id]))
+                self.async_schedule_reconcile()
             if (driver := homekit.driver) and driver.state.paired:
                 async_delete_new_bridge_issue(self.hass, entry_id)
         self.async_notify()
@@ -990,16 +990,16 @@ class AppleHomeManager:
                 ):
                     self._rules_cache.pop(entry_id, None)
                 else:
-                    self._async_keep_unused_bridge(entry_id)
+                    self.async_keep_unused_bridge(entry_id)
                 unused.remove(entry_id)
         finally:
             # Also the one whose removal failed
             for entry_id in unused:
-                self._async_keep_unused_bridge(entry_id)
+                self.async_keep_unused_bridge(entry_id)
         self.async_notify()
 
     @callback
-    def _async_keep_unused_bridge(self, entry_id: str) -> None:
+    def async_keep_unused_bridge(self, entry_id: str) -> None:
         """Put back a bridge that shares nothing, which was to be removed."""
         # Unless it is in use again, or the user removed it meanwhile
         if (
@@ -1043,20 +1043,35 @@ class AppleHomeManager:
         entry_data = loaded_entry_data(self.hass, entry_id)
         if entry_data is None or (driver := entry_data.homekit.driver) is None:
             return False
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        title = entry.title if entry else entry_id
         if not await self.hass.config_entries.async_unload(entry_id):
+            _LOGGER.warning("Could not stop HomeKit bridge %s to remove it", title)
             return False
-        if (
-            driver.state.paired
-            or self.data.management != MANAGEMENT_AUTO
-            or entry_id in self.data.bridges
-            or self.trigger_devices(entry_id)
-        ):
-            # Back first, so it starts as one that takes nothing new
-            self._async_keep_unused_bridge(entry_id)
-            await self.hass.config_entries.async_setup(entry_id)
-            return False
-        await self.async_remove_entry(entry_id)
+        try:
+            if (
+                driver.state.paired
+                or self.data.management != MANAGEMENT_AUTO
+                or entry_id in self.data.bridges
+                or self.trigger_devices(entry_id)
+            ):
+                # Back first, so it starts as one that takes nothing new
+                self.async_keep_unused_bridge(entry_id)
+                await self._async_start_again(entry_id, title)
+                return False
+            await self.async_remove_entry(entry_id)
+        except Exception:
+            # It stopped, so it runs again as the bridge it stays
+            self.async_keep_unused_bridge(entry_id)
+            if self.hass.config_entries.async_get_entry(entry_id):
+                await self._async_start_again(entry_id, title)
+            raise
         return True
+
+    async def _async_start_again(self, entry_id: str, title: str) -> None:
+        """Set up a bridge again that stopped to be removed."""
+        if not await self.hass.config_entries.async_setup(entry_id):
+            _LOGGER.warning("HomeKit bridge %s did not start again", title)
 
     def _unpaired(self, entry_id: str) -> bool:
         """Return if a bridge runs, and is not paired.
