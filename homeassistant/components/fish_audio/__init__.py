@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .const import CONF_BACKEND, CONF_VOICE_ID
-from .types import FishAudioConfigEntry
+from .types import FishAudioConfigEntry, FishAudioData
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FishAudioConfigEntry) ->
     except FishAudioError as exc:
         raise ConfigEntryNotReady(f"Error connecting to Fish Audio: {exc}") from exc
 
-    entry.runtime_data = client
+    entry.runtime_data = FishAudioData(client)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

@@ -370,7 +370,7 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         Read on every use: reauthentication reloads the account with a new
         client while this flow is open.
         """
-        return self._get_entry().runtime_data
+        return self._get_entry().runtime_data.client
 
     async def _async_get_models(
         self, self_only: bool, language: str | None, title: str | None, sort_by: str
@@ -449,7 +449,8 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         A lookup still running while another flow reauthenticates is rejected
         for the old key; that must not start reauthentication again.
         """
-        return getattr(self._get_entry(), "runtime_data", None) is client
+        data = getattr(self._get_entry(), "runtime_data", None)
+        return data is not None and data.client is client
 
     def _start_reauth(self) -> None:
         """Start reauthentication of the account, whose API key was rejected."""

@@ -676,7 +676,7 @@ async def test_tts_old_key_rejected_after_reload_no_reauth(
         await hass.config_entries.async_reload(mock_config_entry.entry_id)
         await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.runtime_data is new_client
+    assert mock_config_entry.runtime_data.client is new_client
 
     # The entity from before the reload still uses the old client.
     with pytest.raises(HomeAssistantError, match="Invalid Fish Audio API key"):
@@ -1095,12 +1095,15 @@ async def test_tts_stream_message_stops_arriving(
             await anext(response.data_gen)
 
 
-async def test_tts_request_limit_kept_across_reload(
+async def test_tts_request_limit_starts_over_on_reload(
     hass: HomeAssistant,
     mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test streams from before a reload still count toward the request limit."""
+    """Test a reload gives the account a new request limit.
+
+    Streams from before the reload keep the old one until they finish.
+    """
     release = asyncio.Event()
 
     async def held_stream(*_args: Any, **_kwargs: Any) -> AsyncGenerator[bytes]:
@@ -1127,14 +1130,13 @@ async def test_tts_request_limit_kept_across_reload(
 
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    waiting = asyncio.create_task(speak())
+    after_reload = asyncio.create_task(speak())
     for _ in range(10):
         await asyncio.sleep(0)
-    assert mock_fishaudio_client.tts.stream_websocket.call_count == 3
+    assert mock_fishaudio_client.tts.stream_websocket.call_count == 4
 
     release.set()
-    await asyncio.gather(*held, waiting)
-    assert mock_fishaudio_client.tts.stream_websocket.call_count == 4
+    await asyncio.gather(*held, after_reload)
 
 
 async def test_tts_configured_backend_snapshot(

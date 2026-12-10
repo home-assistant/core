@@ -29,7 +29,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     BACKEND_MODELS,
@@ -49,14 +48,6 @@ from .types import FishAudioConfigEntry
 PARALLEL_UPDATES = 1
 _LOGGER = logging.getLogger(__name__)
 
-# Fish Audio limits concurrent requests per account (5 on the entry tier),
-# shared with its other API calls; an open WebSocket holds a slot.
-MAX_CONCURRENT_REQUESTS = 3
-# Per config entry, kept across reloads: entities from before a reload can
-# still be streaming.
-_REQUEST_LIMITS: HassKey[dict[str, asyncio.Semaphore]] = HassKey(
-    f"{DOMAIN}_request_limits"
-)
 
 # Once speech has started, give up on a message that stops arriving for this
 # long, so a stalled producer can't hold a request slot.
@@ -127,9 +118,6 @@ async def async_setup_entry(
 ) -> None:
     """Set up Fish Audio TTS platform."""
     _LOGGER.debug("Setting up Fish Audio TTS platform")
-    semaphore = hass.data.setdefault(_REQUEST_LIMITS, {}).setdefault(
-        entry.entry_id, asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
-    )
 
     _LOGGER.debug("Entry: %s", entry)
     # Iterate over values
@@ -138,7 +126,7 @@ async def async_setup_entry(
         if subentry.subentry_type != "tts":
             continue
         async_add_entities(
-            [FishAudioTTSEntity(entry, subentry, semaphore)],
+            [FishAudioTTSEntity(entry, subentry)],
             config_subentry_id=subentry.subentry_id,
         )
 
@@ -158,12 +146,12 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         self,
         entry: FishAudioConfigEntry,
         sub_entry: ConfigSubentry,
-        semaphore: asyncio.Semaphore,
     ) -> None:
         """Initialize the TTS entity."""
         self._entry = entry
-        self._semaphore = semaphore
-        self.client = entry.runtime_data
+        # Shared by the account's voices.
+        self._semaphore = entry.runtime_data.request_limit
+        self.client = entry.runtime_data.client
         self.sub_entry = sub_entry
         self._attr_unique_id = sub_entry.subentry_id
         # The configured settings are default options so they are part of the
@@ -276,7 +264,8 @@ class FishAudioTTSEntity(TextToSpeechEntity):
 
     def _current_client(self) -> bool:
         """Return whether this entity's client is the account's current one."""
-        return getattr(self._entry, "runtime_data", None) is self.client
+        data = getattr(self._entry, "runtime_data", None)
+        return data is not None and data.client is self.client
 
     def _request_error(self, err: Exception) -> HomeAssistantError:
         """Translate an SDK error, starting reauth for a rejected key."""

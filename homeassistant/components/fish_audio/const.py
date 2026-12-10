@@ -43,3 +43,7 @@ SPEED_STEP = 0.05
 SIGNUP_URL = "https://fish.audio/"
 BILLING_URL = "https://fish.audio/app/billing/"
 API_KEYS_URL = "https://fish.audio/app/api-keys/"
+
+# Fish Audio limits concurrent requests per account (5 on the entry tier),
+# shared with its other API calls; an open WebSocket holds a slot.
+MAX_CONCURRENT_REQUESTS = 3

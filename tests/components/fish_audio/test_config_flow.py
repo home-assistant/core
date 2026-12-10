@@ -27,6 +27,7 @@ from homeassistant.components.fish_audio.const import (
     CONF_VOICE_ID,
     DOMAIN,
 )
+from homeassistant.components.fish_audio.types import FishAudioData
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
     SOURCE_USER,
@@ -1089,7 +1090,7 @@ async def test_subflow_uses_client_after_reauth(
         await hass.async_block_till_done()
     assert reauth["reason"] == "reauth_successful"
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.runtime_data is new_client
+    assert mock_config_entry.runtime_data.client is new_client
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
@@ -1280,7 +1281,7 @@ def _reject_after_reauth(
     new_client.voices.list.return_value = AsyncMock(items=MOCK_VOICES)
 
     async def rejected_after_reauth(*_args: Any, **_kwargs: Any) -> None:
-        mock_config_entry.runtime_data = new_client
+        mock_config_entry.runtime_data = FishAudioData(new_client)
         if unload:
             mock_config_entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
         raise AuthenticationError(401, "Invalid")
