@@ -30,23 +30,8 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
-from homeassistant.components import light
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.mqtt.light.schema_basic import (
-    MQTT_LIGHT_ATTRIBUTES_BLOCKED,
-)
-from homeassistant.components.mqtt.models import PublishPayloadType
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
-from homeassistant.core import HomeAssistant, State
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message, mock_restore_cache
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -76,10 +61,23 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message, mock_restore_cache
+from homeassistant.components import light
+from homeassistant.components.light import (
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+)
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.mqtt.light.schema_basic import (
+    MQTT_LIGHT_ATTRIBUTES_BLOCKED,
+)
+from homeassistant.components.mqtt.models import PublishPayloadType
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
+from homeassistant.core import HomeAssistant, State
+
 from tests.components.light import common
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 DEFAULT_CONFIG = {
     DOMAIN: {
@@ -174,11 +172,17 @@ async def test_rgb_light(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
     color_modes = [light.ColorMode.HS]
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
     expected_features = (
         light.LightEntityFeature.FLASH | light.LightEntityFeature.TRANSITION
     )
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == expected_features
+    assert (
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
+        == expected_features
+    )
 
 
 @pytest.mark.parametrize(
@@ -245,10 +249,13 @@ async def test_single_color_mode(
     state = hass.states.get("light.test")
     assert state.state == STATE_ON
 
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
-    assert state.attributes.get(light.ATTR_COLOR_TEMP_KELVIN) == kelvin
-    assert state.attributes.get(light.ATTR_BRIGHTNESS) == 50
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == color_modes[0]
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == kelvin
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 50
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == color_modes[0]
 
 
 @pytest.mark.parametrize(
@@ -285,7 +292,7 @@ async def test_state_change_via_topic(
     assert state.attributes.get("rgb_color") is None
     assert state.attributes.get("brightness") is None
     assert state.attributes.get("color_temp_kelvin") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb", "on")
 
@@ -349,7 +356,7 @@ async def test_state_brightness_color_effect_temp_change_via_topic(
     assert state.attributes.get("brightness") is None
     assert state.attributes.get("effect") is None
     assert state.attributes.get("color_temp_kelvin") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # turn on the light
     async_fire_mqtt_message(hass, "test_light_rgb", "on,255,145,255-128-64,")
@@ -408,7 +415,7 @@ async def test_state_brightness_color_effect_temp_change_via_topic(
     async_fire_mqtt_message(hass, "test_light_rgb", "on,,195")
 
     light_state = hass.states.get("light.test")
-    assert light_state.attributes[light.ATTR_COLOR_TEMP_KELVIN] == 5128
+    assert light_state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 5128
 
     # change the color
     async_fire_mqtt_message(hass, "test_light_rgb", "on,,,41-42-43")
@@ -519,7 +526,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.attributes.get("hs_color") == (100, 100)
     assert state.attributes.get("effect") == "random"
     assert state.attributes.get("color_temp_kelvin") is None  # hs_color has priority
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "light.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -667,7 +674,7 @@ async def test_sending_mqtt_commands_non_optimistic_brightness_template(
     assert not state.attributes.get("hs_color")
     assert not state.attributes.get("effect")
     assert not state.attributes.get("color_temp")
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "light.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -788,7 +795,7 @@ async def test_effect(
 
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 44
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 44
 
     await common.async_turn_on(hass, "light.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -842,7 +849,7 @@ async def test_flash(
 
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 40
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 40
 
     await common.async_turn_on(hass, "light.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -894,7 +901,7 @@ async def test_transition(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
 
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 40
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 40
 
     await common.async_turn_on(hass, "light.test", transition=10.0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -956,7 +963,7 @@ async def test_invalid_values(
     assert state.attributes.get("brightness") is None
     assert state.attributes.get("color_temp_kelvin") is None
     assert state.attributes.get("effect") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # turn on the light
     async_fire_mqtt_message(hass, "test_light_rgb", "on,255,215,255-255-255,rainbow")
@@ -1297,7 +1304,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         light.DOMAIN,
         config,
-        light.SERVICE_TURN_ON,
+        LightService.TURN_ON,
     )
 
 
@@ -1326,15 +1333,21 @@ async def test_max_mireds(
     await mqtt_mock_entry()
 
     state = hass.states.get("light.test")
-    assert state.attributes.get(light.ATTR_MIN_COLOR_TEMP_KELVIN) == 2702
-    assert state.attributes.get(light.ATTR_MAX_COLOR_TEMP_KELVIN) == 6535
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN)
+        == 2702
+    )
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN)
+        == 6535
+    )
 
 
 @pytest.mark.parametrize(
     ("service", "topic", "parameters", "payload", "template", "tpl_par", "tpl_output"),
     [
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "command_topic",
             None,
             "on,",
@@ -1343,7 +1356,7 @@ async def test_max_mireds(
             None,
         ),
         (
-            light.SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
             "command_topic",
             None,
             "off,",

@@ -1,8 +1,10 @@
 {
   "domain": "velbus",
   "name": "Velbus",
+  "categories": ["hubs_protocols.building_automation"],
   "codeowners": ["@Cereal2nd", "@brefra"],
   "config_flow": true,
+  "connectivity": ["network", "serial"],
   "dependencies": ["usb", "file_upload"],
   "documentation": "https://www.home-assistant.io/integrations/velbus",
   "integration_type": "hub",
@@ -14,8 +16,8 @@
     "velbus-protocol",
     "velbus-handler"
   ],
-  "quality_scale": "silver",
-  "requirements": ["velbus-aio==2026.7.2"],
+  "quality_scale": "platinum",
+  "requirements": ["velbus-aio==2026.11.4"],
   "usb": [
     {
       "pid": "0B1B",

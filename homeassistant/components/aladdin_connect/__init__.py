@@ -2,8 +2,9 @@
 
 from genie_partner_sdk.client import AladdinConnectClient
 
-from homeassistant.const import Platform
+from homeassistant.const import CONF_TOKEN, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import (
     aiohttp_client,
     config_entry_oauth2_flow,
@@ -19,8 +20,15 @@ PLATFORMS: list[Platform] = [Platform.COVER, Platform.SENSOR]
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: AladdinConnectConfigEntry
-) -> bool:
+) -> None:
     """Set up Aladdin Connect Genie from a config entry."""
+    if CONF_TOKEN not in entry.data:
+        # Entries created before the move to OAuth have no token
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="oauth_token_missing",
+        )
+
     implementation = (
         await config_entry_oauth2_flow.async_get_config_entry_implementation(
             hass, entry
@@ -44,22 +52,19 @@ async def async_setup_entry(
 
     remove_stale_devices(hass, entry)
 
-    return True
-
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: AladdinConnectConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 async def async_migrate_entry(
     hass: HomeAssistant, config_entry: AladdinConnectConfigEntry
-) -> bool:
+) -> None:
     """Migrate old config."""
     if config_entry.version < CONFIG_FLOW_VERSION:
-        config_entry.async_start_reauth(hass)
         new_data = {**config_entry.data}
         hass.config_entries.async_update_entry(
             config_entry,
@@ -67,8 +72,6 @@ async def async_migrate_entry(
             version=CONFIG_FLOW_VERSION,
             minor_version=CONFIG_FLOW_MINOR_VERSION,
         )
-
-    return True
 
 
 def remove_stale_devices(

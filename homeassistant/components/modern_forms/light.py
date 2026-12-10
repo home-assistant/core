@@ -4,17 +4,10 @@ from typing import Any, override
 
 from aiomodernforms.const import LIGHT_POWER_OFF, LIGHT_POWER_ON
 from aiomodernforms.models import Light
-import probatio
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.percentage import (
     percentage_to_ranged_value,
@@ -22,16 +15,7 @@ from homeassistant.util.percentage import (
 )
 
 from . import modernforms_exception_handler
-from .const import (
-    ATTR_SLEEP_TIME,
-    CLEAR_TIMER,
-    DOMAIN,
-    OPT_BRIGHTNESS,
-    OPT_COLOR_TEMP_KELVIN,
-    OPT_ON,
-    SERVICE_CLEAR_LIGHT_SLEEP_TIMER,
-    SERVICE_SET_LIGHT_SLEEP_TIMER,
-)
+from .const import CLEAR_TIMER, DOMAIN, OPT_BRIGHTNESS, OPT_COLOR_TEMP_KELVIN, OPT_ON
 from .coordinator import ModernFormsConfigEntry, ModernFormsDataUpdateCoordinator
 from .entity import ModernFormsDeviceEntity, strip_device_name_prefix
 
@@ -50,24 +34,6 @@ async def async_setup_entry(
     # if no light unit installed no light entity
     if not coordinator.data.info.light_type:
         return
-
-    platform = entity_platform.async_get_current_platform()
-
-    platform.async_register_entity_service(
-        SERVICE_SET_LIGHT_SLEEP_TIMER,
-        {
-            probatio.Required(ATTR_SLEEP_TIME): probatio.All(
-                probatio.Coerce(int), probatio.Range(min=1, max=1440)
-            ),
-        },
-        "async_set_light_sleep_timer",
-    )
-
-    platform.async_register_entity_service(
-        SERVICE_CLEAR_LIGHT_SLEEP_TIMER,
-        None,
-        "async_clear_light_sleep_timer",
-    )
 
     async_add_entities(
         ModernFormsLightEntity(
@@ -172,12 +138,12 @@ class ModernFormsLightEntity(ModernFormsDeviceEntity, LightEntity):
         """Turn on the light."""
         data: dict[str, Any] = {OPT_ON: LIGHT_POWER_ON}
 
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             data[OPT_BRIGHTNESS] = ranged_value_to_percentage(
-                BRIGHTNESS_RANGE, kwargs[ATTR_BRIGHTNESS]
+                BRIGHTNESS_RANGE, kwargs[LightServiceArgument.BRIGHTNESS]
             )
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            data[OPT_COLOR_TEMP_KELVIN] = kwargs[ATTR_COLOR_TEMP_KELVIN]
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            data[OPT_COLOR_TEMP_KELVIN] = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
 
         await self._async_control_light(**data)
 

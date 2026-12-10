@@ -4,29 +4,34 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.alarm_control_panel import AlarmControlPanelState
 from homeassistant.components.alexa import smart_home
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     HVACMode,
 )
 from homeassistant.components.lock import LockState
 from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.valve import ValveEntityFeature
 from homeassistant.components.water_heater import (
-    ATTR_OPERATION_LIST,
-    ATTR_OPERATION_MODE,
     STATE_ECO,
     STATE_GAS,
     STATE_HEAT_PUMP,
+    WaterHeaterCapabilityAttribute,
+    WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
     ATTR_UNIT_OF_MEASUREMENT,
+    PERCENTAGE,
     STATE_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -38,8 +43,6 @@ from .test_common import (
     get_new_request,
     reported_properties,
 )
-
-from tests.common import async_mock_service
 
 
 @pytest.mark.parametrize(
@@ -496,7 +499,7 @@ async def test_report_colored_temp_light_state(hass: HomeAssistant) -> None:
         "on",
         {
             "friendly_name": "Test light On",
-            "color_temp": 240,
+            "color_temp_kelvin": 4166,
             "supported_color_modes": ["color_temp"],
         },
     )
@@ -1025,8 +1028,8 @@ async def test_report_climate_state(hass: HomeAssistant) -> None:
             {
                 "friendly_name": "Climate Downstairs",
                 "supported_features": 91,
-                ATTR_CURRENT_TEMPERATURE: 34,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
             },
         )
         properties = await reported_properties(hass, "climate.downstairs")
@@ -1044,8 +1047,8 @@ async def test_report_climate_state(hass: HomeAssistant) -> None:
             {
                 "friendly_name": "Climate Downstairs",
                 "supported_features": 91,
-                ATTR_CURRENT_TEMPERATURE: 34,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
             },
         )
         properties = await reported_properties(hass, "climate.downstairs")
@@ -1063,8 +1066,8 @@ async def test_report_climate_state(hass: HomeAssistant) -> None:
         {
             "friendly_name": "Climate Downstairs",
             "supported_features": 91,
-            ATTR_CURRENT_TEMPERATURE: 34,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
         },
     )
     properties = await reported_properties(hass, "climate.downstairs")
@@ -1080,8 +1083,8 @@ async def test_report_climate_state(hass: HomeAssistant) -> None:
         {
             "friendly_name": "Climate Downstairs",
             "supported_features": 91,
-            ATTR_CURRENT_TEMPERATURE: 31,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 31,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
         },
     )
     properties = await reported_properties(hass, "climate.downstairs")
@@ -1096,8 +1099,8 @@ async def test_report_climate_state(hass: HomeAssistant) -> None:
         {
             "friendly_name": "Climate Heat",
             "supported_features": 91,
-            ATTR_CURRENT_TEMPERATURE: 34,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
         },
     )
     properties = await reported_properties(hass, "climate.heat")
@@ -1112,8 +1115,8 @@ async def test_report_climate_state(hass: HomeAssistant) -> None:
         {
             "friendly_name": "Climate Cool",
             "supported_features": 91,
-            ATTR_CURRENT_TEMPERATURE: 34,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
         },
     )
     properties = await reported_properties(hass, "climate.cool")
@@ -1139,8 +1142,8 @@ async def test_report_climate_state(hass: HomeAssistant) -> None:
         {
             "friendly_name": "Climate Unsupported",
             "supported_features": 91,
-            ATTR_CURRENT_TEMPERATURE: 34,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
         },
     )
     msg = await reported_properties(hass, "climate.unsupported", True)
@@ -1162,8 +1165,8 @@ async def test_report_on_off_climate_state(hass: HomeAssistant) -> None:
             {
                 "friendly_name": "Climate Downstairs",
                 "supported_features": on_off_features,
-                ATTR_CURRENT_TEMPERATURE: 34,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
             },
         )
         properties = await reported_properties(hass, "climate.onoff")
@@ -1181,8 +1184,8 @@ async def test_report_on_off_climate_state(hass: HomeAssistant) -> None:
             {
                 "friendly_name": "Climate Downstairs",
                 "supported_features": on_off_features,
-                ATTR_CURRENT_TEMPERATURE: 34,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
             },
         )
         properties = await reported_properties(hass, "climate.onoff")
@@ -1203,10 +1206,14 @@ async def test_report_water_heater_state(hass: HomeAssistant) -> None:
             {
                 "friendly_name": "Boyler",
                 "supported_features": 11,
-                ATTR_CURRENT_TEMPERATURE: 34,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
-                ATTR_OPERATION_LIST: [STATE_ECO, STATE_GAS, STATE_HEAT_PUMP],
-                ATTR_OPERATION_MODE: operation_mode,
+                WaterHeaterStateAttribute.CURRENT_TEMPERATURE: 34,
+                WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                WaterHeaterCapabilityAttribute.OPERATION_LIST: [
+                    STATE_ECO,
+                    STATE_GAS,
+                    STATE_HEAT_PUMP,
+                ],
+                WaterHeaterStateAttribute.OPERATION_MODE: operation_mode,
             },
         )
         properties = await reported_properties(hass, "water_heater.boyler")
@@ -1229,8 +1236,8 @@ async def test_report_water_heater_state(hass: HomeAssistant) -> None:
             {
                 "friendly_name": "Boyler",
                 "supported_features": 11,
-                ATTR_CURRENT_TEMPERATURE: 34,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                WaterHeaterStateAttribute.CURRENT_TEMPERATURE: 34,
+                WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
             },
         )
         properties = await reported_properties(hass, "water_heater.boyler")
@@ -1266,10 +1273,10 @@ async def test_report_singe_mode_water_heater(hass: HomeAssistant) -> None:
         {
             "friendly_name": "Boyler",
             "supported_features": 11,
-            ATTR_CURRENT_TEMPERATURE: 34,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
-            ATTR_OPERATION_LIST: [STATE_ECO],
-            ATTR_OPERATION_MODE: operation_mode,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE: 34,
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+            WaterHeaterCapabilityAttribute.OPERATION_LIST: [STATE_ECO],
+            WaterHeaterStateAttribute.OPERATION_MODE: operation_mode,
         },
     )
     properties = await reported_properties(hass, "water_heater.boyler")
@@ -1290,7 +1297,7 @@ async def test_temperature_sensor_sensor(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.temp_living_room",
             bad_value,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
 
         properties = await reported_properties(hass, "sensor.temp_living_room")
@@ -1299,7 +1306,7 @@ async def test_temperature_sensor_sensor(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.temp_living_room",
         "34",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     properties = await reported_properties(hass, "sensor.temp_living_room")
     properties.assert_equal(
@@ -1313,7 +1320,10 @@ async def test_temperature_sensor_climate(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "climate.downstairs",
             HVACMode.HEAT,
-            {ATTR_CURRENT_TEMPERATURE: bad_value},
+            {
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: bad_value,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+            },
         )
 
         properties = await reported_properties(hass, "climate.downstairs")
@@ -1322,7 +1332,10 @@ async def test_temperature_sensor_climate(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "climate.downstairs",
         HVACMode.HEAT,
-        {ATTR_CURRENT_TEMPERATURE: 34},
+        {
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+        },
     )
     properties = await reported_properties(hass, "climate.downstairs")
     properties.assert_equal(
@@ -1336,7 +1349,11 @@ async def test_temperature_sensor_water_heater(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "water_heater.boyler",
             STATE_ECO,
-            {"supported_features": 11, ATTR_CURRENT_TEMPERATURE: bad_value},
+            {
+                "supported_features": 11,
+                WaterHeaterStateAttribute.CURRENT_TEMPERATURE: bad_value,
+                WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+            },
         )
 
         properties = await reported_properties(hass, "water_heater.boyler")
@@ -1345,12 +1362,51 @@ async def test_temperature_sensor_water_heater(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "water_heater.boyler",
         STATE_ECO,
-        {"supported_features": 11, ATTR_CURRENT_TEMPERATURE: 34},
+        {
+            "supported_features": 11,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE: 34,
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+        },
     )
     properties = await reported_properties(hass, "water_heater.boyler")
     properties.assert_equal(
         "Alexa.TemperatureSensor", "temperature", {"value": 34.0, "scale": "CELSIUS"}
     )
+
+
+async def test_humidity_sensor_sensor(hass: HomeAssistant) -> None:
+    """Test HumiditySensor reports sensor humidity correctly."""
+    for bad_value in (
+        STATE_UNKNOWN,
+        STATE_UNAVAILABLE,
+        "not-number",
+        "-1",
+        "101",
+        "nan",
+        "inf",
+    ):
+        hass.states.async_set(
+            "sensor.humidity_living_room",
+            bad_value,
+            {
+                ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
+                ATTR_DEVICE_CLASS: "humidity",
+            },
+        )
+
+        properties = await reported_properties(hass, "sensor.humidity_living_room")
+        properties.assert_not_has_property("Alexa.HumiditySensor", "relativeHumidity")
+
+    hass.states.async_set(
+        "sensor.humidity_living_room",
+        "59",
+        {
+            ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
+            ATTR_DEVICE_CLASS: "humidity",
+        },
+    )
+    properties = await reported_properties(hass, "sensor.humidity_living_room")
+    properties.assert_equal("Alexa.HumiditySensor", "relativeHumidity", 59.0)
 
 
 async def test_report_alarm_control_panel_state(hass: HomeAssistant) -> None:
@@ -1553,8 +1609,8 @@ async def test_get_property_blowup(
         {
             "friendly_name": "Climate Downstairs",
             "supported_features": 91,
-            ATTR_CURRENT_TEMPERATURE: 34,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 34,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
         },
     )
     with patch(

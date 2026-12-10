@@ -4,10 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, override
+from typing import override
 
 from xknx.core.connection_state import XknxConnectionState, XknxConnectionType
 from xknx.devices import Device as XknxDevice, Sensor as XknxSensor
+from xknx.dpt import DPTEnum, DPTEnumData
 
 from homeassistant import config_entries
 from homeassistant.components.sensor import (
@@ -36,8 +37,8 @@ from homeassistant.helpers.entity_platform import (
 from homeassistant.helpers.typing import ConfigType, StateType
 from homeassistant.util.enum import try_parse_enum
 
-from .const import ATTR_SOURCE, CONF_SYNC_STATE, DOMAIN, KNX_MODULE_KEY
-from .dpt import get_supported_dpts
+from .const import ATTR_SOURCE, CONF_SYNC_STATE, KNX_MODULE_KEY
+from .dpt import DPTInfo, get_supported_dpts
 from .entity import (
     KnxUiEntity,
     KnxUiEntityPlatformController,
@@ -47,8 +48,8 @@ from .entity import (
 )
 from .knx_module import KNXModule
 from .schema import SensorSchema
-from .storage.const import CONF_ALWAYS_CALLBACK, CONF_ENTITY, CONF_GA_SENSOR
-from .storage.util import ConfigExtractor
+from .storage.entity_store_schema import KnxEntityData, SensorKnxConfig
+from .storage.knx_selector import state_and_passive
 
 SCAN_INTERVAL = timedelta(seconds=10)
 
@@ -156,7 +157,9 @@ async def async_setup_entry(
             KnxYamlSensor(knx_module, entity_config)
             for entity_config in yaml_platform_config
         )
-    if ui_config := knx_module.config_store.get_entity_configs(Platform.SENSOR):
+    if ui_config := knx_module.config_store.get_entity_configs(
+        Platform.SENSOR, SensorKnxConfig
+    ):
         entities.extend(
             KnxUiSensor(knx_module, unique_id, config)
             for unique_id, config in ui_config.items()
@@ -164,10 +167,33 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+def _enum_value(device: XknxSensor) -> str | None:
+    """Return the value of a KNX enum sensor as listed in the DPTs options."""
+    value: DPTEnumData | None = device.resolve_state()
+    if value is None:
+        return None
+    return value.name.lower()
+
+
+def _get_value_fn(device: XknxSensor) -> Callable[[], StateType]:
+    """Return the function resolving the sensor value of a device."""
+    dpt_class = device.sensor_value.dpt_class
+    if issubclass(dpt_class, DPTEnum):
+        return partial(_enum_value, device)
+    return device.resolve_state
+
+
 class _KnxSensor(RestoreSensor, _KnxEntityBase):
     """Representation of a KNX sensor."""
 
     _device: XknxSensor
+    _value_fn: Callable[[], StateType]
+
+    def _set_enum_attributes(self, dpt_info: DPTInfo) -> None:
+        """Set options and state translations of an enum DPT."""
+        if dpt_info["sensor_device_class"] is SensorDeviceClass.ENUM:
+            self._attr_options = dpt_info["options"]
+            self._attr_translation_key = dpt_info["name"]
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -180,7 +206,9 @@ class _KnxSensor(RestoreSensor, _KnxEntityBase):
                 is not None
             )
         ):
-            self._attr_native_value = last_sensor_data.native_value
+            native_value = last_sensor_data.native_value
+            if self.options is None or native_value in self.options:
+                self._attr_native_value = native_value
             # only restore KNX specific attributes - others may have changed
             if (source := last_state.attributes.get(ATTR_SOURCE)) is not None:
                 self._attr_extra_state_attributes[ATTR_SOURCE] = source
@@ -189,7 +217,7 @@ class _KnxSensor(RestoreSensor, _KnxEntityBase):
     @override
     def after_update_callback(self, device: XknxDevice) -> None:
         """Call after device was updated."""
-        self._attr_native_value = self._device.resolve_state()
+        self._attr_native_value = self._value_fn()
         if telegram := self._device.last_telegram:
             self._attr_extra_state_attributes[ATTR_SOURCE] = str(
                 telegram.source_address
@@ -221,6 +249,8 @@ class KnxYamlSensor(_KnxSensor, KnxYamlEntity):
         )
         dpt_string = self._device.sensor_value.dpt_class.dpt_number_str()
         dpt_info = get_supported_dpts()[dpt_string]
+        self._value_fn = _get_value_fn(self._device)
+        self._set_enum_attributes(dpt_info)
 
         self._attr_device_class = config.get(
             CONF_DEVICE_CLASS,
@@ -244,47 +274,52 @@ class KnxUiSensor(_KnxSensor, KnxUiEntity):
     _device: XknxSensor
 
     def __init__(
-        self, knx_module: KNXModule, unique_id: str, config: dict[str, Any]
+        self,
+        knx_module: KNXModule,
+        unique_id: str,
+        config: KnxEntityData[SensorKnxConfig],
     ) -> None:
         """Initialize KNX sensor."""
         super().__init__(
             knx_module=knx_module,
             unique_id=unique_id,
-            entity_config=config[CONF_ENTITY],
+            entity_config=config.entity,
         )
-        knx_conf = ConfigExtractor(config[DOMAIN])
-        dpt_string = knx_conf.get_dpt(CONF_GA_SENSOR)
+        knx_conf = config.knx
+        dpt_string = knx_conf.ga_sensor.dpt
         assert dpt_string is not None  # required for sensor
         dpt_info = get_supported_dpts()[dpt_string]
 
         self._device = XknxSensor(
             knx_module.xknx,
-            name=config[CONF_ENTITY][CONF_NAME],
-            group_address_state=knx_conf.get_state_and_passive(CONF_GA_SENSOR),
-            sync_state=knx_conf.get(CONF_SYNC_STATE),
+            name=config.entity.name,
+            group_address_state=state_and_passive(knx_conf.ga_sensor),
+            sync_state=knx_conf.sync_state,
             always_callback=True,
             value_type=dpt_string,
         )
+        self._value_fn = _get_value_fn(self._device)
+        self._set_enum_attributes(dpt_info)
 
-        if device_class_override := knx_conf.get(CONF_DEVICE_CLASS):
+        if knx_conf.device_class:
             self._attr_device_class = try_parse_enum(
-                SensorDeviceClass, device_class_override
+                SensorDeviceClass, knx_conf.device_class
             )
         else:
             self._attr_device_class = dpt_info["sensor_device_class"]
 
-        if state_class_override := knx_conf.get(CONF_STATE_CLASS):
+        if knx_conf.state_class:
             self._attr_state_class = try_parse_enum(
-                SensorStateClass, state_class_override
+                SensorStateClass, knx_conf.state_class
             )
         else:
             self._attr_state_class = dpt_info["sensor_state_class"]
 
         self._attr_native_unit_of_measurement = (
-            knx_conf.get(CONF_UNIT_OF_MEASUREMENT) or dpt_info["unit"]
+            knx_conf.unit_of_measurement or dpt_info["unit"]
         )
 
-        self._attr_force_update = knx_conf.get(CONF_ALWAYS_CALLBACK, default=False)
+        self._attr_force_update = knx_conf.always_callback
         self._attr_extra_state_attributes = {}
 
 

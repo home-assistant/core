@@ -7,45 +7,8 @@ from unittest.mock import call, patch
 
 import probatio
 import pytest
-
-from homeassistant.components import climate
-from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HUMIDITY,
-    ATTR_HVAC_ACTION,
-    ATTR_SWING_HORIZONTAL_MODE,
-    ATTR_SWING_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    DEFAULT_MAX_HUMIDITY,
-    DEFAULT_MAX_TEMP,
-    DEFAULT_MIN_HUMIDITY,
-    DEFAULT_MIN_TEMP,
-    PRESET_ECO,
-    ClimateEntityFeature,
-    HVACAction,
-    HVACMode,
-)
-from homeassistant.components.mqtt.climate import (
-    MQTT_CLIMATE_ATTRIBUTES_BLOCKED,
-    VALUE_TEMPLATE_KEYS,
-)
-from homeassistant.components.mqtt.const import (
-    DEFAULT_CLIMATE_INITIAL_TEMPERATURE as DEFAULT_INITIAL_TEMPERATURE,
-    DOMAIN,
-)
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
-from homeassistant.util.unit_system import (
-    METRIC_SYSTEM,
-    US_CUSTOMARY_SYSTEM,
-    UnitSystem,
-)
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -76,10 +39,39 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message
+from homeassistant.components import climate
+from homeassistant.components.climate import (
+    DEFAULT_MAX_HUMIDITY,
+    DEFAULT_MAX_TEMP,
+    DEFAULT_MIN_HUMIDITY,
+    DEFAULT_MIN_TEMP,
+    PRESET_ECO,
+    ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    HVACAction,
+    HVACMode,
+)
+from homeassistant.components.mqtt.climate import (
+    MQTT_CLIMATE_ATTRIBUTES_BLOCKED,
+    VALUE_TEMPLATE_KEYS,
+)
+from homeassistant.components.mqtt.const import (
+    DEFAULT_CLIMATE_INITIAL_TEMPERATURE as DEFAULT_INITIAL_TEMPERATURE,
+    DOMAIN,
+)
+from homeassistant.const import STATE_UNKNOWN
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
+
 from tests.components.climate import common
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 ENTITY_CLIMATE = "climate.test"
 
@@ -159,6 +151,22 @@ async def test_preset_none_in_preset_modes(
     """Test the preset mode payload reset configuration."""
     assert await mqtt_mock_entry()
     assert "preset_modes must not include preset mode 'none'" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "hass_config",
+    [help_custom_config(climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["on", "off"]},))],
+)
+async def test_invalid_hvac_mode_in_modes(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+) -> None:
+    """Test an invalid hvac mode in the modes list is rejected."""
+    assert await mqtt_mock_entry()
+    assert hass.states.get(ENTITY_CLIMATE) is None
+    assert "expected HVACMode or one of" in caplog.text
+    assert "at 'modes[0]'" in caplog.text
 
 
 @pytest.mark.parametrize("hass_config", [DEFAULT_CONFIG])
@@ -415,12 +423,13 @@ async def test_turn_on_and_off_optimistic_with_power_command(
 
 
 @pytest.mark.parametrize(
-    ("hass_config", "climate_on", "climate_off"),
+    ("hass_config", "initial_state", "climate_on", "climate_off"),
     [
         (
             help_custom_config(
                 climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["heat", "cool"]},)
             ),
+            "heat",
             "heat",
             None,
         ),
@@ -428,6 +437,7 @@ async def test_turn_on_and_off_optimistic_with_power_command(
             help_custom_config(
                 climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["off", "cool"]},)
             ),
+            "off",
             "cool",
             "off",
         ),
@@ -436,6 +446,7 @@ async def test_turn_on_and_off_optimistic_with_power_command(
 async def test_turn_on_and_off_without_power_command(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
+    initial_state: str,
     climate_on: str | None,
     climate_off: str | None,
 ) -> None:
@@ -443,7 +454,7 @@ async def test_turn_on_and_off_without_power_command(
     mqtt_mock = await mqtt_mock_entry()
 
     state = hass.states.get(ENTITY_CLIMATE)
-    assert state.state == "off"
+    assert state.state == initial_state
 
     await common.async_turn_on(hass, ENTITY_CLIMATE)
     state = hass.states.get(ENTITY_CLIMATE)
@@ -472,6 +483,62 @@ async def test_turn_on_and_off_without_power_command(
         assert state.state == "cool"
         mqtt_mock.async_publish.assert_has_calls([])
     mqtt_mock.async_publish.reset_mock()
+
+
+@pytest.mark.parametrize(
+    ("hass_config", "expected_state"),
+    [
+        pytest.param(
+            help_custom_config(climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["auto"]},)),
+            "auto",
+            id="only-auto",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["heat", "cool"]},)
+            ),
+            "heat",
+            id="first-mode",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["cool", "heat", "off"]},)
+            ),
+            "off",
+            id="off-preferred",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                (
+                    {
+                        "modes": ["cool", "heat"],
+                        "mode_state_topic": "mode-state-topic",
+                        "optimistic": True,
+                    },
+                ),
+            ),
+            "cool",
+            id="optimistic-first-mode",
+        ),
+        pytest.param(
+            help_custom_config(climate.DOMAIN, DEFAULT_CONFIG, ({"modes": []},)),
+            "unknown",
+            id="no-modes",
+        ),
+    ],
+)
+async def test_initial_hvac_mode_without_state_topic(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    expected_state: str,
+) -> None:
+    """Test the initial hvac mode falls back to a mode from the modes list."""
+    await mqtt_mock_entry()
+
+    state = hass.states.get(ENTITY_CLIMATE)
+    assert state.state == expected_state
 
 
 @pytest.mark.parametrize("hass_config", [DEFAULT_CONFIG])
@@ -963,6 +1030,302 @@ async def test_set_target_temperature_low_high_optimistic(
     assert state.attributes.get("target_temp_high") == 25
 
 
+SETPOINT_STATE_TOPICS = {
+    "temperature_state_topic": "temperature-state",
+    "temperature_low_state_topic": "temperature-low-state",
+    "temperature_high_state_topic": "temperature-high-state",
+}
+
+
+@pytest.mark.parametrize(
+    ("hass_config", "expected"),
+    [
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["heat_cool", "heat"]},)
+            ),
+            [(19, None, None), (None, 20, 23), (18, None, None)],
+            id="heat_cool_and_heat",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["heat_cool", "cool"]},)
+            ),
+            [(19, None, None), (None, 20, 23), (18, None, None)],
+            id="heat_cool_and_cool",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN, DEFAULT_CONFIG, ({"modes": ["off", "heat_cool"]},)
+            ),
+            [(19, 21, 21), (19, 20, 23), (18, 20, 23)],
+            id="heat_cool_only",
+        ),
+        pytest.param(
+            DEFAULT_CONFIG,
+            [(19, 21, 21), (19, 20, 23), (18, 20, 23)],
+            id="default_modes",
+        ),
+    ],
+)
+async def test_set_temperature_resets_other_setpoints_optimistic(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    expected: list[tuple[float | None, float | None, float | None]],
+) -> None:
+    """Test setting a single or range setpoint resets the other optimistically."""
+    await mqtt_mock_entry()
+
+    def setpoints() -> tuple[float | None, float | None, float | None]:
+        state = hass.states.get(ENTITY_CLIMATE)
+        return (
+            state.attributes.get("temperature"),
+            state.attributes.get("target_temp_low"),
+            state.attributes.get("target_temp_high"),
+        )
+
+    await common.async_set_temperature(hass, temperature=19, entity_id=ENTITY_CLIMATE)
+    assert setpoints() == expected[0]
+
+    await common.async_set_temperature(
+        hass, target_temp_low=20, target_temp_high=23, entity_id=ENTITY_CLIMATE
+    )
+    assert setpoints() == expected[1]
+
+    await common.async_set_temperature(hass, temperature=18, entity_id=ENTITY_CLIMATE)
+    assert setpoints() == expected[2]
+
+
+@pytest.mark.parametrize(
+    ("hass_config", "messages", "expected"),
+    [
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                ({**SETPOINT_STATE_TOPICS, "modes": ["heat_cool", "heat"]},),
+            ),
+            [
+                ("temperature-low-state", "18"),
+                ("temperature-high-state", "25"),
+                ("temperature-state", "19"),
+            ],
+            (19, None, None),
+            id="single_resets_range",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                ({**SETPOINT_STATE_TOPICS, "modes": ["heat_cool", "cool"]},),
+            ),
+            [("temperature-state", "19"), ("temperature-low-state", "18")],
+            (None, 18, None),
+            id="low_resets_single",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                ({**SETPOINT_STATE_TOPICS, "modes": ["heat_cool", "cool"]},),
+            ),
+            [("temperature-state", "19"), ("temperature-high-state", "25")],
+            (None, None, 25),
+            id="high_resets_single",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                ({**SETPOINT_STATE_TOPICS, "modes": ["heat_cool", "heat"]},),
+            ),
+            [
+                ("temperature-low-state", "18"),
+                ("temperature-high-state", "25"),
+                ("temperature-state", "None"),
+            ],
+            (None, 18, 25),
+            id="none_does_not_reset",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                ({**SETPOINT_STATE_TOPICS, "modes": ["off", "heat_cool"]},),
+            ),
+            [
+                ("temperature-low-state", "18"),
+                ("temperature-high-state", "25"),
+                ("temperature-state", "19"),
+            ],
+            (19, 18, 25),
+            id="heat_cool_only",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN, DEFAULT_CONFIG, (SETPOINT_STATE_TOPICS,)
+            ),
+            [
+                ("temperature-low-state", "18"),
+                ("temperature-high-state", "25"),
+                ("temperature-state", "19"),
+            ],
+            (19, 18, 25),
+            id="default_modes",
+        ),
+    ],
+)
+async def test_received_setpoint_resets_other_setpoints(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    messages: list[tuple[str, str]],
+    expected: tuple[float | None, float | None, float | None],
+) -> None:
+    """Test a received single or range setpoint resets the other."""
+    await mqtt_mock_entry()
+
+    for topic, payload in messages:
+        async_fire_mqtt_message(hass, topic, payload)
+    state = hass.states.get(ENTITY_CLIMATE)
+    assert (
+        state.attributes.get("temperature"),
+        state.attributes.get("target_temp_low"),
+        state.attributes.get("target_temp_high"),
+    ) == expected
+
+
+SWAP_MODES = {"modes": ["off", "auto", "heat_cool", "heat", "cool"]}
+
+
+def _setpoints(hass: HomeAssistant) -> tuple[float | None, float | None, float | None]:
+    """Return the single and range setpoints of the climate entity."""
+    state = hass.states.get(ENTITY_CLIMATE)
+    return (
+        state.attributes.get("temperature"),
+        state.attributes.get("target_temp_low"),
+        state.attributes.get("target_temp_high"),
+    )
+
+
+@pytest.mark.parametrize(
+    "hass_config",
+    [help_custom_config(climate.DOMAIN, DEFAULT_CONFIG, (SWAP_MODES,))],
+)
+async def test_set_hvac_mode_swaps_setpoints_optimistic(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test inactive optimistic setpoints are parked and restored on mode changes."""
+    await mqtt_mock_entry()
+    assert _setpoints(hass) == (21, 21, 21)
+
+    await common.async_set_hvac_mode(hass, HVACMode.HEAT, ENTITY_CLIMATE)
+    assert _setpoints(hass) == (21, None, None)
+
+    await common.async_set_temperature(hass, temperature=19, entity_id=ENTITY_CLIMATE)
+    await common.async_set_hvac_mode(hass, HVACMode.HEAT_COOL, ENTITY_CLIMATE)
+    assert _setpoints(hass) == (None, 21, 21)
+
+    await common.async_set_temperature(
+        hass, target_temp_low=20, target_temp_high=23, entity_id=ENTITY_CLIMATE
+    )
+    await common.async_set_hvac_mode(hass, HVACMode.COOL, ENTITY_CLIMATE)
+    assert _setpoints(hass) == (19, None, None)
+
+    # Modes without specific setpoint logic leave the setpoints untouched
+    await common.async_set_hvac_mode(hass, HVACMode.OFF, ENTITY_CLIMATE)
+    assert _setpoints(hass) == (19, None, None)
+
+    await common.async_set_hvac_mode(hass, HVACMode.HEAT_COOL, ENTITY_CLIMATE)
+    assert _setpoints(hass) == (None, 20, 23)
+
+    await common.async_set_hvac_mode(hass, HVACMode.HEAT, ENTITY_CLIMATE)
+    assert _setpoints(hass) == (19, None, None)
+
+    await common.async_set_hvac_mode(hass, HVACMode.AUTO, ENTITY_CLIMATE)
+    assert _setpoints(hass) == (19, None, None)
+
+    # Setpoints reset by a temperature command are parked as well
+    await common.async_set_hvac_mode(hass, HVACMode.HEAT_COOL, ENTITY_CLIMATE)
+    await common.async_set_temperature(
+        hass, target_temp_low=21, target_temp_high=24, entity_id=ENTITY_CLIMATE
+    )
+    await common.async_set_hvac_mode(hass, HVACMode.AUTO, ENTITY_CLIMATE)
+    await common.async_set_temperature(hass, temperature=18, entity_id=ENTITY_CLIMATE)
+    assert _setpoints(hass) == (18, None, None)
+
+    await common.async_set_hvac_mode(hass, HVACMode.HEAT_COOL, ENTITY_CLIMATE)
+    assert _setpoints(hass) == (None, 21, 24)
+
+
+@pytest.mark.parametrize(
+    ("hass_config", "messages", "expected"),
+    [
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                ({**SETPOINT_STATE_TOPICS, **SWAP_MODES, "optimistic": True},),
+            ),
+            [],
+            [(21, None, None), (None, 21, 21)],
+            id="optimistic_with_state_topics",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                (
+                    {
+                        "temperature_low_state_topic": "temperature-low-state",
+                        "temperature_high_state_topic": "temperature-high-state",
+                        **SWAP_MODES,
+                    },
+                ),
+            ),
+            [("temperature-low-state", "18"), ("temperature-high-state", "25")],
+            [(21, 18, 25), (None, 18, 25)],
+            id="range_from_device",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                ({"temperature_state_topic": "temperature-state", **SWAP_MODES},),
+            ),
+            [("temperature-state", "19")],
+            [(19, None, None), (19, 21, 21)],
+            id="single_from_device",
+        ),
+        pytest.param(
+            help_custom_config(
+                climate.DOMAIN,
+                DEFAULT_CONFIG,
+                ({"mode_state_topic": "mode-state", **SWAP_MODES},),
+            ),
+            [],
+            [(21, 21, 21), (21, 21, 21)],
+            id="mode_from_device",
+        ),
+    ],
+)
+async def test_set_hvac_mode_keeps_setpoints(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    messages: list[tuple[str, str]],
+    expected: list[tuple[float | None, float | None, float | None]],
+) -> None:
+    """Test mode changes only swap setpoints that are optimistic and apply."""
+    await mqtt_mock_entry()
+    for topic, payload in messages:
+        async_fire_mqtt_message(hass, topic, payload)
+
+    await common.async_set_hvac_mode(hass, HVACMode.HEAT, ENTITY_CLIMATE)
+    assert _setpoints(hass) == expected[0]
+
+    await common.async_set_hvac_mode(hass, HVACMode.HEAT_COOL, ENTITY_CLIMATE)
+    assert _setpoints(hass) == expected[1]
+
+
 @pytest.mark.parametrize(
     "hass_config",
     [
@@ -1103,7 +1466,7 @@ async def test_handle_action_received(
     await mqtt_mock_entry()
 
     # Cycle through valid modes
-    # Redefine actions according to https://developers.home-assistant.io/docs/core/entity/climate/#hvac-action
+    # Redefine actions according to https://contributors.home-assistant.io/core/entities/climate/#hvac-actions
     actions = [
         "off",
         "preheating",
@@ -1118,19 +1481,19 @@ async def test_handle_action_received(
     for action in actions:
         async_fire_mqtt_message(hass, "action", action)
         state = hass.states.get(ENTITY_CLIMATE)
-        hvac_action = state.attributes.get(ATTR_HVAC_ACTION)
+        hvac_action = state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
         assert hvac_action == action
 
     # Check empty payload is ignored (last action == "fan")
     async_fire_mqtt_message(hass, "action", "")
     state = hass.states.get(ENTITY_CLIMATE)
-    hvac_action = state.attributes.get(ATTR_HVAC_ACTION)
+    hvac_action = state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
     assert hvac_action == "fan"
 
     # Check "None" payload is resetting the action
     async_fire_mqtt_message(hass, "action", "None")
     state = hass.states.get(ENTITY_CLIMATE)
-    hvac_action = state.attributes.get(ATTR_HVAC_ACTION)
+    hvac_action = state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
     assert hvac_action is None
 
 
@@ -2044,19 +2407,54 @@ async def test_unique_id(
 @pytest.mark.parametrize(
     ("topic", "value", "attribute", "attribute_value"),
     [
-        ("action_topic", "heating", ATTR_HVAC_ACTION, "heating"),
-        ("action_topic", "cooling", ATTR_HVAC_ACTION, "cooling"),
-        ("current_temperature_topic", "22.1", ATTR_CURRENT_TEMPERATURE, 22.1),
-        ("current_humidity_topic", "60.4", ATTR_CURRENT_HUMIDITY, 60.4),
-        ("fan_mode_state_topic", "low", ATTR_FAN_MODE, "low"),
+        ("action_topic", "heating", ClimateEntityStateAttribute.HVAC_ACTION, "heating"),
+        ("action_topic", "cooling", ClimateEntityStateAttribute.HVAC_ACTION, "cooling"),
+        (
+            "current_temperature_topic",
+            "22.1",
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+            22.1,
+        ),
+        (
+            "current_humidity_topic",
+            "60.4",
+            ClimateEntityStateAttribute.CURRENT_HUMIDITY,
+            60.4,
+        ),
+        ("fan_mode_state_topic", "low", ClimateEntityStateAttribute.FAN_MODE, "low"),
         ("mode_state_topic", "cool", None, None),
         ("mode_state_topic", "fan_only", None, None),
-        ("swing_horizontal_mode_state_topic", "on", ATTR_SWING_HORIZONTAL_MODE, "on"),
-        ("swing_mode_state_topic", "on", ATTR_SWING_MODE, "on"),
-        ("temperature_low_state_topic", "19.1", ATTR_TARGET_TEMP_LOW, 19.1),
-        ("temperature_high_state_topic", "22.9", ATTR_TARGET_TEMP_HIGH, 22.9),
-        ("temperature_state_topic", "19.9", ATTR_TEMPERATURE, 19.9),
-        ("target_humidity_state_topic", "82.6", ATTR_HUMIDITY, 82.6),
+        (
+            "swing_horizontal_mode_state_topic",
+            "on",
+            ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE,
+            "on",
+        ),
+        ("swing_mode_state_topic", "on", ClimateEntityStateAttribute.SWING_MODE, "on"),
+        (
+            "temperature_low_state_topic",
+            "19.1",
+            ClimateEntityStateAttribute.TARGET_TEMP_LOW,
+            19.1,
+        ),
+        (
+            "temperature_high_state_topic",
+            "22.9",
+            ClimateEntityStateAttribute.TARGET_TEMP_HIGH,
+            22.9,
+        ),
+        (
+            "temperature_state_topic",
+            "19.9",
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE,
+            19.9,
+        ),
+        (
+            "target_humidity_state_topic",
+            "82.6",
+            ClimateEntityStateAttribute.TARGET_HUMIDITY,
+            82.6,
+        ),
     ],
 )
 async def test_encoding_subscribable_topics(
@@ -2206,7 +2604,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         climate.DOMAIN,
         config,
-        climate.SERVICE_TURN_ON,
+        ClimateService.TURN_ON,
         command_topic="command-topic",
         command_payload="heat",
         state_topic="test-topic",
@@ -2267,52 +2665,52 @@ async def test_precision_whole(
 @pytest.mark.parametrize(
     ("service", "topic", "parameters", "payload", "template"),
     [
-        (climate.SERVICE_TURN_ON, "power_command_topic", {}, "ON", None),
-        (climate.SERVICE_TURN_OFF, "power_command_topic", {}, "OFF", None),
+        (ClimateService.TURN_ON, "power_command_topic", {}, "ON", None),
+        (ClimateService.TURN_OFF, "power_command_topic", {}, "OFF", None),
         (
-            climate.SERVICE_SET_HVAC_MODE,
+            ClimateService.SET_HVAC_MODE,
             "mode_command_topic",
             {"hvac_mode": "cool"},
             "cool",
             "mode_command_template",
         ),
         (
-            climate.SERVICE_SET_PRESET_MODE,
+            ClimateService.SET_PRESET_MODE,
             "preset_mode_command_topic",
             {"preset_mode": "sleep"},
             "sleep",
             "preset_mode_command_template",
         ),
         (
-            climate.SERVICE_SET_FAN_MODE,
+            ClimateService.SET_FAN_MODE,
             "fan_mode_command_topic",
             {"fan_mode": "medium"},
             "medium",
             "fan_mode_command_template",
         ),
         (
-            climate.SERVICE_SET_SWING_HORIZONTAL_MODE,
+            ClimateService.SET_SWING_HORIZONTAL_MODE,
             "swing_horizontal_mode_command_topic",
             {"swing_horizontal_mode": "on"},
             "on",
             "swing_horizontal_mode_command_template",
         ),
         (
-            climate.SERVICE_SET_SWING_MODE,
+            ClimateService.SET_SWING_MODE,
             "swing_mode_command_topic",
             {"swing_mode": "on"},
             "on",
             "swing_mode_command_template",
         ),
         (
-            climate.SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             "temperature_command_topic",
             {"temperature": "20.1"},
             20.1,
             "temperature_command_template",
         ),
         (
-            climate.SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             "temperature_low_command_topic",
             {
                 "temperature": "20.1",
@@ -2323,7 +2721,7 @@ async def test_precision_whole(
             "temperature_low_command_template",
         ),
         (
-            climate.SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             "temperature_high_command_topic",
             {
                 "temperature": "20.1",
@@ -2334,7 +2732,7 @@ async def test_precision_whole(
             "temperature_high_command_template",
         ),
         (
-            climate.SERVICE_SET_HUMIDITY,
+            ClimateService.SET_HUMIDITY,
             "target_humidity_command_topic",
             {"humidity": "82"},
             82,

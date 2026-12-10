@@ -5,6 +5,7 @@ from itertools import chain
 from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 import ring_doorbell
 
 from homeassistant.components.ring import DOMAIN
@@ -14,7 +15,6 @@ from homeassistant.core import HomeAssistant
 
 from .device_mocks import get_devices_data, get_mock_devices
 
-from tests.common import MockConfigEntry
 from tests.components.light.conftest import mock_light_profiles  # noqa: F401
 
 MOCK_HARDWARE_ID = "foo-bar"
@@ -24,7 +24,7 @@ MOCK_HARDWARE_ID = "foo-bar"
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.ring.async_setup_entry", return_value=True
+        "homeassistant.components.ring.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -79,6 +79,9 @@ def mock_ring_devices():
             + devices["doorbots"]
             + devices["authorized_doorbots"]
         )
+        live_view_devices = video_devices + [
+            device for device in devices["other"] if device.has_capability("video")
+        ]
         stickup_cams = devices["stickup_cams"]
         other = devices["other"]
         chimes = devices["chimes"]
@@ -90,6 +93,9 @@ def mock_ring_devices():
             return filter_devices(
                 id, {"stickup_cams", "doorbots", "authorized_doorbots"}
             )
+
+        def get_live_view_device(self, id):
+            return next(device for device in self.live_view_devices if device.id == id)
 
         def get_stickup_cam(self, id):
             return filter_devices(id, {"stickup_cams"})

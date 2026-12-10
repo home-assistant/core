@@ -3,17 +3,7 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.illuminance.condition import CONDITIONS
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_OFF,
-    STATE_ON,
-)
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     ConditionStateDescription,
     TargetSupport,
     assert_condition_behavior_all,
@@ -28,7 +18,11 @@ from tests.components.common import (
     target_entities,
 )
 
-_ILLUMINANCE_UNIT_ATTRS = {ATTR_UNIT_OF_MEASUREMENT: "lx"}
+from homeassistant.components.illuminance.condition import CONDITIONS
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
+from homeassistant.core import HomeAssistant
+
+_ILLUMINANCE_UNIT_ATTRS = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "lx"}
 
 
 @pytest.fixture
@@ -94,13 +88,13 @@ def test_condition_target_support() -> None:
             condition="illuminance.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "light"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "light"},
         ),
         *parametrize_condition_states_any(
             condition="illuminance.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "light"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "light"},
         ),
     ],
 )
@@ -138,13 +132,13 @@ async def test_illuminance_binary_condition_behavior_any(
             condition="illuminance.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "light"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "light"},
         ),
         *parametrize_condition_states_all(
             condition="illuminance.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "light"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "light"},
         ),
     ],
 )

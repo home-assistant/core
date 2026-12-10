@@ -1,38 +1,45 @@
 """Test the base functions of the media player."""
 
+from enum import StrEnum
 from http import HTTPStatus
+import logging
+from types import ModuleType
+from typing import Any
 from unittest.mock import patch
 
+import aiohttp
 from aiohttp import hdrs
 import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockEntityPlatform,
+    MockUser,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+)
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components import media_player
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_FILTER_CLASSES,
-    ATTR_MEDIA_SEARCH_QUERY,
     DOMAIN,
     BrowseMedia,
     MediaClass,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     SearchMedia,
     SearchMediaQuery,
+    entity as media_player_entity,
 )
-from homeassistant.components.media_player.const import (
-    SERVICE_BROWSE_MEDIA,
-    SERVICE_SEARCH_MEDIA,
-)
+from homeassistant.components.media_player.const import DATA_COMPONENT
 from homeassistant.components.websocket_api import TYPE_RESULT
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF
-from homeassistant.core import HomeAssistant
+from homeassistant.const import STATE_OFF, EntityStateAttribute, TargetKey
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockEntityPlatform
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
 
 
 @pytest.fixture(autouse=True)
@@ -215,14 +222,71 @@ async def test_get_image_http_missing_image(
     assert resp.status == HTTPStatus.NOT_FOUND
 
 
-async def test_get_image_http_log_credentials_redacted(
+_CREDENTIALS_URL = "http://usr51:s3cr3t99@example.com/default.jpg"
+
+
+@pytest.mark.parametrize(
+    ("url", "mock_kwargs", "warning_reason", "debug_detail"),
+    [
+        pytest.param(
+            _CREDENTIALS_URL,
+            {"exc": TimeoutError()},
+            "TimeoutError",
+            "TimeoutError",
+            id="timeout",
+        ),
+        pytest.param(
+            _CREDENTIALS_URL,
+            # InvalidUrlClientError stringifies to the offending URL itself
+            {"exc": aiohttp.InvalidUrlClientError(_CREDENTIALS_URL)},
+            "InvalidUrlClientError",
+            _CREDENTIALS_URL,
+            id="exception_text_contains_url",
+        ),
+        pytest.param(
+            _CREDENTIALS_URL,
+            {"exc": aiohttp.ClientPayloadError("incomplete chunked read")},
+            "ClientPayloadError",
+            "incomplete chunked read",
+            id="client_payload_error",
+        ),
+        pytest.param(
+            _CREDENTIALS_URL,
+            {"exc": aiohttp.ClientConnectionError("connection reset")},
+            "ClientConnectionError",
+            "connection reset",
+            id="client_connection_error",
+        ),
+        pytest.param(
+            _CREDENTIALS_URL,
+            {"status": HTTPStatus.NOT_FOUND},
+            "HTTP 404",
+            "HTTP 404",
+            id="http_status",
+        ),
+        pytest.param(
+            _CREDENTIALS_URL,
+            {
+                "content": b"hello-world",
+                "headers": {"Content-Type": "image/jpeg", "Content-Length": "9999"},
+            },
+            "truncated response, 11 of 9999 bytes",
+            "truncated response, 11 of 9999 bytes",
+            id="truncated_response",
+        ),
+    ],
+)
+async def test_get_image_http_fetch_failure_logging(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
     caplog: pytest.LogCaptureFixture,
+    url: str,
+    mock_kwargs: dict[str, Any],
+    warning_reason: str,
+    debug_detail: str,
 ) -> None:
-    """Test credentials are redacted when logging url when fetching image."""
-    url = "http://vi:pass@example.com/default.jpg"
+    """Test a failed fetch logs only the host at warning and the URL at debug."""
     with patch(
         "homeassistant.components.demo.media_player.DemoYoutubePlayer.media_image_url",
         url,
@@ -235,18 +299,31 @@ async def test_get_image_http_log_credentials_redacted(
         state = hass.states.get("media_player.bedroom")
         assert "entity_picture_local" not in state.attributes
 
-        aioclient_mock.get(url, exc=TimeoutError())
-
+        aioclient_mock.get(url, **mock_kwargs)
         client = await hass_client_no_auth()
-
         resp = await client.get(state.attributes["entity_picture"])
 
     assert resp.status == HTTPStatus.NOT_FOUND
-    assert f"Error retrieving proxied image from {url}" not in caplog.text
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert (
-        "Error retrieving proxied image from "
-        f"{url.replace('pass', 'xxxxxxxx').replace('vi', 'xxxx')}"
-    ) in caplog.text
+        f"Error retrieving proxied image from example.com: {warning_reason}" in warnings
+    )
+    assert not any("s3cr3t99" in message for message in warnings)
+    debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert f"Error retrieving proxied image from {url}: {debug_detail}" in debug
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        pytest.param("http://vi:pass@example.com/image.jpg", "example.com", id="host"),
+        pytest.param("/local/image.jpg", "<no host>", id="no_host"),
+        pytest.param("http://[invalid", "<invalid URL>", id="invalid_url"),
+    ],
+)
+def test_url_host(url: str, expected: str) -> None:
+    """Test the host logged for a failed fetch, including unparsable URLs."""
+    assert media_player_entity._url_host(url) == expected
 
 
 async def test_get_image_http_truncated_response(
@@ -394,11 +471,16 @@ async def test_get_async_get_browse_image(
 
 
 async def test_media_browse(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
 ) -> None:
     """Test browsing media."""
     await async_setup_component(hass, DOMAIN, {"media_player": {"platform": "demo"}})
     await hass.async_block_till_done()
+
+    player = hass.data[DATA_COMPONENT].get_entity("media_player.browse")
+    player.async_set_context(Context(user_id="other-user-id"))
 
     client = await hass_ws_client(hass)
 
@@ -443,6 +525,7 @@ async def test_media_browse(
         "children": [],
     }
     assert mock_browse_media.mock_calls[0][1] == ("album", "abcd")
+    assert player._context.user_id == hass_admin_user.id
 
     with patch(
         "homeassistant.components.demo.media_player.DemoBrowsePlayer.async_browse_media",
@@ -538,11 +621,11 @@ async def test_media_browse_service(hass: HomeAssistant) -> None:
     ) as mock_browse_media:
         result = await hass.services.async_call(
             "media_player",
-            SERVICE_BROWSE_MEDIA,
+            MediaPlayerService.BROWSE_MEDIA,
             {
-                ATTR_ENTITY_ID: "media_player.browse",
-                ATTR_MEDIA_CONTENT_TYPE: "album",
-                ATTR_MEDIA_CONTENT_ID: "title=Album*",
+                TargetKey.ENTITY_ID: "media_player.browse",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "album",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "title=Album*",
             },
             blocking=True,
             return_response=True,
@@ -570,11 +653,16 @@ async def test_media_browse_service(hass: HomeAssistant) -> None:
 
 
 async def test_media_search(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
 ) -> None:
     """Test browsing media."""
     await async_setup_component(hass, DOMAIN, {"media_player": {"platform": "demo"}})
     await hass.async_block_till_done()
+
+    player = hass.data[DATA_COMPONENT].get_entity("media_player.search")
+    player.async_set_context(Context(user_id="other-user-id"))
 
     client = await hass_ws_client(hass)
 
@@ -632,6 +720,7 @@ async def test_media_search(
         media_content_id="abcd",
         media_filter_classes={MediaClass.ALBUM},
     )
+    assert player._context.user_id == hass_admin_user.id
 
 
 async def test_media_search_service(hass: HomeAssistant) -> None:
@@ -656,13 +745,13 @@ async def test_media_search_service(hass: HomeAssistant) -> None:
     ) as mock_search_media:
         result = await hass.services.async_call(
             "media_player",
-            SERVICE_SEARCH_MEDIA,
+            MediaPlayerService.SEARCH_MEDIA,
             {
-                ATTR_ENTITY_ID: "media_player.search",
-                ATTR_MEDIA_CONTENT_TYPE: "album",
-                ATTR_MEDIA_CONTENT_ID: "title=Album*",
-                ATTR_MEDIA_SEARCH_QUERY: "query",
-                ATTR_MEDIA_FILTER_CLASSES: ["album"],
+                TargetKey.ENTITY_ID: "media_player.search",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "album",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "title=Album*",
+                MediaPlayerServiceArgument.SEARCH_QUERY: "query",
+                MediaPlayerServiceArgument.MEDIA_FILTER_CLASSES: ["album"],
             },
             blocking=True,
             return_response=True,
@@ -687,7 +776,7 @@ async def test_group_members_available_when_off(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "media_player",
         "turn_off",
-        {ATTR_ENTITY_ID: "media_player.group"},
+        {TargetKey.ENTITY_ID: "media_player.group"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -695,6 +784,20 @@ async def test_group_members_available_when_off(hass: HomeAssistant) -> None:
     state = hass.states.get("media_player.group")
     assert state.state == STATE_OFF
     assert "group_members" in state.attributes
+
+
+async def test_group_members_without_grouping_support(hass: HomeAssistant) -> None:
+    """Test that group_members are exposed for a player that can not be regrouped."""
+    entity = MediaPlayerEntity()
+    entity.hass = hass
+    entity.platform = MockEntityPlatform(hass)
+    entity._attr_supported_features = media_player.MediaPlayerEntityFeature(0)
+
+    assert "group_members" not in entity.state_attributes
+
+    entity._attr_group_members = ["media_player.kitchen"]
+
+    assert entity.state_attributes["group_members"] == ["media_player.kitchen"]
 
 
 @pytest.mark.parametrize(
@@ -842,3 +945,332 @@ async def test_play_media_via_selector(hass: HomeAssistant) -> None:
             },
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(media_player, id="media_player"),
+        pytest.param(media_player.const, id="media_player.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(MediaPlayerEntityStateAttribute.APP_ID, "ATTR_", id="ATTR_APP_ID"),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.APP_NAME, "ATTR_", id="ATTR_APP_NAME"
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.ENTITY_PICTURE_LOCAL,
+            "ATTR_",
+            id="ATTR_ENTITY_PICTURE_LOCAL",
+        ),
+        pytest.param(
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST,
+            "ATTR_",
+            id="ATTR_INPUT_SOURCE_LIST",
+        ),
+        pytest.param(MediaPlayerServiceArgument.MEDIA, "ATTR_", id="ATTR_MEDIA"),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST,
+            "ATTR_",
+            id="ATTR_MEDIA_ALBUM_ARTIST",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME,
+            "ATTR_",
+            id="ATTR_MEDIA_ALBUM_NAME",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_ARTIST,
+            "ATTR_",
+            id="ATTR_MEDIA_ARTIST",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_CHANNEL,
+            "ATTR_",
+            id="ATTR_MEDIA_CHANNEL",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_DURATION,
+            "ATTR_",
+            id="ATTR_MEDIA_DURATION",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_EPISODE,
+            "ATTR_",
+            id="ATTR_MEDIA_EPISODE",
+        ),
+        pytest.param(
+            MediaPlayerServiceArgument.MEDIA_FILTER_CLASSES,
+            "ATTR_",
+            id="ATTR_MEDIA_FILTER_CLASSES",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_PLAYLIST,
+            "ATTR_",
+            id="ATTR_MEDIA_PLAYLIST",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_POSITION,
+            "ATTR_",
+            id="ATTR_MEDIA_POSITION",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT,
+            "ATTR_",
+            id="ATTR_MEDIA_POSITION_UPDATED_AT",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_SEASON,
+            "ATTR_",
+            id="ATTR_MEDIA_SEASON",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE,
+            "ATTR_",
+            id="ATTR_MEDIA_SERIES_TITLE",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_TITLE, "ATTR_", id="ATTR_MEDIA_TITLE"
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_TRACK, "ATTR_", id="ATTR_MEDIA_TRACK"
+        ),
+        pytest.param(
+            MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST,
+            "ATTR_",
+            id="ATTR_SOUND_MODE_LIST",
+        ),
+        pytest.param(
+            MediaPlayerService.BROWSE_MEDIA, "SERVICE_", id="SERVICE_BROWSE_MEDIA"
+        ),
+        pytest.param(
+            MediaPlayerService.CLEAR_PLAYLIST, "SERVICE_", id="SERVICE_CLEAR_PLAYLIST"
+        ),
+        pytest.param(MediaPlayerService.JOIN, "SERVICE_", id="SERVICE_JOIN"),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA, "SERVICE_", id="SERVICE_PLAY_MEDIA"
+        ),
+        pytest.param(
+            MediaPlayerService.SEARCH_MEDIA, "SERVICE_", id="SERVICE_SEARCH_MEDIA"
+        ),
+        pytest.param(
+            MediaPlayerService.SELECT_SOUND_MODE,
+            "SERVICE_",
+            id="SERVICE_SELECT_SOUND_MODE",
+        ),
+        pytest.param(
+            MediaPlayerService.SELECT_SOURCE, "SERVICE_", id="SERVICE_SELECT_SOURCE"
+        ),
+        pytest.param(MediaPlayerService.UNJOIN, "SERVICE_", id="SERVICE_UNJOIN"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(media_player, id="media_player"),
+        pytest.param(media_player.const, id="media_player.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "ATTR_MEDIA_ANNOUNCE",
+            "MediaPlayerServiceArgument.ANNOUNCE",
+            MediaPlayerServiceArgument.ANNOUNCE,
+            id="ATTR_MEDIA_ANNOUNCE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_ENQUEUE",
+            "MediaPlayerServiceArgument.ENQUEUE",
+            MediaPlayerServiceArgument.ENQUEUE,
+            id="ATTR_MEDIA_ENQUEUE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_EXTRA",
+            "MediaPlayerServiceArgument.EXTRA",
+            MediaPlayerServiceArgument.EXTRA,
+            id="ATTR_MEDIA_EXTRA",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_SEARCH_QUERY",
+            "MediaPlayerServiceArgument.SEARCH_QUERY",
+            MediaPlayerServiceArgument.SEARCH_QUERY,
+            id="ATTR_MEDIA_SEARCH_QUERY",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_SEEK_POSITION",
+            "MediaPlayerServiceArgument.SEEK_POSITION",
+            MediaPlayerServiceArgument.SEEK_POSITION,
+            id="ATTR_MEDIA_SEEK_POSITION",
+        ),
+    ],
+)
+def test_deprecated_renamed_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: MediaPlayerServiceArgument,
+) -> None:
+    """Test deprecated constants replaced by a differently named member."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(media_player, id="media_player"),
+        pytest.param(media_player.const, id="media_player.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "ATTR_GROUP_MEMBERS",
+            "MediaPlayerEntityStateAttribute.GROUP_MEMBERS or MediaPlayerServiceArgument.GROUP_MEMBERS",
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS,
+            id="ATTR_GROUP_MEMBERS",
+        ),
+        pytest.param(
+            "ATTR_INPUT_SOURCE",
+            "MediaPlayerEntityStateAttribute.INPUT_SOURCE or MediaPlayerServiceArgument.SOURCE",
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE,
+            id="ATTR_INPUT_SOURCE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_CONTENT_ID",
+            "MediaPlayerServiceArgument.MEDIA_CONTENT_ID or MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID,
+            id="ATTR_MEDIA_CONTENT_ID",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_CONTENT_TYPE",
+            "MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE or MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE,
+            id="ATTR_MEDIA_CONTENT_TYPE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_REPEAT",
+            "MediaPlayerServiceArgument.REPEAT or MediaPlayerEntityStateAttribute.MEDIA_REPEAT",
+            MediaPlayerServiceArgument.REPEAT,
+            id="ATTR_MEDIA_REPEAT",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_SHUFFLE",
+            "MediaPlayerServiceArgument.SHUFFLE or MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE",
+            MediaPlayerServiceArgument.SHUFFLE,
+            id="ATTR_MEDIA_SHUFFLE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_VOLUME_LEVEL",
+            "MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL or MediaPlayerServiceArgument.VOLUME_LEVEL",
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
+            id="ATTR_MEDIA_VOLUME_LEVEL",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_VOLUME_MUTED",
+            "MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED or MediaPlayerServiceArgument.IS_VOLUME_MUTED",
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED,
+            id="ATTR_MEDIA_VOLUME_MUTED",
+        ),
+        pytest.param(
+            "ATTR_SOUND_MODE",
+            "MediaPlayerEntityStateAttribute.SOUND_MODE or MediaPlayerServiceArgument.SOUND_MODE",
+            MediaPlayerEntityStateAttribute.SOUND_MODE,
+            id="ATTR_SOUND_MODE",
+        ),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(
+            EntityStateAttribute.ENTITY_PICTURE, "ATTR_", id="ATTR_ENTITY_PICTURE"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            "SERVICE_",
+            id="SERVICE_MEDIA_NEXT_TRACK",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PAUSE, "SERVICE_", id="SERVICE_MEDIA_PAUSE"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PLAY, "SERVICE_", id="SERVICE_MEDIA_PLAY"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PLAY_PAUSE,
+            "SERVICE_",
+            id="SERVICE_MEDIA_PLAY_PAUSE",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            "SERVICE_",
+            id="SERVICE_MEDIA_PREVIOUS_TRACK",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_SEEK, "SERVICE_", id="SERVICE_MEDIA_SEEK"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_STOP, "SERVICE_", id="SERVICE_MEDIA_STOP"
+        ),
+        pytest.param(
+            MediaPlayerService.REPEAT_SET, "SERVICE_", id="SERVICE_REPEAT_SET"
+        ),
+        pytest.param(
+            MediaPlayerService.SHUFFLE_SET, "SERVICE_", id="SERVICE_SHUFFLE_SET"
+        ),
+        pytest.param(MediaPlayerService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
+        pytest.param(MediaPlayerService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(MediaPlayerService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+        pytest.param(
+            MediaPlayerService.VOLUME_DOWN, "SERVICE_", id="SERVICE_VOLUME_DOWN"
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_MUTE, "SERVICE_", id="SERVICE_VOLUME_MUTE"
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_SET, "SERVICE_", id="SERVICE_VOLUME_SET"
+        ),
+        pytest.param(MediaPlayerService.VOLUME_UP, "SERVICE_", id="SERVICE_VOLUME_UP"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture, replacement: StrEnum, prefix: str
+) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, media_player, replacement, prefix, "2028.2.0"
+    )

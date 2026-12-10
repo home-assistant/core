@@ -2,7 +2,7 @@
 
 from collections import deque
 from collections.abc import Callable
-import datetime
+import datetime as dt
 from functools import partial
 import json
 import logging
@@ -26,7 +26,7 @@ class JSONEncoder(json.JSONEncoder):
 
         Hand other objects to the original method.
         """
-        if isinstance(o, (datetime.date, datetime.time, datetime.datetime)):
+        if isinstance(o, (dt.date, dt.time, dt.datetime)):
             return o.isoformat()
         if isinstance(o, set):
             return list(o)
@@ -51,7 +51,7 @@ def json_encoder_default(obj: Any) -> Any:
         return obj.as_dict()
     if isinstance(obj, Path):
         return obj.as_posix()
-    if isinstance(obj, (datetime.date, datetime.time, datetime.datetime)):
+    if isinstance(obj, (dt.date, dt.time, dt.datetime)):
         return obj.isoformat()
     raise TypeError
 
@@ -77,11 +77,11 @@ class ExtendedJSONEncoder(JSONEncoder):
 
         Fall back to repr(o).
         """
-        if isinstance(o, datetime.timedelta):
+        if isinstance(o, dt.timedelta):
             return {"__type": str(type(o)), "total_seconds": o.total_seconds()}
-        if isinstance(o, datetime.datetime):
+        if isinstance(o, dt.datetime):
             return o.isoformat()
-        if isinstance(o, (datetime.date, datetime.time)):
+        if isinstance(o, (dt.date, dt.time)):
             return {"__type": str(type(o)), "isoformat": o.isoformat()}
         try:
             return super().default(o)
@@ -260,17 +260,23 @@ def find_paths_unserializable_data(
     """
     from homeassistant.core import Event, State  # noqa: PLC0415
 
-    to_process = deque([(bad_data, "$")])
+    # Each entry carries its ancestors, kept alive so their ids are not reused
+    to_process: deque[tuple[Any, str, tuple[Any, ...]]] = deque([(bad_data, "$", ())])
     invalid = {}
 
     while to_process:
-        obj, obj_path = to_process.popleft()
+        obj, obj_path, ancestors = to_process.popleft()
 
         try:
             dump(obj)
             continue
-        except ValueError, TypeError:
+        except Exception:  # noqa: BLE001
             pass
+
+        if any(obj is ancestor for ancestor in ancestors):
+            invalid[f"{obj_path}<circular reference>"] = obj
+            continue
+        ancestors = (*ancestors, obj)
 
         # We convert objects with as_dict to their dict values
         # so we can find bad data inside it
@@ -281,8 +287,17 @@ def find_paths_unserializable_data(
             elif isinstance(obj, Event):
                 desc += f": {obj.event_type}"
 
+            try:
+                as_dict = obj.as_dict()
+            except Exception:  # noqa: BLE001
+                invalid[obj_path] = obj
+                continue
             obj_path += f"({desc})"
-            obj = obj.as_dict()
+            if any(as_dict is ancestor for ancestor in ancestors):
+                invalid[f"{obj_path}<circular reference>"] = obj
+                continue
+            obj = as_dict
+            ancestors = (*ancestors, obj)
 
         if isinstance(obj, dict):
             for key, value in obj.items():
@@ -293,10 +308,10 @@ def find_paths_unserializable_data(
                     invalid[f"{obj_path}<key: {key}>"] = key
                 else:
                     # Process value
-                    to_process.append((value, f"{obj_path}.{key}"))
+                    to_process.append((value, f"{obj_path}.{key}", ancestors))
         elif isinstance(obj, list):
             for idx, value in enumerate(obj):
-                to_process.append((value, f"{obj_path}[{idx}]"))
+                to_process.append((value, f"{obj_path}[{idx}]", ancestors))
         else:
             invalid[obj_path] = obj
 

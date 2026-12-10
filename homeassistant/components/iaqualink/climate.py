@@ -9,10 +9,11 @@ from iaqualink.systems.iaqua.device import AqualinkState
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -55,7 +56,7 @@ class HassAqualinkThermostat(AqualinkEntity[AqualinkThermostat], ClimateEntity):
     ) -> None:
         """Initialize AquaLink thermostat."""
         super().__init__(coordinator, dev)
-        self._attr_temperature_unit = (
+        self._attr_native_temperature_unit = (
             UnitOfTemperature.FAHRENHEIT
             if dev.unit == "F"
             else UnitOfTemperature.CELSIUS
@@ -99,7 +100,7 @@ class HassAqualinkThermostat(AqualinkEntity[AqualinkThermostat], ClimateEntity):
 
     @property
     @override
-    def target_temperature(self) -> float:
+    def native_target_temperature(self) -> float:
         """Return the current target temperature."""
         return float(self.dev.state)
 
@@ -110,12 +111,12 @@ class HassAqualinkThermostat(AqualinkEntity[AqualinkThermostat], ClimateEntity):
         await await_or_reraise(
             self.hass,
             self.coordinator.config_entry,
-            self.dev.set_temperature(int(kwargs[ATTR_TEMPERATURE])),
+            self.dev.set_temperature(int(kwargs[ClimateServiceArgument.TEMPERATURE])),
         )
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         if self.dev.current_temperature != "":
             return float(self.dev.current_temperature)

@@ -6,25 +6,22 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant import const
 from homeassistant.components.climate import ClimateEntityFeature
-from homeassistant.components.ecobee.climate import (
-    ATTR_PRESET_MODE,
-    ATTR_SENSOR_LIST,
-    PRESET_AWAY_INDEFINITELY,
-    Thermostat,
-)
+from homeassistant.components.ecobee.climate import PRESET_AWAY_INDEFINITELY, Thermostat
 from homeassistant.components.ecobee.const import DOMAIN
-from homeassistant.components.ecobee.services import _async_get_thermostats
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_OFF
+from homeassistant.components.ecobee.services import (
+    EcobeeServiceArgument,
+    _async_get_thermostats,
+)
+from homeassistant.const import STATE_OFF, CommonServiceArgument, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from .common import setup_platform
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 ENTITY_ID = "climate.ecobee"
 
@@ -117,7 +114,7 @@ def thermostat_fixture(data, hass: HomeAssistant):
 
 async def test_name(thermostat) -> None:
     """Test name property."""
-    assert thermostat.device_info["name"] == "Ecobee"
+    assert thermostat.device_info.name == "Ecobee"
 
 
 async def test_aux_heat_not_supported_by_default(hass: HomeAssistant) -> None:
@@ -125,7 +122,7 @@ async def test_aux_heat_not_supported_by_default(hass: HomeAssistant) -> None:
     await setup_platform(hass, const.Platform.CLIMATE)
     state = hass.states.get(ENTITY_ID)
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         == ClimateEntityFeature.PRESET_MODE
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.TARGET_HUMIDITY
@@ -607,9 +604,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: [remote_sensor_1_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_1_id],
             },
             blocking=True,
         )
@@ -622,8 +619,8 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_SENSOR_LIST: [remote_sensor_1_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_1_id],
             },
             blocking=True,
         )
@@ -638,9 +635,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: [ecobee_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: [ecobee_id],
             },
             blocking=True,
         )
@@ -652,9 +649,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "InvalidClimate",
-                ATTR_SENSOR_LIST: [remote_sensor_1_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "InvalidClimate",
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_1_id],
             },
             blocking=True,
         )
@@ -667,9 +664,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: ["abcd"],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: ["abcd"],
             },
             blocking=True,
         )
@@ -682,9 +679,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: [remote_sensor_2_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_2_id],
             },
             blocking=True,
         )
@@ -694,9 +691,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: [
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: [
                     remote_sensor_1_id,
                     device_from_other_integration.id,
                 ],

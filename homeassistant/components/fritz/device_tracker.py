@@ -1,6 +1,6 @@
 """Support for FRITZ!Box devices."""
 
-import datetime
+import datetime as dt
 from typing import override
 
 from homeassistant.components.device_tracker import ScannerEntity
@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DEFAULT_DEVICE_NAME, LOGGER
+from .const import LOGGER
 from .coordinator import FRITZ_DATA_KEY, AvmWrapper, FritzConfigEntry, FritzData
 from .entity import FritzDeviceBase
 from .helpers import device_filter_out_from_trackers
@@ -67,14 +67,13 @@ class FritzBoxTracker(FritzDeviceBase, ScannerEntity):
     def __init__(self, avm_wrapper: AvmWrapper, device: FritzDevice) -> None:
         """Initialize a FRITZ!Box device."""
         super().__init__(avm_wrapper, device)
-        self._attr_name: str = device.hostname or DEFAULT_DEVICE_NAME
-        self._last_activity: datetime.datetime | None = device.last_activity
+        self._last_activity: dt.datetime | None = device.last_activity
 
     @property
     @override
     def is_connected(self) -> bool:
         """Return device status."""
-        return self._avm_wrapper.devices[self._mac].is_connected
+        return self.coordinator.devices[self._mac].is_connected
 
     @property
     @override
@@ -93,9 +92,11 @@ class FritzBoxTracker(FritzDeviceBase, ScannerEntity):
     def extra_state_attributes(self) -> dict[str, str]:
         """Return the attributes."""
         attrs: dict[str, str] = {}
-        device = self._avm_wrapper.devices[self._mac]
+        device = self.coordinator.devices[self._mac]
         self._last_activity = device.last_activity
-        if self._last_activity is not None:
+        # Updates on every scan while connected, so only expose it while away
+        # to avoid unnecessary state updates
+        if self._last_activity is not None and not device.is_connected:
             attrs["last_time_reachable"] = self._last_activity.isoformat(
                 timespec="seconds"
             )

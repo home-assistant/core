@@ -1,20 +1,20 @@
 """Test websocket API."""
 
+import errno
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockUser
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import WebSocketGenerator
 import yaml
 
 from homeassistant.components.blueprint import DOMAIN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml import UndefinedSubstitution, parse_yaml
-
-from tests.common import MockUser
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import WebSocketGenerator
 
 
 @pytest.fixture
@@ -286,7 +286,6 @@ async def test_save_blueprint(
             "      selector:\n"
             "        number:\n"
             "          mode: box\n"
-            "          step: 1.0\n"
             "  source_url: https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml\n"
             "triggers:\n"
             "  trigger: event\n"
@@ -309,7 +308,6 @@ async def test_save_blueprint(
             "      selector:\n"
             "        number:\n"
             "          mode: box\n"
-            "          step: 1.0\n"
             "  source_url: https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml\n"
             "triggers:\n"
             "  trigger: event\n"
@@ -352,7 +350,14 @@ async def test_save_existing_file_override(
     """Test saving blueprints."""
 
     client = await hass_ws_client(hass)
-    with patch("pathlib.Path.write_text") as write_mock:
+    with (
+        patch("pathlib.Path.write_text") as write_mock,
+        patch(
+            "homeassistant.config.load_yaml_config_file",
+            autospec=True,
+            return_value={},
+        ) as load_config_mock,
+    ):
         await client.send_json_auto_id(
             {
                 "type": "blueprint/save",
@@ -365,6 +370,10 @@ async def test_save_existing_file_override(
         )
 
         msg = await client.receive_json()
+        # The override reloads the automations in a background task
+        await hass.async_block_till_done()
+
+    load_config_mock.assert_called_once()
 
     assert msg["success"]
     assert msg["result"] == {"overrides_existing": True}
@@ -373,31 +382,49 @@ async def test_save_existing_file_override(
             "name": "name",
             "domain": "automation",
             "source_url": "https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/test_event_service.yaml",
-            "input": {},
         }
     }
 
 
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        pytest.param(
+            errno.EACCES, "os_write_permission_denied", id="permission_denied"
+        ),
+        pytest.param(errno.ENOSPC, "os_write_no_space", id="no_space"),
+        pytest.param(errno.EROFS, "os_write_read_only", id="read_only"),
+        pytest.param(errno.ENOENT, "os_write_dir_not_found", id="dir_not_found"),
+        pytest.param(errno.EIO, "os_write_error", id="other"),
+    ],
+)
 async def test_save_file_error(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
+    error: int,
+    translation_key: str,
 ) -> None:
     """Test saving blueprints with OS error."""
-    with patch("pathlib.Path.write_text", side_effect=OSError):
+    with patch("pathlib.Path.write_text", side_effect=OSError(error, "Error")):
         client = await hass_ws_client(hass)
         await client.send_json_auto_id(
             {
                 "type": "blueprint/save",
                 "path": "test_save",
-                "yaml": "raw_data",
+                "yaml": 'blueprint: {name: "name", domain: "automation"}',
                 "domain": "automation",
-                "source_url": "https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml",
             }
         )
 
         msg = await client.receive_json()
 
-        assert not msg["success"]
+    assert not msg["success"]
+    assert msg["error"]["code"] == "home_assistant_error"
+    assert msg["error"]["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert msg["error"]["translation_key"] == translation_key
+    assert msg["error"]["translation_placeholders"] == {
+        "path": hass.config.path("blueprints/automation/test_save.yaml")
+    }
 
 
 async def test_save_invalid_blueprint(

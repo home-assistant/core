@@ -5,14 +5,14 @@ from functools import partial
 import logging
 from typing import Any, cast, override
 
+import aiohttp
 from google import genai
 from google.genai.errors import APIError, ClientError
 import probatio
-from requests.exceptions import Timeout
 
+from homeassistant import data_entry_flow
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -22,6 +22,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_NAME, CONF_PROMPT
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import llm
+from homeassistant.helpers.field_visibility import FieldCondition
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -33,6 +34,7 @@ from homeassistant.helpers.selector import (
     TemplateSelector,
 )
 
+from . import GoogleGenerativeAIConfigEntry
 from .const import (
     CONF_CHAT_MODEL,
     CONF_DANGEROUS_BLOCK_THRESHOLD,
@@ -47,8 +49,10 @@ from .const import (
     CONF_TOP_K,
     CONF_TOP_P,
     CONF_USE_GOOGLE_SEARCH_TOOL,
+    CONF_VOICE,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_STT_PROMPT,
     DEFAULT_TITLE,
@@ -58,6 +62,7 @@ from .const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
+    RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_STT_MODEL,
     RECOMMENDED_STT_OPTIONS,
@@ -69,14 +74,16 @@ from .const import (
     RECOMMENDED_TTS_MODEL,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_USE_GOOGLE_SEARCH_TOOL,
+    RECOMMENDED_VOICE,
     TIMEOUT_MILLIS,
+    VOICES,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 STEP_API_DATA_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONF_API_KEY): str,
+        probatio.Required(probatio.Secret(CONF_API_KEY)): str,
     }
 )
 
@@ -89,21 +96,24 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
     client = await hass.async_add_executor_job(
         partial(genai.Client, api_key=data[CONF_API_KEY])
     )
-    await client.aio.models.list(
-        config={
-            "http_options": {
-                "timeout": TIMEOUT_MILLIS,
-            },
-            "query_base": True,
-        }
-    )
+    try:
+        await client.aio.models.list(
+            config={
+                "http_options": {
+                    "timeout": TIMEOUT_MILLIS,
+                },
+                "query_base": True,
+            }
+        )
+    finally:
+        await client.aio.aclose()
 
 
 class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Google Generative AI Conversation."""
 
     VERSION = 2
-    MINOR_VERSION = 4
+    MINOR_VERSION = 5
 
     async def async_step_api(
         self, user_input: dict[str, Any] | None = None
@@ -114,7 +124,7 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
             self._async_abort_entries_match(user_input)
             try:
                 await validate_input(self.hass, user_input)
-            except (APIError, Timeout) as err:
+            except (APIError, TimeoutError, aiohttp.ClientError) as err:
                 if isinstance(err, ClientError) and "API_KEY_INVALID" in str(err):
                     errors["base"] = "invalid_auth"
                 else:
@@ -156,6 +166,12 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
                             "title": DEFAULT_STT_NAME,
                             "unique_id": None,
                         },
+                        {
+                            "subentry_type": "live",
+                            "data": RECOMMENDED_LIVE_OPTIONS,
+                            "title": DEFAULT_LIVE_NAME,
+                            "unique_id": None,
+                        },
                     ],
                 )
         return self.async_show_form(
@@ -191,8 +207,8 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reauth_confirm",
             description_placeholders={
-                CONF_NAME: reauth_entry.title,
-                CONF_API_KEY: reauth_entry.data.get(CONF_API_KEY, ""),
+                "name": reauth_entry.title,
+                "api_key": reauth_entry.data.get(CONF_API_KEY, ""),
             },
         )
 
@@ -200,7 +216,7 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: GoogleGenerativeAIConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this integration."""
         return {
@@ -208,18 +224,17 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
             "stt": LLMSubentryFlowHandler,
             "tts": LLMSubentryFlowHandler,
             "ai_task_data": LLMSubentryFlowHandler,
+            "live": LLMSubentryFlowHandler,
         }
 
 
 class LLMSubentryFlowHandler(ConfigSubentryFlow):
     """Flow for managing conversation subentries."""
 
-    last_rendered_recommended = False
-
     @property
     def _genai_client(self) -> genai.Client:
         """Return the Google Generative AI client."""
-        return self._get_entry().runtime_data
+        return cast(genai.Client, self._get_entry().runtime_data)
 
     @property
     def _is_new(self) -> bool:
@@ -245,42 +260,35 @@ class LLMSubentryFlowHandler(ConfigSubentryFlow):
                     options = RECOMMENDED_AI_TASK_OPTIONS.copy()
                 elif self._subentry_type == "stt":
                     options = RECOMMENDED_STT_OPTIONS.copy()
+                elif self._subentry_type == "live":
+                    options = RECOMMENDED_LIVE_OPTIONS.copy()
                 else:
                     options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
             else:
                 # If this is a reconfiguration, we need to copy the existing options
                 # so that we can show the current values in the form.
                 options = self._get_reconfigure_subentry().data.copy()
-
-            self.last_rendered_recommended = cast(
-                bool, options.get(CONF_RECOMMENDED, False)
-            )
-
         else:
-            if user_input[CONF_RECOMMENDED] == self.last_rendered_recommended:
-                if user_input.get(CONF_LLM_HASS_API) is None:
-                    user_input.pop(CONF_LLM_HASS_API, None)
-                # Don't allow to save options that enable the
-                # Google Search tool with an Assist API
-                if not (
-                    user_input.get(CONF_LLM_HASS_API)
-                    and user_input.get(CONF_USE_GOOGLE_SEARCH_TOOL, False) is True
-                ):
-                    if self._is_new:
-                        return self.async_create_entry(
-                            title=user_input.pop(CONF_NAME),
-                            data=user_input,
-                        )
-
-                    return self.async_update_and_abort(
-                        self._get_entry(),
-                        self._get_reconfigure_subentry(),
+            if user_input.get(CONF_LLM_HASS_API) is None:
+                user_input.pop(CONF_LLM_HASS_API, None)
+            # Don't allow to save options that enable the
+            # Google Search tool with an Assist API
+            if not (
+                user_input.get(CONF_LLM_HASS_API)
+                and user_input.get(CONF_USE_GOOGLE_SEARCH_TOOL, False) is True
+            ):
+                if self._is_new:
+                    return self.async_create_entry(
+                        title=user_input.pop(CONF_NAME),
                         data=user_input,
                     )
-                errors[CONF_USE_GOOGLE_SEARCH_TOOL] = "invalid_google_search_option"
 
-            # Re-render the options again, now with the recommended options shown/hidden
-            self.last_rendered_recommended = user_input[CONF_RECOMMENDED]
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=user_input,
+                )
+            errors[CONF_USE_GOOGLE_SEARCH_TOOL] = "invalid_google_search_option"
 
             options = user_input
 
@@ -325,6 +333,8 @@ async def google_generative_ai_config_option_schema(
             default_name = DEFAULT_AI_TASK_NAME
         elif subentry_type == "stt":
             default_name = DEFAULT_STT_NAME
+        elif subentry_type == "live":
+            default_name = DEFAULT_LIVE_NAME
         else:
             default_name = DEFAULT_CONVERSATION_NAME
         schema: dict[probatio.Required | probatio.Optional, Any] = {
@@ -335,7 +345,7 @@ async def google_generative_ai_config_option_schema(
     else:
         schema = {}
 
-    if subentry_type == "conversation":
+    if subentry_type in ("conversation", "live"):
         schema.update(
             {
                 probatio.Optional(
@@ -350,7 +360,9 @@ async def google_generative_ai_config_option_schema(
                     CONF_LLM_HASS_API,
                     description={"suggested_value": suggested_llm_apis},
                 ): SelectSelector(
-                    SelectSelectorConfig(options=hass_apis, multiple=True)
+                    SelectSelectorConfig(
+                        options=hass_apis, multiple=True, mode=SelectSelectorMode.LIST
+                    )
                 ),
             }
         )
@@ -366,6 +378,22 @@ async def google_generative_ai_config_option_schema(
             }
         )
 
+    if subentry_type == "live":
+        schema[
+            probatio.Required(
+                CONF_VOICE, default=options.get(CONF_VOICE, RECOMMENDED_VOICE)
+            )
+        ] = SelectSelector(
+            SelectSelectorConfig(
+                mode=SelectSelectorMode.DROPDOWN,
+                options=[
+                    SelectOptionDict(label=voice, value=voice.split(" ", 1)[0].lower())
+                    for voice in VOICES
+                ],
+            )
+        )
+        return schema
+
     schema.update(
         {
             probatio.Required(
@@ -373,9 +401,6 @@ async def google_generative_ai_config_option_schema(
             ): bool,
         }
     )
-
-    if options.get(CONF_RECOMMENDED):
-        return schema
 
     api_models_pager = await genai_client.aio.models.list(config={"query_base": True})
     api_models = [api_model async for api_model in api_models_pager]
@@ -427,19 +452,25 @@ async def google_generative_ai_config_option_schema(
     else:
         default_model = RECOMMENDED_CHAT_MODEL
 
+    not_recommended: FieldCondition = {
+        "field": CONF_RECOMMENDED,
+        "value": False,
+    }
     schema.update(
         {
-            probatio.Optional(
+            data_entry_flow.Optional(
                 CONF_CHAT_MODEL,
                 description={"suggested_value": options.get(CONF_CHAT_MODEL)},
                 default=default_model,
+                visible=not_recommended,
             ): SelectSelector(
                 SelectSelectorConfig(mode=SelectSelectorMode.DROPDOWN, options=models)
             ),
-            probatio.Optional(
+            data_entry_flow.Optional(
                 CONF_TEMPERATURE,
                 description={"suggested_value": options.get(CONF_TEMPERATURE)},
                 default=RECOMMENDED_TEMPERATURE,
+                visible=not_recommended,
             ): NumberSelector(NumberSelectorConfig(min=0, max=2, step=0.05)),
         }
     )
@@ -447,25 +478,29 @@ async def google_generative_ai_config_option_schema(
     if subentry_type != "tts":
         schema.update(
             {
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_TOP_P,
                     description={"suggested_value": options.get(CONF_TOP_P)},
                     default=RECOMMENDED_TOP_P,
+                    visible=not_recommended,
                 ): NumberSelector(NumberSelectorConfig(min=0, max=1, step=0.05)),
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_TOP_K,
                     description={"suggested_value": options.get(CONF_TOP_K)},
                     default=RECOMMENDED_TOP_K,
+                    visible=not_recommended,
                 ): int,
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_MAX_TOKENS,
                     description={"suggested_value": options.get(CONF_MAX_TOKENS)},
                     default=RECOMMENDED_MAX_TOKENS,
+                    visible=not_recommended,
                 ): int,
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_THINKING_BUDGET,
                     description={"suggested_value": options.get(CONF_THINKING_BUDGET)},
                     default=RECOMMENDED_THINKING_BUDGET,
+                    visible=not_recommended,
                 ): probatio.All(
                     NumberSelector(
                         NumberSelectorConfig(
@@ -474,10 +509,11 @@ async def google_generative_ai_config_option_schema(
                     ),
                     probatio.Coerce(int),
                 ),
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_THINKING_LEVEL,
                     description={"suggested_value": options.get(CONF_THINKING_LEVEL)},
                     default=RECOMMENDED_THINKING_LEVEL,
+                    visible=not_recommended,
                 ): SelectSelector(
                     SelectSelectorConfig(
                         mode=SelectSelectorMode.DROPDOWN,
@@ -491,45 +527,50 @@ async def google_generative_ai_config_option_schema(
                         ],
                     )
                 ),
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_HARASSMENT_BLOCK_THRESHOLD,
                     description={
                         "suggested_value": options.get(CONF_HARASSMENT_BLOCK_THRESHOLD)
                     },
                     default=RECOMMENDED_HARM_BLOCK_THRESHOLD,
+                    visible=not_recommended,
                 ): harm_block_thresholds_selector,
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_HATE_BLOCK_THRESHOLD,
                     description={
                         "suggested_value": options.get(CONF_HATE_BLOCK_THRESHOLD)
                     },
                     default=RECOMMENDED_HARM_BLOCK_THRESHOLD,
+                    visible=not_recommended,
                 ): harm_block_thresholds_selector,
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_SEXUAL_BLOCK_THRESHOLD,
                     description={
                         "suggested_value": options.get(CONF_SEXUAL_BLOCK_THRESHOLD)
                     },
                     default=RECOMMENDED_HARM_BLOCK_THRESHOLD,
+                    visible=not_recommended,
                 ): harm_block_thresholds_selector,
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_DANGEROUS_BLOCK_THRESHOLD,
                     description={
                         "suggested_value": options.get(CONF_DANGEROUS_BLOCK_THRESHOLD)
                     },
                     default=RECOMMENDED_HARM_BLOCK_THRESHOLD,
+                    visible=not_recommended,
                 ): harm_block_thresholds_selector,
             }
         )
     if subentry_type == "conversation":
         schema.update(
             {
-                probatio.Optional(
+                data_entry_flow.Optional(
                     CONF_USE_GOOGLE_SEARCH_TOOL,
                     description={
                         "suggested_value": options.get(CONF_USE_GOOGLE_SEARCH_TOOL),
                     },
                     default=RECOMMENDED_USE_GOOGLE_SEARCH_TOOL,
+                    visible=not_recommended,
                 ): bool,
             }
         )

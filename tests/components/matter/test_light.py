@@ -21,6 +21,12 @@ from .common import (
 )
 
 
+@pytest.fixture
+def platform() -> Platform:
+    """Return the platform under test."""
+    return Platform.LIGHT
+
+
 @pytest.mark.usefixtures("matter_devices")
 async def test_lights(
     hass: HomeAssistant,
@@ -489,6 +495,40 @@ async def test_extended_color_light(
     )
     matter_client.send_device_command.reset_mock()
 
+    # Turn the light on with HS color that converts to fractional Matter values
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+            "hs_color": (39.685, 98.425),
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 2
+    matter_client.send_device_command.assert_has_calls(
+        [
+            call(
+                node_id=matter_node.node_id,
+                endpoint_id=1,
+                command=clusters.ColorControl.Commands.MoveToHueAndSaturation(
+                    hue=28,
+                    saturation=250,
+                    transitionTime=0,
+                    optionsMask=1,
+                    optionsOverride=1,
+                ),
+            ),
+            call(
+                node_id=matter_node.node_id,
+                endpoint_id=1,
+                command=clusters.OnOff.Commands.On(),
+            ),
+        ]
+    )
+    matter_client.send_device_command.reset_mock()
+
 
 @pytest.mark.parametrize("node_fixture", ["color_temperature_light"])
 async def test_light_null_color_temperature(
@@ -557,6 +597,39 @@ async def test_light_unexpected_color_mode(
     )
 
     assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.LevelControl.Commands.MoveToLevelWithOnOff(
+            level=128,
+            transitionTime=0,
+        ),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
+async def test_dimmable_light_without_level_range(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test a light reporting a level range without width uses the default range."""
+    entity_id = "light.mock_dimmable_light"
+    set_node_attribute(matter_node, 1, 8, 2, 5)
+    set_node_attribute(matter_node, 1, 8, 3, 5)
+    set_node_attribute(matter_node, 1, 8, 0, 5)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["brightness"] == 4
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "brightness": 128},
+        blocking=True,
+    )
     assert matter_client.send_device_command.call_args == call(
         node_id=matter_node.node_id,
         endpoint_id=1,

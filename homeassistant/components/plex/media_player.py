@@ -16,8 +16,9 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    SearchMedia,
+    SearchMediaQuery,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -32,7 +33,6 @@ from homeassistant.helpers.network import is_internal_request
 from .const import (
     COMMON_PLAYERS,
     CONF_SERVER_IDENTIFIER,
-    DISPATCHERS,
     DOMAIN,
     NAME_FORMAT,
     PLEX_NEW_MP_SIGNAL,
@@ -41,8 +41,8 @@ from .const import (
     PLEX_UPDATE_SENSOR_SIGNAL,
     TRANSIENT_DEVICE_MODELS,
 )
-from .helpers import get_plex_data, get_plex_server
-from .media_browser import browse_media
+from .helpers import PlexConfigEntry
+from .media_browser import browse_media, search_media
 from .services import process_plex_payload
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,30 +66,34 @@ def needs_session[_PlexMediaPlayerT: PlexMediaPlayer, **_P, _R](
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: PlexConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Plex media_player from a config entry."""
     server_id = config_entry.data[CONF_SERVER_IDENTIFIER]
+    plexserver = config_entry.runtime_data.server
     registry = er.async_get(hass)
 
     @callback
     def async_new_media_players(new_entities):
-        _async_add_entities(hass, registry, async_add_entities, server_id, new_entities)
+        _async_add_entities(
+            registry, async_add_entities, server_id, plexserver, new_entities
+        )
 
     unsub = async_dispatcher_connect(
         hass, PLEX_NEW_MP_SIGNAL.format(server_id), async_new_media_players
     )
-    get_plex_data(hass)[DISPATCHERS][server_id].append(unsub)
+    config_entry.runtime_data.dispatchers.append(unsub)
     _LOGGER.debug("New entity listener created")
 
 
 @callback
-def _async_add_entities(hass, registry, async_add_entities, server_id, new_entities):
+def _async_add_entities(
+    registry, async_add_entities, server_id, plexserver, new_entities
+):
     """Set up Plex media_player entities."""
     _LOGGER.debug("New entities: %s", new_entities)
     entities = []
-    plexserver = get_plex_server(hass, server_id)
     for entity_params in new_entities:
         plex_mp = PlexMediaPlayer(plexserver, **entity_params)
         entities.append(plex_mp)
@@ -415,10 +419,13 @@ class PlexMediaPlayer(MediaPlayerEntity):
                 | MediaPlayerEntityFeature.PLAY_MEDIA
                 | MediaPlayerEntityFeature.VOLUME_MUTE
                 | MediaPlayerEntityFeature.BROWSE_MEDIA
+                | MediaPlayerEntityFeature.SEARCH_MEDIA
             )
 
         return (
-            MediaPlayerEntityFeature.BROWSE_MEDIA | MediaPlayerEntityFeature.PLAY_MEDIA
+            MediaPlayerEntityFeature.BROWSE_MEDIA
+            | MediaPlayerEntityFeature.PLAY_MEDIA
+            | MediaPlayerEntityFeature.SEARCH_MEDIA
         )
 
     @override
@@ -591,3 +598,12 @@ class PlexMediaPlayer(MediaPlayerEntity):
             media_content_type,
             media_content_id,
         )
+
+    @override
+    async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
+        """Search the Plex media of the browsed page."""
+        is_internal = is_internal_request(self.hass)
+        result = await self.hass.async_add_executor_job(
+            search_media, self.hass, is_internal, query
+        )
+        return SearchMedia(result=result)
