@@ -820,6 +820,19 @@ async def _message(*parts: str) -> AsyncGenerator[str]:
         yield part
 
 
+async def test_tts_stream_empty_message(
+    tts_entity: tts.TextToSpeechEntity,
+    mock_fishaudio_client: AsyncMock,
+) -> None:
+    """Test a message without text gives no audio and opens no WebSocket."""
+    response = await tts_entity.async_stream_tts_audio(
+        TTSAudioRequest(language="en", options={}, message_gen=_message())
+    )
+
+    assert await _collect(response.data_gen) == []
+    mock_fishaudio_client.tts.stream_websocket.assert_not_called()
+
+
 async def test_tts_stream_sends_text_before_message_ends(
     tts_entity: tts.TextToSpeechEntity,
     mock_fishaudio_client: AsyncMock,

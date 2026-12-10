@@ -38,7 +38,7 @@ from homeassistant.const import CONF_API_KEY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from .const import MOCK_CREDITS, mock_voice
+from .const import MOCK_CREDITS, MOCK_VOICES, mock_voice
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -1243,31 +1243,115 @@ async def test_subflow_reconfigure_rejects_pair_of_migrated_voice(
     assert entry.subentries["other-subentry"].data[CONF_VOICE_ID] == "voice-456"
 
 
+LOOKUPS = [
+    pytest.param("voice_id", {CONF_VOICE_ID: "voice-delta"}, id="voice-id"),
+    pytest.param("init", {}, id="search"),
+]
+
+
+async def _start_lookup(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, menu_choice: str
+) -> SubentryFlowResult:
+    """Set up the account and open the voice ID or search step."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "tts"),
+        context={"source": SOURCE_USER},
+    )
+    return await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": menu_choice}
+    )
+
+
+def _reject_after_reauth(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    unload: bool,
+) -> MagicMock:
+    """Make lookups fail as if another flow replaced the key meanwhile.
+
+    Returns the new client.
+    """
+    new_client = MagicMock()
+    new_client.voices = AsyncMock(spec=AsyncVoicesClient)
+    new_client.voices.get.side_effect = mock_voice
+    new_client.voices.list.return_value = AsyncMock(items=MOCK_VOICES)
+
+    async def rejected_after_reauth(*_args: Any, **_kwargs: Any) -> None:
+        mock_config_entry.runtime_data = new_client
+        if unload:
+            mock_config_entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+        raise AuthenticationError(401, "Invalid")
+
+    mock_fishaudio_client.voices.get.side_effect = rejected_after_reauth
+    mock_fishaudio_client.voices.list.side_effect = rejected_after_reauth
+    return new_client
+
+
+@pytest.mark.parametrize(("menu_choice", "user_input"), LOOKUPS)
 async def test_subflow_lookup_rejected_for_replaced_key(
     hass: HomeAssistant,
     mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    menu_choice: str,
+    user_input: dict[str, Any],
 ) -> None:
     """Test a lookup rejected for a key replaced meanwhile is retried, without reauth.
 
     Another flow can reauthenticate the account while a lookup is running.
     """
-    result = await _start_add_by_id(hass, mock_config_entry)
+    result = await _start_lookup(hass, mock_config_entry, menu_choice)
+    new_client = _reject_after_reauth(
+        hass, mock_fishaudio_client, mock_config_entry, unload=False
+    )
 
-    new_client = MagicMock()
-    new_client.voices = AsyncMock(spec=AsyncVoicesClient)
-    new_client.voices.get.side_effect = mock_voice
-
-    async def rejected_after_reauth(voice_id: str) -> None:
-        mock_config_entry.runtime_data = new_client
-        raise AuthenticationError(401, "Invalid")
-
-    mock_fishaudio_client.voices.get.side_effect = rejected_after_reauth
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
+        result["flow_id"], user_input=user_input
     )
     await hass.async_block_till_done()
 
     assert result["step_id"] == "model"
-    new_client.voices.get.assert_awaited_once_with("voice-delta")
+    assert new_client.voices.get.await_count + new_client.voices.list.await_count == 1
+    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+@pytest.mark.parametrize(
+    ("menu_choice", "user_input", "expected"),
+    [
+        pytest.param(
+            "voice_id",
+            {CONF_VOICE_ID: "voice-delta"},
+            {"errors": {"base": "cannot_connect"}},
+            id="voice-id",
+        ),
+        pytest.param("init", {}, {"reason": "cannot_connect"}, id="search"),
+    ],
+)
+async def test_subflow_lookup_rejected_while_account_unloads(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    menu_choice: str,
+    user_input: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    """Test a lookup rejected for a replaced key while the account unloads.
+
+    Neither retried nor reauthenticated: the new client can't be used.
+    """
+    result = await _start_lookup(hass, mock_config_entry, menu_choice)
+    new_client = _reject_after_reauth(
+        hass, mock_fishaudio_client, mock_config_entry, unload=True
+    )
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    await hass.async_block_till_done()
+
+    assert {key: result.get(key) for key in expected} == expected
+    new_client.voices.get.assert_not_called()
+    new_client.voices.list.assert_not_called()
     assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
