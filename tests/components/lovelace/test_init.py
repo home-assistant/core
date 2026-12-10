@@ -7,10 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import probatio
 import pytest
-from pytest_homeassistant.common import (
-    import_and_test_deprecated_constant,
-    import_and_test_deprecated_constant_enum,
-)
+from pytest_homeassistant.common import import_and_test_deprecated_constant_enum
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import lovelace
@@ -19,7 +16,6 @@ from homeassistant.components.lovelace import (
     LovelaceService,
     _validate_url_slug,
 )
-from homeassistant.const import EVENT_LOVELACE_UPDATED
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -156,16 +152,4 @@ def test_deprecated_constants(
     """Test deprecated constants."""
     import_and_test_deprecated_constant_enum(
         caplog, module, replacement, "SERVICE_", "2028.2.0"
-    )
-
-
-def test_deprecated_event_constant(caplog: pytest.LogCaptureFixture) -> None:
-    """Test the deprecated re-export of EVENT_LOVELACE_UPDATED."""
-    import_and_test_deprecated_constant(
-        caplog,
-        lovelace.const,
-        "EVENT_LOVELACE_UPDATED",
-        "homeassistant.const.EVENT_LOVELACE_UPDATED",
-        EVENT_LOVELACE_UPDATED,
-        "2028.2.0",
     )

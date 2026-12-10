@@ -10,7 +10,6 @@ from homeassistant.const import CONF_ICON, CONF_MODE, CONF_TYPE, CONF_URL
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.deprecation import (
-    DeprecatedConstant,
     DeprecatedConstantEnum,
     all_with_deprecated_constants,
     check_if_deprecated_constant,
@@ -102,9 +101,6 @@ class ConfigNotFound(HomeAssistantError):
     """When no config available."""
 
 
-_DEPRECATED_EVENT_LOVELACE_UPDATED = DeprecatedConstant(
-    "lovelace_updated", "homeassistant.const.EVENT_LOVELACE_UPDATED", "2028.2.0"
-)
 _DEPRECATED_SERVICE_RELOAD_RESOURCES = DeprecatedConstantEnum(
     LovelaceService.RELOAD_RESOURCES, "2028.2.0"
 )
