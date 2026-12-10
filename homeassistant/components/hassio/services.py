@@ -32,7 +32,7 @@ from homeassistant.helpers.service import (
 )
 from homeassistant.util.dt import now
 
-from .const import DOMAIN, SupervisorEntityModel
+from .const import DOMAIN, HassioServiceArgument, SupervisorEntityModel
 from .handler import get_supervisor_client
 
 
@@ -54,24 +54,6 @@ class HassioService(StrEnum):
     MOUNT_RELOAD = "mount_reload"
     RESTORE_FULL = "restore_full"
     RESTORE_PARTIAL = "restore_partial"
-
-
-class HassioServiceArgument(StrEnum):
-    """Store keys for Supervisor service arguments."""
-
-    ADDON = "addon"
-    ADDONS = "addons"
-    APP = "app"
-    APPS = "apps"
-    COMPRESSED = "compressed"
-    FOLDERS = "folders"
-    HOMEASSISTANT = "homeassistant"
-    HOMEASSISTANT_EXCLUDE_DATABASE = "homeassistant_exclude_database"
-    INPUT = "input"
-    LOCATION = "location"
-    NAME = "name"
-    PASSWORD = "password"
-    SLUG = "slug"
 
 
 VALID_ADDON_SLUG = probatio.Match(re.compile(r"^[-_.A-Za-z0-9]+$"))
