@@ -949,6 +949,29 @@ async def test_subscribe_entries(
     assert msg["event"] == {"test_domain.name": None}
 
 
+async def test_subscribe_entries_non_admin(
+    client: MockHAClientWebSocket,
+    entity_registry: er.EntityRegistry,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test a non admin user can subscribe."""
+    hass_admin_user.groups = []
+    entry = entity_registry.async_get_or_create(
+        "test_domain", "test_platform", "1234", suggested_object_id="name"
+    )
+
+    await client.send_json_auto_id(
+        {
+            "type": "config/entity_registry/subscribe_entries",
+            "entity_ids": ["test_domain.name"],
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    msg = await client.receive_json()
+    assert msg["event"] == {"test_domain.name": entry.extended_dict}
+
+
 async def test_subscribe_entries_rename(
     hass: HomeAssistant,
     client: MockHAClientWebSocket,

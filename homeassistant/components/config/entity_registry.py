@@ -35,7 +35,7 @@ def async_setup(hass: HomeAssistant) -> bool:
     websocket_api.async_register_command(hass, websocket_list_entities_for_display)
     websocket_api.async_register_command(hass, websocket_list_entities)
     websocket_api.async_register_command(hass, websocket_remove_entity)
-    websocket_api.async_register_command(hass, websocket_subscribe_entities)
+    websocket_api.async_register_command(hass, websocket_subscribe_entries)
     websocket_api.async_register_command(hass, websocket_update_entity)
     websocket_api.async_register_command(hass, websocket_get_settings)
     websocket_api.async_register_command(hass, websocket_update_settings)
@@ -212,7 +212,7 @@ def websocket_get_entities(
     }
 )
 @callback
-def websocket_subscribe_entities(
+def websocket_subscribe_entries(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
@@ -226,7 +226,6 @@ def websocket_subscribe_entities(
     msg_id = msg["id"]
     entity_ids = set(msg["entity_ids"])
 
-    @callback
     def _entries(ids: Iterable[str]) -> dict[str, dict[str, Any] | None]:
         return {
             entity_id: entry.extended_dict
