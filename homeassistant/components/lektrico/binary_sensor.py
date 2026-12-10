@@ -131,7 +131,6 @@ class LektricoBinarySensor(LektricoEntity, BinarySensorEntity):
         """Initialize Lektrico binary sensor."""
         super().__init__(coordinator, device_name)
         self.entity_description = description
-        self._coordinator = coordinator
         self._attr_unique_id = f"{coordinator.serial_number}_{description.key}"
 
     @property
