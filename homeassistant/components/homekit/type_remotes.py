@@ -193,11 +193,19 @@ class RemoteInputSelectAccessory(HomeAccessory, ABC):
                 )
                 self.async_reload()
             return True
+        # A source keeps its input, so only the inputs of the sources that are
+        # gone are renamed, keeping their IIDs when the accessory is rebuilt
+        new_sources = iter(source for source in sources if source not in self.sources)
+        sources = [
+            source if source in sources else next(new_sources)
+            for source in self.sources
+        ]
         for serv_input, old_source, source in zip(
             self._input_services, self.sources, sources, strict=True
         ):
             if source == old_source:
                 continue
+            self.iid_manager.move_service(serv_input, source)
             serv_input.get_characteristic(CHAR_CONFIGURED_NAME).set_value(source)
             serv_input.get_characteristic(CHAR_NAME).set_value(source)
             serv_input.get_characteristic(CHAR_INPUT_SOURCE_TYPE).set_value(
