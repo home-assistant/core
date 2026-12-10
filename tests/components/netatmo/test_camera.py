@@ -1673,15 +1673,17 @@ async def test_camera_initial_setup_and_images(
     ("attributes_payload", "expected_alim_status", "expected_exception"),
     [
         ({"monitoring": "on", "alim_status": 1}, 1, "image_unavailable"),
+        ({"monitoring": "on", "alim_status": None}, None, "image_unavailable"),
         ({"monitoring": "off", "alim_status": 1}, 1, "camera_off"),
         ({"monitoring": "off", "alim_status": None}, None, "camera_off"),
         ({"monitoring": None, "alim_status": None}, None, "camera_off"),
         ({"monitoring": None, "alim_status": 1}, 1, "camera_off"),
     ],
     ids=[
-        "low_power",
+        "monitoring_on_low_power",
+        "monitoring_on_missing_power_status",
         "monitoring_off_low_power",
-        "missing_power_status",
+        "monitoring_off_missing_power_status",
         "null_attributes",
         "null_monitoring_low_power",
     ],
@@ -1877,3 +1879,94 @@ async def test_camera_availability_lifecycle(
             hass.states.get(camera_entity).attributes.get("motion_detection")
             is expected_motion_detection
         )
+
+
+@pytest.mark.parametrize(
+    ("camera_type", "camera_id", "camera_entity"),
+    [
+        ("NACamera", "12:34:56:00:f1:62", "camera.hall"),
+        ("NOC", "12:34:56:10:b9:0e", "camera.front"),
+        # NDB (Netatmo Doorbell) does not support monitoring on/off, so it is not tested here
+    ],
+)
+async def test_camera_monitoring_lock(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    netatmo_auth: AsyncMock,
+    camera_type: str,
+    camera_id: str,
+    camera_entity: str,
+) -> None:
+    """Test monitoring on/off lock with webhook and action."""
+
+    async def fake_post(*args: Any, **kwargs: Any):
+        """Fake error during requesting backend data."""
+        return await fake_post_request(hass, *args, **kwargs)
+
+    with (
+        patch(
+            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
+        ) as mock_auth,
+        patch("homeassistant.components.netatmo.coordinator.PLATFORMS", ["camera"]),
+        patch(
+            "homeassistant.components.netatmo.async_get_config_entry_implementation",
+            return_value=AsyncMock(),
+        ),
+        patch(
+            "homeassistant.components.netatmo.webhook.webhook_generate_url",
+        ) as mock_webhook,
+    ):
+        mock_auth.return_value.async_post_api_request.side_effect = fake_post
+        mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
+        mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
+        mock_webhook.return_value = "https://example.com"
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    webhook_id = config_entry.data[CONF_WEBHOOK_ID]
+    await hass.async_block_till_done()
+
+    assert hass.states.get(camera_entity).state == "idle"
+    assert hass.states.get(camera_entity).attributes.get("monitoring") is True
+
+    # Flip camera off by webhook
+    response = {
+        "event_type": "off",
+        "device_id": camera_id,
+        "camera_id": camera_id,
+        "event_id": "601dce1560abca1ebad9b723",
+        "push_type": f"{camera_type}-off",
+    }
+    await simulate_webhook(hass, webhook_id, response)
+    await hass.async_block_till_done()
+
+    # Flip back on camera with turn_on
+    with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
+        await hass.services.async_call(
+            "camera", "turn_on", service_data={"entity_id": camera_entity}
+        )
+        await hass.async_block_till_done()
+        mock_set_state.assert_called()
+
+    # Flip back off camera with turn_off
+    with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
+        await hass.services.async_call(
+            "camera", "turn_off", service_data={"entity_id": camera_entity}
+        )
+        await hass.async_block_till_done()
+        mock_set_state.assert_called()
+
+    # Flip camera on by webhook
+    response = {
+        "event_type": "on",
+        "device_id": camera_id,
+        "camera_id": camera_id,
+        "event_id": "601dce1560abca1ebad9b723",
+        "push_type": f"{camera_type}-on",
+    }
+    await simulate_webhook(hass, webhook_id, response)
+    await hass.async_block_till_done()
+
+    # If lock serialization is correct, the camera should be back to monitoring on state
+    assert hass.states.get(camera_entity).state == "idle"
+    assert hass.states.get(camera_entity).attributes.get("monitoring") is True
