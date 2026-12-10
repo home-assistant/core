@@ -1073,6 +1073,7 @@ class AppleHomeManager:
             for entry_id in data.bridges
             if hass.config_entries.async_get_entry(entry_id) is None
         ]:
+            _LOGGER.info("Dropping HomeKit bridge %s, as its entry is gone", entry_id)
             self.async_drop_bridge(entry_id)
 
         states = {state.entity_id: state for state in hass.states.async_all()}
