@@ -1,8 +1,134 @@
 # serializer version: 1
+# name: test_get_state_changes[before_first_state]
+  dict({
+    'result': dict({
+      'state_changes': dict({
+        'light.kitchen': dict({
+          'csv': '''
+            time,state,context_id
+  
+          ''',
+        }),
+        'sensor.status': dict({
+          'csv': '''
+            time,state,context_id
+  
+          ''',
+        }),
+      }),
+    }),
+  })
+# ---
+# name: test_get_state_changes[defaults]
+  dict({
+    'result': dict({
+      'state_changes': dict({
+        'light.kitchen': dict({
+          'csv': '''
+            time,state,context_id
+            2026-10-12T01:00:00.000-07:00,off,01J00000000000000000000001
+            2026-10-12T02:00:00.000-07:00,on,01J00000000000000000000002
+            2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004
+  
+          ''',
+        }),
+        'sensor.status': dict({
+          'csv': '''
+            time,state,context_id
+            2026-10-12T03:00:00.000-07:00,"idle, waiting",01J00000000000000000000005
+            2026-10-12T03:15:00.000-07:00,,01J0000000000000000000000A
+            2026-10-12T03:30:00.000-07:00,<removed>,01J00000000000000000000006
+  
+          ''',
+        }),
+      }),
+    }),
+  })
+# ---
+# name: test_get_state_changes[include_attributes]
+  dict({
+    'result': dict({
+      'state_changes': dict({
+        'light.kitchen': dict({
+          'csv': '''
+            time,state,context_id,attributes
+            2026-10-12T02:00:00.000-07:00,on,01J00000000000000000000002,"{""brightness"":100}"
+            2026-10-12T02:30:00.000-07:00,on,01J00000000000000000000003,"{""brightness"":200}"
+            2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004,
+  
+          ''',
+          'state_at_start': 'off',
+        }),
+        'sensor.status': dict({
+          'csv': '''
+            time,state,context_id,attributes
+            2026-10-12T03:00:00.000-07:00,"idle, waiting",01J00000000000000000000005,
+            2026-10-12T03:15:00.000-07:00,,01J0000000000000000000000A,
+            2026-10-12T03:30:00.000-07:00,<removed>,01J00000000000000000000006,
+  
+          ''',
+        }),
+      }),
+    }),
+  })
+# ---
+# name: test_get_state_changes[no_changes_in_time_span]
+  dict({
+    'result': dict({
+      'state_changes': dict({
+        'light.kitchen': dict({
+          'csv': '''
+            time,state,context_id
+  
+          ''',
+          'state_at_start': 'off',
+        }),
+        'sensor.status': dict({
+          'csv': '''
+            time,state,context_id
+  
+          ''',
+          'state_at_start': '<removed>',
+        }),
+      }),
+    }),
+  })
+# ---
+# name: test_get_state_changes[state_at_start]
+  dict({
+    'result': dict({
+      'state_changes': dict({
+        'light.kitchen': dict({
+          'csv': '''
+            time,state,context_id
+            2026-10-12T02:00:00.000-07:00,on,01J00000000000000000000002
+            2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004
+  
+          ''',
+          'state_at_start': 'off',
+        }),
+        'sensor.status': dict({
+          'csv': '''
+            time,state,context_id
+            2026-10-12T03:00:00.000-07:00,"idle, waiting",01J00000000000000000000005
+            2026-10-12T03:15:00.000-07:00,,01J0000000000000000000000A
+            2026-10-12T03:30:00.000-07:00,<removed>,01J00000000000000000000006
+  
+          ''',
+        }),
+      }),
+    }),
+  })
+# ---
 # name: test_get_statistics[auto_period_5minute_falls_back_to_hour]
   dict({
     'result': dict({
       'period': '5minute',
+      'state_changes': dict({
+        'sensor.humidity': dict({
+          'error': 'No history is recorded for this ID.',
+        }),
+      }),
       'statistics': dict({
         'sensor.energy': dict({
           'csv': '''
@@ -14,9 +140,6 @@
           ''',
           'period': 'hour',
           'unit': 'kWh',
-        }),
-        'sensor.humidity': dict({
-          'error': 'No statistics are recorded for this ID.',
         }),
         'sensor.temperature': dict({
           'csv': '''
@@ -37,6 +160,11 @@
   dict({
     'result': dict({
       'period': 'day',
+      'state_changes': dict({
+        'sensor.humidity': dict({
+          'error': 'No history is recorded for this ID.',
+        }),
+      }),
       'statistics': dict({
         'sensor.energy': dict({
           'csv': '''
@@ -48,9 +176,6 @@
   
           ''',
           'unit': 'kWh',
-        }),
-        'sensor.humidity': dict({
-          'error': 'No statistics are recorded for this ID.',
         }),
         'sensor.temperature': dict({
           'csv': '''
@@ -71,6 +196,11 @@
   dict({
     'result': dict({
       'period': 'hour',
+      'state_changes': dict({
+        'sensor.humidity': dict({
+          'error': 'No history is recorded for this ID.',
+        }),
+      }),
       'statistics': dict({
         'sensor.energy': dict({
           'csv': '''
@@ -78,9 +208,6 @@
   
           ''',
           'unit': 'kWh',
-        }),
-        'sensor.humidity': dict({
-          'error': 'No statistics are recorded for this ID.',
         }),
         'sensor.temperature': dict({
           'csv': '''
@@ -97,6 +224,11 @@
   dict({
     'result': dict({
       'period': 'hour',
+      'state_changes': dict({
+        'sensor.humidity': dict({
+          'error': 'No history is recorded for this ID.',
+        }),
+      }),
       'statistics': dict({
         'sensor.energy': dict({
           'csv': '''
@@ -128,9 +260,6 @@
   
           ''',
           'unit': 'kWh',
-        }),
-        'sensor.humidity': dict({
-          'error': 'No statistics are recorded for this ID.',
         }),
         'sensor.temperature': dict({
           'csv': '''
@@ -171,6 +300,11 @@
   dict({
     'result': dict({
       'period': 'hour',
+      'state_changes': dict({
+        'sensor.humidity': dict({
+          'error': 'No history is recorded for this ID.',
+        }),
+      }),
       'statistics': dict({
         'sensor.energy': dict({
           'csv': '''
@@ -180,9 +314,6 @@
   
           ''',
           'unit': 'kWh',
-        }),
-        'sensor.humidity': dict({
-          'error': 'No statistics are recorded for this ID.',
         }),
         'sensor.temperature': dict({
           'csv': '''
@@ -201,6 +332,11 @@
   dict({
     'result': dict({
       'period': '5minute',
+      'state_changes': dict({
+        'sensor.humidity': dict({
+          'error': 'No history is recorded for this ID.',
+        }),
+      }),
       'statistics': dict({
         'sensor.energy': dict({
           'csv': '''
@@ -208,9 +344,6 @@
   
           ''',
           'unit': 'kWh',
-        }),
-        'sensor.humidity': dict({
-          'error': 'No statistics are recorded for this ID.',
         }),
         'sensor.temperature': dict({
           'csv': '''
@@ -227,6 +360,11 @@
   dict({
     'result': dict({
       'period': 'day',
+      'state_changes': dict({
+        'sensor.humidity': dict({
+          'error': 'No history is recorded for this ID.',
+        }),
+      }),
       'statistics': dict({
         'sensor.energy': dict({
           'csv': '''
@@ -236,9 +374,6 @@
   
           ''',
           'unit': 'kWh',
-        }),
-        'sensor.humidity': dict({
-          'error': 'No statistics are recorded for this ID.',
         }),
         'sensor.temperature': dict({
           'csv': '''
@@ -257,6 +392,11 @@
   dict({
     'result': dict({
       'period': 'day',
+      'state_changes': dict({
+        'sensor.humidity': dict({
+          'error': 'No history is recorded for this ID.',
+        }),
+      }),
       'statistics': dict({
         'sensor.energy': dict({
           'csv': '''
@@ -265,9 +405,6 @@
   
           ''',
           'unit': 'kWh',
-        }),
-        'sensor.humidity': dict({
-          'error': 'No statistics are recorded for this ID.',
         }),
         'sensor.temperature': dict({
           'csv': '''
@@ -319,8 +456,17 @@
           'description': 'End of the time span as an ISO 8601 datetime. Local time is used when no UTC offset is given (default: now).',
           'type': 'string',
         }),
+        'include_attributes': dict({
+          'default': list([
+          ]),
+          'description': "Names of state attributes, like 'brightness' or 'current_temperature', to add to each state change as JSON. Updates where only these attributes changed are added too. Statistics do not include attributes.",
+          'items': dict({
+            'type': 'string',
+          }),
+          'type': 'array',
+        }),
         'period': dict({
-          'description': 'The length of each row. 5minute rows are usually kept for 10 days (default: picked from the length of the time span).',
+          'description': 'The length of each statistics row. 5minute rows are usually kept for 10 days (default: picked from the length of the time span).',
           'enum': list([
             '5minute',
             'hour',
@@ -335,7 +481,7 @@
           'type': 'string',
         }),
         'statistic_ids': dict({
-          'description': "Entity IDs, like 'sensor.outside_temperature', or the IDs of statistics without an entity, like 'opower:electricity'. history__search_statistics finds them.",
+          'description': "Entity IDs, like 'sensor.outside_temperature' or 'light.kitchen', or the IDs of statistics without an entity, like 'opower:electricity'. history__search_statistics finds statistics.",
           'items': dict({
             'type': 'string',
           }),

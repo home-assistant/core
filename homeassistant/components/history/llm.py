@@ -1,17 +1,35 @@
 """LLM tools for the history integration."""
 
+import asyncio
 import csv
 from datetime import datetime, timedelta
 import io
 from typing import Any, Literal, override
 
 import probatio
+from sqlalchemy import Select, select
+from sqlalchemy.engine.row import Row
+from sqlalchemy.orm.session import Session
 
 from homeassistant.components.llm import LLMTools
-from homeassistant.components.recorder import get_instance, statistics
-from homeassistant.components.recorder.models import StatisticMeanType
+from homeassistant.components.recorder import (
+    get_instance,
+    is_entity_recorded,
+    statistics,
+)
+from homeassistant.components.recorder.db_schema import (
+    SHARED_ATTR_OR_LEGACY_ATTRIBUTES,
+    StateAttributes,
+    States,
+)
+from homeassistant.components.recorder.models import (
+    StatisticMeanType,
+    bytes_to_ulid_or_none,
+)
+from homeassistant.components.sensor import ATTR_STATE_CLASS
 from homeassistant.core import HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -21,8 +39,9 @@ from homeassistant.helpers.llm import (
     ToolResult,
     rank_name_match,
 )
+from homeassistant.helpers.recorder import session_scope
 from homeassistant.util import dt as dt_util
-from homeassistant.util.json import JsonObjectType
+from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import DOMAIN
 
@@ -46,7 +65,21 @@ _AUTO_PERIOD_MAX_SPAN: list[tuple[timedelta, _Period]] = [
     (timedelta(days=62), "day"),
     (timedelta(days=366), "week"),
 ]
+_MAX_STATE_ROWS = 100
+# How long to wait for the recorder to write pending state changes.
+_COMMIT_TIMEOUT = 5
+# The most attribute JSON returned per entity, in CSV characters.
+_MAX_ATTRIBUTES_SIZE = 32 * 1024
+_NO_HISTORY = "No history is recorded for this ID."
 _NO_STATISTICS = "No statistics are recorded for this ID."
+_NOT_RECORDED = "The recorder is set up to not record this entity."
+# The recorder stores a removed entity without a state. A state can be an
+# empty string, so a removal is shown with this marker instead.
+_REMOVED = "<removed>"
+_NOT_RECORDED_ANYMORE = (
+    "The recorder is set up to not record this entity anymore, so later changes "
+    "are missing."
+)
 _SEARCH_LIMIT = 20
 _UNIT_CLASSES = sorted(
     unit_class for unit_class in statistics.UNIT_CLASS_TO_UNIT_CONVERTER if unit_class
@@ -61,10 +94,12 @@ def _auto_period(span: timedelta, short_term_available: bool) -> _Period:
     return "month"
 
 
-def _format_time(timestamp: float) -> str:
+def _format_time(
+    timestamp: float, timespec: Literal["seconds", "milliseconds"] = "seconds"
+) -> str:
     """Format a timestamp as a local ISO 8601 datetime."""
     return dt_util.as_local(dt_util.utc_from_timestamp(timestamp)).isoformat(
-        timespec="seconds"
+        timespec=timespec
     )
 
 
@@ -82,18 +117,152 @@ def _to_csv(header: list[str], rows: list[list[str]]) -> str:
     return output.getvalue()
 
 
-def _get_statistics(
+def _add_attributes(
+    rows: list[Row], csv_rows: list[list[str]], attribute_names: list[str]
+) -> tuple[list[list[str]], bool]:
+    """Add the requested attributes to the CSV rows, oldest first.
+
+    Updates where only other attributes changed are left out. When the
+    attributes are larger than the limit, the newest rows are kept and the
+    second value is True.
+    """
+    kept: list[list[str]] = []
+    previous: dict[str, Any] | None = None
+    for row, csv_row in zip(rows, csv_rows, strict=True):
+        try:
+            all_attributes = json_loads_object(row[4]) if row[4] else {}
+        except ValueError:
+            # Old or damaged rows can hold attributes that are not an object.
+            all_attributes = {}
+        attributes = {
+            name: all_attributes[name]
+            for name in attribute_names
+            if name in all_attributes
+        }
+        state_changed = row[3] is None or row[3] == row[0]
+        if not state_changed and attributes == previous:
+            continue
+        previous = attributes
+        kept.append([*csv_row, json_dumps(attributes) if attributes else ""])
+
+    size = 0
+    for index in range(len(kept) - 1, -1, -1):
+        # The CSV writer quotes the JSON and doubles each quote in it.
+        if attributes_json := kept[index][3]:
+            size += len(attributes_json) + attributes_json.count('"') + 2
+        # The newest row is always kept, so a next call can continue from it.
+        if size > _MAX_ATTRIBUTES_SIZE and index < len(kept) - 1:
+            return kept[index + 1 :], True
+    return kept, False
+
+
+def _get_state_changes(
+    session: Session,
+    metadata_id: int | None,
+    start_time: datetime,
+    end_time: datetime,
+    attribute_names: list[str],
+    excluded: bool,
+) -> JsonObjectType:
+    """Fetch and format the recorded state changes of an entity."""
+    if metadata_id is None:
+        return {"error": _NOT_RECORDED if excluded else _NO_HISTORY}
+
+    stmt: Select = select(
+        States.last_updated_ts, States.state, States.context_id_bin
+    ).filter(
+        States.metadata_id == metadata_id,
+        States.last_updated_ts >= start_time.timestamp(),
+        States.last_updated_ts < end_time.timestamp(),
+    )
+    if attribute_names:
+        stmt = stmt.add_columns(
+            States.last_changed_ts, SHARED_ATTR_OR_LEGACY_ATTRIBUTES
+        ).outerjoin(
+            StateAttributes, States.attributes_id == StateAttributes.attributes_id
+        )
+    else:
+        # Leave out the updates where only the attributes changed.
+        stmt = stmt.filter(
+            (States.last_changed_ts == States.last_updated_ts)
+            | States.last_changed_ts.is_(None)
+        )
+    # The newest rows are kept when there are more than the limit.
+    rows: list[Row] = list(
+        session.execute(
+            stmt.order_by(States.last_updated_ts.desc(), States.state_id.desc()).limit(
+                _MAX_STATE_ROWS + 1
+            )
+        )
+    )
+    truncated = len(rows) > _MAX_STATE_ROWS
+    rows = rows[:_MAX_STATE_ROWS]
+    rows.reverse()
+    csv_rows = [
+        [
+            # Milliseconds, so a call with end_time set to the time of the
+            # first row continues where this one stopped.
+            _format_time(row[0], "milliseconds"),
+            _REMOVED if row[1] is None else row[1],
+            bytes_to_ulid_or_none(row[2]) or "",
+        ]
+        for row in rows
+    ]
+    if attribute_names:
+        csv_rows, size_truncated = _add_attributes(rows, csv_rows, attribute_names)
+        truncated = truncated or size_truncated
+
+    state_at_start: str | None = None
+    if not truncated and (
+        start_row := session.execute(
+            select(States.state)
+            .filter(
+                States.metadata_id == metadata_id,
+                States.last_updated_ts < start_time.timestamp(),
+            )
+            .order_by(States.last_updated_ts.desc(), States.state_id.desc())
+            .limit(1)
+        ).first()
+    ):
+        state_at_start = _REMOVED if start_row[0] is None else start_row[0]
+
+    result: dict[str, Any] = {}
+    if excluded:
+        result["note"] = _NOT_RECORDED_ANYMORE
+    if state_at_start is not None:
+        result["state_at_start"] = state_at_start
+    header = ["time", "state", "context_id"]
+    if attribute_names:
+        header.append("attributes")
+    result["csv"] = _to_csv(header, csv_rows)
+    if truncated:
+        result["truncated"] = True
+    return result
+
+
+def _get_history(
     hass: HomeAssistant,
     start_time: datetime,
     end_time: datetime,
     statistic_ids: list[str],
     period: _Period,
     fall_back_to_hour: bool,
+    attribute_names: list[str],
+    excluded_entity_ids: set[str],
+    no_state_class_entity_ids: set[str],
 ) -> JsonObjectType:
-    """Fetch and format the long-term statistics in the recorder executor."""
+    """Fetch and format the statistics and state changes in the recorder executor.
+
+    IDs with statistics get their long-term statistics. Entities without
+    statistics get their recorded state changes.
+    """
     metadata = statistics.get_metadata(hass, statistic_ids=set(statistic_ids))
     statistic_types: dict[str, list[_StatisticType]] = {}
     for statistic_id, (_, meta) in metadata.items():
+        # An entity that only has statistics left from when it had a state
+        # class gets its state changes.
+        if statistic_id in no_state_class_entity_ids:
+            continue
         types = statistic_types[statistic_id] = []
         if meta["mean_type"] is StatisticMeanType.ARITHMETIC:
             types.extend(["mean", "min", "max"])
@@ -139,9 +308,15 @@ def _get_statistics(
                 {statistic_id: hourly_rows[statistic_id] for statistic_id in hourly_ids}
             )
     result: dict[str, Any] = {}
+    state_entity_ids: list[str] = []
+    statistic_ids = list(dict.fromkeys(statistic_ids))
     for statistic_id in statistic_ids:
+        # An entity without statistics gets its state changes.
         if (columns := statistic_types.get(statistic_id)) is None:
-            result[statistic_id] = {"error": _NO_STATISTICS}
+            if valid_entity_id(statistic_id):
+                state_entity_ids.append(statistic_id)
+            else:
+                result[statistic_id] = {"error": _NO_STATISTICS}
             continue
         meta = metadata[statistic_id][1]
         # Statistics are converted to the unit of the current state when possible.
@@ -149,6 +324,9 @@ def _get_statistics(
             hass, statistic_id, meta["unit_class"], meta["unit_of_measurement"]
         )
         entry: dict[str, Any] = {}
+        # Statistics are compiled from the recorded states, so they stop too.
+        if statistic_id in excluded_entity_ids:
+            entry["note"] = _NOT_RECORDED_ANYMORE
         if unit:
             entry["unit"] = unit
         if statistic_id in hourly_ids:
@@ -164,7 +342,28 @@ def _get_statistics(
             ],
         )
         result[statistic_id] = entry
-    return {"period": period, "statistics": result}
+
+    history: dict[str, Any] = {}
+    if result:
+        history["period"] = period
+        history["statistics"] = result
+    if state_entity_ids:
+        with session_scope(hass=hass, read_only=True) as session:
+            metadata_ids = get_instance(hass).states_meta_manager.get_many(
+                state_entity_ids, session, False
+            )
+            history["state_changes"] = {
+                entity_id: _get_state_changes(
+                    session,
+                    metadata_ids[entity_id],
+                    start_time,
+                    end_time,
+                    attribute_names,
+                    entity_id in excluded_entity_ids,
+                )
+                for entity_id in state_entity_ids
+            }
+    return history
 
 
 def _statistic_id(value: Any) -> str:
@@ -186,22 +385,37 @@ def _parse_time(value: str) -> datetime | None:
 
 
 class GetHistoryTool(Tool):
-    """LLM Tool allowing querying the long-term statistics."""
+    """LLM Tool allowing querying the long-term statistics and state changes."""
 
     name = "history__get_history"
     title = "Get history"
     description = (
-        "Retrieve the long-term statistics of one or more entities or other "
-        "statistics as CSV, with times as ISO 8601 datetimes in local time. Use this "
-        "to answer questions about past values or how a value evolved over time. "
-        "Each row aggregates one period, such as the mean, min and max of a temperature "
-        "or the change of an energy meter. Entities only have statistics when they "
-        "are numeric sensors with a state class, and integrations can add statistics "
+        "Retrieve the history of one or more entities or other statistics as CSV, "
+        "with times as ISO 8601 datetimes in local time. Use this to answer "
+        "questions about past values, how a value evolved over time, or when an "
+        "entity changed. "
+        "IDs with long-term statistics return them under 'statistics'. Each row "
+        "aggregates one period, such as the mean, min and max of a temperature or "
+        "the change of an energy meter. Entities only have statistics when they are "
+        "numeric sensors with a state class, and integrations can add statistics "
         "without an entity. history__search_statistics finds them. Statistics are "
         "based on completed recording intervals, but daily, weekly, and monthly "
         "aggregates may be partial. Values are converted to the unit of the entity "
         "when possible. 'unit' gives the unit of the values. A 'period' on a "
-        "statistic replaces the period of the result for that statistic."
+        "statistic replaces the period of the result for that statistic. "
+        "A 'note' on statistics or state changes says when the entity is not "
+        "recorded anymore. "
+        "Other entities, and sensors that no longer have a state class, return "
+        "their recorded state changes under 'state_changes', oldest first. State changes caused by the "
+        "same action share a context_id. "
+        f"A state of '{_REMOVED}' means the entity was removed at that time, and "
+        "it may have come back later. 'state_at_start' is the last state "
+        "recorded before start_time, left out when 'truncated' is set or no "
+        "earlier state is recorded. State changes are usually kept for 10 days. At most "
+        f"{_MAX_STATE_ROWS} rows, and fewer when they have large attributes, are "
+        "returned per entity: when 'truncated' is set, these are the newest, and "
+        "a call with end_time set to the time of the first row returns earlier "
+        "ones."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -212,9 +426,10 @@ class GetHistoryTool(Tool):
             probatio.Required(
                 "statistic_ids",
                 description=(
-                    "Entity IDs, like 'sensor.outside_temperature', or the IDs of "
-                    "statistics without an entity, like 'opower:electricity'. "
-                    "history__search_statistics finds them."
+                    "Entity IDs, like 'sensor.outside_temperature' or "
+                    "'light.kitchen', or the IDs of statistics without an entity, "
+                    "like 'opower:electricity'. history__search_statistics finds "
+                    "statistics."
                 ),
             ): probatio.All([probatio.All(str, _statistic_id)], probatio.Length(min=1)),
             probatio.Optional(
@@ -235,10 +450,21 @@ class GetHistoryTool(Tool):
             probatio.Optional(
                 "period",
                 description=(
-                    "The length of each row. 5minute rows are usually kept for "
-                    "10 days (default: picked from the length of the time span)."
+                    "The length of each statistics row. 5minute rows are usually "
+                    "kept for 10 days (default: picked from the length of the time "
+                    "span)."
                 ),
             ): probatio.In(list(_PERIOD_LENGTH)),
+            probatio.Optional(
+                "include_attributes",
+                description=(
+                    "Names of state attributes, like 'brightness' or "
+                    "'current_temperature', to add to each state change as JSON. "
+                    "Updates where only these attributes changed are added too. "
+                    "Statistics do not include attributes."
+                ),
+                default=[],
+            ): [str],
         }
     )
 
@@ -246,7 +472,7 @@ class GetHistoryTool(Tool):
     async def async_call(
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
-        """Query the long-term statistics."""
+        """Query the long-term statistics and state changes."""
         args = self.parameters(tool_input.tool_args)
 
         end_time = (
@@ -287,14 +513,37 @@ class GetHistoryTool(Tool):
                 error=True,
             )
 
-        result = await get_instance(hass).async_add_executor_job(
-            _get_statistics,
+        statistic_ids: list[str] = args["statistic_ids"]
+        recorder = get_instance(hass)
+        # Wait for pending state changes to be written, so the newest are included.
+        # A busy recorder, such as one that is migrating, is only waited for briefly.
+        if commit_future := recorder.async_get_commit_future():
+            try:
+                async with asyncio.timeout(_COMMIT_TIMEOUT):
+                    await commit_future
+            except TimeoutError:
+                pass
+        result = await recorder.async_add_executor_job(
+            _get_history,
             hass,
             start_time,
             end_time,
-            args["statistic_ids"],
+            statistic_ids,
             period,
             auto_period and period == "5minute",
+            args["include_attributes"],
+            {
+                statistic_id
+                for statistic_id in statistic_ids
+                if valid_entity_id(statistic_id)
+                and not is_entity_recorded(hass, statistic_id)
+            },
+            {
+                statistic_id
+                for statistic_id in statistic_ids
+                if (state := hass.states.get(statistic_id)) is not None
+                and ATTR_STATE_CLASS not in state.attributes
+            },
         )
         return ToolResult(data={"result": result})
 
