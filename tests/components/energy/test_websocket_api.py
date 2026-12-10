@@ -164,6 +164,14 @@ async def test_save_preferences(
                 "number_energy_price": None,
                 "name": "My water",
             },
+            {
+                "type": "heat",
+                "stat_energy_from": "sensor.heat",
+                "stat_cost": None,
+                "entity_energy_price": None,
+                "number_energy_price": None,
+                "name": "My heat",
+            },
         ],
         "device_consumption": [
             {
@@ -184,6 +192,31 @@ async def test_save_preferences(
                 "stat_consumption": "sensor.gas_meter",
                 "name": "Gas Meter",
             }
+        ],
+        "device_consumption_heat": [
+            {
+                "stat_consumption": "sensor.heat_meter",
+                "stat_rate": "sensor.heat_meter_power",
+                "name": "Heat Meter",
+            }
+        ],
+        "fixed_costs": [
+            {
+                "id": "standing_charge",
+                "type": "grid",
+                "name": "Standing charge",
+                "number_amount": 0.62,
+                "entity_amount": None,
+                "period": "day",
+            },
+            {
+                "id": "gas_standing_charge",
+                "type": "gas",
+                "name": "Gas standing charge",
+                "number_amount": None,
+                "entity_amount": "sensor.gas_standing_charge",
+                "period": "month",
+            },
         ],
     }
 
@@ -216,6 +249,10 @@ async def test_save_preferences(
             "sensor.return_to_grid_offpeak": (
                 "sensor.return_to_grid_offpeak_compensation"
             ),
+        },
+        "fixed_cost_sensors": {
+            "standing_charge": "sensor.standing_charge_fixed_cost",
+            "gas_standing_charge": "sensor.gas_standing_charge_fixed_cost",
         },
         "solar_forecast_domains": ["some_domain"],
     }
@@ -374,6 +411,8 @@ async def test_validate(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
+        "fixed_costs": [],
     }
 
 

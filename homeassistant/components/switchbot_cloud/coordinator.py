@@ -12,7 +12,7 @@ from switchbot_api import (
     SwitchBotConnectionError,
 )
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -67,6 +67,16 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
                 self.update_interval = None
             else:
                 self.update_interval = DEFAULT_SCAN_INTERVAL
+
+    @callback
+    def async_set_webhook_data(self, data: Status) -> None:
+        """Apply a webhook without postponing required status polling."""
+        if not self._poll_with_webhook:
+            self.async_set_updated_data(data)
+            return
+        self.data = data
+        self.last_update_success = True
+        self.async_update_listeners()
 
     def manageable_by_webhook(self) -> bool:
         """Return update_by_webhook value."""

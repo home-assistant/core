@@ -121,6 +121,7 @@ async def test_art_frame_2_webhook_keeps_image(
     entry = await configure_integration(hass)
     image_state = hass.states.get("image.art_frame_2_display").state
     assert image_state != STATE_UNKNOWN
+    freezer.tick(1)
     client = await hass_client_no_auth()
     response = await client.post(
         f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}",
@@ -164,3 +165,41 @@ async def test_art_frame_2_webhook_keeps_image(
         image = await async_get_image(hass, "image.art_frame_2_display")
     assert image.content == b"next image bytes"
     mock_download.assert_awaited_once_with("https://example.com/next.jpg", 5)
+
+
+@pytest.mark.usefixtures("art_frame_2", "mock_setup_webhook", "mock_delete_webhook")
+async def test_art_frame_2_webhooks_do_not_postpone_polling(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    mock_get_status: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Keep the status polling deadline despite frequent partial webhooks."""
+    entry = await configure_integration(hass)
+    client = await hass_client_no_auth()
+    mock_get_status.reset_mock()
+    for battery in (30, 40, 50):
+        freezer.tick(DEFAULT_SCAN_INTERVAL / 4)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        response = await client.post(
+            f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}",
+            json={
+                "eventType": "changeReport",
+                "eventVersion": "1",
+                "context": {
+                    "deviceType": "AI Art Frame 2",
+                    "deviceMac": "B0E9FEC395F0",
+                    "battery": battery,
+                },
+            },
+        )
+        assert response.status == 200
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.art_frame_2_battery").state == str(battery)
+        mock_get_status.assert_not_awaited()
+    freezer.tick(DEFAULT_SCAN_INTERVAL / 4)
+    freezer.tick(2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_status.assert_awaited_once_with("B0E9FEC395F0")

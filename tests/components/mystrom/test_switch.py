@@ -7,14 +7,15 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.mystrom.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.components.switch import SwitchService
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .test_init import init_integration
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 async def test_switch_action_raises_when_plug_unreachable(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -32,7 +33,7 @@ async def test_switch_action_raises_when_plug_unreachable(
         await hass.services.async_call(
             "switch",
             service,
-            {ATTR_ENTITY_ID: "switch.mystrom_device"},
+            {TargetKey.ENTITY_ID: "switch.mystrom_device"},
             blocking=True,
         )
 
