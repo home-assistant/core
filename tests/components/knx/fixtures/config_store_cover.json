@@ -75,6 +75,28 @@
             "invert_angle": true,
             "sync_state": true
           }
+        },
+        "knx_es_01KBJ6Q2V7Y4T0N3M8XWPD5ZRC": {
+          "entity": {
+            "name": "venetian",
+            "entity_category": null,
+            "device_info": null
+          },
+          "knx": {
+            "ga_up_down": {
+              "write": "4/0/1",
+              "passive": []
+            },
+            "ga_angle": {
+              "write": "4/2/1",
+              "state": "4/2/0",
+              "passive": []
+            },
+            "open_tilt_position": 50,
+            "travelling_time_down": 25.0,
+            "travelling_time_up": 25.0,
+            "sync_state": true
+          }
         }
       }
     },

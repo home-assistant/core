@@ -22,14 +22,11 @@ import zigpy.zdo.types as zdo_t
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.components.zha.helpers import (
@@ -39,17 +36,14 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway,
     get_zha_gateway_proxy,
 )
-from homeassistant.components.zha.update import (
-    OTA_MESSAGE_BATTERY_POWERED,
-    OTA_MESSAGE_RELIABILITY,
-)
+from homeassistant.components.zha.update import ZHA_DOCS_NETWORK_RELIABILITY
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
     CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -200,11 +194,15 @@ async def test_firmware_update_notification_from_zigpy(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
     assert (
-        attrs[ATTR_LATEST_VERSION] == f"0x{fw_image.firmware.header.file_version:08x}"
+        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == f"0x{installed_fw_version:08x}"
+    )
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert (
+        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
+        == f"0x{fw_image.firmware.header.file_version:08x}"
     )
 
 
@@ -244,8 +242,8 @@ async def test_firmware_update_notification_from_service_call(
     ):
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            service_data={ATTR_ENTITY_ID: entity_id},
+            HomeAssistantService.UPDATE_ENTITY,
+            service_data={CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -260,11 +258,14 @@ async def test_firmware_update_notification_from_service_call(
         state = hass.states.get(entity_id)
         assert state.state == STATE_ON
         attrs = state.attributes
-        assert attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
-        assert attrs[ATTR_IN_PROGRESS] is False
-        assert attrs[ATTR_UPDATE_PERCENTAGE] is None
         assert (
-            attrs[ATTR_LATEST_VERSION]
+            attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+            == f"0x{installed_fw_version:08x}"
+        )
+        assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+        assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+        assert (
+            attrs[UpdateEntityStateAttribute.LATEST_VERSION]
             == f"0x{fw_image.firmware.header.file_version:08x}"
         )
 
@@ -297,8 +298,8 @@ async def test_firmware_update_poll_after_reload(
     with patch("zigpy.ota.OTA.broadcast_notify") as mock_broadcast_notify:
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            service_data={ATTR_ENTITY_ID: entity_id},
+            HomeAssistantService.UPDATE_ENTITY,
+            service_data={CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -368,11 +369,15 @@ async def test_firmware_update_success(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
     assert (
-        attrs[ATTR_LATEST_VERSION] == f"0x{fw_image.firmware.header.file_version:08x}"
+        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == f"0x{installed_fw_version:08x}"
+    )
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert (
+        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
+        == f"0x{fw_image.firmware.header.file_version:08x}"
     )
 
     ota_completed = False
@@ -469,12 +474,15 @@ async def test_firmware_update_success(
                     assert state.state == STATE_ON
                     attrs = state.attributes
                     assert (
-                        attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
+                        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+                        == f"0x{installed_fw_version:08x}"
                     )
-                    assert attrs[ATTR_IN_PROGRESS] is True
-                    assert attrs[ATTR_UPDATE_PERCENTAGE] == pytest.approx(100 * 40 / 70)
+                    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is True
+                    assert attrs[
+                        UpdateEntityStateAttribute.UPDATE_PERCENTAGE
+                    ] == pytest.approx(100 * 40 / 70)
                     assert (
-                        attrs[ATTR_LATEST_VERSION]
+                        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
                         == f"0x{fw_image.firmware.header.file_version:08x}"
                     )
 
@@ -519,7 +527,7 @@ async def test_firmware_update_success(
         UPDATE_DOMAIN,
         UpdateService.INSTALL,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
@@ -528,20 +536,23 @@ async def test_firmware_update_success(
     assert state.state == STATE_OFF
     attrs = state.attributes
     assert (
-        attrs[ATTR_INSTALLED_VERSION]
+        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
         == f"0x{fw_image.firmware.header.file_version:08x}"
     )
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
-    assert attrs[ATTR_LATEST_VERSION] == attrs[ATTR_INSTALLED_VERSION]
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert (
+        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
+        == attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+    )
 
     # If we send a progress notification incorrectly, it won't be handled
     entity = hass.data[UPDATE_DOMAIN].get_entity(entity_id)
     entity.entity_data.entity._update_progress(50, 100, 0.50)
 
     state = hass.states.get(entity_id)
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
     assert state.state == STATE_OFF
 
 
@@ -579,11 +590,15 @@ async def test_firmware_update_raises(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     attrs = state.attributes
-    assert attrs[ATTR_INSTALLED_VERSION] == f"0x{installed_fw_version:08x}"
-    assert attrs[ATTR_IN_PROGRESS] is False
-    assert attrs[ATTR_UPDATE_PERCENTAGE] is None
     assert (
-        attrs[ATTR_LATEST_VERSION] == f"0x{fw_image.firmware.header.file_version:08x}"
+        attrs[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == f"0x{installed_fw_version:08x}"
+    )
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert (
+        attrs[UpdateEntityStateAttribute.LATEST_VERSION]
+        == f"0x{fw_image.firmware.header.file_version:08x}"
     )
 
     async def endpoint_reply(cluster, sequence, data, **kwargs):
@@ -621,7 +636,7 @@ async def test_firmware_update_raises(
             UPDATE_DOMAIN,
             UpdateService.INSTALL,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
@@ -637,7 +652,7 @@ async def test_firmware_update_raises(
             UPDATE_DOMAIN,
             UpdateService.INSTALL,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
@@ -651,7 +666,78 @@ async def test_update_release_notes(
 ) -> None:
     """Test ZHA update platform release notes."""
     await setup_zha()
-    zha_device, _, _, _ = await setup_test_data(hass, zigpy_device_mock)
+    zha_device, cluster, fw_image, installed_fw_version = await setup_test_data(
+        hass, zigpy_device_mock
+    )
+
+    entity_id = find_entity_id(Platform.UPDATE, zha_device, hass)
+    assert entity_id is not None
+
+    ws_client = await hass_ws_client(hass)
+
+    # No messages while no update is available
+    await ws_client.send_json(
+        {
+            "id": 1,
+            "type": "update/release_notes",
+            "entity_id": entity_id,
+        }
+    )
+    result = await ws_client.receive_json()
+    assert result["success"] is True
+    assert result["result"] == {"release_notes": None, "messages": []}
+
+    # Simulate an image available notification
+    await cluster._handle_query_next_image(
+        foundation.ZCLHeader.cluster(
+            tsn=0x12, command_id=general.Ota.ServerCommandDefs.query_next_image.id
+        ),
+        general.QueryNextImageCommand(
+            fw_image.firmware.header.field_control,
+            zha_device.device.manufacturer_code,
+            fw_image.firmware.header.image_type,
+            installed_fw_version,
+            fw_image.firmware.header.header_version,
+        ),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    battery_message = {
+        "severity": "info",
+        "message": (
+            "Battery powered devices can sometimes take multiple hours to update and"
+            " you may need to wake the device for the update to begin."
+        ),
+    }
+    reliability_message = {
+        "severity": "info",
+        "message": (
+            "If you are having issues updating a specific device, make sure that"
+            " you've eliminated [common environmental issues]"
+            f"({ZHA_DOCS_NETWORK_RELIABILITY}) that could be affecting network"
+            " reliability. OTA updates require a reliable network."
+        ),
+    }
+
+    # An update without release notes of its own still gets the messages
+    with patch(
+        "zha.zigbee.device.ZigbeeDevice.is_mains_powered",
+        PropertyMock(return_value=True),
+    ):
+        await ws_client.send_json(
+            {
+                "id": 2,
+                "type": "update/release_notes",
+                "entity_id": entity_id,
+            }
+        )
+        result = await ws_client.receive_json()
+    assert result["success"] is True
+    assert result["result"] == {
+        "release_notes": None,
+        "messages": [reliability_message],
+    }
 
     zha_lib_entity = next(
         e
@@ -662,11 +748,6 @@ async def test_update_release_notes(
     zha_lib_entity.maybe_emit_state_changed_event()
     await hass.async_block_till_done()
 
-    entity_id = find_entity_id(Platform.UPDATE, zha_device, hass)
-    assert entity_id is not None
-
-    ws_client = await hass_ws_client(hass)
-
     # Mains-powered devices
     with patch(
         "zha.zigbee.device.ZigbeeDevice.is_mains_powered",
@@ -674,7 +755,7 @@ async def test_update_release_notes(
     ):
         await ws_client.send_json(
             {
-                "id": 1,
+                "id": 3,
                 "type": "update/release_notes",
                 "entity_id": entity_id,
             }
@@ -682,9 +763,10 @@ async def test_update_release_notes(
 
         result = await ws_client.receive_json()
         assert result["success"] is True
-        assert "Some lengthy release notes" in result["result"]
-        assert OTA_MESSAGE_RELIABILITY in result["result"]
-        assert OTA_MESSAGE_BATTERY_POWERED not in result["result"]
+        assert result["result"] == {
+            "release_notes": "Some lengthy release notes",
+            "messages": [reliability_message],
+        }
 
     # Battery-powered devices
     with patch(
@@ -693,7 +775,7 @@ async def test_update_release_notes(
     ):
         await ws_client.send_json(
             {
-                "id": 2,
+                "id": 4,
                 "type": "update/release_notes",
                 "entity_id": entity_id,
             }
@@ -701,9 +783,10 @@ async def test_update_release_notes(
 
         result = await ws_client.receive_json()
         assert result["success"] is True
-        assert "Some lengthy release notes" in result["result"]
-        assert OTA_MESSAGE_RELIABILITY in result["result"]
-        assert OTA_MESSAGE_BATTERY_POWERED in result["result"]
+        assert result["result"] == {
+            "release_notes": "Some lengthy release notes",
+            "messages": [battery_message, reliability_message],
+        }
 
 
 async def test_update_version_sync_device_registry(

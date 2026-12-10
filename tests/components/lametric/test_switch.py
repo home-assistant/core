@@ -4,17 +4,21 @@ from unittest.mock import MagicMock
 
 from demetriek import LaMetricConnectionError, LaMetricError
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lametric.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_UNAVAILABLE,
-    CommonServiceArgument,
     EntityCategory,
+    Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -24,24 +28,21 @@ from homeassistant.util import dt as dt_util
 pytestmark = pytest.mark.usefixtures("init_integration")
 
 
+@pytest.mark.parametrize("init_integration", [Platform.SWITCH], indirect=True)
 async def test_bluetooth(
     hass: HomeAssistant,
     mock_lametric: MagicMock,
+    mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the LaMetric Bluetooth control."""
-    state = hass.states.get("switch.frenck_s_lametric_bluetooth")
-    assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Frenck's LaMetric Bluetooth"
-    assert state.state == STATE_OFF
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
-    entry = entity_registry.async_get(state.entity_id)
+    entry = entity_registry.async_get("switch.frenck_s_lametric_bluetooth")
     assert entry
     assert entry.device_id
-    assert entry.entity_category is EntityCategory.CONFIG
-    assert entry.unique_id == "SA110405124500W00BS9-bluetooth"
 
     device = device_registry.async_get(entry.device_id)
     assert device
@@ -62,7 +63,7 @@ async def test_bluetooth(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
         {
-            CommonServiceArgument.ENTITY_ID: "switch.frenck_s_lametric_bluetooth",
+            TargetKey.ENTITY_ID: "switch.frenck_s_lametric_bluetooth",
         },
         blocking=True,
     )
@@ -74,7 +75,7 @@ async def test_bluetooth(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
         {
-            CommonServiceArgument.ENTITY_ID: "switch.frenck_s_lametric_bluetooth",
+            TargetKey.ENTITY_ID: "switch.frenck_s_lametric_bluetooth",
         },
         blocking=True,
     )
@@ -109,7 +110,7 @@ async def test_switch_error(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
             {
-                CommonServiceArgument.ENTITY_ID: "switch.frenck_s_lametric_bluetooth",
+                TargetKey.ENTITY_ID: "switch.frenck_s_lametric_bluetooth",
             },
             blocking=True,
         )
@@ -137,7 +138,7 @@ async def test_switch_connection_error(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
             {
-                CommonServiceArgument.ENTITY_ID: "switch.frenck_s_lametric_bluetooth",
+                TargetKey.ENTITY_ID: "switch.frenck_s_lametric_bluetooth",
             },
             blocking=True,
         )
@@ -178,7 +179,7 @@ async def test_screensaver(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.frenck_s_lametric_screensaver"},
+        {TargetKey.ENTITY_ID: "switch.frenck_s_lametric_screensaver"},
         blocking=True,
     )
 
@@ -187,7 +188,7 @@ async def test_screensaver(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.frenck_s_lametric_screensaver"},
+        {TargetKey.ENTITY_ID: "switch.frenck_s_lametric_screensaver"},
         blocking=True,
     )
 

@@ -1,0 +1,107 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This Sony device is already set up with this infrared emitter.",
+      "no_infrared_emitters": "[%key:component::infrared::common::no_infrared_emitters%]"
+    },
+    "step": {
+      "reconfigure": {
+        "data": {
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id%]"
+        },
+        "data_description": {
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]"
+        },
+        "description": "Change the infrared emitter used to control your Sony device.",
+        "title": "Reconfigure Sony device"
+      },
+      "user": {
+        "data": {
+          "device_type": "[%key:common::generic::device_type%]",
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id%]"
+        },
+        "data_description": {
+          "device_type": "The type of Sony device to control.",
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]"
+        },
+        "description": "Select the type of Sony device and the infrared emitter that points at it.",
+        "title": "Set up a Sony device"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "audio": {
+        "name": "Audio"
+      },
+      "blue": {
+        "name": "Blue"
+      },
+      "display": {
+        "name": "Display"
+      },
+      "down": {
+        "name": "[%key:common::entity::button::down::name%]"
+      },
+      "eject": {
+        "name": "Eject"
+      },
+      "fast_forward": {
+        "name": "Fast forward"
+      },
+      "green": {
+        "name": "Green"
+      },
+      "home": {
+        "name": "[%key:common::entity::button::home::name%]"
+      },
+      "left": {
+        "name": "[%key:common::entity::button::left::name%]"
+      },
+      "ok": {
+        "name": "[%key:common::entity::button::ok::name%]"
+      },
+      "options": {
+        "name": "Options"
+      },
+      "pop_up_menu": {
+        "name": "Pop-up/Menu"
+      },
+      "power": {
+        "name": "[%key:common::entity::button::power::name%]"
+      },
+      "red": {
+        "name": "Red"
+      },
+      "return": {
+        "name": "Return"
+      },
+      "rewind": {
+        "name": "Rewind"
+      },
+      "right": {
+        "name": "[%key:common::entity::button::right::name%]"
+      },
+      "subtitle": {
+        "name": "Subtitle"
+      },
+      "top_menu": {
+        "name": "Top menu"
+      },
+      "up": {
+        "name": "[%key:common::entity::button::up::name%]"
+      },
+      "yellow": {
+        "name": "Yellow"
+      }
+    }
+  },
+  "selector": {
+    "device_type": {
+      "options": {
+        "bluray": "Blu-ray",
+        "tv": "[%key:common::generic::tv%]"
+      }
+    }
+  }
+}

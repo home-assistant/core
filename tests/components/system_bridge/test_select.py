@@ -16,17 +16,12 @@ from systembridgeconnector.models.response import Response
 from systembridgeconnector.models.system_control import PowerProfileRequest
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import (
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    CommonServiceArgument,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -68,7 +63,7 @@ async def test_power_profile(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: POWER_PROFILE_ENTITY_ID,
+            TargetKey.ENTITY_ID: POWER_PROFILE_ENTITY_ID,
             SelectServiceArgument.OPTION: "performance",
         },
         blocking=True,
@@ -132,6 +127,11 @@ async def test_power_profile_added_later(
             "A connection error occurred",
             id="connection_closed",
         ),
+        pytest.param(
+            ConnectionResetError,
+            "A connection error occurred",
+            id="connection_reset",
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -149,7 +149,7 @@ async def test_power_profile_error(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: POWER_PROFILE_ENTITY_ID,
+                TargetKey.ENTITY_ID: POWER_PROFILE_ENTITY_ID,
                 SelectServiceArgument.OPTION: "performance",
             },
             blocking=True,
@@ -176,7 +176,7 @@ async def test_select_default_input(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             SelectServiceArgument.OPTION: "Headset",
         },
         blocking=True,
@@ -204,7 +204,7 @@ async def test_select_duplicate_names(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         f"{microphone.name} ({microphone.id})",
         f"{microphone.name} (twin)",
     ]
@@ -213,7 +213,7 @@ async def test_select_duplicate_names(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             SelectServiceArgument.OPTION: f"{microphone.name} (twin)",
         },
         blocking=True,
@@ -259,7 +259,9 @@ async def test_select_name_matching_added_id(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert len(set(state.attributes[ATTR_OPTIONS])) == len(inputs)
+    assert len(set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS])) == len(
+        inputs
+    )
 
 
 @pytest.mark.usefixtures("init_integration")

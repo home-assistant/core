@@ -1,12 +1,19 @@
 """Tests for the Freedompro lock."""
 
+from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import ANY, patch
 
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
-from homeassistant.const import CommonServiceArgument
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
@@ -20,10 +27,18 @@ uid = (
 )
 
 
+@pytest.fixture(autouse=True)
+def platforms_only_lock() -> Generator[None]:
+    """Only set up the lock platform."""
+    with patch("homeassistant.components.freedompro.PLATFORMS", [Platform.LOCK]):
+        yield
+
+
 async def test_lock_get_state(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
     init_integration: MockConfigEntry,
 ) -> None:
     """Test states of the lock."""
@@ -37,16 +52,9 @@ async def test_lock_get_state(
     assert device.name == "lock"
     assert device.model == "lock"
 
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
+
     entity_id = "lock.lock"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == LockState.UNLOCKED
-    assert state.attributes.get("friendly_name") == "lock"
-
-    entry = entity_registry.async_get(entity_id)
-    assert entry
-    assert entry.unique_id == uid
-
     states_response = get_states_response_for_uid(uid)
     states_response[0]["state"]["lock"] = 1
     with patch(
@@ -99,7 +107,7 @@ async def test_lock_set_unlock(
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {CommonServiceArgument.ENTITY_ID: [entity_id]},
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_put_state.assert_called_once_with(ANY, ANY, ANY, '{"lock": 0}')
@@ -138,7 +146,7 @@ async def test_lock_set_lock(
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.LOCK,
-            {CommonServiceArgument.ENTITY_ID: [entity_id]},
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_put_state.assert_called_once_with(ANY, ANY, ANY, '{"lock": 1}')

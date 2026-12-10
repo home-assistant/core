@@ -9,19 +9,19 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
 from homeassistant.components.shelly.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -87,7 +87,7 @@ async def test_rpc_device_virtual_enum(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "Title 1",
         "option 2",
         "option 3",
@@ -107,7 +107,7 @@ async def test_rpc_device_virtual_enum(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             SelectServiceArgument.OPTION: "Title 1",
         },
         blocking=True,
@@ -233,7 +233,7 @@ async def test_select_set_exc(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: f"{SELECT_DOMAIN}.test_name_enum_203",
+                TargetKey.ENTITY_ID: f"{SELECT_DOMAIN}.test_name_enum_203",
                 SelectServiceArgument.OPTION: "option 2",
             },
             blocking=True,
@@ -271,7 +271,7 @@ async def test_select_set_reauth_error(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: f"{SELECT_DOMAIN}.test_name_enum_203",
+            TargetKey.ENTITY_ID: f"{SELECT_DOMAIN}.test_name_enum_203",
             SelectServiceArgument.OPTION: "option 2",
         },
         blocking=True,
@@ -305,7 +305,7 @@ async def test_rpc_cury_mode_select(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "hall"
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "hall",
         "bedroom",
         "living_room",
@@ -314,7 +314,7 @@ async def test_rpc_cury_mode_select(
         "reception",
         "workplace",
     ]
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Test name Mode"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "Test name Mode"
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-cury:0-cury_mode"
@@ -331,7 +331,7 @@ async def test_rpc_cury_mode_select(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             SelectServiceArgument.OPTION: "reception",
         },
         blocking=True,
@@ -374,7 +374,7 @@ async def test_rpc_ledstrip_palette_select(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: LEDSTRIP_ENTITY_ID,
+            TargetKey.ENTITY_ID: LEDSTRIP_ENTITY_ID,
             SelectServiceArgument.OPTION: "fire",
         },
         blocking=True,
@@ -447,7 +447,7 @@ async def test_rpc_ui_led_mode_select(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             SelectServiceArgument.OPTION: "switch",
         },
         blocking=True,

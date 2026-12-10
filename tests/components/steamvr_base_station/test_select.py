@@ -11,12 +11,12 @@ from pytest_homeassistant.components.bluetooth import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument, Platform
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -89,7 +89,7 @@ async def test_select_power_mode(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: POWER_MODE,
+            TargetKey.ENTITY_ID: POWER_MODE,
             SelectServiceArgument.OPTION: option,
         },
         blocking=True,
@@ -103,7 +103,7 @@ async def test_select_channel(hass: HomeAssistant, mock_set_channel: AsyncMock) 
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {CommonServiceArgument.ENTITY_ID: CHANNEL, SelectServiceArgument.OPTION: "5"},
+        {TargetKey.ENTITY_ID: CHANNEL, SelectServiceArgument.OPTION: "5"},
         blocking=True,
     )
     mock_set_channel.assert_awaited_once_with(ANY, 5)
@@ -117,7 +117,9 @@ async def test_no_standby_on_legacy_firmware(
         BaseStationV2, "supports_standby", new_callable=PropertyMock, return_value=False
     ):
         init_integration.runtime_data.async_update_listeners()
-        assert hass.states.get(POWER_MODE).attributes[ATTR_OPTIONS] == ["on", "sleep"]
+        assert hass.states.get(POWER_MODE).attributes[
+            SelectEntityCapabilityAttribute.OPTIONS
+        ] == ["on", "sleep"]
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -131,7 +133,7 @@ async def test_standby_not_supported(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: POWER_MODE,
+                TargetKey.ENTITY_ID: POWER_MODE,
                 SelectServiceArgument.OPTION: "standby",
             },
             blocking=True,
