@@ -38,6 +38,7 @@ from .const import (
     DATA_MANAGER,
     DEFAULT_PORT,
     DEFAULT_SHARED_DOMAINS,
+    DEFAULT_VIDEO_CODEC,
     DOMAIN,
     ERR_OPTION_CONFLICT,
     ERR_PAUSED,
@@ -528,10 +529,13 @@ async def ws_management_set(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Switch between Home Assistant and the user managing the bridges."""
+    manager = hass.data[DATA_MANAGER]
+    # Only running bridges are merged, and none runs while switched off
+    if manager.paused and msg["management"] == MANAGEMENT_AUTO:
+        connection.send_error(msg["id"], ERR_PAUSED, "Apple Home is switched off")
+        return
     try:
-        await hass.data[DATA_MANAGER].async_set_management(
-            msg["management"], msg.get("preview")
-        )
+        await manager.async_set_management(msg["management"], msg.get("preview"))
     except ChangeNotApplied as err:
         connection.send_error(msg["id"], err.reason, "The bridges were not changed")
         return
@@ -920,17 +924,21 @@ async def ws_entity_config_update(
         )
         return
     # What sharing a camera on its own starts with, as the options page shows
-    if (
+    seeded = (
         entry is None
         and split_entity_id(entity_id)[0] == CAMERA_DOMAIN
         and entity_id not in manager.data.entity_config
-    ):
+    )
+    if seeded:
         values = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY} | values
     try:
         config = from_form(entity_id, values)
     except probatio.Invalid as err:
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
         return
+    # Kept, though it is the default, as without it the camera starts copying
+    if seeded and CONF_VIDEO_CODEC not in config:
+        config[CONF_VIDEO_CODEC] = DEFAULT_VIDEO_CODEC
     await manager.async_set_entity_config(entity_id, config)
     connection.send_result(msg["id"])
 

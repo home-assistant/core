@@ -547,9 +547,10 @@ async def test_yaml_media_player_without_controls_can_be_edited(
         changes={CONF_NAME: "Telly"},
     )
 
-    assert hass.data[DATA_MANAGER].data.entity_config["media_player.tv"] == {
-        CONF_NAME: "Telly"
-    }
+    result = await ws_client.command(
+        type="homekit/entity_config/get", entity_id="media_player.tv"
+    )
+    assert result["values"] == {CONF_NAME: "Telly"}
 
 
 async def test_bridged_camera_cannot_record(
@@ -709,6 +710,28 @@ async def test_new_camera_shows_the_codec_it_starts_with(
     assert result["values"]["video_codec"] == "copy"
 
 
+async def test_new_camera_stops_copying_its_stream(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test copying the stream of an unshared camera can be switched off, and stays off."""
+    hass.states.async_set(CAMERA, "idle")
+    await async_set_up_apple_home(hass, "empty")
+
+    # The page clears the codec to switch copying off
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={"video_codec": None},
+    )
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert result["values"]["video_codec"] == "libx264"
+
+    await ws_client.command(type="homekit/accessory/create", entity_id=CAMERA)
+
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert result["values"]["video_codec"] == "libx264"
+
+
 async def test_controls_of_a_player_not_loaded_are_refused(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
@@ -832,7 +855,7 @@ async def test_yaml_tv_with_controls_it_does_not_use_can_be_edited(
         changes={CONF_NAME: "Telly"},
     )
 
-    assert (
-        hass.data[DATA_MANAGER].data.entity_config["media_player.tv"][CONF_NAME]
-        == "Telly"
+    result = await ws_client.command(
+        type="homekit/entity_config/get", entity_id="media_player.tv"
     )
+    assert result["values"][CONF_NAME] == "Telly"

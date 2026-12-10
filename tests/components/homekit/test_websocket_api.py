@@ -6384,6 +6384,56 @@ async def test_bridge_converted_after_taking_over_leaves_moved_entities(
 
 
 @pytest.mark.usefixtures("bridge_size")
+async def test_rules_saved_while_a_bridge_fails_to_convert_are_kept(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test a bridge failing to convert does not undo rules saved meanwhile."""
+    hass.states.async_set("switch.fountain", "off")
+    hass.states.async_set("light.kitchen", "on")
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    other.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        {main.entry_id: ["light.kitchen"], other.entry_id: []},
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    )
+    paired = AppleHomeManager._async_paired
+    saved = frozenset({"light", "fan"})
+    saves: list[asyncio.Task[None]] = []
+
+    async def _rules_saved_meanwhile(
+        manager: AppleHomeManager, entry: MockConfigEntry
+    ) -> Any:
+        if not saves:
+            saves.append(
+                hass.async_create_task(
+                    manager.async_set_rules(None, Rules(domains=saved), Unmatched.KEEP)
+                )
+            )
+            # Done here, unless it waits for the conversion
+            await asyncio.wait(saves, timeout=0.1)
+        return await paired(manager, entry)
+
+    def _fail_to_write(*args: Any) -> None:
+        raise ValueError("Not JSON serializable")
+
+    with (
+        patch.object(AppleHomeManager, "_async_paired", _rules_saved_meanwhile),
+        patch.object(AppleHomeManager, "_async_write_bridge_rules", _fail_to_write),
+    ):
+        await async_setup_homekit(hass)
+        await hass.async_block_till_done()
+
+    assert hass.data[DATA_MANAGER].data.rules.domains == saved
+
+
+@pytest.mark.usefixtures("bridge_size")
 async def test_extra_bridge_given_a_button_while_it_is_removed_stays(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
@@ -6762,6 +6812,55 @@ async def test_take_over_merges_only_running_bridges(
 
     assert hass.config_entries.async_get_entry(extra) is not None
     assert "switch.fountain" in hass.data[DATA_MANAGER].data.bridges[extra]
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_take_over_keeps_a_merged_bridge_that_does_not_stop(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge merged away that does not stop keeps its entry."""
+    entity_registry.async_get_or_create(
+        "light", "demo", "porch", suggested_object_id="porch"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    await ws_client.command(type="homekit/management/set", management="manual")
+    entity_registry.async_remove("light.porch")
+    hass.states.async_remove("light.porch")
+    await async_reconcile(hass, freezer)
+
+    with patch(
+        "homeassistant.components.homekit.async_unload_entry", return_value=False
+    ):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert "Could not remove merged HomeKit bridge" in caplog.text
+    assert hass.config_entries.async_get_entry(extra) is not None
+
+
+async def test_bridges_are_not_given_to_home_assistant_while_paused(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test Home Assistant does not take over while Apple Home is switched off.
+
+    No bridge runs then, so none would be merged.
+    """
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await ws_client.command(type="homekit/management/set", management="manual")
+    await ws_client.command(type="homekit/set_enabled", enabled=False)
+
+    assert (
+        await ws_client.error(type="homekit/management/set", management="auto")
+        == "paused"
+    )
+    assert hass.data[DATA_MANAGER].data.management == MANAGEMENT_MANUAL
 
 
 @pytest.mark.usefixtures("bridge_size")
