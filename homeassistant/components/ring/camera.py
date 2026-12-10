@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Generic, override
 
 from aiohttp import web
 from haffmpeg.camera import CameraMjpeg
-from ring_doorbell import RingDoorBell
+from ring_doorbell import AuthenticationError, RingDoorBell, RingError
 from ring_doorbell.webrtcstream import RingWebRtcMessage
 from webrtc_models import RTCIceCandidateInit
 
@@ -94,6 +94,8 @@ async def async_setup_entry(
 class RingCam(RingEntity[RingDoorBell], Camera):
     """An implementation of a Ring Door Bell camera."""
 
+    entity_description: RingCameraEntityDescription
+
     def __init__(
         self,
         device: RingDoorBell,
@@ -157,10 +159,24 @@ class RingCam(RingEntity[RingDoorBell], Camera):
         }
 
     @override
+    @exception_wrap
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image response from the camera."""
+        if self.entity_description.live_stream:
+            try:
+                # Leave time to extract a recording frame if Ring has no snapshot.
+                snapshot = await self._device.async_take_snapshot(max_wait=3)
+            except AuthenticationError:
+                raise
+            except RingError:
+                if not self._video_url:
+                    raise
+            else:
+                if snapshot or not self._video_url:
+                    return snapshot
+
         if self._video_url is None:
             if not self._device.has_subscription:
                 raise HomeAssistantError(
