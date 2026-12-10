@@ -45,8 +45,8 @@ from homeassistant.components.homekit.const import (
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
     MANAGEMENT_MANUAL,
-    SuggestionReason,
 )
+from homeassistant.components.homekit.manager import SuggestionReason
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
 from homeassistant.components.homekit.type_triggers import DeviceTriggerAccessory
