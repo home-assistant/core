@@ -3,6 +3,8 @@
 # Webhook push_types MUST follow exactly Netatmo's naming on products!
 # See https://dev.netatmo.com/apidocumentation
 # e.g. cameras: NACamera, NOC, etc.
+import asyncio
+from dataclasses import dataclass, field
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -1891,6 +1893,17 @@ async def test_camera_availability_lifecycle(
         )
 
 
+@dataclass
+class LockGate:
+    """Lock gate to control the order of API calls in the test."""
+
+    started_calls: list[str] = field(default_factory=list)
+    first_entered: asyncio.Event = field(default_factory=asyncio.Event)
+    release_first: asyncio.Event = field(default_factory=asyncio.Event)
+    second_entered: asyncio.Event = field(default_factory=asyncio.Event)
+    release_second: asyncio.Event = field(default_factory=asyncio.Event)
+
+
 @pytest.mark.parametrize(
     ("camera_type", "camera_id", "camera_entity"),
     [
@@ -1910,9 +1923,22 @@ async def test_camera_monitoring_lock(
 ) -> None:
     """Test monitoring on/off lock with webhook and action."""
 
+    gate = LockGate()
+
     async def fake_post(*args: Any, **kwargs: Any):
         """Fake error during requesting backend data."""
         return await fake_post_request(hass, *args, **kwargs)
+
+    async def gated_api_call(*args, **kwargs):
+        call_index = len(gate.started_calls) + 1
+        gate.started_calls.append(f"call_{call_index}")
+
+        if call_index == 1:
+            gate.first_entered.set()
+            await gate.release_first.wait()
+        else:
+            gate.second_entered.set()
+            await gate.release_second.wait()
 
     with (
         patch(
@@ -1926,6 +1952,10 @@ async def test_camera_monitoring_lock(
         patch(
             "homeassistant.components.netatmo.webhook.webhook_generate_url",
         ) as mock_webhook,
+        patch(
+            "pyatmo.home.Home.async_set_state",
+            new=AsyncMock(side_effect=gated_api_call),
+        ) as mock_api,
     ):
         mock_auth.return_value.async_post_api_request.side_effect = fake_post
         mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
@@ -1933,50 +1963,44 @@ async def test_camera_monitoring_lock(
         mock_webhook.return_value = "https://example.com"
         assert await hass.config_entries.async_setup(config_entry.entry_id)
 
-    webhook_id = config_entry.data[CONF_WEBHOOK_ID]
-    await hass.async_block_till_done()
-
-    assert hass.states.get(camera_entity).state == "idle"
-    assert hass.states.get(camera_entity).attributes.get("monitoring") is True
-
-    # Flip camera off by webhook
-    response = {
-        "event_type": "off",
-        "device_id": camera_id,
-        "camera_id": camera_id,
-        "event_id": "601dce1560abca1ebad9b723",
-        "push_type": f"{camera_type}-off",
-    }
-    await simulate_webhook(hass, webhook_id, response)
-    await hass.async_block_till_done()
-
-    # Flip back on camera with turn_on
-    with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
-        await hass.services.async_call(
-            "camera", "turn_on", service_data={"entity_id": camera_entity}
-        )
         await hass.async_block_till_done()
-        mock_set_state.assert_called()
 
-    # Flip back off camera with turn_off
-    with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
-        await hass.services.async_call(
-            "camera", "turn_off", service_data={"entity_id": camera_entity}
+        assert hass.states.get(camera_entity).state == "idle"
+        assert hass.states.get(camera_entity).attributes.get("monitoring") is True
+
+        # Lock test: turn_off, turn_on
+
+        # 1. Start first action (e.g., turn_off) and wait until it is inside the API mock
+        task_off = hass.async_create_task(
+            hass.services.async_call(
+                "camera",
+                "turn_off",
+                service_data={"entity_id": camera_entity},
+                blocking=True,
+            )
         )
+        await gate.first_entered.wait()
+
+        # 2. Start opposite action (e.g., turn_on or webhook) while call #1 is held
+        task_on = hass.async_create_task(
+            hass.services.async_call(
+                "camera",
+                "turn_on",
+                service_data={"entity_id": camera_entity},
+                blocking=True,
+            )
+        )
+        await asyncio.sleep(0)
+
+        assert mock_api.await_count == 1
+        assert not gate.second_entered.is_set()
+
+        gate.release_first.set()
+        await gate.second_entered.wait()
+        assert mock_api.await_count == 2
+        assert gate.second_entered.is_set()
+
+        gate.release_second.set()
+        await asyncio.gather(task_off, task_on)
         await hass.async_block_till_done()
-        mock_set_state.assert_called()
-
-    # Flip camera on by webhook
-    response = {
-        "event_type": "on",
-        "device_id": camera_id,
-        "camera_id": camera_id,
-        "event_id": "601dce1560abca1ebad9b723",
-        "push_type": f"{camera_type}-on",
-    }
-    await simulate_webhook(hass, webhook_id, response)
-    await hass.async_block_till_done()
-
-    # If lock serialization is correct, the camera should be back to monitoring on state
-    assert hass.states.get(camera_entity).state == "idle"
-    assert hass.states.get(camera_entity).attributes.get("monitoring") is True
+        assert hass.states.get(camera_entity).attributes.get("monitoring") is True
