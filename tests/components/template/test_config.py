@@ -2,13 +2,16 @@
 
 import copy
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
 import pytest
 from pytest_homeassistant.common import (
+    MockModule,
     assert_platform_setup_creates_issue,
     assert_setup_component,
+    mock_integration,
+    mock_platform,
 )
 from syrupy.assertion import SnapshotAssertion
 
@@ -1238,6 +1241,183 @@ async def test_setup_component_unknown_device_skips_section(
     assert expected_error in caplog.text
     assert "Setup failed for 'template'" not in caplog.text
     assert "Traceback" not in caplog.text
+
+
+@pytest.fixture
+def broken_validators(hass: HomeAssistant) -> None:
+    """Mock a trigger and a condition whose validators raise an unexpected exception."""
+    validate = AsyncMock(side_effect=KeyError("subtype"))
+    mock_integration(hass, MockModule("test"))
+    hass.config.components.add("test")
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=["async_attach_trigger", "async_validate_trigger_config"],
+            async_attach_trigger=AsyncMock(),
+            async_validate_trigger_config=validate,
+        ),
+    )
+    mock_platform(
+        hass,
+        "test.condition",
+        Mock(
+            async_get_conditions=AsyncMock(
+                return_value={"_": Mock(async_validate_complete_config=validate)}
+            )
+        ),
+    )
+
+
+_EVENT_TRIGGER = {"trigger": "event", "event_type": "valid"}
+_VALID_SWITCH = {
+    "name": "valid",
+    "state": "{{ true }}",
+    "turn_on": [],
+    "turn_off": [],
+}
+_UNEXPECTED_ERROR_SECTIONS = [
+    pytest.param(
+        [
+            {
+                "triggers": [{"trigger": "test"}],
+                "switch": [{**_VALID_SWITCH, "name": "invalid"}],
+            },
+            {"switch": [_VALID_SWITCH]},
+        ],
+        "Unexpected error validating [{'platform': 'test'}]",
+        "Invalid config for 'template': Unexpected error during validation:"
+        " KeyError('subtype') 'triggers', got [{'platform': 'test'}]",
+        id="section_trigger",
+    ),
+    pytest.param(
+        [
+            {
+                "triggers": [_EVENT_TRIGGER],
+                "conditions": [{"condition": "test"}],
+                "switch": [{**_VALID_SWITCH, "name": "invalid"}],
+            },
+            {"switch": [_VALID_SWITCH]},
+        ],
+        "Unexpected error validating [{'condition': 'test'}]",
+        "Invalid config for 'template': Unexpected error during validation:"
+        " KeyError('subtype') 'conditions', got [{'condition': 'test'}]",
+        id="section_condition",
+    ),
+    pytest.param(
+        [
+            {
+                "triggers": [_EVENT_TRIGGER],
+                "actions": [{"condition": "test"}],
+                "switch": [{**_VALID_SWITCH, "name": "invalid"}],
+            },
+            {"switch": [_VALID_SWITCH]},
+        ],
+        "Unexpected error validating [{'condition': 'test'}]",
+        "The 'actions' for template section failed to setup: Unexpected error"
+        " during validation: KeyError('subtype')",
+        id="section_action",
+    ),
+    pytest.param(
+        [
+            {
+                "triggers": [_EVENT_TRIGGER],
+                "switch": [
+                    {
+                        **_VALID_SWITCH,
+                        "name": "invalid",
+                        "conditions": [{"condition": "test"}],
+                    },
+                    _VALID_SWITCH,
+                ],
+            },
+        ],
+        "Unexpected error validating [{'condition': 'test'}]",
+        "The condition for invalid failed to setup: Unexpected error during"
+        " validation: KeyError('subtype')",
+        id="entity_condition",
+    ),
+    pytest.param(
+        [
+            {
+                "switch": [
+                    {
+                        **_VALID_SWITCH,
+                        "name": "invalid",
+                        "turn_on": [{"condition": "test"}],
+                    },
+                    _VALID_SWITCH,
+                ],
+            },
+        ],
+        "Unexpected error validating [{'condition': 'test'}]",
+        "The 'turn_on' actions for invalid failed to setup: Unexpected error"
+        " during validation: KeyError('subtype')",
+        id="entity_action",
+    ),
+]
+
+
+def _logged_exceptions(
+    caplog: pytest.LogCaptureFixture,
+) -> list[tuple[str, str, type[BaseException] | None]]:
+    """Return the logger, the message and the class of each logged exception."""
+    return [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sections", "expected_exception", "expected_error"), _UNEXPECTED_ERROR_SECTIONS
+)
+@pytest.mark.usefixtures("broken_validators")
+async def test_setup_component_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    sections: list[ConfigType],
+    expected_exception: str,
+    expected_error: str,
+) -> None:
+    """Test a validator raising an unexpected exception only fails its section or entity."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: sections})
+    await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids() == ["switch.valid"]
+    assert expected_error in caplog.text
+    assert _logged_exceptions(caplog) == [
+        ("homeassistant.components.template.helpers", expected_exception, KeyError)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sections", "expected_exception", "expected_error"), _UNEXPECTED_ERROR_SECTIONS
+)
+@pytest.mark.usefixtures("broken_validators")
+async def test_reload_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    sections: list[ConfigType],
+    expected_exception: str,
+    expected_error: str,
+) -> None:
+    """Test a validator raising an unexpected exception does not fail the reload."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={DOMAIN: sections},
+    ):
+        await hass.services.async_call(DOMAIN, "reload", blocking=True)
+    await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids() == ["switch.valid"]
+    assert expected_error in caplog.text
+    assert _logged_exceptions(caplog) == [
+        ("homeassistant.components.template.helpers", expected_exception, KeyError)
+    ]
 
 
 @pytest.mark.parametrize(("platform", "config"), TRIGGER_PLATFORM_CONFIGURATIONS)
