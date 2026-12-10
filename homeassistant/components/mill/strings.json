@@ -50,6 +50,22 @@
       "year_consumption": {
         "name": "Year consumption"
       }
+    },
+    "switch": {
+      "child_lock": {
+        "name": "Child lock"
+      },
+      "commercial_lock": {
+        "name": "Commercial lock"
+      }
+    }
+  },
+  "exceptions": {
+    "lock_not_confirmed": {
+      "message": "The heater did not confirm the requested lock state."
+    },
+    "set_lock_failed": {
+      "message": "Could not change the heater lock."
     }
   },
   "services": {

@@ -1,4 +1,20 @@
 {
+  "entity": {
+    "switch": {
+      "child_lock": {
+        "default": "mdi:lock",
+        "state": {
+          "off": "mdi:lock-open"
+        }
+      },
+      "commercial_lock": {
+        "default": "mdi:lock",
+        "state": {
+          "off": "mdi:lock-open"
+        }
+      }
+    }
+  },
   "services": {
     "set_room_temperature": {
       "service": "mdi:thermometer"
