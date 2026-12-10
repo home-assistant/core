@@ -3,7 +3,7 @@
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.ios import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -61,6 +61,26 @@ async def test_repair_issue_kept_for_yaml_after_entry_removal(
     await hass.config_entries.async_remove(config_entry.entry_id)
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.NOT_LOADED
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
+
+
+async def test_repair_issue_kept_for_disabled_entry_after_entry_removal(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test removing the last loaded entry keeps the repair issue for a disabled entry."""
+    config_entry = MockConfigEntry(title="Example", domain=DOMAIN)
+    config_entry.add_to_hass(hass)
+    disabled_entry = MockConfigEntry(
+        title="Disabled", domain=DOMAIN, disabled_by=ConfigEntryDisabler.USER
+    )
+    disabled_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
     assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
 
 

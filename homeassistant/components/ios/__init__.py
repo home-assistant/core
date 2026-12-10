@@ -35,7 +35,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove a config entry."""
     if not hass.data.get(DATA_YAML_CONFIGURED) and not (
-        hass.config_entries.async_loaded_entries(DOMAIN)
+        hass.config_entries.async_entries(DOMAIN)
     ):
         ir.async_delete_issue(hass, DOMAIN, DOMAIN)
 
