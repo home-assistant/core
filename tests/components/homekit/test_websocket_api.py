@@ -319,6 +319,7 @@ async def test_new_entity_joins_and_sticks(
         "removed_bridges": [],
         "exceptions": [],
         "removed_duplicates": [],
+        "moved_devices": [],
         "token": ANY,
     }
     await ws_client.command(
@@ -578,6 +579,7 @@ async def test_management_switch(
         "removed_bridges": [second],
         "exceptions": [],
         "removed_duplicates": [],
+        "moved_devices": [],
         "token": ANY,
     }
     await ws_client.command(
@@ -5373,6 +5375,54 @@ async def test_management_not_switched_when_the_plan_changes_while_taking_over(
     assert (await ws_client.overview())["management"] == MANAGEMENT_MANUAL
     assert hass.config_entries.async_get_entry(second) is not None
     assert hass.config_entries.async_get_entry(main) is not None
+
+
+async def test_management_not_switched_when_a_doorbell_joined_a_bridge_to_merge(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a doorbell added to a bridge taking over removes changes its preview.
+
+    Taking over would move it, and its Apple Home automations could go.
+    """
+    _set_states(hass)
+    doorbell = _add_device(hass, device_registry, "doorbell")
+    mock_device_triggers(hass, {doorbell.id: [{"event_type": "ring"}]})
+    await _set_up_recommended(hass, ws_client)
+    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
+        "entry_id"
+    ]
+    await ws_client.command(
+        type="homekit/rules/update",
+        entry_id=second,
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    )
+    hass.states.async_set("light.garage", "off")
+    await async_reconcile(hass, freezer)
+    preview = await ws_client.command(
+        type="homekit/management/preview", management="auto"
+    )
+    assert preview["removed_bridges"] == [second]
+
+    await ws_client.command(
+        type="homekit/entry/update", entry_id=second, devices=[doorbell.id]
+    )
+    assert (
+        await ws_client.error(
+            type="homekit/management/set",
+            management="auto",
+            preview=preview["token"],
+        )
+        == "preview_outdated"
+    )
+
+    assert (await ws_client.overview())["management"] == MANAGEMENT_MANUAL
+    preview = await ws_client.command(
+        type="homekit/management/preview", management="auto"
+    )
+    assert preview["moved_devices"] == [doorbell.id]
 
 
 async def test_entry_update_waits_for_a_bridge_merged_away(
