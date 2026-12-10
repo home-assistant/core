@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from aiohttp import ClientError
 from mill import Mill
 from mill_local import Mill as MillLocal
 
@@ -62,12 +63,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: MillConfigEntry) -> None
             raise ConfigEntryNotReady
     except TimeoutError as error:
         raise ConfigEntryNotReady from error
-    if (
-        entry.data.get(CONNECTION_TYPE) == LOCAL
-        and (mac := mill_data_connection.mac_address)
-        and entry.unique_id != (mac := format_mac(mac))
-    ):
-        hass.config_entries.async_update_entry(entry, unique_id=mac)
     data_coordinator = MillDataUpdateCoordinator(
         hass, entry, mill_data_connection, update_interval
     )
@@ -81,3 +76,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: MillConfigEntry) -> None
 async def async_unload_entry(hass: HomeAssistant, entry: MillConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: MillConfigEntry) -> None:
+    """Migrate an old config entry."""
+    if entry.version == 1 and entry.minor_version < 2:
+        unique_id = entry.unique_id
+        if entry.data.get(CONNECTION_TYPE) == LOCAL:
+            # Local entries used the IP address as unique ID. The MAC address
+            # stays the same when the IP address changes.
+            mill_data_connection = MillLocal(
+                entry.data[CONF_IP_ADDRESS],
+                websession=async_get_clientsession(hass),
+            )
+            try:
+                status = await mill_data_connection.connect()
+            except (ClientError, TimeoutError) as error:
+                raise ConfigEntryNotReady from error
+            unique_id = format_mac(status["mac_address"])
+        hass.config_entries.async_update_entry(
+            entry, unique_id=unique_id, minor_version=2
+        )

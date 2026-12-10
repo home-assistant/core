@@ -18,6 +18,7 @@ class MillConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Mill integration."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     @override
     async def async_step_user(
@@ -61,19 +62,14 @@ class MillConfigFlow(ConfigFlow, domain=DOMAIN):
             websession=async_get_clientsession(self.hass),
         )
 
-        self._async_abort_entries_match({CONF_IP_ADDRESS: user_input[CONF_IP_ADDRESS]})
-
-        if not await mill_data_connection.connect():
+        if not (status := await mill_data_connection.connect()):
             return self.async_show_form(
                 step_id="local",
                 data_schema=data_schema,
                 errors={"base": "cannot_connect"},
             )
 
-        if mac := mill_data_connection.mac_address:
-            await self.async_set_unique_id(format_mac(mac))
-        else:
-            await self.async_set_unique_id(mill_data_connection.device_ip)
+        await self.async_set_unique_id(format_mac(status["mac_address"]))
         self._abort_if_unique_id_configured()
 
         return self.async_create_entry(
