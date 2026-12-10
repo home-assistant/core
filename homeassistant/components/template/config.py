@@ -90,7 +90,7 @@ from .const import (
     TemplateConfig,
     TemplateConfigSections,
 )
-from .helpers import async_get_blueprints
+from .helpers import async_get_blueprints, async_validate_block
 from .validators import entity_config_identifier
 
 _LOGGER = logging.getLogger(__name__)
@@ -424,8 +424,8 @@ async def _async_validate_triggers_and_conditions(
     """Validate the triggers and conditions of a resolved config section."""
     if CONF_TRIGGERS in config:
         try:
-            config[CONF_TRIGGERS] = await async_validate_trigger_config(
-                hass, config[CONF_TRIGGERS]
+            config[CONF_TRIGGERS] = await async_validate_block(
+                hass, async_validate_trigger_config, config[CONF_TRIGGERS]
             )
         except probatio.Invalid as err:
             err.prepend([CONF_TRIGGERS])
@@ -436,8 +436,8 @@ async def _async_validate_triggers_and_conditions(
 
     if CONF_CONDITIONS in config:
         try:
-            config[CONF_CONDITIONS] = await async_validate_conditions_config(
-                hass, config[CONF_CONDITIONS]
+            config[CONF_CONDITIONS] = await async_validate_block(
+                hass, async_validate_conditions_config, config[CONF_CONDITIONS]
             )
         except probatio.Invalid as err:
             err.prepend([CONF_CONDITIONS])
