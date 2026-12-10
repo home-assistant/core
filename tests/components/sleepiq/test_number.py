@@ -197,8 +197,34 @@ async def test_missing_favorite_firmness_preserves_other_number_entities(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     unsupported.fetch_favsleepnumber.assert_awaited_once()
-    assert supported.fetch_favsleepnumber.await_count == 2
+    # Support check, first refresh and the poll above.
+    assert supported.fetch_favsleepnumber.await_count == 3
     assert bed.fetch_pause_mode.await_count == 2
+
+
+async def test_favorite_firmness_recovers_from_not_found_after_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_asyncsleepiq: MagicMock,
+) -> None:
+    """Test a 404 after setup does not disable favorite firmness until a reload."""
+    await setup_platform(hass, NUMBER_DOMAIN)
+    assert hass.states.get(FAVORITE_L_ENTITY_ID).state == "50.0"
+
+    sleeper = mock_asyncsleepiq.beds[BED_ID].sleepers[0]
+    sleeper.fetch_favsleepnumber.side_effect = SleepIQAPIException(
+        HTTPStatus.NOT_FOUND, "Not Found"
+    )
+    freezer.tick(LONGER_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(FAVORITE_L_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    sleeper.fetch_favsleepnumber.side_effect = None
+    freezer.tick(LONGER_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(FAVORITE_L_ENTITY_ID).state == "50.0"
 
 
 @pytest.mark.parametrize(

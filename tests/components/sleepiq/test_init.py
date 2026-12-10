@@ -106,6 +106,33 @@ async def test_responsive_air_support_timeout(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (SleepIQTimeoutException("timed out"), ConfigEntryState.SETUP_RETRY),
+        (
+            SleepIQAPIException(HTTPStatus.INTERNAL_SERVER_ERROR, "server error"),
+            ConfigEntryState.SETUP_RETRY,
+        ),
+        (
+            SleepIQAPIException(HTTPStatus.UNAUTHORIZED, "unauthorized"),
+            ConfigEntryState.SETUP_ERROR,
+        ),
+    ],
+)
+async def test_favorite_firmness_support_error(
+    hass: HomeAssistant,
+    mock_bed: MagicMock,
+    mock_asyncsleepiq: MagicMock,
+    error: Exception,
+    state: ConfigEntryState,
+) -> None:
+    """Test only a 404 marks favorite firmness as unsupported during setup."""
+    mock_bed.sleepers[0].fetch_favsleepnumber.side_effect = error
+    entry = await setup_platform(hass, "number")
+    assert entry.state is state
+
+
 async def test_update_interval(hass: HomeAssistant, mock_asyncsleepiq) -> None:
     """Test update interval."""
     await setup_platform(hass, "sensor")
