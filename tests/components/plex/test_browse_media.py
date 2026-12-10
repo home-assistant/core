@@ -609,14 +609,20 @@ async def test_search_media(
         ]
         assert msg["result"]["result"][0]["can_search"]
 
+        section_search.reset_mock()
         msg = await search("query", music, media_filter_classes=["album"])
         assert msg["success"]
         assert [item["title"] for item in msg["result"]["result"]] == [
             "Artist - Album (2019)"
         ]
+        # The filter skips the searches for the other item types
+        assert [call.kwargs["libtype"] for call in section_search.call_args_list] == [
+            "album"
+        ]
 
     # Search within an artist
-    with patch.object(mock_plex_server, "fetch_item", return_value=MockPlexArtist()):
+    plex_artist = MockPlexArtist()
+    with patch.object(mock_plex_server, "fetch_item", return_value=plex_artist):
         artist = await browse("artist", f"{server_uri}/300")
         assert artist["can_search"]
         assert artist["search_media_classes"] == ["album", "track"]
@@ -625,9 +631,12 @@ async def test_search_media(
         assert msg["success"]
         assert [item["title"] for item in msg["result"]["result"]] == ["1. Track 1"]
 
-        msg = await search("1", artist, media_filter_classes=["album"])
+        with patch.object(plex_artist, "tracks") as artist_tracks:
+            msg = await search("1", artist, media_filter_classes=["album"])
         assert msg["success"]
         assert msg["result"]["result"] == []
+        # The filter skips fetching the tracks
+        artist_tracks.assert_not_called()
 
     # Search within a show and an album
     with patch.object(mock_plex_server, "fetch_item", return_value=MockPlexShow()):
@@ -638,6 +647,16 @@ async def test_search_media(
         assert [item["title"] for item in msg["result"]["result"]] == [
             "TV Show - Season 1 (2021)",
             "TV Show - S01E01 - Episode 1",
+        ]
+
+        msg = await search(
+            "1",
+            {"media_content_type": "show", "media_content_id": f"{server_uri}/30"},
+            media_filter_classes=["season"],
+        )
+        assert msg["success"]
+        assert [item["title"] for item in msg["result"]["result"]] == [
+            "TV Show - Season 1 (2021)"
         ]
 
     with patch.object(mock_plex_server, "fetch_item", return_value=MockPlexAlbum()):

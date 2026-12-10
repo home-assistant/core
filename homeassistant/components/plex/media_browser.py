@@ -358,6 +358,7 @@ def search_media(hass, is_internal, query):
         items = [
             item
             for libtype in SECTION_SEARCH_LIBTYPES.get(section.TYPE, [])
+            if filter_allows(query, libtype)
             for item in section.search(
                 title=search_query, libtype=libtype, maxresults=SEARCH_LIMIT
             )
@@ -369,10 +370,17 @@ def search_media(hass, is_internal, query):
             media = plex_server.lookup_media(DOMAIN, plex_key=int(url.name))
         except MediaNotFound as err:
             raise SearchError(f"Media not found: {query.media_content_id}") from err
+        # Fetch only the child types that the filter keeps
         if media.type == "artist":
-            children = [*media.albums(), *media.tracks()]
+            children = [
+                *(media.albums() if filter_allows(query, "album") else []),
+                *(media.tracks() if filter_allows(query, "track") else []),
+            ]
         elif media.type == "show":
-            children = [*media.seasons(), *media.episodes()]
+            children = [
+                *(media.seasons() if filter_allows(query, "season") else []),
+                *(media.episodes() if filter_allows(query, "episode") else []),
+            ]
         else:
             children = list(media)
         items = title_matches(children, search_query)
@@ -382,6 +390,14 @@ def search_media(hass, is_internal, query):
         )
 
     return search_results(plex_server, is_internal, query, items)
+
+
+def filter_allows(query, libtype):
+    """Return if the search filter keeps items of the Plex item type."""
+    return (
+        not query.media_filter_classes
+        or ITEM_TYPE_MEDIA_CLASS[libtype] in query.media_filter_classes
+    )
 
 
 def title_matches(items, search_query):
