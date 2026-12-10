@@ -12,7 +12,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
-from homeassistant.const import CONF_ZONE, UnitOfLength
+from homeassistant.const import CONF_ZONE, UnitOfSpeed
 from homeassistant.core import State, callback
 from homeassistant.helpers.selector import (
     EntitySelector,
@@ -25,10 +25,10 @@ from homeassistant.util import slugify
 
 from .const import (
     CONF_IGNORED_ZONES,
-    CONF_TOLERANCE,
+    CONF_MIN_SPEED,
     CONF_TRACKED_ENTITIES,
+    DEFAULT_MIN_SPEED,
     DEFAULT_PROXIMITY_ZONE,
-    DEFAULT_TOLERANCE,
     DOMAIN,
 )
 from .coordinator import ProximityConfigEntry
@@ -51,11 +51,14 @@ def _base_schema(user_input: dict[str, Any]) -> VolDictType:
             EntitySelectorConfig(domain=ZONE_DOMAIN, multiple=True),
         ),
         probatio.Required(
-            CONF_TOLERANCE,
-            default=user_input.get(CONF_TOLERANCE, DEFAULT_TOLERANCE),
+            CONF_MIN_SPEED,
+            default=user_input.get(CONF_MIN_SPEED, DEFAULT_MIN_SPEED),
         ): NumberSelector(
             NumberSelectorConfig(
-                min=1, max=100, step=1, unit_of_measurement=UnitOfLength.METERS
+                min=0.1,
+                max=10.0,
+                step=0.1,
+                unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
             ),
         ),
     }
@@ -65,6 +68,7 @@ class ProximityConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a proximity config flow."""
 
     VERSION = 2
+    MINOR_VERSION = 2
 
     def _user_form_schema(
         self, user_input: dict[str, Any] | None = None
@@ -100,7 +104,11 @@ class ProximityConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
         if user_input is not None:
-            self._async_abort_entries_match(user_input)
+            # min_speed is a tuning value, not part of the entry's identity, and
+            # entries created before it existed do not have it.
+            self._async_abort_entries_match(
+                {k: v for k, v in user_input.items() if k != CONF_MIN_SPEED}
+            )
 
             title = cast(State, self.hass.states.get(user_input[CONF_ZONE])).name
 

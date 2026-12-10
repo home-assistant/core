@@ -22,6 +22,8 @@ from .coordinator import (
 
 _LOGGER = logging.getLogger(__name__)
 
+LEGACY_CONF_TOLERANCE = "tolerance"
+
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -86,9 +88,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_migrate_entry(hass: HomeAssistant, entry: ProximityConfigEntry) -> None:
     """Migrate old entry."""
     if entry.version == 1:
+        options = {**entry.data, **entry.options}
+        options.pop(LEGACY_CONF_TOLERANCE, None)
         hass.config_entries.async_update_entry(
-            entry, data={}, options={**entry.data, **entry.options}, version=2
+            entry, data={}, options=options, version=2, minor_version=2
         )
+    elif entry.version == 2 and entry.minor_version < 2:
+        # The tolerance option is no longer used: movement is now derived from
+        # the speed and the position history.
+        options = dict(entry.options)
+        options.pop(LEGACY_CONF_TOLERANCE, None)
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ProximityConfigEntry) -> None:
