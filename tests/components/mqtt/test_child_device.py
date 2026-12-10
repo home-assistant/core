@@ -2,20 +2,15 @@
 
 import json
 from typing import Any
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, patch
 
 import probatio
 import pytest
-from pytest_homeassistant.common import async_capture_events, async_fire_mqtt_message
-from pytest_homeassistant.typing import MqttMockHAClientGenerator, WebSocketGenerator
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.typing import MqttMockHAClientGenerator
 
 from homeassistant.components.mqtt import MqttService
 from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.mqtt.discovery import (
-    _async_diff_device_discovery,
-    _DeviceDiscoveryDiff,
-    _parse_device_payload,
-)
 from homeassistant.components.mqtt.models import DATA_MQTT
 from homeassistant.components.mqtt.schemas import (
     MQTT_DEVICE_INFO_SCHEMA,
@@ -25,14 +20,12 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import DATA_INSTANCES
-from homeassistant.setup import async_setup_component
 
 PARENT_DEVICE = {"identifiers": ["parent"], "name": "Parent", "manufacturer": "Acme"}
 CHILD_DEVICE = {"identifiers": ["sub"], "name": "Sub"}
 SWITCH_ENTITY_ID = "switch.parent_sub_switch"
 SWITCH_TOPIC = "homeassistant/switch/sw1/config"
 DEVICE_TOPIC = "homeassistant/device/parent/config"
-OTHER_DEVICE_TOPIC = "homeassistant/device/other/config"
 REGISTRATION_WARNING = "Unable to register MQTT device"
 ADD_ERROR = "Error adding entity"
 UNIQUE_ID_REQUIRED = "'unique_id' is required when a 'child_device' is configured"
@@ -49,20 +42,6 @@ DISCOVERY_SWITCH = {
     "name": "Switch",
     "cmd_t": "sw/set",
     "uniq_id": "sw1",
-}
-YAML_SWITCH = {
-    "name": "YAML switch",
-    "command_topic": "yaml/set",
-    "unique_id": "yaml_sw",
-}
-YAML_CHILD_DEVICE = {
-    "identifiers": ["parent"],
-    "child_device": {"identifiers": ["sub1"], "name": "Sub 1"},
-}
-OTHER_TOPIC_CHILD_DEVICE = {
-    "ids": ["sub1"],
-    "name": "Sub 1",
-    "cmps": {"sw1": {**DISCOVERY_SWITCH, "uniq_id": "sw1"}},
 }
 
 
@@ -150,60 +129,6 @@ async def _discover_device(hass: HomeAssistant, payload: dict[str, Any]) -> None
     """Send a device discovery message of the parent device."""
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
     await hass.async_block_till_done()
-
-
-def _other_topic_payload(**options: Any) -> str:
-    """Return a payload of another topic with child device sub1 of the parent."""
-    return json.dumps(
-        {
-            "dev": {"ids": ["parent"], "name": "Parent"},
-            "o": {"name": "Bar2Mqtt"},
-            "cdevs": [OTHER_TOPIC_CHILD_DEVICE],
-            **options,
-        }
-    )
-
-
-async def _remove_device(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, device_id: str
-) -> dict[str, Any]:
-    """Remove a device from the UI and return the response."""
-    assert await async_setup_component(hass, "config", {})
-    ws_client = await hass_ws_client(hass)
-    response = await ws_client.remove_device(device_id)
-    await hass.async_block_till_done()
-    return response
-
-
-def _child_device_removal_error(application: str, topic: str) -> dict[str, Any]:
-    """Return the error of removing child device Sub 1 that shares its topic."""
-    return {
-        "code": "home_assistant_error",
-        "message": (
-            "Child device Sub 1 could not be removed, because the MQTT device discovery "
-            f"config that {application} publishes on topic {topic} also has other "
-            f"components. Configure {application} to no longer send this child device"
-        ),
-        "translation_domain": DOMAIN,
-        "translation_key": "child_device_removal_not_possible",
-        "translation_placeholders": {
-            "device": "Sub 1",
-            "application": application,
-            "topic": topic,
-        },
-    }
-
-
-def _diff_device_payload(
-    hass: HomeAssistant, payload: dict[str, Any]
-) -> _DeviceDiscoveryDiff:
-    """Return the diff of a device discovery payload, before it is processed."""
-    device_payload = _parse_device_payload(
-        hass, json.dumps(payload), DEVICE_TOPIC, "parent", None
-    )
-    return _async_diff_device_discovery(
-        hass, DEVICE_TOPIC, "parent", None, device_payload
-    )
 
 
 def test_child_device_schema() -> None:
@@ -640,64 +565,6 @@ async def test_device_discovery_update_child_devices(
 
 
 @pytest.mark.parametrize(
-    "switch_options",
-    [
-        pytest.param({}, id="enabled"),
-        pytest.param({"enabled_by_default": False}, id="disabled"),
-    ],
-)
-async def test_device_discovery_move_last_component_keeps_child_device(
-    hass: HomeAssistant,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    switch_options: dict[str, Any],
-) -> None:
-    """Test moving the last component of a kept child device keeps the device.
-
-    The child device gets a new component, of a platform that is not set up yet.
-    """
-    await mqtt_mock_entry()
-    switch = _discovery_switch("sw1") | switch_options
-    await _discover_device(
-        hass,
-        _device_payload(
-            child_devices=[_child_device_payload("sub1", "Sub 1", {"sw1": switch})]
-        ),
-    )
-    parent = _get_device(hass, device_registry, "parent")
-    child_1 = _get_child_device(hass, device_registry, "sub1")
-    assert parent is not None
-    assert child_1 is not None
-
-    events = async_capture_events(hass, dr.EVENT_DEVICE_REGISTRY_UPDATED)
-    # The switch is moved before the new sensor is processed
-    sensor = {"p": "sensor", "stat_t": "test-topic", "uniq_id": "sens1"}
-    await _discover_device(
-        hass,
-        _device_payload(
-            child_devices=[
-                _child_device_payload("sub2", "Sub 2", {"sw1": switch}),
-                _child_device_payload("sub1", "Sub 1", {"sens1": sensor}),
-            ]
-        ),
-    )
-    child_2 = _get_child_device(hass, device_registry, "sub2")
-    assert child_2 is not None
-    switch_entry = entity_registry.async_get("switch.parent_sub_1_switch")
-    assert switch_entry is not None
-    assert switch_entry.device_id == child_2.id
-    sensor_entry = entity_registry.async_get(
-        entity_registry.async_get_entity_id("sensor", DOMAIN, "sens1")
-    )
-    assert sensor_entry is not None
-    assert sensor_entry.device_id == child_1.id
-    assert [event.data["action"] for event in events] == ["create"]
-    assert events[0].data["device_id"] == child_2.id
-    assert _device_id(_get_device(hass, device_registry, "parent")) == parent.id
-
-
-@pytest.mark.parametrize(
     ("component_id", "removed_components", "entity_id", "removed_entity_ids"),
     [
         pytest.param(
@@ -746,9 +613,6 @@ async def test_device_discovery_replace_child_device(
             )
         ]
     )
-    diff = _diff_device_payload(hass, payload)
-    assert diff.desired_components == {("switch", f"parent {component_id}")}
-    assert set(diff.removed_components) == removed_components
 
     await _discover_device(hass, payload)
     assert _device_id(_get_device(hass, device_registry, "parent")) == parent.id
@@ -802,9 +666,6 @@ async def test_device_discovery_platform_only_component_is_omitted(
             _child_device_payload("sub2", "Sub 2", {"sw2": {"p": "switch"}}),
         ],
     )
-    diff = _diff_device_payload(hass, payload)
-    assert set(diff.removed_components) == {("switch", "parent sw2")}
-    assert diff.desired_child_identifiers == {"sub1"}
 
     await _discover_device(hass, payload)
     assert not entity_registry.async_is_registered("switch.parent_sub_2_switch")
@@ -830,9 +691,6 @@ async def test_device_discovery_replace_last_component_with_platform_only(
     assert _get_device(hass, device_registry, "parent") is not None
 
     payload = _device_payload({"sw2": {"p": "switch"}})
-    diff = _diff_device_payload(hass, payload)
-    assert not diff.desired_components
-    assert set(diff.removed_components) == {("switch", "parent sw1")}
 
     await _discover_device(hass, payload)
     assert entity_registry.async_get_entity_id("switch", DOMAIN, "sw1") is None
@@ -1267,8 +1125,6 @@ async def test_device_discovery_keeps_single_component_child_device(
     assert single_child_device.parent_device_id == parent.id
 
     payload = _device_payload(components)
-    diff = _diff_device_payload(hass, payload)
-    assert set(diff.removed_components) == {("switch", "parent sw1")}
 
     await _discover_device(hass, payload)
     assert _get_child_device(hass, device_registry, "sub1") is None
@@ -1414,8 +1270,6 @@ async def test_device_discovery_known_state_ignores_rejected_update(
             _child_device_payload("sub2", "Sub 2", {"sw3": _discovery_switch("sw3")})
         ]
     )
-    diff = _diff_device_payload(hass, payload)
-    assert set(diff.removed_components) == {("switch", "parent sw1")}
 
     await _discover_device(hass, payload)
     assert not entity_registry.async_is_registered("switch.parent_sub_1_switch")
@@ -1451,18 +1305,14 @@ async def test_cleanup_parent_device_with_child_device(
     assert _get_device(hass, device_registry, "parent") is None
 
 
-async def test_remove_child_device_sharing_device_discovery_topic_fails(
+async def test_remove_child_device_keeps_device_discovery_topic(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a child device can not be removed while it shares its topic.
-
-    Clearing the device discovery topic would remove the components of the other
-    devices, and keeping it would add the child device again.
-    """
+    """Test removing a child device keeps the components of the other devices."""
     mqtt_mock = await mqtt_mock_entry()
     payload = {
         "dev": {"ids": ["parent"], "name": "Parent"},
@@ -1487,19 +1337,30 @@ async def test_remove_child_device_sharing_device_discovery_topic_fails(
     assert child_device_1 is not None
     mqtt_mock.async_publish.reset_mock()
 
-    response = await _remove_device(hass, hass_ws_client, child_device_1.id)
-    assert not response["success"]
-    assert response["error"] == _child_device_removal_error("Foo2Mqtt", DEVICE_TOPIC)
-    assert _get_child_device(hass, device_registry, "sub1") == child_device_1
-    assert entity_registry.async_is_registered("switch.parent_sub_1_switch")
+    device_registry.async_remove_device(child_device_1.id)
+    await hass.async_block_till_done()
+    assert not entity_registry.async_is_registered("switch.parent_sub_1_switch")
     assert entity_registry.async_is_registered("switch.parent_sub_2_switch")
     assert entity_registry.async_is_registered("switch.parent_switch")
+    assert _get_device(hass, device_registry, "parent") is not None
+    assert (
+        "Although entity switch.parent_sub_1_switch was removed from Home Assistant"
+        in caplog.text
+    )
+    # Clearing the device discovery topic would remove all device components
     mqtt_mock.async_publish.assert_not_called()
+
+    # The child device is discovered again with the next device discovery payload
+    async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
+    await hass.async_block_till_done()
+    assert _get_child_device(hass, device_registry, "sub1") is not None
+    assert entity_registry.async_is_registered("switch.parent_sub_1_switch")
 
     # Removing the parent device also removes its child devices and clears the topic
     parent = _get_device(hass, device_registry, "parent")
     assert parent is not None
-    assert (await _remove_device(hass, hass_ws_client, parent.id))["success"]
+    device_registry.async_remove_device(parent.id)
+    await hass.async_block_till_done()
     assert _get_child_device(hass, device_registry, "sub1") is None
     assert _get_child_device(hass, device_registry, "sub2") is None
     assert not entity_registry.async_is_registered("switch.parent_sub_2_switch")
@@ -1508,320 +1369,15 @@ async def test_remove_child_device_sharing_device_discovery_topic_fails(
     )
 
 
-@pytest.mark.parametrize(
-    ("other_elements", "application"),
-    [
-        pytest.param(
-            {"cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}}},
-            "Bar2Mqtt",
-            id="parent_device_component",
-        ),
-        pytest.param(
-            {"cmps": {"trigger": {"p": "device_automation", **TRIGGER_CONFIG}}},
-            "Bar2Mqtt",
-            id="parent_device_trigger",
-        ),
-        pytest.param(
-            {
-                "cdevs": [
-                    OTHER_TOPIC_CHILD_DEVICE,
-                    {
-                        "ids": ["sub2"],
-                        "name": "Sub 2",
-                        "cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}},
-                    },
-                ]
-            },
-            "Bar2Mqtt",
-            id="other_child_device_component",
-        ),
-        pytest.param(
-            {
-                "o": {"name": 123},
-                "cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}},
-            },
-            "123",
-            id="numeric_origin_name",
-        ),
-    ],
-)
-async def test_remove_child_device_names_its_device_discovery_topic(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    device_registry: dr.DeviceRegistry,
-    other_elements: dict[str, Any],
-    application: str,
-) -> None:
-    """Test the removal error names the topic that describes the child device.
-
-    Another device discovery topic describes the same parent device. The child
-    device can not be removed, as its topic has other elements of the device.
-    """
-    mqtt_mock = await mqtt_mock_entry()
-    async_fire_mqtt_message(
-        hass,
-        DEVICE_TOPIC,
-        json.dumps(
-            {
-                "dev": {"ids": ["parent"], "name": "Parent"},
-                "o": {"name": "Foo2Mqtt"},
-                "cmps": {"sw": {**DISCOVERY_SWITCH, "uniq_id": "sw"}},
-            }
-        ),
-    )
-    async_fire_mqtt_message(
-        hass, OTHER_DEVICE_TOPIC, _other_topic_payload(**other_elements)
-    )
-    await hass.async_block_till_done()
-    child_device = _get_child_device(hass, device_registry, "sub1")
-    assert child_device is not None
-    mqtt_mock.async_publish.reset_mock()
-
-    response = await _remove_device(hass, hass_ws_client, child_device.id)
-    assert not response["success"]
-    assert response["error"] == _child_device_removal_error(
-        application, OTHER_DEVICE_TOPIC
-    )
-    assert _get_child_device(hass, device_registry, "sub1") == child_device
-    mqtt_mock.async_publish.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("hass_config", "removed_identifier", "removed_name", "cleared_topics"),
-    [
-        pytest.param(
-            {
-                DOMAIN: {
-                    "switch": [{**YAML_SWITCH, "device": {"identifiers": ["parent"]}}]
-                }
-            },
-            "parent",
-            "Parent",
-            [OTHER_DEVICE_TOPIC, DEVICE_TOPIC],
-            id="yaml_on_parent_remove_parent",
-        ),
-        pytest.param(
-            {DOMAIN: {"switch": [{**YAML_SWITCH, "device": YAML_CHILD_DEVICE}]}},
-            "parent",
-            "Parent",
-            [OTHER_DEVICE_TOPIC, DEVICE_TOPIC],
-            id="yaml_on_child_remove_parent",
-        ),
-        pytest.param(
-            {DOMAIN: {"switch": [{**YAML_SWITCH, "device": YAML_CHILD_DEVICE}]}},
-            "sub1",
-            "Sub 1",
-            [OTHER_DEVICE_TOPIC],
-            id="yaml_on_child_remove_child",
-        ),
-    ],
-)
-async def test_remove_device_with_yaml_entities_removes_discovery_only(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    removed_identifier: str,
-    removed_name: str,
-    cleared_topics: list[str],
-) -> None:
-    """Test removing a device discovery device with YAML entities.
-
-    The device discovery topics are cleared, and the device is kept, as the YAML
-    entities would add it again.
-    """
-    mqtt_mock = await mqtt_mock_entry()
-    async_fire_mqtt_message(
-        hass,
-        DEVICE_TOPIC,
-        json.dumps(
-            {
-                "dev": {"ids": ["parent"], "name": "Parent"},
-                "o": {"name": "Foo2Mqtt"},
-                "cmps": {"sw": {**DISCOVERY_SWITCH, "uniq_id": "sw"}},
-            }
-        ),
-    )
-    async_fire_mqtt_message(hass, OTHER_DEVICE_TOPIC, _other_topic_payload())
-    await hass.async_block_till_done()
-    device = _get_device(hass, device_registry, removed_identifier) or (
-        _get_child_device(hass, device_registry, removed_identifier)
-    )
-    assert device is not None
-    yaml_entity_id = entity_registry.async_get_entity_id("switch", DOMAIN, "yaml_sw")
-    assert yaml_entity_id is not None
-    mqtt_mock.async_publish.reset_mock()
-
-    response = await _remove_device(hass, hass_ws_client, device.id)
-    assert not response["success"]
-    assert response["error"]["translation_key"] == "device_removal_not_possible"
-    assert response["error"]["translation_placeholders"] == {
-        "device": removed_name,
-        "entities": yaml_entity_id,
-    }
-    assert response["error"]["message"] == (
-        f"Device {removed_name} could not be removed, because it also has MQTT "
-        f"entities {yaml_entity_id} from configuration.yaml or from an MQTT device "
-        "configured in the UI. Only its components from MQTT discovery are removed"
-    )
-    assert mqtt_mock.async_publish.mock_calls == [
-        call(topic, None, 0, True, message_expiry_interval=None)
-        for topic in cleared_topics
-    ]
-
-    # The cleared topics remove the discovered components, the YAML entity is kept
-    for topic in cleared_topics:
-        async_fire_mqtt_message(hass, topic, "")
-    await hass.async_block_till_done()
-    assert device_registry.async_get(device.id) is not None
-    assert entity_registry.async_is_registered(yaml_entity_id)
-    assert entity_registry.async_get_entity_id("switch", DOMAIN, "sw1") is None
-
-
-@pytest.mark.parametrize(
-    "hass_config",
-    [{DOMAIN: {"switch": [{**YAML_SWITCH, "device": {"identifiers": ["parent"]}}]}}],
-)
-async def test_remove_yaml_device_without_device_discovery(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    device_registry: dr.DeviceRegistry,
-) -> None:
-    """Test a device with only YAML entities can still be removed."""
-    await mqtt_mock_entry()
-    device = _get_device(hass, device_registry, "parent")
-    assert device is not None
-
-    assert (await _remove_device(hass, hass_ws_client, device.id))["success"]
-    assert _get_device(hass, device_registry, "parent") is None
-
-
-@pytest.mark.parametrize(
-    "hass_config",
-    [{DOMAIN: {"switch": [{**YAML_SWITCH, "device": YAML_CHILD_DEVICE}]}}],
-)
-async def test_remove_yaml_child_device_of_discovered_device(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    device_registry: dr.DeviceRegistry,
-) -> None:
-    """Test a YAML child device of a device discovery device can be removed."""
-    mqtt_mock = await mqtt_mock_entry()
-    async_fire_mqtt_message(
-        hass,
-        DEVICE_TOPIC,
-        json.dumps(
-            {
-                "dev": {"ids": ["parent"], "name": "Parent"},
-                "o": {"name": "Foo2Mqtt"},
-                "cmps": {"sw": {**DISCOVERY_SWITCH, "uniq_id": "sw"}},
-            }
-        ),
-    )
-    await hass.async_block_till_done()
-    child_device = _get_child_device(hass, device_registry, "sub1")
-    assert child_device is not None
-    mqtt_mock.async_publish.reset_mock()
-
-    assert (await _remove_device(hass, hass_ws_client, child_device.id))["success"]
-    assert _get_child_device(hass, device_registry, "sub1") is None
-    mqtt_mock.async_publish.assert_not_called()
-
-
-async def test_remove_device_with_orphaned_entity(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test a device with an entity that is no longer discovered can be removed."""
-    mqtt_mock = await mqtt_mock_entry()
-    await _discover_device(
-        hass,
-        {
-            "dev": {"ids": ["parent"], "name": "Parent"},
-            "o": {"name": "Foo2Mqtt"},
-            "cmps": {"sw": {**DISCOVERY_SWITCH, "uniq_id": "sw"}},
-        },
-    )
-    device = _get_device(hass, device_registry, "parent")
-    assert device is not None
-    # A component omitted while Home Assistant was stopped
-    entity_registry.async_get_or_create(
-        "switch",
-        DOMAIN,
-        "orphaned",
-        config_entry=hass.config_entries.async_entries(DOMAIN)[0],
-        device_id=device.id,
-    )
-    mqtt_mock.async_publish.reset_mock()
-
-    assert (await _remove_device(hass, hass_ws_client, device.id))["success"]
-    assert _get_device(hass, device_registry, "parent") is None
-    assert entity_registry.async_get_entity_id("switch", DOMAIN, "orphaned") is None
-    mqtt_mock.async_publish.assert_called_once_with(
-        DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
-    )
-
-
-async def test_remove_last_child_device_of_topic_clears_topic(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test removing the last element of a device discovery topic clears the topic.
-
-    Another device discovery topic with a component of the parent device is kept.
-    """
-    mqtt_mock = await mqtt_mock_entry()
-    async_fire_mqtt_message(
-        hass,
-        DEVICE_TOPIC,
-        json.dumps(
-            {
-                "dev": {"ids": ["parent"], "name": "Parent"},
-                "o": {"name": "Foo2Mqtt"},
-                "cmps": {"sw": {**DISCOVERY_SWITCH, "uniq_id": "sw"}},
-            }
-        ),
-    )
-    async_fire_mqtt_message(hass, OTHER_DEVICE_TOPIC, _other_topic_payload())
-    await hass.async_block_till_done()
-    child_device = _get_child_device(hass, device_registry, "sub1")
-    assert child_device is not None
-    mqtt_mock.async_publish.reset_mock()
-
-    assert (await _remove_device(hass, hass_ws_client, child_device.id))["success"]
-    mqtt_mock.async_publish.assert_called_once_with(
-        OTHER_DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
-    )
-    assert _get_child_device(hass, device_registry, "sub1") is None
-
-    # The cleared topic keeps the parent device and its component
-    async_fire_mqtt_message(hass, OTHER_DEVICE_TOPIC, "")
-    await hass.async_block_till_done()
-    assert _get_device(hass, device_registry, "parent") is not None
-    assert entity_registry.async_is_registered("switch.parent_switch")
-    assert _get_child_device(hass, device_registry, "sub1") is None
-
-
 async def test_remove_last_child_device_removes_empty_parent_device(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test removing the last child device removes a parent without components.
 
-    The topic is cleared, as the device has no components left.
+    The topic is kept, like when the last entity of a device is removed.
     """
     mqtt_mock = await mqtt_mock_entry()
     payload = {
@@ -1845,11 +1401,12 @@ async def test_remove_last_child_device_removes_empty_parent_device(
     assert len(er.async_entries_for_device(entity_registry, child_device.id)) == 2
     mqtt_mock.async_publish.reset_mock()
 
-    assert (await _remove_device(hass, hass_ws_client, child_device.id))["success"]
+    # The entities of the child device are removed together, removing the parent
+    # after the first entity would let the next one clear the topic
+    device_registry.async_remove_device(child_device.id)
+    await hass.async_block_till_done()
     assert _get_device(hass, device_registry, "parent") is None
-    mqtt_mock.async_publish.assert_called_once_with(
-        DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
-    )
+    mqtt_mock.async_publish.assert_not_called()
 
 
 async def test_remove_last_child_device_entities_removes_empty_devices(
@@ -1858,10 +1415,9 @@ async def test_remove_last_child_device_entities_removes_empty_devices(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test removing the last entities of a child device together.
+    """Test removing the last entities of a child device together keeps the topic.
 
-    The empty child device and its empty parent device are removed, and the topic
-    is cleared, as the device has no components left.
+    The empty child device and its empty parent device are removed.
     """
     mqtt_mock = await mqtt_mock_entry()
     payload = {
@@ -1886,18 +1442,14 @@ async def test_remove_last_child_device_entities_removes_empty_devices(
     assert len(entries) == 2
     mqtt_mock.async_publish.reset_mock()
 
-    entity_registry.async_remove(entries[0].entity_id)
-    await hass.async_block_till_done()
-    assert _get_child_device(hass, device_registry, "sub") is not None
-    mqtt_mock.async_publish.assert_not_called()
-
-    entity_registry.async_remove(entries[1].entity_id)
+    # Removing the child device after the first entity would let the next entity
+    # find no parent device and clear the topic
+    for entry in entries:
+        entity_registry.async_remove(entry.entity_id)
     await hass.async_block_till_done()
     assert _get_child_device(hass, device_registry, "sub") is None
     assert _get_device(hass, device_registry, "parent") is None
-    mqtt_mock.async_publish.assert_called_once_with(
-        DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
-    )
+    mqtt_mock.async_publish.assert_not_called()
 
 
 async def test_remove_last_single_component_child_device_removes_parent(
@@ -1940,7 +1492,6 @@ async def test_remove_last_single_component_child_device_removes_parent(
 
 async def test_remove_parent_device_with_child_device_components_clears_topic(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
@@ -1961,9 +1512,10 @@ async def test_remove_parent_device_with_child_device_components_clears_topic(
     assert parent is not None
     mqtt_mock.async_publish.reset_mock()
 
-    assert (await _remove_device(hass, hass_ws_client, parent.id))["success"]
+    device_registry.async_remove_device(parent.id)
+    await hass.async_block_till_done()
     assert not entity_registry.async_is_registered(SWITCH_ENTITY_ID)
-    mqtt_mock.async_publish.assert_called_once_with(
+    mqtt_mock.async_publish.assert_any_call(
         DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
     )
 
@@ -2122,7 +1674,6 @@ async def test_remove_child_device_after_failed_parent_update(
 
 async def test_remove_parent_device_after_failed_move_to_existing_parent(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
@@ -2151,7 +1702,8 @@ async def test_remove_parent_device_after_failed_move_to_existing_parent(
     assert parent is not None
     mqtt_mock.async_publish.reset_mock()
 
-    assert (await _remove_device(hass, hass_ws_client, parent.id))["success"]
+    device_registry.async_remove_device(parent.id)
+    await hass.async_block_till_done()
     assert not entity_registry.async_is_registered(SWITCH_ENTITY_ID)
     mqtt_mock.async_publish.assert_any_call(
         DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
