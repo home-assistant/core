@@ -78,11 +78,13 @@ _API_ERRORS: dict[type[APIError], str] = {
 }
 
 
-async def _rest_of_message(iterator: AsyncIterator[str]) -> AsyncGenerator[str]:
-    """Yield the rest of a message, failing if it stops arriving.
+async def _rest_of_message(
+    iterator: AsyncIterator[str], errors: list[Exception]
+) -> AsyncGenerator[str]:
+    """Yield the rest of a message, ending early if it fails or stops arriving.
 
-    The SDK re-raises errors from the text it reads, so this one reaches the
-    caller.
+    Ending normally lets Fish Audio speak the text it already has. The error
+    is recorded for the caller to raise once the audio is done.
     """
     while True:
         timeout = asyncio.timeout(MESSAGE_IDLE_TIMEOUT)
@@ -91,12 +93,15 @@ async def _rest_of_message(iterator: AsyncIterator[str]) -> AsyncGenerator[str]:
                 text = await anext(iterator)
         except StopAsyncIteration:
             return
-        except TimeoutError as err:
-            if timeout.expired():
-                raise HomeAssistantError(
+        except Exception as err:  # noqa: BLE001
+            if isinstance(err, TimeoutError) and timeout.expired():
+                idle = HomeAssistantError(
                     f"No more text received for {MESSAGE_IDLE_TIMEOUT} seconds"
-                ) from err
-            raise
+                )
+                idle.__cause__ = err
+                err = idle
+            errors.append(err)
+            return
         yield text
 
 
@@ -315,9 +320,10 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         first = await anext(iterator, None)
         if first is None:
             return
+        message_errors: list[Exception] = []
         async with self._semaphore:
             stream = self.client.tts.stream_websocket(
-                _prepend(first, _rest_of_message(iterator)),
+                _prepend(first, _rest_of_message(iterator, message_errors)),
                 reference_id=voice_id,
                 latency=latency,
                 speed=speed,
@@ -328,7 +334,7 @@ class FishAudioTTSEntity(TextToSpeechEntity):
                 async with aclosing(stream):
                     async for chunk in stream:
                         yield chunk
-            except HomeAssistantError:
-                raise
             except Exception as err:
                 raise self._request_error(err) from err
+        if message_errors:
+            raise message_errors[0]

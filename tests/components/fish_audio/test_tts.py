@@ -1,7 +1,7 @@
 """Tests for the Fish Audio TTS entity."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -779,22 +779,6 @@ async def _message(*parts: str) -> AsyncGenerator[str]:
         yield part
 
 
-def _reading_stream(sent: list[str]) -> Callable[..., Any]:
-    """Return a stream_websocket replacement that reads text like the SDK.
-
-    It yields audio for each text and raises an error of the text stream.
-    """
-
-    async def stream(
-        text_stream: AsyncIterable[str], **_kwargs: Any
-    ) -> AsyncGenerator[bytes]:
-        async for text in text_stream:
-            sent.append(text)
-            yield b"chunk"
-
-    return stream
-
-
 async def test_tts_stream_sends_text_before_message_ends(
     tts_entity: tts.TextToSpeechEntity,
     mock_fishaudio_client: AsyncMock,
@@ -853,22 +837,29 @@ async def test_tts_stream_message_error(
     tts_entity: tts.TextToSpeechEntity,
     mock_fishaudio_client: AsyncMock,
 ) -> None:
-    """Test an error of the message reaches the caller unchanged."""
-    sent: list[str] = []
-    mock_fishaudio_client.tts.stream_websocket.side_effect = _reading_stream(sent)
+    """Test a failing message is still spoken up to the error, then raised as is."""
+    error = RuntimeError("Conversation agent failed")
+
+    async def stream(
+        text_stream: AsyncIterable[str], **_kwargs: Any
+    ) -> AsyncGenerator[bytes]:
+        # Like Fish Audio, finish speaking once the text stream ends.
+        yield "".join([text async for text in text_stream]).encode()
 
     async def failing_message() -> AsyncGenerator[str]:
-        yield "Hello there. "
-        raise HomeAssistantError("Conversation agent failed")
+        yield "Hello "
+        yield "there. "
+        raise error
 
+    mock_fishaudio_client.tts.stream_websocket.side_effect = stream
     response = await tts_entity.async_stream_tts_audio(
         TTSAudioRequest(language="en", options={}, message_gen=failing_message())
     )
 
-    assert await anext(response.data_gen) == b"chunk"
-    with pytest.raises(HomeAssistantError, match="Conversation agent failed"):
+    assert await anext(response.data_gen) == b"Hello there. "
+    with pytest.raises(RuntimeError) as exc_info:
         await anext(response.data_gen)
-    assert sent == ["Hello there. "]
+    assert exc_info.value is error
 
 
 async def test_tts_concurrent_requests_capped(
@@ -1028,25 +1019,26 @@ async def test_tts_stream_message_stops_arriving(
     tts_entity: tts.TextToSpeechEntity,
     mock_fishaudio_client: AsyncMock,
 ) -> None:
-    """Test a message that stops arriving ends the stream, releasing its slot."""
-    sent: list[str] = []
-    mock_fishaudio_client.tts.stream_websocket.side_effect = _reading_stream(sent)
+    """Test a message that stops arriving is spoken so far, then ends the stream."""
+
+    async def stream(
+        text_stream: AsyncIterable[str], **_kwargs: Any
+    ) -> AsyncGenerator[bytes]:
+        yield "".join([text async for text in text_stream]).encode()
 
     async def stalled_message() -> AsyncGenerator[str]:
         yield "Hello there. "
         await asyncio.Event().wait()
         yield "Never sent."
 
+    mock_fishaudio_client.tts.stream_websocket.side_effect = stream
     response = await tts_entity.async_stream_tts_audio(
         TTSAudioRequest(language="en", options={}, message_gen=stalled_message())
     )
-    with (
-        patch("homeassistant.components.fish_audio.tts.MESSAGE_IDLE_TIMEOUT", 0.01),
-        pytest.raises(HomeAssistantError, match="No more text received"),
-    ):
-        await _collect(response.data_gen)
-
-    assert sent == ["Hello there. "]
+    with patch("homeassistant.components.fish_audio.tts.MESSAGE_IDLE_TIMEOUT", 0.01):
+        assert await anext(response.data_gen) == b"Hello there. "
+        with pytest.raises(HomeAssistantError, match="No more text received"):
+            await anext(response.data_gen)
 
 
 async def test_tts_request_limit_kept_across_reload(
