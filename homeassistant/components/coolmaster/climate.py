@@ -35,9 +35,7 @@ CM_TO_HA_STATE = {
 
 HA_STATE_TO_CM = {value: key for key, value in CM_TO_HA_STATE.items()}
 
-# The CoolMasterNet vocabulary is VLow, Low, Med, High, Top, Auto. Home Assistant
-# has a constant for every one of those but the slowest, which is exposed under its
-# own name and translated in strings.json.
+# No Home Assistant constant for the slowest CoolMasterNet speed
 FAN_VERY_LOW = "vlow"
 
 CM_TO_HA_FAN = {
