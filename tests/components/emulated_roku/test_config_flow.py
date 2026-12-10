@@ -155,3 +155,29 @@ async def test_flow_import_aborts_duplicate_name(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_flow_import_keeps_empty_name_and_aborts_duplicate(
+    hass: HomeAssistant,
+) -> None:
+    """Test that an explicitly empty YAML name is retained and deduplicated."""
+    import_data = {"name": "", "listen_port": 8060}
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data=import_data,
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == ""
+    assert result["data"] == import_data
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data=import_data,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1

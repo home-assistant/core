@@ -45,7 +45,11 @@ class EmulatedRokuFlowHandler(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            name = user_input.get(CONF_NAME) or default_server_name(self.hass)
+            name = (
+                user_input[CONF_NAME]
+                if CONF_NAME in user_input
+                else default_server_name(self.hass)
+            )
             data = {**user_input, CONF_NAME: name}
             return self.async_create_entry(title=name, data=data)
 
