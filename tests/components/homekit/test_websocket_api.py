@@ -40,7 +40,11 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.iidmanager import AccessoryIIDStorage
 from homeassistant.components.homekit.manager import AppleHomeManager
-from homeassistant.components.homekit.models import ChangeNotApplied, EntryNotCreated
+from homeassistant.components.homekit.models import (
+    ChangeNotApplied,
+    EntryNotCreated,
+    HomeKitConfigEntry,
+)
 from homeassistant.components.homekit.repairs import async_create_new_bridge_issue
 from homeassistant.components.homekit.rules import Rules, async_rules_from_legacy_config
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
@@ -4760,6 +4764,45 @@ async def test_move_is_saved_before_waiting_for_the_accessory(
     assert manager.data.pending_moves == set()
 
 
+async def test_move_finishes_when_its_request_is_cancelled(
+    hass: HomeAssistant,
+) -> None:
+    """Test pairing an entity on its own finishes when its request goes away.
+
+    Its entry is registered before the move off its bridge is recorded.
+    """
+    _set_states(hass)
+    bridge = _legacy_bridge(
+        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    create_entry = manager._async_create_entry
+    registered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _create_entry(*args: Any) -> HomeKitConfigEntry:
+        entry = await create_entry(*args)
+        registered.set()
+        await release.wait()
+        return entry
+
+    with patch.object(manager, "_async_create_entry", _create_entry):
+        request = hass.async_create_task(
+            manager.async_create_accessory_entry("media_player.tv")
+        )
+        await registered.wait()
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        release.set()
+        await hass.async_block_till_done()
+
+    assert "media_player.tv" in manager.accessory_entries()
+    assert "media_player.tv" not in bridged_entities(hass, bridge.entry_id)
+
+
 async def test_accessory_starts_once_its_entity_returns(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
@@ -6045,6 +6088,68 @@ async def test_bridge_converted_after_taking_over_keeps_what_it_paired(
     await async_setup_homekit(hass)
 
     assert hass.data[DATA_MANAGER].data.bridges[other.entry_id] == ["switch.fountain"]
+
+
+@pytest.mark.parametrize(
+    ("rules", "allocations"),
+    [
+        pytest.param(
+            Rules(domains=frozenset({"light"}), never=("switch.fountain",)),
+            {"switch.fountain": 2},
+            id="paired_never_shared",
+        ),
+        pytest.param(
+            Rules(domains=frozenset({"light"}), never_globs=("switch.*",)),
+            {"switch.fountain": 2},
+            id="paired_never_shared_pattern",
+        ),
+        pytest.param(
+            Rules(
+                domains=frozenset({"light"}),
+                always=("switch.fountain",),
+                never_globs=("switch.*",),
+            ),
+            {},
+            id="always_shared_beats_pattern",
+        ),
+    ],
+)
+async def test_bridge_converted_after_taking_over_keeps_paired_and_always_shared(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    rules: Rules,
+    allocations: dict[str, int],
+) -> None:
+    """Test a bridge converting late keeps what it paired, and what is always shared.
+
+    What it paired stays, so the Apple Home app keeps it; an entity named to
+    always share wins over a pattern, as the rules do.
+    """
+    _set_states(hass)
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other.add_to_hass(hass)
+    key = f"{DOMAIN}.{other.entry_id}.aids"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"allocations": allocations},
+    }
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id,
+        {main.entry_id: ["light.kitchen", "light.porch"], other.entry_id: []},
+        rules=rules.as_dict(),
+    )
+
+    await async_setup_homekit(hass)
+
+    assert bridged_entities(hass, other.entry_id) == {"switch.fountain"}
 
 
 async def test_waiting_accessory_starts_once_its_options_are_fixed(
