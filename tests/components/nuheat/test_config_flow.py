@@ -709,16 +709,23 @@ async def test_oauth_authorization_and_token_exchange(
         f"/auth/external/callback?code=synthetic-code&state={state}"
     )
     assert response.status == 200
+    access_token = jwt_access_token()
     aioclient_mock.post(
         TOKEN_URL,
         json={
-            "access_token": jwt_access_token(),
+            "access_token": access_token,
             "refresh_token": "synthetic-refresh",
             "expires_in": 3600,
             "token_type": "Bearer",
         },
     )
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    with patch(
+        "homeassistant.components.nuheat.config_flow.NuHeatClient",
+        return_value=mock_nuheat_client,
+    ) as client_factory:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    _, token_callback = client_factory.call_args.args
+    assert await token_callback(False) == access_token
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == ACCOUNT_SUBJECT
     assert aioclient_mock.mock_calls[0][2] == {
