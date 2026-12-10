@@ -108,7 +108,7 @@ async def async_take_over(manager: AppleHomeManager) -> None:
         except Exception:
             _LOGGER.exception("Could not remove merged HomeKit bridge %s", entry_id)
             # Kept as a bridge that shares nothing, which the page shows
-            manager.async_keep_unused_bridge(entry_id)
+            await manager.async_keep_bridge_not_removed(entry_id)
             await manager.async_save()
 
 
