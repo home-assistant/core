@@ -23,12 +23,11 @@ from homeassistant.components.device_tracker import (
     TrackerEntityStateAttribute,
     TrackingType,
 )
-from homeassistant.components.person import DOMAIN
+from homeassistant.components.person import DOMAIN, PersonService
 from homeassistant.components.person.const import (
     DATA_PERSON,
     PersonEntityStateAttribute,
 )
-from homeassistant.components.person.services import PersonService
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
     STATE_UNKNOWN,

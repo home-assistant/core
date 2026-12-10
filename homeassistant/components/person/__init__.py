@@ -87,6 +87,7 @@ __all__ = [
     "SERVICE_RELOAD",
     "Person",
     "PersonEntityStateAttribute",
+    "PersonService",
     "PersonStorageCollection",
     "async_add_user_device_tracker",
     "async_create_person",
