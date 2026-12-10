@@ -13,7 +13,6 @@ import pytest
 from pytest_homeassistant.common import (
     async_fire_time_changed,
     import_and_test_deprecated_alias,
-    import_and_test_deprecated_constant,
     import_and_test_deprecated_constant_enum,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -1513,23 +1512,6 @@ def test_deprecated_constants(
     """Test deprecated constants."""
     import_and_test_deprecated_constant_enum(
         caplog, module, replacement, "ATTR_", "2028.2.0"
-    )
-
-
-@pytest.mark.parametrize(
-    "module",
-    [
-        pytest.param(todo, id="todo"),
-        pytest.param(todo.const, id="todo.const"),
-    ],
-)
-def test_deprecated_constant_without_enum_member(
-    caplog: pytest.LogCaptureFixture,
-    module: ModuleType,
-) -> None:
-    """Test the deprecated constant without enum member."""
-    import_and_test_deprecated_constant(
-        caplog, module, "ATTR_DUE", '"due"', "due", "2028.2.0"
     )
 
 

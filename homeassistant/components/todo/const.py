@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Final
 
 from homeassistant.helpers.deprecation import (
     DeprecatedAlias,
-    DeprecatedConstant,
     DeprecatedConstantEnum,
     all_with_deprecated_constants,
     check_if_deprecated_constant,
@@ -21,6 +20,8 @@ if TYPE_CHECKING:
 
 DOMAIN: Final = "todo"
 DATA_COMPONENT: HassKey[EntityComponent[TodoListEntity]] = HassKey(DOMAIN)
+
+ATTR_DUE = "due"
 
 
 class TodoService(StrEnum):
@@ -70,7 +71,6 @@ _DEPRECATED_TodoServices = DeprecatedAlias(
     TodoService, "homeassistant.components.todo.TodoService", "2028.2.0"
 )
 
-_DEPRECATED_ATTR_DUE = DeprecatedConstant("due", '"due"', "2028.2.0")
 _DEPRECATED_ATTR_DESCRIPTION = DeprecatedConstantEnum(
     TodoServiceArgument.DESCRIPTION, "2028.2.0"
 )
