@@ -1,15 +1,25 @@
 """Fixtures for component testing."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Coroutine, Generator, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Coroutine,
+    Generator,
+    Iterable,
+    Mapping,
+)
+from copy import deepcopy
 from functools import lru_cache
 from importlib.util import find_spec
 import inspect
 from ipaddress import IPv4Address, IPv4Network
+import logging
 import os
 from pathlib import Path
 import re
 import string
+from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -61,7 +71,11 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import components, loader
-from homeassistant.components import repairs
+from homeassistant.components import device_automation, repairs
+from homeassistant.components.device_automation import (
+    DeviceAutomationType,
+    helpers as device_automation_helpers,
+)
 from homeassistant.config_entries import (
     DISCOVERY_SOURCES,
     ConfigEntriesFlowManager,
@@ -89,9 +103,15 @@ from homeassistant.data_entry_flow import (
     section,
 )
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.condition import async_validate_conditions_config
+from homeassistant.helpers.script import async_validate_actions_config
 from homeassistant.helpers.translation import async_get_translations
-from homeassistant.helpers.typing import VolSchemaType
+from homeassistant.helpers.trigger import (
+    async_initialize_triggers,
+    async_validate_trigger_config,
+)
+from homeassistant.helpers.typing import ConfigType, VolSchemaType
 from homeassistant.setup import async_setup_component
 from homeassistant.util import yaml as yaml_util
 
@@ -1577,3 +1597,200 @@ async def check_translations(
     for description in translation_errors.values():
         if description != "used":
             pytest.fail(description)
+
+
+_DEVICE_AUTOMATION_VALIDATORS: dict[
+    DeviceAutomationType,
+    tuple[
+        Callable[[list[ConfigType]], list[ConfigType]],
+        Callable[[HomeAssistant, list[ConfigType]], Coroutine[Any, Any, Any]],
+    ],
+] = {
+    DeviceAutomationType.TRIGGER: (cv.TRIGGER_SCHEMA, async_validate_trigger_config),
+    DeviceAutomationType.CONDITION: (
+        cv.CONDITIONS_SCHEMA,
+        async_validate_conditions_config,
+    ),
+    DeviceAutomationType.ACTION: (cv.SCRIPT_SCHEMA, async_validate_actions_config),
+}
+
+# variables and a templated enabled are converted by validation, and the result
+# is rejected if it is validated again
+_DEVICE_AUTOMATION_BASE_KEYS: dict[DeviceAutomationType, dict[str, Any]] = {
+    DeviceAutomationType.TRIGGER: {
+        "alias": "Alias",
+        "id": "trigger_id",
+        "enabled": "{{ true }}",
+        "variables": {"a": 1, "b": "{{ 2 }}"},
+    },
+    DeviceAutomationType.CONDITION: {"alias": "Alias", "enabled": "{{ true }}"},
+    DeviceAutomationType.ACTION: {"alias": "Alias", "enabled": "{{ true }}"},
+}
+
+
+async def _async_device_automation_action(*args: Any, **kwargs: Any) -> None:
+    """Do nothing when a trigger attached by the base keys check fires."""
+
+
+async def _async_set_up_device_automation(
+    hass: HomeAssistant, automation_type: DeviceAutomationType, automation: ConfigType
+) -> str | None:
+    """Validate a device automation like an automation does, return the error.
+
+    A trigger is also attached, and detached again.
+    """
+    schema, async_validate = _DEVICE_AUTOMATION_VALIDATORS[automation_type]
+    errors: list[str] = []
+
+    def log_error(level: int, msg: str, **kwargs: Any) -> None:
+        if level >= logging.ERROR:
+            errors.append(
+                ": ".join(str(part) for part in (msg, kwargs.get("exc_info")) if part)
+            )
+
+    try:
+        validated = await async_validate(hass, schema([automation]))
+        if automation_type is DeviceAutomationType.TRIGGER and (
+            detach := await async_initialize_triggers(
+                hass,
+                validated,
+                _async_device_automation_action,
+                "test",
+                "test",
+                log_error,
+            )
+        ):
+            detach()
+    except Exception as err:  # noqa: BLE001
+        # Mocked platforms can raise anything
+        return f"{type(err).__name__}: {err}"
+    return errors[0] if errors else None
+
+
+@pytest.fixture(autouse=True)
+def check_device_automation_base_keys() -> Generator[list[str]]:
+    """Check that listed device automations work with base keys added.
+
+    Every trigger, condition and action can have the base keys alias and
+    enabled, and a trigger also id and variables. Validation converts variables
+    and a templated enabled, and the base schemas reject the converted values.
+    A device automation platform, or core, which validates an already validated
+    config again therefore breaks a valid automation.
+
+    Each automation a test lists is validated as listed and with the base keys
+    added, the way an automation validates it. Triggers are attached too. An
+    automation which works as listed must work with the base keys too. An
+    automation which doesn't work as listed, for example because it needs extra
+    fields, is not checked.
+    """
+    violations: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    original_get_device_automations = device_automation.async_get_device_automations
+
+    async def _async_get_device_automations(
+        hass: HomeAssistant,
+        automation_type: DeviceAutomationType,
+        device_ids: Iterable[str] | None = None,
+    ) -> Mapping[str, list[dict[str, Any]]]:
+        automations = await original_get_device_automations(
+            hass, automation_type, device_ids
+        )
+        base_keys = _DEVICE_AUTOMATION_BASE_KEYS[automation_type]
+        for device_automations in automations.values():
+            for automation in device_automations:
+                # Validation mutates the config, pass copies
+                if (
+                    await _async_set_up_device_automation(
+                        hass, automation_type, deepcopy(automation)
+                    )
+                    is not None
+                ):
+                    continue
+                error = await _async_set_up_device_automation(
+                    hass, automation_type, deepcopy(automation) | deepcopy(base_keys)
+                )
+                platform = f"{automation['domain']}.{automation_type.value.section}"
+                if error is None or (platform, error) in seen:
+                    continue
+                seen.add((platform, error))
+                violations.append(
+                    f"{platform} lists {automation}, which works as listed, but not "
+                    f"with the base keys {base_keys} added: {error}. Validate a "
+                    "config only once: validation converts the base keys, and "
+                    "rejects the converted values"
+                )
+        return automations
+
+    with patch.object(
+        device_automation,
+        "async_get_device_automations",
+        _async_get_device_automations,
+    ):
+        yield violations
+
+    if violations:
+        pytest.fail("\n".join(violations))
+
+
+@pytest.fixture(autouse=True)
+def check_device_automation_static_schema() -> Generator[list[str]]:
+    """Check that static device automation schemas accept what the validators do.
+
+    A device automation platform's static schema (TRIGGER_SCHEMA, CONDITION_SCHEMA
+    or ACTION_SCHEMA) is used alone when the dynamic validator can't run, so it
+    must accept every config the platform's dynamic validator
+    (async_validate_trigger_config, async_validate_condition_config or
+    async_validate_action_config) accepts.
+
+    Start the dynamic validator by applying the static schema, and apply it only
+    once; keep checks which need runtime data out of the static schema.
+    """
+    violations: list[str] = []
+    original_get_platform = (
+        device_automation_helpers.async_get_device_automation_platform
+    )
+
+    async def _async_get_platform(
+        hass: HomeAssistant, domain: str, automation_type: DeviceAutomationType
+    ) -> Any:
+        platform = await original_get_platform(hass, domain, automation_type)
+        static_name = device_automation_helpers.STATIC_VALIDATOR[automation_type]
+        dynamic_name = device_automation_helpers.DYNAMIC_VALIDATOR[automation_type]
+        # Platforms mocked with Mock objects are not checked, a mocked validator
+        # accepts anything
+        if (
+            not isinstance(platform, ModuleType)
+            or not hasattr(platform, static_name)
+            or not hasattr(platform, dynamic_name)
+        ):
+            return platform
+
+        async def _async_validate(hass: HomeAssistant, config: ConfigType) -> Any:
+            raw_config = deepcopy(config)
+            validated_config = await getattr(platform, dynamic_name)(hass, config)
+            try:
+                getattr(platform, static_name)(raw_config)
+            except probatio.Invalid as err:
+                violations.append(
+                    f"{static_name} of {platform.__name__} rejects a config which "
+                    f"{dynamic_name} accepts: {raw_config}: {err}. The static schema "
+                    "must accept every config the dynamic validator accepts"
+                )
+            return validated_config
+
+        return SimpleNamespace(
+            **{
+                static_name: getattr(platform, static_name),
+                dynamic_name: _async_validate,
+            }
+        )
+
+    with patch.object(
+        device_automation_helpers,
+        "async_get_device_automation_platform",
+        _async_get_platform,
+    ):
+        yield violations
+
+    if violations:
+        pytest.fail("\n".join(dict.fromkeys(violations)))
