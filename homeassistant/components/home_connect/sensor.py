@@ -773,18 +773,12 @@ class HomeConnectProgramSensor(HomeConnectSensor):
             BSH_OPERATION_STATE_FINISHED,
         ]
 
-    @property
-    @override
-    def available(self) -> bool:
-        """Return true if the sensor is available."""
-        # These sensors are only available if the program is
-        # running, paused or finished. Otherwise, some sensors
-        # report erroneous values.
-        return super().available and self.program_running
-
     @override
     def update_native_value(self) -> None:
-        """Update the program sensor's status."""
+        """Update the program sensor's status; no value while no program runs."""
+        if not self.program_running:
+            self._attr_native_value = None
+            return
         event = self.appliance.events.get(cast(EventKey, self.bsh_key))
         self._update_native_value(event.value if event else None)
 
