@@ -1578,6 +1578,8 @@ class AppleHomeManager:
             raise
         self.data.dismissed_suggestions.discard(entity_id)
         self._store.async_schedule_save()
+        # Rules saved while its entry was created may have bridged it
+        bridged_on = self.bridges_sharing(entity_id)
         # The bridged copy and its options stay until the accessory runs, also
         # when Home Assistant stops meanwhile
         if bridged_on:
