@@ -279,7 +279,7 @@ aioemonitor==1.0.5
 aioengiebelgium==0.14.0
 
 # homeassistant.components.esphome
-aioesphomeapi==46.30.0
+aioesphomeapi==46.34.0
 
 # homeassistant.components.mijn_farmad_apotheek
 aiofarmad==0.6.7
@@ -429,7 +429,7 @@ aiopulse==0.4.7
 aiopurpleair==2025.08.1
 
 # homeassistant.components.hunterdouglas_powerview
-aiopvapi==3.4.2
+aiopvapi==3.4.3
 
 # homeassistant.components.lidarr
 # homeassistant.components.radarr
@@ -549,7 +549,7 @@ airgradient==0.11.0
 airly==1.1.0
 
 # homeassistant.components.airos
-airos==0.6.15
+airos==0.7.0
 
 # homeassistant.components.airpatrol
 airpatrol==0.1.0
@@ -791,9 +791,6 @@ brother==7.0.0
 
 # homeassistant.components.brottsplatskartan
 brottsplatskartan==1.0.5
-
-# homeassistant.components.brunt
-brunt==1.2.0
 
 # homeassistant.components.bthome
 bthome-ble==3.25.0
@@ -1081,7 +1078,7 @@ fing_agent_api==1.1.0
 fints==3.1.0
 
 # homeassistant.components.fish_audio
-fish-audio-sdk==1.1.0
+fish-audio-sdk==1.13.0
 
 # homeassistant.components.fivem
 fivem-api==0.1.2
@@ -2901,7 +2898,7 @@ python-ripple-api==0.0.3
 python-roborock==7.26.1
 
 # homeassistant.components.smarttub
-python-smarttub==0.0.47
+python-smarttub==0.0.50
 
 # homeassistant.components.systemnexa2
 python-sn2==0.4.0
@@ -3650,7 +3647,7 @@ zamg==0.5.0
 zcc-helper==3.8
 
 # homeassistant.components.zendure
-zendure==0.3.1
+zendure==0.3.2
 
 # homeassistant.components.zeroconf
 zeroconf==0.154.0

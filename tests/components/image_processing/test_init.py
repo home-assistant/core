@@ -1,6 +1,8 @@
 """The tests for the image_processing component."""
 
 from collections.abc import Callable, Generator
+from enum import StrEnum
+from types import ModuleType
 from unittest.mock import PropertyMock, patch
 
 import pytest
@@ -10,6 +12,7 @@ from pytest_homeassistant.common import (
     MockPlatform,
     assert_setup_component,
     async_capture_events,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -17,6 +20,10 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components import http, image_processing as ip
+from homeassistant.components.image_processing import (
+    ImageProcessingEntityStateAttribute,
+    ImageProcessingService,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow
 from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
@@ -214,6 +221,39 @@ async def test_update_missing_camera(
         await hass.async_block_till_done()
 
     assert "No camera entity id was set by the image processing entity" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(ip, id="image_processing"),
+        pytest.param(ip.const, id="image_processing.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(
+            ImageProcessingEntityStateAttribute.FACES, "ATTR_", id="ATTR_FACES"
+        ),
+        pytest.param(
+            ImageProcessingEntityStateAttribute.TOTAL_FACES,
+            "ATTR_",
+            id="ATTR_TOTAL_FACES",
+        ),
+        pytest.param(ImageProcessingService.SCAN, "SERVICE_", id="SERVICE_SCAN"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
 
 
 TEST_DOMAIN = "test"
