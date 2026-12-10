@@ -23,6 +23,7 @@ Error handling pattern for reauth:
   → raise ConfigEntryAuthFailed
 - V1 API: catch GrowattV1ApiError with error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE
   → raise ConfigEntryAuthFailed
+- Rate limit → ConfigEntryNotReady (setup) or UpdateFailed (coordinator)
 - All other errors → ConfigEntryError (setup) or UpdateFailed (coordinator)
 """
 
@@ -59,6 +60,7 @@ from .const import (
     DOMAIN,
     LOGIN_INVALID_AUTH_CODE,
     PLATFORMS,
+    RATE_LIMIT_RETRY_AFTER,
     SUPPORTED_DEVICE_TYPES,
     V1_DEVICE_TYPES,
 )
@@ -173,12 +175,9 @@ async def async_migrate_entry(
                     plant_info = await hass.async_add_executor_job(
                         api.plant_list, login_response["user"]["id"]
                     )
-                except (
-                    ConfigEntryError,
-                    RequestException,
-                    JSONDecodeError,
-                    growattServer.GrowattRateLimitError,
-                ) as ex:
+                except growattServer.GrowattRateLimitError as ex:
+                    raise _rate_limit_not_ready() from ex
+                except (ConfigEntryError, RequestException, JSONDecodeError) as ex:
                     raise ConfigEntryNotReady(
                         translation_domain=DOMAIN,
                         translation_key="migration_plant_id_failed",
@@ -217,6 +216,15 @@ async def async_migrate_entry(
         _LOGGER.debug("Migration completed to version %s.%s", config_entry.version, 1)
 
 
+def _rate_limit_not_ready() -> ConfigEntryNotReady:
+    """Return the error that delays setup after a Classic API rate limit."""
+    return ConfigEntryNotReady(
+        translation_domain=DOMAIN,
+        translation_key="rate_limit_exceeded",
+        retry_after=RATE_LIMIT_RETRY_AFTER.total_seconds(),
+    )
+
+
 async def _create_api_and_login(
     hass: HomeAssistant, username: str, password: str, url: str
 ) -> tuple[growattServer.GrowattApi, dict]:
@@ -249,11 +257,7 @@ def _login_classic_api(
             translation_placeholders={"error": str(ex)},
         ) from ex
     except growattServer.GrowattRateLimitError as ex:
-        raise ConfigEntryError(
-            translation_domain=DOMAIN,
-            translation_key="login_failed",
-            translation_placeholders={"message": ex.error_code},
-        ) from ex
+        raise _rate_limit_not_ready() from ex
 
     if not login_response.get("success"):
         msg = login_response.get("msg", "Unknown error")
@@ -381,11 +385,7 @@ async def async_setup_entry(
                 translation_placeholders={"error": str(ex)},
             ) from ex
         except growattServer.GrowattRateLimitError as ex:
-            raise ConfigEntryError(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-                translation_placeholders={"error": ex.error_code},
-            ) from ex
+            raise _rate_limit_not_ready() from ex
     else:
         raise ConfigEntryError(
             translation_domain=DOMAIN,

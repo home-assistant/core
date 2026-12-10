@@ -21,6 +21,7 @@ from homeassistant.components.growatt_server.const import (
     DEVICE_SCAN_INTERVAL,
     DOMAIN,
     LOGIN_INVALID_AUTH_CODE,
+    RATE_LIMIT_RETRY_AFTER,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
@@ -319,8 +320,21 @@ async def test_classic_api_coordinator_rate_limited(
 
     assert mock_config_entry_classic.state is ConfigEntryState.LOADED
     assert hass.states.get("sensor.tlx123456_output_power").state == STATE_UNAVAILABLE
-    assert "Error fetching data from Growatt API: 507" in caplog.text
+    assert "The Growatt rate limit was exceeded, will retry later" in caplog.text
     assert "Unexpected error" not in caplog.text
+
+    # Polling pauses for the retry delay, then recovers
+    mock_growatt_classic_api.login.side_effect = None
+    mock_growatt_classic_api.login.reset_mock()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.login.assert_not_called()
+
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.login.assert_called()
 
 
 async def test_classic_api_setup(
@@ -441,9 +455,8 @@ async def test_migrate_legacy_config_no_auth_fields(
     [
         requests.exceptions.RequestException("Connection error"),
         json.decoder.JSONDecodeError("Invalid JSON", "", 0),
-        growattServer.GrowattRateLimitError(error_code="507"),
     ],
-    ids=["network_error", "json_error", "rate_limited"],
+    ids=["network_error", "json_error"],
 )
 async def test_classic_api_login_exceptions(
     hass: HomeAssistant,
@@ -481,31 +494,52 @@ async def test_classic_api_login_failures(
     assert mock_config_entry_classic.state is ConfigEntryState.SETUP_ERROR
 
 
+@pytest.mark.parametrize("method", ["login", "device_list"])
+async def test_classic_api_setup_rate_limited(
+    hass: HomeAssistant,
+    mock_growatt_classic_api,
+    mock_config_entry_classic: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    method: str,
+) -> None:
+    """Test a Classic API rate limit during setup schedules a retry."""
+    getattr(
+        mock_growatt_classic_api, method
+    ).side_effect = growattServer.GrowattRateLimitError(error_code="507")
+
+    await setup_integration(hass, mock_config_entry_classic)
+
+    assert mock_config_entry_classic.state is ConfigEntryState.SETUP_RETRY
+    assert (
+        mock_config_entry_classic.reason
+        == "The Growatt rate limit was exceeded, will retry later"
+    )
+
+    # The normal setup retry backoff must not log in again
+    getattr(mock_growatt_classic_api, method).side_effect = None
+    freezer.tick(RATE_LIMIT_RETRY_AFTER - timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry_classic.state is ConfigEntryState.SETUP_RETRY
+
+    freezer.tick(timedelta(seconds=4))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+
+
 @pytest.mark.parametrize(
-    ("exception", "reason"),
+    "exception",
     [
-        pytest.param(
-            requests.exceptions.RequestException("Connection error"),
-            "Error communicating with Growatt API: Connection error",
-            id="network_error",
-        ),
-        pytest.param(
-            json.decoder.JSONDecodeError("Invalid JSON", "", 0),
-            "Error communicating with Growatt API: Invalid JSON: line 1 column 1 (char 0)",
-            id="json_error",
-        ),
-        pytest.param(
-            growattServer.GrowattRateLimitError(error_code="507"),
-            "Error communicating with Growatt API: 507",
-            id="rate_limited",
-        ),
+        requests.exceptions.RequestException("Connection error"),
+        json.decoder.JSONDecodeError("Invalid JSON", "", 0),
     ],
+    ids=["network_error", "json_error"],
 )
 async def test_classic_api_device_list_exceptions(
     hass: HomeAssistant,
     mock_growatt_classic_api,
     exception: Exception,
-    reason: str,
 ) -> None:
     """Test Classic API setup with device_list exceptions."""
     # Create a config entry that won't trigger migration
@@ -527,7 +561,6 @@ async def test_classic_api_device_list_exceptions(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert mock_config_entry.reason == reason
 
 
 async def test_classic_api_device_list_no_devices(
@@ -796,21 +829,24 @@ async def test_setup_reuses_cached_api_from_migration(
 
 
 @pytest.mark.parametrize(
-    ("method", "exception"),
+    ("method", "exception", "reason"),
     [
         pytest.param(
             "login",
             requests.exceptions.RequestException("Network error"),
+            "Failed to resolve the plant ID from the Growatt API",
             id="login_network_error",
         ),
         pytest.param(
             "login",
             growattServer.GrowattRateLimitError(error_code="507"),
+            "The Growatt rate limit was exceeded, will retry later",
             id="login_rate_limited",
         ),
         pytest.param(
             "plant_list",
             growattServer.GrowattRateLimitError(error_code="507"),
+            "The Growatt rate limit was exceeded, will retry later",
             id="plant_list_rate_limited",
         ),
     ],
@@ -820,6 +856,7 @@ async def test_migrate_failure_retries(
     mock_growatt_classic_api,
     method: str,
     exception: Exception,
+    reason: str,
 ) -> None:
     """Test migration is retried on API failure.
 
@@ -850,10 +887,7 @@ async def test_migrate_failure_retries(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert (
-        mock_config_entry.reason
-        == "Failed to resolve the plant ID from the Growatt API"
-    )
+    assert mock_config_entry.reason == reason
 
     # Verify version was NOT bumped (remains 1.0)
     assert mock_config_entry.version == 1

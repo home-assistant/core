@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_URL,
     DOMAIN,
     LOGIN_INVALID_AUTH_CODE,
+    RATE_LIMIT_RETRY_AFTER,
     V1_DEVICE_TYPES,
 )
 from .models import GrowattRuntimeData
@@ -405,8 +406,8 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except growattServer.GrowattRateLimitError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
-                translation_key="fetch_data_failed",
-                translation_placeholders={"error": err.error_code},
+                translation_key="rate_limit_exceeded",
+                retry_after=RATE_LIMIT_RETRY_AFTER.total_seconds(),
             ) from err
 
     def request_device_list_scan(self) -> None:
