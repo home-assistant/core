@@ -1845,6 +1845,55 @@ async def test_discovery_update_queued_until_initial_state(
     assert events[1].data["new_state"].attributes["friendly_name"] == "Milk"
 
 
+async def test_device_discovery_queued_update_keeps_other_components(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test a queued update of a component does not skip the other components."""
+    await mqtt_mock_entry()
+    add_started = asyncio.Event()
+    allow_add = asyncio.Event()
+    original_async_added_to_hass = MqttEntity.async_added_to_hass
+
+    async def _blocked_async_added_to_hass(self: MqttEntity) -> None:
+        add_started.set()
+        await allow_add.wait()
+        await original_async_added_to_hass(self)
+
+    device_config = {
+        "dev": {"ids": ["0AFFD2"], "name": "Test device"},
+        "o": {"name": "Foo2Mqtt"},
+        "cmps": {
+            "beer": {
+                "p": "binary_sensor",
+                "name": "Beer",
+                "stat_t": "test-topic",
+                "uniq_id": "beer",
+            }
+        },
+    }
+    with patch.object(MqttEntity, "async_added_to_hass", _blocked_async_added_to_hass):
+        async_fire_mqtt_message(
+            hass, TEST_DEVICE_DISCOVERY_TOPIC, json.dumps(device_config)
+        )
+        await add_started.wait()
+
+        # The update of the beer sensor is queued while it is added
+        device_config["cmps"]["milk"] = {
+            "p": "binary_sensor",
+            "name": "Milk",
+            "stat_t": "test-topic",
+            "uniq_id": "milk",
+        }
+        async_fire_mqtt_message(
+            hass, TEST_DEVICE_DISCOVERY_TOPIC, json.dumps(device_config)
+        )
+        allow_add.set()
+        await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.test_device_beer") is not None
+    assert hass.states.get("binary_sensor.test_device_milk") is not None
+
+
 async def test_duplicate_removal(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,

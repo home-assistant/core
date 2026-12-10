@@ -576,6 +576,47 @@ async def test_setpoint_thermostat_celsius_not_rounded(
     )
 
 
+@pytest.mark.usefixtures("integration")
+@pytest.mark.parametrize(
+    ("unit_system", "setpoint_metadata", "expected"),
+    [
+        # A freezer thermostat with max 0 C must not fall back to the 50 C default
+        (METRIC_SYSTEM, {"unit": "°C", "min": -20, "max": 0}, (-20, 0)),
+        # Min 0 F must not fall back to the 0 C (32 F) default
+        (US_CUSTOMARY_SYSTEM, {"unit": "°F", "min": 0, "max": 90}, (0, 90)),
+    ],
+)
+async def test_setpoint_zero_limit(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    unit_system: UnitSystem,
+    setpoint_metadata: dict[str, Any],
+    expected: tuple[float, float],
+) -> None:
+    """Test a setpoint limit of zero is used instead of the default limit."""
+    hass.config.units = unit_system
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    heating_setpoint = next(
+        value_data
+        for value_data in node_state["values"]
+        if value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+        and value_data["propertyKey"] == 1
+    )
+    heating_setpoint["value"] = 0
+    heating_setpoint["metadata"].update(setpoint_metadata)
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP],
+        state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP],
+    ) == expected
+
+
 async def test_thermostat_v2_turn_on_after_off(
     hass: HomeAssistant, client, climate_radio_thermostat_ct100_plus, integration
 ) -> None:
