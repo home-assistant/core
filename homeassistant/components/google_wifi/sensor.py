@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from googlewifiapi import GoogleWifiStatus
 import probatio
@@ -53,6 +53,7 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
     """Describes GoogleWifi sensor entity."""
 
     value_fn: Callable[[GoogleWifiStatus], bool | datetime | float | str | None]
+    name: str
 
 
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
@@ -183,8 +184,6 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         """Initialize a Google Wifi sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        if TYPE_CHECKING:
-            assert isinstance(description.name, str)
         self._attr_name = f"{coordinator.config_entry.title} {description.name}"
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
 
