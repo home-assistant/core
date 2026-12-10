@@ -11,6 +11,7 @@ from collections.abc import (
 )
 from contextlib import suppress
 from copy import deepcopy
+from enum import StrEnum
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -82,7 +83,6 @@ from .const import (
     SIGNAL_STATUS_CHANGED,
     STATUS_RUNNING,
     VIDEO_CODEC_COPY,
-    SuggestionReason,
     Unmatched,
 )
 from .models import (
@@ -151,6 +151,13 @@ RECONCILE_COOLDOWN = 1
 PAIRING_CODE_TIMEOUT = 10
 # Seconds a burst of changes may take before the Apple Home page hears of it
 NOTIFY_COOLDOWN = 0.2
+
+
+class SuggestionReason(StrEnum):
+    """Why Home Assistant suggests pairing an entity on its own."""
+
+    NOT_SHARED = "not_shared"
+    ON_BRIDGE = "on_bridge"
 
 
 def accessory_entity_id(entry: HomeKitConfigEntry) -> str | None:
@@ -702,8 +709,10 @@ class AppleHomeManager:
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
         try:
-            for entry in self._bridge_entries():
-                await self._async_convert(entry)
+            # Rule changes wait, so a failed conversion does not undo them
+            async with self._lock:
+                for entry in self._bridge_entries():
+                    await self._async_convert(entry)
         finally:
             # Bridges wait for this, also when a conversion was cut short
             self._converted.set()
@@ -1486,8 +1495,13 @@ class AppleHomeManager:
         return f"{FIRST_BRIDGE_NAME} {len(taken) + 1}"
 
     async def async_remove_entry(self, entry_id: str) -> None:
-        """Remove the entry of a bridge, unless the user just did."""
+        """Remove the entry of a bridge, unless the user just did.
+
+        Raises when it does not stop, as removing it would leave it running.
+        """
         with suppress(UnknownEntry):
+            if not await self.hass.config_entries.async_unload(entry_id):
+                raise HomeAssistantError(f"HomeKit bridge {entry_id} did not stop")
             await self.hass.config_entries.async_remove(entry_id)
 
     async def _async_create_entry(
