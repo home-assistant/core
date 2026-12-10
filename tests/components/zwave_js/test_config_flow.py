@@ -8747,11 +8747,15 @@ async def test_remove_entry_waits_for_app_config_restore_of_kept_flow_closed_dur
     restart_addon.side_effect = None
     # The user closes the kept flow, which starts the second restore
     hass.config_entries.flow.async_abort(kept_flow_id)
+
+    assert restores_started == 2
+
     restores_done[0].set()
+    # Let the first restore finish and the removal resume from its wait
+    await asyncio.sleep(0)
     await asyncio.sleep(0)
     await asyncio.sleep(0)
 
-    assert restores_started == 2
     # The removal waits for the second restore too
     assert not remove_task.done()
 
@@ -8908,19 +8912,16 @@ async def test_usb_rediscovery_after_reconfigure_reverting_app_config_when_entry
     await _async_usb_discovery(hass)
     flow_id = await _async_start_addon_reconfigure(hass, integration)
     mock_set_addon_options = set_addon_options.side_effect
+    revert_done = asyncio.Event()
 
-    async def remove_entry_during_revert(
-        addon_slug: str, options: AddonsOptions
-    ) -> None:
-        set_addon_options.side_effect = mock_set_addon_options
-        await hass.config_entries.async_remove(integration.entry_id)
-        # The revert lands after the removal
+    async def blocked_revert(addon_slug: str, options: AddonsOptions) -> None:
+        await revert_done.wait()
         await mock_set_addon_options(addon_slug, options)
 
     async def fail_restart(addon_slug: str) -> None:
         # The revert writes the app config next
         restart_addon.side_effect = None
-        set_addon_options.side_effect = remove_entry_during_revert
+        set_addon_options.side_effect = blocked_revert
         raise SupervisorError
 
     restart_addon.side_effect = fail_restart
@@ -8932,7 +8933,24 @@ async def test_usb_rediscovery_after_reconfigure_reverting_app_config_when_entry
     assert result["step_id"] == "start_addon"
 
     await hass.async_block_till_done()
-    result = await hass.config_entries.flow.async_configure(flow_id)
+    revert_task = hass.async_create_task(
+        hass.config_entries.flow.async_configure(flow_id)
+    )
+    await asyncio.sleep(0)
+
+    assert set_addon_options.call_count == 2
+
+    remove_task = hass.async_create_task(
+        hass.config_entries.async_remove(integration.entry_id)
+    )
+    await asyncio.sleep(0)
+
+    # The removal keeps the flow reverting the app config and waits for the revert
+    assert not remove_task.done()
+
+    revert_done.set()
+    result = await revert_task
+    await remove_task
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "addon_start_failed"
