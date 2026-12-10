@@ -6,6 +6,8 @@ Classic API (username/password):
 - Authenticates via api.login(), which returns a dict with a "success" key.
 - Auth failure is signalled by success=False and msg="502" (LOGIN_INVALID_AUTH_CODE).
 - A failed login does NOT raise an exception — the return value must be checked.
+  Rate limiting is the exception: a msg="507" response raises
+  GrowattRateLimitError, on login and on any other call.
 - The coordinator calls api.login() on every update cycle to maintain the session.
 
 Open API V1 (API token):
@@ -171,7 +173,12 @@ async def async_migrate_entry(
                     plant_info = await hass.async_add_executor_job(
                         api.plant_list, login_response["user"]["id"]
                     )
-                except (ConfigEntryError, RequestException, JSONDecodeError) as ex:
+                except (
+                    ConfigEntryError,
+                    RequestException,
+                    JSONDecodeError,
+                    growattServer.GrowattRateLimitError,
+                ) as ex:
                     raise ConfigEntryNotReady(
                         translation_domain=DOMAIN,
                         translation_key="migration_plant_id_failed",
@@ -240,6 +247,12 @@ def _login_classic_api(
             translation_domain=DOMAIN,
             translation_key="communication_error",
             translation_placeholders={"error": str(ex)},
+        ) from ex
+    except growattServer.GrowattRateLimitError as ex:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="login_failed",
+            translation_placeholders={"message": ex.error_code},
         ) from ex
 
     if not login_response.get("success"):

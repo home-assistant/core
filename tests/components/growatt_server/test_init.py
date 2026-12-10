@@ -284,6 +284,45 @@ async def test_classic_api_coordinator_auth_failed_triggers_reauth(
     assert hass.states.get("sensor.tlx123456_output_power").state == STATE_UNAVAILABLE
 
 
+async def test_classic_api_coordinator_rate_limited(
+    hass: HomeAssistant,
+    mock_growatt_classic_api,
+    mock_config_entry_classic: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a rate-limited classic API login fails the update without a traceback."""
+    mock_growatt_classic_api.device_list.return_value = [
+        {"deviceSn": "TLX123456", "deviceType": "tlx"}
+    ]
+    mock_growatt_classic_api.plant_info.return_value = {
+        "deviceList": [],
+        "totalEnergy": 1250.0,
+        "todayEnergy": 12.5,
+        "invTodayPpv": 2500,
+        "plantMoneyText": "123.45/USD",
+    }
+    mock_growatt_classic_api.tlx_detail.return_value = {
+        "data": {"deviceSn": "TLX123456"}
+    }
+
+    await setup_integration(hass, mock_config_entry_classic)
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+
+    mock_growatt_classic_api.login.side_effect = growattServer.GrowattRateLimitError(
+        error_code="507"
+    )
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.tlx123456_output_power").state == STATE_UNAVAILABLE
+    assert "Error fetching data from Growatt API: 507" in caplog.text
+    assert "Unexpected error" not in caplog.text
+
+
 async def test_classic_api_setup(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -402,8 +441,9 @@ async def test_migrate_legacy_config_no_auth_fields(
     [
         requests.exceptions.RequestException("Connection error"),
         json.decoder.JSONDecodeError("Invalid JSON", "", 0),
+        growattServer.GrowattRateLimitError(error_code="507"),
     ],
-    ids=["network_error", "json_error"],
+    ids=["network_error", "json_error", "rate_limited"],
 )
 async def test_classic_api_login_exceptions(
     hass: HomeAssistant,
@@ -741,9 +781,31 @@ async def test_setup_reuses_cached_api_from_migration(
     assert mock_config_entry.entry_id not in _CACHED_APIS
 
 
+@pytest.mark.parametrize(
+    ("method", "exception"),
+    [
+        pytest.param(
+            "login",
+            requests.exceptions.RequestException("Network error"),
+            id="login_network_error",
+        ),
+        pytest.param(
+            "login",
+            growattServer.GrowattRateLimitError(error_code="507"),
+            id="login_rate_limited",
+        ),
+        pytest.param(
+            "plant_list",
+            growattServer.GrowattRateLimitError(error_code="507"),
+            id="plant_list_rate_limited",
+        ),
+    ],
+)
 async def test_migrate_failure_retries(
     hass: HomeAssistant,
     mock_growatt_classic_api,
+    method: str,
+    exception: Exception,
 ) -> None:
     """Test migration is retried on API failure.
 
@@ -767,10 +829,7 @@ async def test_migrate_failure_retries(
         minor_version=0,
     )
 
-    # Mock API failure (e.g., network error during login)
-    mock_growatt_classic_api.login.side_effect = requests.exceptions.RequestException(
-        "Network error"
-    )
+    getattr(mock_growatt_classic_api, method).side_effect = exception
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)

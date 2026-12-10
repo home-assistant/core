@@ -402,6 +402,12 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="fetch_data_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+        except growattServer.GrowattRateLimitError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="fetch_data_failed",
+                translation_placeholders={"error": err.error_code},
+            ) from err
 
     def request_device_list_scan(self) -> None:
         """Request that the next _sync_update_data also fetches the device list.
