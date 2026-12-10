@@ -10,6 +10,7 @@ from homeassistant.helpers import config_validation as cv, service
 
 from .const import DOMAIN
 from .coordinator import FullyKioskDataUpdateCoordinator
+from .helpers import fully_kiosk_exception_handler
 
 
 class FullyKioskService(StrEnum):
@@ -41,12 +42,14 @@ async def _collect_coordinators(
     ]
 
 
+@fully_kiosk_exception_handler
 async def _async_load_url(call: ServiceCall) -> None:
     """Load a URL on the Fully Kiosk Browser."""
     for coordinator in await _collect_coordinators(call):
         await coordinator.fully.loadUrl(call.data[FullyKioskServiceArgument.URL])
 
 
+@fully_kiosk_exception_handler
 async def _async_start_app(call: ServiceCall) -> None:
     """Start an app on the device."""
     for coordinator in await _collect_coordinators(call):
@@ -55,6 +58,7 @@ async def _async_start_app(call: ServiceCall) -> None:
         )
 
 
+@fully_kiosk_exception_handler
 async def _async_set_config(call: ServiceCall) -> None:
     """Set a Fully Kiosk Browser config value on the device."""
     for coordinator in await _collect_coordinators(call):

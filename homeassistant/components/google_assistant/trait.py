@@ -187,6 +187,7 @@ TRAIT_LOCK_UNLOCK = f"{PREFIX_TRAITS}LockUnlock"
 TRAIT_MEDIA_STATE = f"{PREFIX_TRAITS}MediaState"
 TRAIT_MODES = f"{PREFIX_TRAITS}Modes"
 TRAIT_OBJECT_DETECTION = f"{PREFIX_TRAITS}ObjectDetection"
+TRAIT_OCCUPANCY_SENSING = f"{PREFIX_TRAITS}OccupancySensing"
 TRAIT_ON_OFF = f"{PREFIX_TRAITS}OnOff"
 TRAIT_OPEN_CLOSE = f"{PREFIX_TRAITS}OpenClose"
 TRAIT_SCENE = f"{PREFIX_TRAITS}Scene"
@@ -3213,3 +3214,38 @@ class SensorStateTrait(_Trait):
         return create_sensor_state(
             binary_sensor_data[0], current_state=binary_sensor_data[1][value]
         )
+
+
+@register_trait
+class OccupancySensingTrait(_Trait):
+    """Trait to report occupancy.
+
+    https://developers.home.google.com/cloud-to-cloud/traits/occupancysensing
+    """
+
+    name = TRAIT_OCCUPANCY_SENSING
+    commands: list[str] = []
+
+    @staticmethod
+    @override
+    def supported(domain, features, device_class, _) -> bool:
+        """Test if state is supported."""
+        return domain == BINARY_SENSOR_DOMAIN and device_class in (
+            binary_sensor.BinarySensorDeviceClass.MOTION,
+            binary_sensor.BinarySensorDeviceClass.OCCUPANCY,
+        )
+
+    @override
+    def sync_attributes(self) -> dict[str, Any]:
+        """Return OccupancySensing attributes for a sync request."""
+        # The detection method is unknown, so no sensor configuration is sent.
+        return {}
+
+    @override
+    def query_attributes(self) -> dict[str, Any]:
+        """Return OccupancySensing query attributes."""
+        occupancy = {
+            STATE_ON: "OCCUPIED",
+            STATE_OFF: "UNOCCUPIED",
+        }.get(self.state.state, "UNKNOWN_OCCUPANCY_STATE")
+        return {"occupancy": occupancy}

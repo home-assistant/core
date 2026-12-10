@@ -23,8 +23,6 @@ from homeassistant.util.json import JsonValueType
 
 from .browse_media import SearchMedia
 from .const import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     DOMAIN,
     INTENT_MEDIA_NEXT,
     INTENT_MEDIA_PAUSE,
@@ -193,8 +191,8 @@ class MediaSearchTool(Tool):
             {
                 "title": item.title,
                 "media_class": item.media_class,
-                ATTR_MEDIA_CONTENT_TYPE: item.media_content_type,
-                ATTR_MEDIA_CONTENT_ID: item.media_content_id,
+                "media_content_type": item.media_content_type,
+                "media_content_id": item.media_content_id,
                 "can_play": item.can_play,
                 "can_search": item.can_search,
             }
