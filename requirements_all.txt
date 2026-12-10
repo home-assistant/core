@@ -1704,7 +1704,7 @@ microBeesPy==0.3.5
 midea-local==15.5.0
 
 # homeassistant.components.mill
-mill-local==0.5.0
+mill-local==0.8.1
 
 # homeassistant.components.mill
 millheater==0.14.1
