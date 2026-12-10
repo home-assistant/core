@@ -567,7 +567,7 @@ async def ws_entry_update(
     if (entry := _get_entry(hass, connection, msg)) is None:
         return
     data = _with_name_and_port(entry.data)
-    old_port = data[CONF_PORT]
+    old_name, old_port = data[CONF_NAME], data[CONF_PORT]
     options = dict(entry.options)
     for key in (CONF_NAME, CONF_PORT, CONF_IP_ADDRESS, CONF_ADVERTISE_IP):
         if key in msg:
@@ -614,12 +614,17 @@ async def ws_entry_update(
         for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
         if other.entry_id != entry.entry_id
     ]
-    if any(other.get(CONF_NAME) == data[CONF_NAME] for other in others):
+    # Only what changes, so a clash from before does not block other edits
+    if data[CONF_NAME] != old_name and any(
+        other.get(CONF_NAME) == data[CONF_NAME] for other in others
+    ):
         connection.send_error(
             msg["id"], ERR_NAME_IN_USE, "Another bridge or accessory has this name"
         )
         return
-    if any(other.get(CONF_PORT) == data[CONF_PORT] for other in others):
+    if data[CONF_PORT] != old_port and any(
+        other.get(CONF_PORT) == data[CONF_PORT] for other in others
+    ):
         connection.send_error(
             msg["id"], ERR_PORT_IN_USE, "Another bridge or accessory uses this port"
         )
