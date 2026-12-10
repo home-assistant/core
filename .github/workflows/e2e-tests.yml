@@ -70,7 +70,7 @@ jobs:
           package_json_file: tests/e2e/package.json
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
           cache: pnpm

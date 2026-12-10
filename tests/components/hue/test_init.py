@@ -11,11 +11,9 @@ from pytest_homeassistant.common import (
 
 from homeassistant import config_entries
 from homeassistant.components import hue
-from homeassistant.components.hue import DOMAIN
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonArrayType
 
 from .conftest import setup_platform
@@ -46,17 +44,6 @@ def mock_bridge_setup():
         yield mock_bridge.return_value
 
 
-async def test_setup_with_no_config(hass: HomeAssistant) -> None:
-    """Test that we do not discover anything or try to set up a bridge."""
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
-
-    # No flows started
-    assert len(hass.config_entries.flow.async_progress()) == 0
-
-    # No configs stored
-    assert not hass.config_entries.async_entries(hue.DOMAIN)
-
-
 async def test_unload_entry(hass: HomeAssistant, mock_bridge_setup) -> None:
     """Test being able to unload an entry."""
     entry = MockConfigEntry(
@@ -66,7 +53,7 @@ async def test_unload_entry(hass: HomeAssistant, mock_bridge_setup) -> None:
     )
     entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(entry.entry_id) is True
     assert len(mock_bridge_setup.mock_calls) == 1
 
     entry.runtime_data = mock_bridge_setup
@@ -91,7 +78,7 @@ async def test_unload_entry_failed(
     )
     entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(entry.entry_id) is True
 
     entry.runtime_data = mock_bridge_setup
     mock_bridge_setup.async_reset = AsyncMock(return_value=False)
@@ -109,7 +96,7 @@ async def test_setting_unique_id(hass: HomeAssistant, mock_bridge_setup) -> None
         minor_version=2,
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(entry.entry_id) is True
     assert entry.unique_id == "mock-id"
 
 
@@ -124,7 +111,7 @@ async def test_fixing_unique_id_no_other(
         minor_version=2,
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(entry.entry_id) is True
     assert entry.unique_id == "mock-id"
 
 
@@ -146,7 +133,7 @@ async def test_fixing_unique_id_other_ignored(
         minor_version=2,
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(entry.entry_id) is True
     await hass.async_block_till_done()
     assert entry.unique_id == "mock-id"
     assert hass.config_entries.async_entries() == [entry]
@@ -170,7 +157,8 @@ async def test_fixing_unique_id_other_correct(
         minor_version=2,
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+    # Setting up one entry sets up the integration, which sets up both entries.
+    assert await hass.config_entries.async_setup(correct_entry.entry_id)
     await hass.async_block_till_done()
     assert hass.config_entries.async_entries() == [correct_entry]
 
@@ -194,7 +182,7 @@ async def test_fixing_unique_id_other_correct_setup_error(
     entry.add_to_hass(hass)
 
     with patch.object(hass.config_entries, "async_remove", AsyncMock()) as mock_remove:
-        assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+        assert await hass.config_entries.async_setup(entry.entry_id) is False
         await hass.async_block_till_done()
 
     assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
@@ -216,7 +204,7 @@ async def test_bridge_initialization_failed(
     )
     entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(entry.entry_id) is False
     await hass.async_block_till_done()
 
     assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
@@ -252,7 +240,7 @@ async def test_security_vuln_check(hass: HomeAssistant) -> None:
             ),
         ),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
 
     await hass.async_block_till_done()
 

@@ -29,6 +29,7 @@ def create_entry(hass: HomeAssistant, data: dict[str, str] | None = None):
         domain=DOMAIN,
         data=data or CONF_DATA,
         unique_id=MAC,
+        entry_id="01J0BC4QM2YBRP6H5G933CETI8",
     )
     entry.add_to_hass(hass)
     return entry

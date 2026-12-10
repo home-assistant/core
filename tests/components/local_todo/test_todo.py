@@ -15,13 +15,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.local_todo.store import LocalTodoListStore
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
 from homeassistant.const import TargetKey
@@ -111,7 +106,7 @@ async def test_add_item_write_error(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "replace batteries"},
+            {TodoServiceArgument.ITEM: "replace batteries"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -127,19 +122,25 @@ async def test_add_item_write_error(
     ("item_data", "expected_item_data"),
     [
         ({}, EXPECTED_ADD_ITEM),
-        ({ATTR_DUE_DATE: "2023-11-17"}, {**EXPECTED_ADD_ITEM, "due": "2023-11-17"}),
         (
-            {ATTR_DUE_DATETIME: "2023-11-17T11:30:00+00:00"},
+            {TodoServiceArgument.DUE_DATE: "2023-11-17"},
+            {**EXPECTED_ADD_ITEM, "due": "2023-11-17"},
+        ),
+        (
+            {TodoServiceArgument.DUE_DATETIME: "2023-11-17T11:30:00+00:00"},
             {**EXPECTED_ADD_ITEM, "due": "2023-11-17T05:30:00-06:00"},
         ),
         (
-            {ATTR_DESCRIPTION: "Additional detail"},
+            {TodoServiceArgument.DESCRIPTION: "Additional detail"},
             {**EXPECTED_ADD_ITEM, "description": "Additional detail"},
         ),
-        ({ATTR_DESCRIPTION: ""}, {**EXPECTED_ADD_ITEM, "description": ""}),
-        ({ATTR_DESCRIPTION: None}, EXPECTED_ADD_ITEM),
         (
-            {ATTR_ITEM: "测试主卧清扫"},
+            {TodoServiceArgument.DESCRIPTION: ""},
+            {**EXPECTED_ADD_ITEM, "description": ""},
+        ),
+        ({TodoServiceArgument.DESCRIPTION: None}, EXPECTED_ADD_ITEM),
+        (
+            {TodoServiceArgument.ITEM: "测试主卧清扫"},
             {**EXPECTED_ADD_ITEM, "summary": "测试主卧清扫"},
         ),
     ],
@@ -161,7 +162,7 @@ async def test_add_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "replace batteries", **item_data},
+        {TodoServiceArgument.ITEM: "replace batteries", **item_data},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -182,12 +183,15 @@ async def test_add_item(
     ("item_data", "expected_item_data"),
     [
         ({}, {}),
-        ({ATTR_DUE_DATE: "2023-11-17"}, {"due": "2023-11-17"}),
+        ({TodoServiceArgument.DUE_DATE: "2023-11-17"}, {"due": "2023-11-17"}),
         (
             {"due_datetime": "2023-11-17T11:30:00+00:00"},
             {"due": "2023-11-17T05:30:00-06:00"},
         ),
-        ({ATTR_DESCRIPTION: "Additional detail"}, {"description": "Additional detail"}),
+        (
+            {TodoServiceArgument.DESCRIPTION: "Additional detail"},
+            {"description": "Additional detail"},
+        ),
     ],
 )
 async def test_remove_item(
@@ -201,7 +205,7 @@ async def test_remove_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "replace batteries", **item_data},
+        {TodoServiceArgument.ITEM: "replace batteries", **item_data},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -221,7 +225,7 @@ async def test_remove_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: [items[0]["uid"]]},
+        {TodoServiceArgument.ITEM: [items[0]["uid"]]},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -244,7 +248,7 @@ async def test_bulk_remove(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: f"soda #{i}"},
+            {TodoServiceArgument.ITEM: f"soda #{i}"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -260,7 +264,7 @@ async def test_bulk_remove(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: uids},
+        {TodoServiceArgument.ITEM: uids},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -283,7 +287,7 @@ EXPECTED_UPDATE_ITEM = {
     ("item_data", "expected_item_data", "expected_state"),
     [
         (
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             {
                 **EXPECTED_UPDATE_ITEM,
                 "status": "completed",
@@ -292,17 +296,17 @@ EXPECTED_UPDATE_ITEM = {
             "0",
         ),
         (
-            {ATTR_DUE_DATE: "2023-11-17"},
+            {TodoServiceArgument.DUE_DATE: "2023-11-17"},
             {**EXPECTED_UPDATE_ITEM, "due": "2023-11-17"},
             "1",
         ),
         (
-            {ATTR_DUE_DATETIME: "2023-11-17T11:30:00+00:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2023-11-17T11:30:00+00:00"},
             {**EXPECTED_UPDATE_ITEM, "due": "2023-11-17T05:30:00-06:00"},
             "1",
         ),
         (
-            {ATTR_DESCRIPTION: "Additional detail"},
+            {TodoServiceArgument.DESCRIPTION: "Additional detail"},
             {**EXPECTED_UPDATE_ITEM, "description": "Additional detail"},
             "1",
         ),
@@ -322,7 +326,7 @@ async def test_update_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
+        {TodoServiceArgument.ITEM: "soda"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -345,7 +349,7 @@ async def test_update_item(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: item["uid"], **item_data},
+            {TodoServiceArgument.ITEM: item["uid"], **item_data},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -368,7 +372,7 @@ async def test_update_item(
     ("item_data", "expected_item_data"),
     [
         (
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             {
                 "summary": "soda",
                 "status": "completed",
@@ -378,7 +382,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DUE_DATE: "2024-01-02"},
+            {TodoServiceArgument.DUE_DATE: "2024-01-02"},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -387,7 +391,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DUE_DATE: None},
+            {TodoServiceArgument.DUE_DATE: None},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -395,7 +399,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DUE_DATETIME: "2024-01-01 10:30:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2024-01-01 10:30:00"},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -404,7 +408,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DUE_DATETIME: None},
+            {TodoServiceArgument.DUE_DATETIME: None},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -412,7 +416,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DESCRIPTION: "updated description"},
+            {TodoServiceArgument.DESCRIPTION: "updated description"},
             {
                 "summary": "soda",
                 "status": "needs_action",
@@ -421,7 +425,7 @@ async def test_update_item(
             },
         ),
         (
-            {ATTR_DESCRIPTION: None},
+            {TodoServiceArgument.DESCRIPTION: None},
             {"summary": "soda", "status": "needs_action", "due": "2024-01-01"},
         ),
     ],
@@ -449,9 +453,9 @@ async def test_update_existing_field(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
         {
-            ATTR_ITEM: "soda",
-            ATTR_DESCRIPTION: "Additional detail",
-            ATTR_DUE_DATE: "2024-01-01",
+            TodoServiceArgument.ITEM: "soda",
+            TodoServiceArgument.DESCRIPTION: "Additional detail",
+            TodoServiceArgument.DUE_DATE: "2024-01-01",
         },
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -471,7 +475,7 @@ async def test_update_existing_field(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: item["uid"], **item_data},
+            {TodoServiceArgument.ITEM: item["uid"], **item_data},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -497,7 +501,7 @@ async def test_rename(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
+        {TodoServiceArgument.ITEM: "soda"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -517,7 +521,7 @@ async def test_rename(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: item["uid"], ATTR_RENAME: "water"},
+        {TodoServiceArgument.ITEM: item["uid"], TodoServiceArgument.RENAME: "water"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -574,7 +578,7 @@ async def test_move_item(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: f"item {i}"},
+            {TodoServiceArgument.ITEM: f"item {i}"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -620,7 +624,7 @@ async def test_move_item_previous_unknown(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "item 1"},
+        {TodoServiceArgument.ITEM: "item 1"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -783,7 +787,7 @@ async def test_susbcribe(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
+        {TodoServiceArgument.ITEM: "soda"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -816,7 +820,7 @@ async def test_susbcribe(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: uid, ATTR_RENAME: "milk"},
+        {TodoServiceArgument.ITEM: uid, TodoServiceArgument.RENAME: "milk"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -844,7 +848,7 @@ async def test_reset_item_via_update(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
+        {TodoServiceArgument.ITEM: "soda"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -868,7 +872,10 @@ async def test_reset_item_via_update(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: item_uid, ATTR_STATUS: "completed"},
+            {
+                TodoServiceArgument.ITEM: item_uid,
+                TodoServiceArgument.STATUS: "completed",
+            },
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -896,7 +903,10 @@ async def test_reset_item_via_update(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: item_uid, ATTR_STATUS: "needs_action"},
+            {
+                TodoServiceArgument.ITEM: item_uid,
+                TodoServiceArgument.STATUS: "needs_action",
+            },
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -1072,8 +1082,8 @@ async def test_description_newlines_preserved(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
         {
-            ATTR_ITEM: "Item 1",
-            ATTR_DESCRIPTION: description,
+            TodoServiceArgument.ITEM: "Item 1",
+            TodoServiceArgument.DESCRIPTION: description,
         },
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -1087,8 +1097,8 @@ async def test_description_newlines_preserved(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
         {
-            ATTR_ITEM: items[0]["uid"],
-            ATTR_DESCRIPTION: f"Updated\n{description}",
+            TodoServiceArgument.ITEM: items[0]["uid"],
+            TodoServiceArgument.DESCRIPTION: f"Updated\n{description}",
         },
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -1118,8 +1128,8 @@ async def test_crlf_description_preserved_on_reload(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
         {
-            ATTR_ITEM: "Item CRLF",
-            ATTR_DESCRIPTION: "Line 1\r\nLine 2\r\n\r\nLine 3",
+            TodoServiceArgument.ITEM: "Item CRLF",
+            TodoServiceArgument.DESCRIPTION: "Line 1\r\nLine 2\r\n\r\nLine 3",
         },
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,

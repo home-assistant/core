@@ -1,9 +1,12 @@
 """Test the Cloud Google Config."""
 
+from datetime import timedelta
 from http import HTTPStatus
 from unittest.mock import AsyncMock, Mock, PropertyMock, call, patch
 
 from freezegun import freeze_time
+from freezegun.api import FrozenDateTimeFactory
+from hass_nabucasa.google_report_state import ErrorResponse
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -15,7 +18,10 @@ from homeassistant.components.cloud.const import (
     PREF_GOOGLE_ENTITY_CONFIGS,
     PREF_SHOULD_EXPOSE,
 )
-from homeassistant.components.cloud.google_config import CloudGoogleConfig
+from homeassistant.components.cloud.google_config import (
+    NOT_FOUND_SYNC_COOLDOWN,
+    CloudGoogleConfig,
+)
 from homeassistant.components.cloud.prefs import (
     GOOGLE_SETTINGS_VERSION,
     CloudPreferences,
@@ -32,7 +38,11 @@ from homeassistant.const import (
     EntityCategory,
 )
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
@@ -128,6 +138,89 @@ async def test_sync_entities(
     assert await mock_conf.async_sync_entities("mock-user-id") == HTTPStatus.NOT_FOUND
     assert len(mock_conf.async_get_agent_users()) == 0
     assert len(mock_conf._cloud.google_report_state.request_sync.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("error_code", "sync_status", "expected_syncs", "expected_agent_users"),
+    [
+        pytest.param(5, HTTPStatus.NOT_FOUND, 1, 0, id="not_found_unlinked"),
+        pytest.param(5, HTTPStatus.OK, 1, 1, id="not_found_still_linked"),
+        pytest.param(3, HTTPStatus.NOT_FOUND, 0, 1, id="other_error"),
+    ],
+)
+async def test_report_state_not_found_triggers_sync(
+    mock_conf: CloudGoogleConfig,
+    hass: HomeAssistant,
+    error_code: int,
+    sync_status: HTTPStatus,
+    expected_syncs: int,
+    expected_agent_users: int,
+) -> None:
+    """Test a report state NOT_FOUND error schedules a sync to confirm the link."""
+    assert await async_setup_component(hass, "homeassistant", {})
+
+    await mock_conf.async_initialize()
+    await mock_conf.async_connect_agent_user("mock-user-id")
+    agent_user_id = mock_conf.async_get_agent_users()[0]
+
+    mock_conf._cloud.google_report_state.async_send_message = AsyncMock(
+        side_effect=ErrorResponse(error_code, "Requested entity was not found.")
+    )
+    mock_conf._cloud.google_report_state.request_sync = AsyncMock(
+        return_value=Mock(status=sync_status)
+    )
+
+    with freeze_time(utcnow()), patch.object(ga_helpers, "SYNC_DELAY", 0):
+        # Several failed reports schedule a single sync
+        await mock_conf.async_report_state({"devices": {}}, agent_user_id)
+        await mock_conf.async_report_state({"devices": {}}, agent_user_id)
+        async_fire_time_changed(hass, utcnow())
+        await hass.async_block_till_done()
+
+    assert (
+        len(mock_conf._cloud.google_report_state.request_sync.mock_calls)
+        == expected_syncs
+    )
+    assert len(mock_conf.async_get_agent_users()) == expected_agent_users
+
+
+async def test_report_state_not_found_sync_cooldown(
+    mock_conf: CloudGoogleConfig,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test NOT_FOUND errors sync at most once per cooldown while still linked."""
+    assert await async_setup_component(hass, "homeassistant", {})
+
+    await mock_conf.async_initialize()
+    await mock_conf.async_connect_agent_user("mock-user-id")
+    agent_user_id = mock_conf.async_get_agent_users()[0]
+
+    mock_conf._cloud.google_report_state.async_send_message = AsyncMock(
+        side_effect=ErrorResponse(5, "Device ID cannot be found.")
+    )
+    request_sync = mock_conf._cloud.google_report_state.request_sync = AsyncMock(
+        return_value=Mock(status=HTTPStatus.OK)
+    )
+
+    async def report_and_sync() -> None:
+        await mock_conf.async_report_state({"devices": {}}, agent_user_id)
+        freezer.tick(ga_helpers.SYNC_DELAY)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    await report_and_sync()
+    assert len(request_sync.mock_calls) == 1
+
+    # Still within the cooldown
+    freezer.tick(NOT_FOUND_SYNC_COOLDOWN - timedelta(minutes=1))
+    await report_and_sync()
+    assert len(request_sync.mock_calls) == 1
+
+    freezer.tick(timedelta(minutes=1))
+    await report_and_sync()
+    assert len(request_sync.mock_calls) == 2
+    assert mock_conf.async_get_agent_users() == (agent_user_id,)
 
 
 async def test_google_update_expose_trigger_sync(
@@ -276,6 +369,7 @@ async def test_google_entity_registry_sync(
 @pytest.mark.usefixtures("mock_cloud_login")
 async def test_google_device_registry_sync(
     hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     cloud_prefs: CloudPreferences,
@@ -297,8 +391,9 @@ async def test_google_device_registry_sync(
     entity_entry = entity_registry.async_get_or_create(
         "light", "hue", "1234", device_id=device_entry.id, original_name="Light"
     )
+    area = area_registry.async_create("ABCD")
     entity_entry = entity_registry.async_update_entity(
-        entity_entry.entity_id, area_id="ABCD"
+        entity_entry.entity_id, area_id=area.id
     )
 
     with patch.object(config, "async_sync_entities_all"):

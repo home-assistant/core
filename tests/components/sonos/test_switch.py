@@ -15,6 +15,7 @@ from homeassistant.components.sonos.const import (
     DATA_SONOS_DISCOVERY_MANAGER,
     DOMAIN,
     MODEL_SONOS_ARC_ULTRA,
+    MODEL_SONOS_BEAM_ULTRA,
     SCAN_INTERVAL,
 )
 from homeassistant.components.sonos.services import SonosService, SonosServiceArgument
@@ -34,10 +35,7 @@ from homeassistant.components.ssdp import SsdpChange
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_TIME,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -175,6 +173,7 @@ async def test_switch_attributes(
     [
         ("Sonos One SL", ATTR_SPEECH_ENHANCEMENT),
         (MODEL_SONOS_ARC_ULTRA.lower(), ATTR_SPEECH_ENHANCEMENT_ENABLED),
+        (MODEL_SONOS_BEAM_ULTRA.lower(), ATTR_SPEECH_ENHANCEMENT_ENABLED),
     ],
 )
 async def test_switch_speech_enhancement(
@@ -216,8 +215,8 @@ async def test_switch_speech_enhancement(
 @pytest.mark.parametrize(
     ("service", "expected_result"),
     [
-        (SERVICE_TURN_OFF, "0"),
-        (SERVICE_TURN_ON, "1"),
+        (SwitchService.TURN_OFF, "0"),
+        (SwitchService.TURN_ON, "1"),
     ],
 )
 async def test_switch_alarm_turn_on(
@@ -233,7 +232,7 @@ async def test_switch_alarm_turn_on(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.zone_a_daily_alarm_07_00"},
+        {TargetKey.ENTITY_ID: "switch.zone_a_daily_alarm_07_00"},
         blocking=True,
     )
 
@@ -787,7 +786,7 @@ async def test_alarms_multiple_households(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TOGGLE,
-            {ATTR_ENTITY_ID: switch},
+            {TargetKey.ENTITY_ID: switch},
             blocking=True,
         )
         assert alarm_clock_mock.UpdateAlarm.call_count == 2

@@ -17,8 +17,3 @@ SCAN_INTERVAL: Final = timedelta(minutes=15)
 BOUNDARY_REFRESH_DELAY: Final = timedelta(seconds=1)
 
 PLATFORMS: Final = [Platform.BINARY_SENSOR, Platform.SENSOR]
-
-EVENTS_TABLE_URL: Final = (
-    "https://donnees.hydroquebec.com/explore/dataset/evenements-pointe/table/"
-    "?sort=datedebut"
-)
