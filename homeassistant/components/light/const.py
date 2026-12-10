@@ -106,9 +106,11 @@ DEFAULT_MIN_KELVIN = 2000  # 500 mireds
 DEFAULT_MAX_KELVIN = 6535  # 153 mireds
 
 
+# If the light should flash, can be FLASH_SHORT or FLASH_LONG.
 FLASH_SHORT = "short"
 FLASH_LONG = "long"
 
+# Apply an effect to the light, can be EFFECT_COLORLOOP.
 EFFECT_COLORLOOP = "colorloop"
 EFFECT_OFF = "off"
 EFFECT_RANDOM = "random"
@@ -144,25 +146,19 @@ class LightServiceArgument(StrEnum):
     """Store keys for light service arguments."""
 
     BRIGHTNESS = "brightness"
-    """Brightness of the light, 0..255."""
     BRIGHTNESS_PCT = "brightness_pct"
-    """Brightness of the light, as a percentage."""
     BRIGHTNESS_STEP = "brightness_step"
     BRIGHTNESS_STEP_PCT = "brightness_step_pct"
     COLOR_NAME = "color_name"
     COLOR_TEMP_KELVIN = "color_temp_kelvin"
     EFFECT = "effect"
-    """Effect to apply to the light, for example EFFECT_COLORLOOP."""
     FLASH = "flash"
-    """If the light should flash, FLASH_SHORT or FLASH_LONG."""
     HS_COLOR = "hs_color"
     PROFILE = "profile"
-    """Profile name, built-in or defined externally."""
     RGB_COLOR = "rgb_color"
     RGBW_COLOR = "rgbw_color"
     RGBWW_COLOR = "rgbww_color"
     TRANSITION = "transition"
-    """Transition time in seconds to make the change."""
     WHITE = "white"
     XY_COLOR = "xy_color"
 
