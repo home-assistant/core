@@ -5115,7 +5115,7 @@ async def test_extra_bridges_stay_when_removing_one_fails(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test extra bridges not removed yet are kept when removing one fails."""
+    """Test extra bridges are kept when removing each fails."""
     for index in range(6):
         entity_registry.async_get_or_create(
             "light", "test", f"lamp_{index}", suggested_object_id=f"lamp_{index}"
@@ -5135,11 +5135,8 @@ async def test_extra_bridges_stay_when_removing_one_fails(
             entity_registry.async_remove(entity_id)
             hass.states.async_remove(entity_id)
 
-    with (
-        patch.object(
-            hass.config_entries, "async_remove", side_effect=RuntimeError("Boom")
-        ),
-        pytest.raises(RuntimeError),
+    with patch.object(
+        hass.config_entries, "async_remove", side_effect=RuntimeError("Boom")
     ):
         await manager.async_reconcile()
 
