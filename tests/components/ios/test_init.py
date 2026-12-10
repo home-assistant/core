@@ -47,6 +47,23 @@ async def test_yaml_repair_issue(
     assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
 
 
+async def test_repair_issue_kept_for_yaml_after_entry_removal(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test removing the last entry keeps the repair issue while YAML is configured."""
+    config_entry = MockConfigEntry(title="Example", domain=DOMAIN)
+    config_entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+    assert issue_registry.async_get_issue(DOMAIN, DOMAIN)
+
+
 async def test_no_repair_issue_without_configuration(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
