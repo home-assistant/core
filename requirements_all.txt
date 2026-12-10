@@ -489,7 +489,7 @@ aiosteamist==1.0.1
 aiostreammagic==2.13.2
 
 # homeassistant.components.switcher_kis
-aioswitcher==6.8.0
+aioswitcher==6.8.1
 
 # homeassistant.components.syncthing
 aiosyncthing==0.7.1
