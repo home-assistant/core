@@ -586,7 +586,7 @@ async def test_flow_aborts_if_no_serial_number(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_default_requests")
-@pytest.mark.parametrize("param_brand_status_code", [401])
+@pytest.mark.parametrize("param_brand_status_code", [401, 403])
 @pytest.mark.parametrize("param_properties_status_code", [401])
 async def test_flow_rejected_credentials(hass: HomeAssistant) -> None:
     """Test that rejected credentials are reported when API discovery is public."""

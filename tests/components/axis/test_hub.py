@@ -196,7 +196,7 @@ async def test_device_trigger_reauth_flow(
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
 
 
-@pytest.mark.parametrize("param_brand_status_code", [401])
+@pytest.mark.parametrize("param_brand_status_code", [401, 403])
 @pytest.mark.parametrize("param_properties_status_code", [401])
 @pytest.mark.usefixtures("mock_default_requests")
 async def test_rejected_credentials_trigger_reauth_flow(

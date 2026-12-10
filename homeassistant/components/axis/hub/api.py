@@ -79,7 +79,8 @@ async def verify_credentials(api: axis.AxisDevice) -> None:
     """Raise Unauthorized if the device rejects the credentials.
 
     Some devices answer API discovery without authentication, and the
-    library ignores rejected requests to the APIs read after it.
+    library ignores rejected requests to the APIs read after it. Newer
+    devices answer with 403 once failed logins trigger brute force protection.
     """
     try:
         await api.vapix.request(
@@ -89,6 +90,8 @@ async def verify_credentials(api: axis.AxisDevice) -> None:
         )
     except axis.PathNotFound:
         return
+    except axis.Forbidden as err:
+        raise axis.Unauthorized from err
 
 
 def is_companion_device(api: axis.AxisDevice) -> bool:
