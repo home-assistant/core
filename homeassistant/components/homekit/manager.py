@@ -1286,9 +1286,13 @@ class AppleHomeManager:
         finally:
             self._creating_bridge = False
         try:
-            # The user may have taken over, or paused Apple Home, while it was
-            # added
-            if self.data.management != MANAGEMENT_AUTO or self.paused:
+            # The user may have taken over, paused Apple Home or removed every
+            # other bridge while it was added
+            if (
+                self.data.management != MANAGEMENT_AUTO
+                or self.paused
+                or not any(entry_id != entry.entry_id for entry_id in self.data.bridges)
+            ):
                 await self.async_remove_entry(entry.entry_id)
                 return
             if entry.entry_id not in self.data.bridges:
