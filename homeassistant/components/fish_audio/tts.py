@@ -59,9 +59,10 @@ _REQUEST_LIMITS: HassKey[dict[str, asyncio.Semaphore]] = HassKey(
 )
 
 # A safety net, not a normal limit: once speech has started, give up on a
-# message that stops arriving for this long, releasing the request slot. Home
-# Assistant doesn't end the message stream of a conversation that fails
-# mid-answer. Long enough for any tool call a voice answer waits on.
+# message whose producer stalls, releasing the request slot. The assist
+# pipeline ends the message even when the agent fails, so this only matters
+# for a producer that hangs. Long enough for any tool call a voice answer
+# waits on.
 MESSAGE_IDLE_TIMEOUT = 300
 
 # Not a user-facing option: part of default_options only, so that changing the

@@ -10,6 +10,8 @@ from fishaudio.exceptions import (
     AuthenticationError,
     FishAudioError,
     NotFoundError,
+    PermissionError as FishAudioPermissionError,
+    RateLimitError,
 )
 from fishaudio.types import Voice
 import probatio
@@ -62,7 +64,9 @@ from .error import (
     CannotConnectError,
     CannotGetModelsError,
     InvalidAuthError,
+    RateLimitedError,
     UnexpectedError,
+    VoiceNotAllowedError,
     VoiceNotFoundError,
 )
 from .types import FishAudioConfigEntry
@@ -372,8 +376,9 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         self, self_only: bool, language: str | None, title: str | None, sort_by: str
     ) -> list[SelectOptionDict]:
         """Get the available models."""
+        client = self._client
         try:
-            voices_response = await self._client.voices.list(
+            voices_response = await client.voices.list(
                 self_only=self_only,
                 language=language
                 if language and language.strip() and language != "Any"
@@ -382,7 +387,12 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
                 sort_by=sort_by,
             )
         except AuthenticationError as exc:
-            raise InvalidAuthError(exc) from exc
+            if self._is_current_client(client):
+                raise InvalidAuthError(exc) from exc
+            if not self._parent_loaded():
+                raise CannotGetModelsError(exc) from exc
+            # Rejected for the old key: try again with the new one.
+            return await self._async_get_models(self_only, language, title, sort_by)
         except FishAudioError as exc:
             raise CannotGetModelsError(exc) from exc
         except Exception as exc:
@@ -408,12 +418,22 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
 
     async def _async_get_voice(self, voice_id: str) -> Voice:
         """Look up one voice by ID."""
+        client = self._client
         try:
-            return await self._client.voices.get(voice_id)
+            return await client.voices.get(voice_id)
         except NotFoundError as exc:
             raise VoiceNotFoundError(exc) from exc
         except AuthenticationError as exc:
-            raise InvalidAuthError(exc) from exc
+            if self._is_current_client(client):
+                raise InvalidAuthError(exc) from exc
+            if not self._parent_loaded():
+                raise CannotGetModelsError(exc) from exc
+            # Rejected for the old key: try again with the new one.
+            return await self._async_get_voice(voice_id)
+        except FishAudioPermissionError as exc:
+            raise VoiceNotAllowedError(exc) from exc
+        except RateLimitError as exc:
+            raise RateLimitedError(exc) from exc
         except APIError as exc:
             if exc.status in (400, 422):
                 raise VoiceNotFoundError(exc) from exc
@@ -422,6 +442,14 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
             raise CannotGetModelsError(exc) from exc
         except Exception as exc:
             raise UnexpectedError(exc) from exc
+
+    def _is_current_client(self, client: AsyncFishAudio) -> bool:
+        """Return whether the client is still the account's current one.
+
+        A lookup still running while another flow reauthenticates is rejected
+        for the old key; that must not start reauthentication again.
+        """
+        return getattr(self._get_entry(), "runtime_data", None) is client
 
     def _start_reauth(self) -> None:
         """Start reauthentication of the account, whose API key was rejected."""
@@ -438,6 +466,10 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         except InvalidAuthError:
             self._start_reauth()
             return None, {"base": "invalid_auth"}
+        except VoiceNotAllowedError:
+            return None, {CONF_VOICE_ID: "voice_not_allowed"}
+        except RateLimitedError:
+            return None, {"base": "rate_limited"}
         except CannotGetModelsError:
             return None, {"base": "cannot_connect"}
         except UnexpectedError:
@@ -497,7 +529,13 @@ class FishAudioSubentryFlowHandler(ConfigSubentryFlow):
         except InvalidAuthError:
             self._start_reauth()
             return self.async_abort(reason="invalid_auth")
-        except VoiceNotFoundError, CannotGetModelsError, UnexpectedError:
+        except (
+            VoiceNotFoundError,
+            VoiceNotAllowedError,
+            RateLimitedError,
+            CannotGetModelsError,
+            UnexpectedError,
+        ):
             # Still allow changing the other settings.
             label = voice_id
         self.models = [SelectOptionDict(value=voice_id, label=label)]

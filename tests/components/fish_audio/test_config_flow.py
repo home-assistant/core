@@ -4,7 +4,13 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fishaudio import AuthenticationError, FishAudioError
-from fishaudio.exceptions import APIError, NotFoundError, ServerError
+from fishaudio.exceptions import (
+    APIError,
+    NotFoundError,
+    PermissionError as FishAudioPermissionError,
+    RateLimitError,
+    ServerError,
+)
 from fishaudio.resources import AsyncAccountClient, AsyncVoicesClient
 from fishaudio.types.account import Credits
 import pytest
@@ -444,9 +450,9 @@ async def test_subflow_entry_not_loaded(
     assert result["reason"] == "entry_not_loaded"
 
 
+@pytest.mark.usefixtures("mock_fishaudio_client")
 async def test_subflow_model_options(
     hass: HomeAssistant,
-    mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the model dropdown offers Fish Audio's current models."""
@@ -575,6 +581,16 @@ async def test_subflow_add_by_voice_id(
             {"base": "invalid_auth"},
             id="invalid-auth",
         ),
+        pytest.param(
+            FishAudioPermissionError(403, "Forbidden"),
+            {CONF_VOICE_ID: "voice_not_allowed"},
+            id="forbidden",
+        ),
+        pytest.param(
+            RateLimitError(429, "Too many requests"),
+            {"base": "rate_limited"},
+            id="rate-limited",
+        ),
         pytest.param(Exception("Unexpected"), {"base": "unknown"}, id="unexpected"),
         pytest.param(
             lambda voice_id: mock_voice(voice_id, "svc"),
@@ -663,9 +679,9 @@ async def test_subflow_typed_voice_is_checked(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_fishaudio_client")
 async def test_subflow_reconfigure_shows_current_settings(
     hass: HomeAssistant,
-    mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test reconfigure opens the current settings and can rename the voice."""
@@ -729,9 +745,9 @@ async def test_subflow_reconfigure_voice_lookup_fails(
     ]
 
 
+@pytest.mark.usefixtures("mock_fishaudio_client")
 async def test_subflow_reconfigure_search_again(
     hass: HomeAssistant,
-    mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test reconfigure can still search for a different voice."""
@@ -844,9 +860,8 @@ def _entry_with_voice(
     )
 
 
-async def test_subflow_reconfigure_keeps_retired_model(
-    hass: HomeAssistant, mock_fishaudio_client: AsyncMock
-) -> None:
+@pytest.mark.usefixtures("mock_fishaudio_client")
+async def test_subflow_reconfigure_keeps_retired_model(hass: HomeAssistant) -> None:
     """Test a voice saved with a model no longer offered can still be changed."""
     entry = _entry_with_voice("speech-1.6", "voice-123-speech-1.6")
     result = await _start_reconfigure(hass, entry, "voice-subentry")
@@ -874,9 +889,8 @@ async def test_subflow_reconfigure_keeps_retired_model(
     assert subentry.data[CONF_SPEED] == 1.2
 
 
-async def test_subflow_reconfigure_uses_current_title(
-    hass: HomeAssistant, mock_fishaudio_client: AsyncMock
-) -> None:
+@pytest.mark.usefixtures("mock_fishaudio_client")
+async def test_subflow_reconfigure_uses_current_title(hass: HomeAssistant) -> None:
     """Test a rename made outside the flow is not undone by reconfiguring."""
     entry = _entry_with_voice("s3-pro", "voice-123-s3-pro", title="Renamed Voice")
     result = await _start_reconfigure(hass, entry, "voice-subentry")
@@ -899,9 +913,8 @@ async def test_subflow_reconfigure_uses_current_title(
     assert entry.subentries["voice-subentry"].title == "Renamed Voice"
 
 
-async def test_subflow_reconfigure_keeps_unique_id(
-    hass: HomeAssistant, mock_fishaudio_client: AsyncMock
-) -> None:
+@pytest.mark.usefixtures("mock_fishaudio_client")
+async def test_subflow_reconfigure_keeps_unique_id(hass: HomeAssistant) -> None:
     """Test an unchanged voice and model keep the voice's existing unique ID.
 
     A migrated voice can keep its old ID when the new one was already taken.
@@ -1085,29 +1098,35 @@ async def test_subflow_uses_client_after_reauth(
     new_client.voices.get.assert_awaited_once_with("voice-delta")
 
 
-@pytest.mark.parametrize("step", ["voice_id", "init"])
+@pytest.mark.parametrize(
+    ("menu_choice", "user_input"),
+    [
+        pytest.param("voice_id", {CONF_VOICE_ID: "voice-delta"}, id="voice-id"),
+        pytest.param("init", {}, id="search"),
+    ],
+)
 async def test_subflow_parent_unloaded_while_open(
     hass: HomeAssistant,
     mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    step: str,
+    menu_choice: str,
+    user_input: dict[str, Any],
 ) -> None:
     """Test a voice step aborts if the account is unloaded while it is open."""
-    result = await _start_add_by_id(hass, mock_config_entry)
-    if step == "init":
-        result = await hass.config_entries.subentries.async_init(
-            (mock_config_entry.entry_id, "tts"),
-            context={"source": SOURCE_USER},
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {"next_step_id": "init"}
-        )
-    assert result["step_id"] == step
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "tts"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": menu_choice}
+    )
+    assert result["step_id"] == menu_choice
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    user_input = {CONF_VOICE_ID: "voice-delta"} if step == "voice_id" else {}
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], user_input=user_input
     )
@@ -1149,15 +1168,13 @@ async def test_subflow_model_parent_unloaded_while_open(
     mock_fishaudio_client.voices.get.assert_not_called()
 
 
-@pytest.mark.parametrize("source", [SOURCE_USER, "reconfigure"])
-async def test_subflow_rejects_pair_of_migrated_voice(
-    hass: HomeAssistant, mock_fishaudio_client: AsyncMock, source: str
-) -> None:
-    """Test a voice and model already used by a migrated voice can't be added.
+def _entry_with_migrated_voice() -> MockConfigEntry:
+    """Return an account with a migrated voice and another voice.
 
-    The migrated voice's unique ID still names its old model.
+    The migrated voice uses s3-pro-free, but its unique ID still names its
+    old model.
     """
-    entry = _entry_with_voice(
+    return _entry_with_voice(
         "s3-pro-free",
         "voice-123-s2.1-pro-free",
         other_voices=[
@@ -1174,32 +1191,83 @@ async def test_subflow_rejects_pair_of_migrated_voice(
             )
         ],
     )
-    if source == SOURCE_USER:
-        entry.add_to_hass(hass)
-        await hass.config_entries.async_setup(entry.entry_id)
-        result = await hass.config_entries.subentries.async_init(
-            (entry.entry_id, "tts"), context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {"next_step_id": "init"}
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {}
-        )
-    else:
-        result = await _start_reconfigure(hass, entry, "other-subentry")
+
+
+DUPLICATE_OF_MIGRATED_VOICE = {
+    CONF_VOICE_ID: "voice-123",
+    CONF_BACKEND: "s3-pro-free",
+    CONF_LATENCY: "balanced",
+    CONF_NAME: "Duplicate Voice",
+}
+
+
+@pytest.mark.usefixtures("mock_fishaudio_client")
+async def test_subflow_add_rejects_pair_of_migrated_voice(
+    hass: HomeAssistant,
+) -> None:
+    """Test a voice and model already used by a migrated voice can't be added."""
+    entry = _entry_with_migrated_voice()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "tts"), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "init"}
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     assert result["step_id"] == "model"
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        user_input={
-            CONF_VOICE_ID: "voice-123",
-            CONF_BACKEND: "s3-pro-free",
-            CONF_LATENCY: "balanced",
-            CONF_NAME: "Duplicate Voice",
-        },
+        result["flow_id"], user_input=DUPLICATE_OF_MIGRATED_VOICE
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert len(entry.subentries) == 2
+
+
+@pytest.mark.usefixtures("mock_fishaudio_client")
+async def test_subflow_reconfigure_rejects_pair_of_migrated_voice(
+    hass: HomeAssistant,
+) -> None:
+    """Test a voice can't be changed to the voice and model of a migrated one."""
+    entry = _entry_with_migrated_voice()
+    result = await _start_reconfigure(hass, entry, "other-subentry")
+    assert result["step_id"] == "model"
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input=DUPLICATE_OF_MIGRATED_VOICE
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
     assert entry.subentries["other-subentry"].data[CONF_VOICE_ID] == "voice-456"
+
+
+async def test_subflow_lookup_rejected_for_replaced_key(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a lookup rejected for a key replaced meanwhile is retried, without reauth.
+
+    Another flow can reauthenticate the account while a lookup is running.
+    """
+    result = await _start_add_by_id(hass, mock_config_entry)
+
+    new_client = MagicMock()
+    new_client.voices = AsyncMock(spec=AsyncVoicesClient)
+    new_client.voices.get.side_effect = mock_voice
+
+    async def rejected_after_reauth(voice_id: str) -> None:
+        mock_config_entry.runtime_data = new_client
+        raise AuthenticationError(401, "Invalid")
+
+    mock_fishaudio_client.voices.get.side_effect = rejected_after_reauth
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={CONF_VOICE_ID: "voice-delta"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["step_id"] == "model"
+    new_client.voices.get.assert_awaited_once_with("voice-delta")
+    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
