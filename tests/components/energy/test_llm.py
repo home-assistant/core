@@ -63,6 +63,7 @@ EMPTY_PREFERENCES = {
     "device_consumption": [],
     "device_consumption_water": [],
     "device_consumption_gas": [],
+    "device_consumption_heat": [],
     "fixed_costs": [],
 }
 

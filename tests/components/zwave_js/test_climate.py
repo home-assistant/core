@@ -14,6 +14,7 @@ from zwave_js_server.const.command_class.thermostat import (
 from zwave_js_server.event import Event
 from zwave_js_server.exceptions import FailedZWaveCommand
 from zwave_js_server.model.node import Node
+from zwave_js_server.model.node.data_model import NodeDataType
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -40,7 +41,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_conversion import TemperatureConverter
-from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 
 from .common import (
     CLIMATE_DANFOSS_LC13_ENTITY,
@@ -1610,3 +1611,381 @@ async def test_set_preset_mode_none_unmapped_preset(
         "property": "mode",
     }
     assert args["value"] == 1
+
+
+async def test_current_temperature_unit_mismatch_celsius_to_fahrenheit(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test current temperature in Celsius is converted when setpoints are Fahrenheit."""
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    for value_data in node_state["values"]:
+        if (
+            value_data["commandClass"] == CommandClass.SENSOR_MULTILEVEL
+            and value_data["property"] == "Air temperature"
+        ):
+            value_data["value"] = 17.7
+            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
+
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    # Metric system: 17.7 C should stay 17.7 C (not be treated as 17.7 F -> -7.9 C)
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 17.7
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.2
+
+    # US customary system: 17.7 C should convert to 63.9 F (not stay 17.7 F)
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    node.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": 13,
+                "args": {
+                    "commandClassName": "Multilevel Sensor",
+                    "commandClass": 49,
+                    "endpoint": 1,
+                    "property": "Air temperature",
+                    "propertyName": "Air temperature",
+                    "newValue": 17.7,
+                    "prevValue": 17.7,
+                },
+            },
+        )
+    )
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 63.9
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 72
+
+    # When the sensor later switches to reporting in Fahrenheit, stop converting
+    node.receive_event(
+        Event(
+            type="metadata updated",
+            data={
+                "source": "node",
+                "event": "metadata updated",
+                "nodeId": 13,
+                "args": {
+                    "commandClassName": "Multilevel Sensor",
+                    "commandClass": 49,
+                    "endpoint": 1,
+                    "property": "Air temperature",
+                    "propertyName": "Air temperature",
+                    "metadata": {
+                        "type": "number",
+                        "readable": True,
+                        "writeable": False,
+                        "label": "Air temperature",
+                        "unit": UnitOfTemperature.FAHRENHEIT,
+                    },
+                },
+            },
+        )
+    )
+    # State refreshes immediately on metadata change without waiting for value updated
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 17.7
+
+    node.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": 13,
+                "args": {
+                    "commandClassName": "Multilevel Sensor",
+                    "commandClass": 49,
+                    "endpoint": 1,
+                    "property": "Air temperature",
+                    "propertyName": "Air temperature",
+                    "newValue": 61.7,
+                    "prevValue": 17.7,
+                },
+            },
+        )
+    )
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 61.7
+
+
+async def test_current_temperature_unit_mismatch_fahrenheit_to_celsius(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test current temperature in Fahrenheit is converted when setpoints are Celsius."""
+    hass.config.units = METRIC_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    for value_data in node_state["values"]:
+        if value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT:
+            value_data["value"] = 21
+            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
+        elif (
+            value_data["commandClass"] == CommandClass.SENSOR_MULTILEVEL
+            and value_data["property"] == "Air temperature"
+        ):
+            value_data["value"] = 63.9
+            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
+
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 17.7
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+
+
+async def test_setpoint_unit_mismatch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test mismatched units between heating and cooling setpoints."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    for value_data in node_state["values"]:
+        if (
+            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+            and value_data["propertyKey"] == 1
+        ):
+            value_data["value"] = 68
+            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
+        elif (
+            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+            and value_data["propertyKey"] == 2
+        ):
+            value_data["value"] = 25
+            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
+            value_data["metadata"]["min"] = 15
+            value_data["metadata"]["max"] = 30
+        elif value_data["commandClass"] == CommandClass.THERMOSTAT_MODE:
+            value_data["value"] = 3  # AUTO / heat_cool
+
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 68
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 77
+
+    # Set temperatures in heat_cool mode: low writes F, high converts back to C
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 70,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 77,
+        },
+        blocking=True,
+    )
+    assert len(client.async_send_command.call_args_list) == 2
+    assert client.async_send_command.call_args_list[0][0][0]["value"] == 70.0
+    assert client.async_send_command.call_args_list[1][0][0]["value"] == 25.0
+
+    # Switch to COOL mode: min_temp/max_temp and target temp convert from cooling setpoint C
+    node.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": 13,
+                "args": {
+                    "commandClassName": "Thermostat Mode",
+                    "commandClass": 64,
+                    "endpoint": 1,
+                    "property": "mode",
+                    "propertyName": "mode",
+                    "newValue": 2,
+                    "prevValue": 3,
+                },
+            },
+        )
+    )
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 59
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 86
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 77
+
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY,
+            ClimateServiceArgument.TEMPERATURE: 77,
+        },
+        blocking=True,
+    )
+    assert len(client.async_send_command.call_args_list) == 1
+    assert client.async_send_command.call_args_list[0][0][0]["value"] == 25.0
+
+
+async def test_dynamic_current_temperature_unit_mismatch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm3_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test DynamicCurrentTempClimate converts current temp when unit mismatches."""
+    node_state = copy.deepcopy(climate_heatit_z_trm3_state)
+    for value_data in node_state["values"]:
+        if (
+            value_data["commandClass"] == CommandClass.SENSOR_MULTILEVEL
+            and value_data["property"] == "Air temperature"
+            and value_data["endpoint"] == 4
+        ):
+            value_data["value"] = 68
+            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
+
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.0
+
+
+async def test_setpoint_unit_mismatch_celsius_to_fahrenheit_rounding(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test writing a Fahrenheit setpoint when entity native unit is Celsius."""
+    hass.config.units = METRIC_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    for value_data in node_state["values"]:
+        if (
+            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+            and value_data["propertyKey"] == 1
+        ):
+            value_data["value"] = 20
+            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
+        elif (
+            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+            and value_data["propertyKey"] == 2
+        ):
+            value_data["value"] = 77
+            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
+        elif value_data["commandClass"] == CommandClass.THERMOSTAT_MODE:
+            value_data["value"] = 2  # COOL
+
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 25.0
+
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY,
+            ClimateServiceArgument.TEMPERATURE: 23.3,
+        },
+        blocking=True,
+    )
+    assert len(client.async_send_command.call_args_list) == 1
+    assert client.async_send_command.call_args_list[0][0][0]["value"] == 74.0
+
+
+async def test_current_temperature_missing_unit_metadata(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test missing unit metadata on current temp assumes entity native unit."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    for value_data in node_state["values"]:
+        if (
+            value_data["commandClass"] == CommandClass.SENSOR_MULTILEVEL
+            and value_data["property"] == "Air temperature"
+        ):
+            value_data["value"] = 70
+            value_data["metadata"]["unit"] = None
+
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 70
+
+
+async def test_heat_cool_mixed_unit_cooling_setpoint_clamps_to_own_minimum(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a cooling request at its own minimum is not clamped by heating limits."""
+    hass.config.units = METRIC_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    for value_data in node_state["values"]:
+        if (
+            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+            and value_data["propertyKey"] == 1
+        ):
+            value_data["value"] = 20
+            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
+            value_data["metadata"]["min"] = 5
+            value_data["metadata"]["max"] = 35
+        elif (
+            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+            and value_data["propertyKey"] == 2
+        ):
+            value_data["value"] = 77
+            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
+            value_data["metadata"]["min"] = 60.2
+            value_data["metadata"]["max"] = 85.3
+        elif value_data["commandClass"] == CommandClass.THERMOSTAT_MODE:
+            value_data["value"] = 3  # AUTO / heat_cool
+
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 10,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: TemperatureConverter.convert(
+                60.2, UnitOfTemperature.FAHRENHEIT, UnitOfTemperature.CELSIUS
+            ),
+        },
+        blocking=True,
+    )
+    assert len(client.async_send_command.call_args_list) == 2
+    assert client.async_send_command.call_args_list[0][0][0]["value"] == 10
+    assert client.async_send_command.call_args_list[1][0][0]["value"] == 60.2
