@@ -19,7 +19,9 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .entity import ViCareEntity
-from .schedule import (
+from .services import (
+    HA_TO_VICARE_CIRCULATION_MODE,
+    HA_TO_VICARE_HOT_WATER_MODE,
     ScheduleConstraints,
     read_schedule_data,
     to_ha_schedule,
@@ -27,7 +29,6 @@ from .schedule import (
     validate_slots,
     write_schedule,
 )
-from .services import HA_TO_VICARE_CIRCULATION_MODE, HA_TO_VICARE_HOT_WATER_MODE
 from .types import ViCareConfigEntry, ViCareDevice
 from .utils import get_circuits
 
