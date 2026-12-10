@@ -342,6 +342,8 @@ class Preview:
     exceptions: list[str] = field(default_factory=list)
     # Entities also shared by another bridge, whose extra copy goes away
     removed_duplicates: list[str] = field(default_factory=list)
+    # Buttons and doorbells that move to another bridge
+    moved_devices: list[str] = field(default_factory=list)
 
 
 @callback
