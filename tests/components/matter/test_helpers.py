@@ -13,6 +13,7 @@ from homeassistant.components.matter.helpers import (
     endpoint_requires_child_device,
     get_child_device_owner,
     get_device_id,
+    get_entity_child_device_owner,
     get_node_from_device_entry,
     write_error_status,
 )
@@ -129,6 +130,57 @@ def test_get_child_device_owner(
     node = create_node_from_fixture(node_fixture, attributes)
 
     owner = get_child_device_owner(node.endpoints[endpoint_id])
+
+    assert owner is node.endpoints.get(expected_owner_id)
+
+
+@pytest.mark.parametrize(
+    ("endpoint_id", "primary_attribute", "expected_owner_id"),
+    [
+        pytest.param(
+            1,
+            clusters.OnOff.Attributes.OnOff,
+            1,
+            id="relay_switch_splits_with_its_endpoint",
+        ),
+        pytest.param(
+            1,
+            clusters.ElectricalPowerMeasurement.Attributes.ActivePower,
+            None,
+            id="node_topology_power_stays_on_node_device",
+        ),
+        pytest.param(
+            1,
+            clusters.ElectricalEnergyMeasurement.Attributes.CumulativeEnergyImported,
+            None,
+            id="node_topology_energy_stays_on_node_device",
+        ),
+        pytest.param(
+            2,
+            clusters.OnOff.Attributes.OnOff,
+            2,
+            id="sibling_relay_without_electrical_sensor_splits_normally",
+        ),
+    ],
+)
+def test_get_entity_child_device_owner_node_topology(
+    endpoint_id: int,
+    primary_attribute: type[clusters.ClusterAttributeDescriptor],
+    expected_owner_id: int | None,
+) -> None:
+    """Test the Power Topology Node Topology feature keeps entities off a split.
+
+    A multi-relay module (WAGO Home Relay 6A Wi-Fi) has a single Electrical
+    Sensor endpoint, reporting Node Topology, for the whole module's power and
+    energy; that endpoint also hosts one of the module's relays. Splitting that
+    relay into its own child device must not also move its power and energy
+    readings there, since they cover the whole module, not just that relay.
+    """
+    node = create_node_from_fixture("wago_relay_6a")
+
+    owner = get_entity_child_device_owner(
+        node.endpoints[endpoint_id], primary_attribute
+    )
 
     assert owner is node.endpoints.get(expected_owner_id)
 
