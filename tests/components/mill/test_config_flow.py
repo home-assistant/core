@@ -186,16 +186,28 @@ async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) 
     assert result["result"].unique_id == "ac:eb:e6:c6:e5:28"
 
 
+@pytest.mark.parametrize(
+    ("entry_ip_address", "entry_unique_id", "entry_minor_version"),
+    [
+        pytest.param("192.168.1.10", "ac:eb:e6:c6:e5:28", 2, id="same_mac"),
+        pytest.param("192.168.1.59", "192.168.1.59", 1, id="unmigrated_same_ip"),
+    ],
+)
 async def test_local_flow_entry_already_exists(
-    recorder_mock: Recorder, hass: HomeAssistant
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entry_ip_address: str,
+    entry_unique_id: str,
+    entry_minor_version: int,
 ) -> None:
     """Test user input for config_entry that already exists."""
 
     first_entry = MockConfigEntry(
         domain="mill",
-        data={CONF_IP_ADDRESS: "192.168.1.10", CONNECTION_TYPE: LOCAL},
-        unique_id="ac:eb:e6:c6:e5:28",
-        minor_version=2,
+        data={CONF_IP_ADDRESS: entry_ip_address, CONNECTION_TYPE: LOCAL},
+        unique_id=entry_unique_id,
+        minor_version=entry_minor_version,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
     )
     first_entry.add_to_hass(hass)
 
