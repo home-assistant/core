@@ -1335,8 +1335,13 @@ class AppleHomeManager:
         return f"{FIRST_BRIDGE_NAME} {len(taken) + 1}"
 
     async def async_remove_entry(self, entry_id: str) -> None:
-        """Remove the entry of a bridge, unless the user just did."""
+        """Remove the entry of a bridge, unless the user just did.
+
+        Raises when it does not stop, as removing it would leave it running.
+        """
         with suppress(UnknownEntry):
+            if not await self.hass.config_entries.async_unload(entry_id):
+                raise HomeAssistantError(f"HomeKit bridge {entry_id} did not stop")
             await self.hass.config_entries.async_remove(entry_id)
 
     async def _async_create_entry(
