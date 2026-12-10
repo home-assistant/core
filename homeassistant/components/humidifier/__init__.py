@@ -10,6 +10,7 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
     DeprecatedConstantEnum,
     check_if_deprecated_constant,
     dir_with_deprecated_constants,
@@ -52,8 +53,10 @@ from .const import (
 from .entity import HumidifierEntity, HumidifierEntityDescription
 from .services import async_setup_services
 
-_DEPRECATED_ATTR_MODE = DeprecatedConstantEnum(
-    HumidifierServiceArgument.MODE, "2028.2.0"
+_DEPRECATED_ATTR_MODE = DeprecatedConstant(
+    HumidifierServiceArgument.MODE,
+    "HumidifierServiceArgument.MODE or HumidifierEntityStateAttribute.MODE",
+    "2028.2.0",
 )
 _DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(
     HumidifierService.TOGGLE, "2028.2.0"

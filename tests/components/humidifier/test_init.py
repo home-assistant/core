@@ -8,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     MockEntity,
+    import_and_test_deprecated_constant,
     import_and_test_deprecated_constant_enum,
     setup_test_component_platform,
 )
@@ -141,9 +142,6 @@ async def test_humidity_validation(
             id="ATTR_CURRENT_HUMIDITY",
         ),
         pytest.param(
-            HumidifierEntityStateAttribute.HUMIDITY, "ATTR_", id="ATTR_HUMIDITY"
-        ),
-        pytest.param(
             HumidifierEntityCapabilityAttribute.MAX_HUMIDITY,
             "ATTR_",
             id="ATTR_MAX_HUMIDITY",
@@ -180,7 +178,6 @@ def test_deprecated_constants(
 @pytest.mark.parametrize(
     ("replacement", "constant_prefix"),
     [
-        pytest.param(HumidifierServiceArgument.MODE, "ATTR_", id="ATTR_MODE"),
         pytest.param(HumidifierService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
         pytest.param(HumidifierService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
         pytest.param(HumidifierService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
@@ -192,4 +189,43 @@ def test_deprecated_core_constant_reexports(
     """Test the deprecated re-exports of core constants."""
     import_and_test_deprecated_constant_enum(
         caplog, humidifier_module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            humidifier_module,
+            "ATTR_HUMIDITY",
+            "HumidifierEntityStateAttribute.HUMIDITY or HumidifierServiceArgument.HUMIDITY",
+            HumidifierEntityStateAttribute.HUMIDITY,
+            id="humidifier-ATTR_HUMIDITY",
+        ),
+        pytest.param(
+            humidifier_module.const,
+            "ATTR_HUMIDITY",
+            "HumidifierEntityStateAttribute.HUMIDITY or HumidifierServiceArgument.HUMIDITY",
+            HumidifierEntityStateAttribute.HUMIDITY,
+            id="humidifier.const-ATTR_HUMIDITY",
+        ),
+        pytest.param(
+            humidifier_module,
+            "ATTR_MODE",
+            "HumidifierServiceArgument.MODE or HumidifierEntityStateAttribute.MODE",
+            HumidifierServiceArgument.MODE,
+            id="humidifier-ATTR_MODE",
+        ),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: Enum,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
     )

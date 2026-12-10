@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Final
 import probatio
 
 from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
     DeprecatedConstantEnum,
     all_with_deprecated_constants,
     check_if_deprecated_constant,
@@ -108,8 +109,10 @@ _DEPRECATED_ATTR_AVAILABLE_MODES = DeprecatedConstantEnum(
 _DEPRECATED_ATTR_CURRENT_HUMIDITY = DeprecatedConstantEnum(
     HumidifierEntityStateAttribute.CURRENT_HUMIDITY, "2028.2.0"
 )
-_DEPRECATED_ATTR_HUMIDITY = DeprecatedConstantEnum(
-    HumidifierEntityStateAttribute.HUMIDITY, "2028.2.0"
+_DEPRECATED_ATTR_HUMIDITY = DeprecatedConstant(
+    HumidifierEntityStateAttribute.HUMIDITY,
+    "HumidifierEntityStateAttribute.HUMIDITY or HumidifierServiceArgument.HUMIDITY",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_MAX_HUMIDITY = DeprecatedConstantEnum(
     HumidifierEntityCapabilityAttribute.MAX_HUMIDITY, "2028.2.0"
