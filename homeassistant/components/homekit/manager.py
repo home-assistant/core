@@ -1529,8 +1529,12 @@ class AppleHomeManager:
         Raises EntryNotCreated when it is not created.
         """
         lock = self._accessory_locks.setdefault(entity_id, asyncio.Lock())
-        async with lock:
-            return await self._async_create_accessory_entry(entity_id)
+
+        async def _create() -> HomeKitConfigEntry:
+            async with lock:
+                return await self._async_create_accessory_entry(entity_id)
+
+        return await self._async_run_to_the_end(_create())
 
     async def _async_create_accessory_entry(self, entity_id: str) -> HomeKitConfigEntry:
         if entry := self.accessory_entries().get(entity_id):
@@ -1847,9 +1851,22 @@ class AppleHomeManager:
 
         Raises EntryNotCreated when there is no bridge to share it on.
         """
-        # One at a time with pairing it on its own, which takes it off bridges
-        async with self._accessory_locks.setdefault(entity_id, asyncio.Lock()):
-            await self._async_share_entity(entity_id, share)
+        lock = self._accessory_locks.setdefault(entity_id, asyncio.Lock())
+
+        async def _share() -> None:
+            # One at a time with pairing it on its own, which takes it off bridges
+            async with lock:
+                await self._async_share_entity(entity_id, share)
+
+        await self._async_run_to_the_end(_share())
+
+    async def _async_run_to_the_end[_T](self, target: Coroutine[Any, Any, _T]) -> _T:
+        """Run a change to its end, also when the page that asked for it closes.
+
+        Pairing an entity on its own registers its entry before it records
+        the move off its bridge, so stopping in between would keep both.
+        """
+        return await asyncio.shield(self.hass.async_create_task(target))
 
     async def _async_share_entity(self, entity_id: str, share: bool) -> None:
         state = self.hass.states.get(entity_id)
