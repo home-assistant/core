@@ -94,6 +94,7 @@ async def test_sensor_update_exception_handling(
     assert signal_state.state == "13", f"Expected state 13, got {signal_state.state}"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("ap_status_fixture"), ["airos_GigaBeam_sta-ptp_v1.5.1.json"], indirect=True
 )

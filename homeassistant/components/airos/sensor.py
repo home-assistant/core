@@ -223,6 +223,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.wireless.radio_60ghz.signal,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_60ghz_snr",
@@ -241,6 +242,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         suggested_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: data.wireless.radio_60ghz.uptime,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_60ghz_connected_time",
@@ -251,6 +253,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         suggested_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: data.wireless.radio_60ghz.connected_time,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_60ghz_availability",
@@ -268,6 +271,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.FREQUENCY,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.wireless.radio_5ghz.frequency,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_5ghz_signal",
@@ -276,6 +280,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.wireless.radio_5ghz.signal,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_5ghz_dl_capacity",
@@ -286,6 +291,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
         value_fn=lambda data: data.wireless.radio_5ghz.dl_capacity,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_5ghz_ul_capacity",
@@ -296,6 +302,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
         value_fn=lambda data: data.wireless.radio_5ghz.ul_capacity,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_5ghz_uptime",
@@ -305,6 +312,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         suggested_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: data.wireless.radio_5ghz.uptime,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_5ghz_connected_time",
@@ -315,6 +323,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         suggested_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: data.wireless.radio_5ghz.connected_time,
+        entity_registry_enabled_default=False,
     ),
     GigaBeamSensorEntityDescription(
         key="radio_5ghz_availability",
@@ -333,6 +342,7 @@ GIGABEAM_SENSORS: tuple[GigaBeamSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         value_fn=_ntp_sync_age,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
 )
 
