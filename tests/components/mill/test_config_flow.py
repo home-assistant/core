@@ -1,7 +1,9 @@
 """Tests for Mill config flow."""
 
+from ipaddress import ip_address
 from unittest.mock import patch
 
+from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -11,8 +13,28 @@ from homeassistant.components.recorder import Recorder
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
+
+ZEROCONF_DISCOVERY = ZeroconfServiceInfo(
+    ip_address=ip_address("192.168.1.59"),
+    ip_addresses=[ip_address("192.168.1.59")],
+    hostname="mill_device_ACEBE6C6E528.local.",
+    name="mill_device_ACEBE6C6E528._mill._tcp.local.",
+    port=80,
+    type="_mill._tcp.local.",
+    properties={"name": "Mill Device", "id": "mill_device_ACEBE6C6E528"},
+)
+
+LOCAL_STATUS = {
+    "name": "Mill HeaterGen4Panel",
+    "custom_name": "",
+    "version": "0x261023",
+    "operation_key": "",
+    "mac_address": "AC:EB:E6:C6:E5:28",
+    "status": "ok",
+}
 
 
 async def test_show_config_form(recorder_mock: Recorder, hass: HomeAssistant) -> None:
@@ -170,6 +192,7 @@ async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) 
             "name": "panel heater gen. 3",
             "version": "0x210927",
             "operation_key": "",
+            "mac_address": "AC:EB:E6:C6:E5:28",
             "status": "ok",
         },
     ):
@@ -182,22 +205,31 @@ async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == test_data[CONF_IP_ADDRESS]
     assert result["data"] == test_data
-    assert result["result"].unique_id == "192.168.1.59"
+    assert result["result"].unique_id == "ac:eb:e6:c6:e5:28"
 
 
+@pytest.mark.parametrize(
+    ("entry_ip_address", "entry_unique_id", "entry_minor_version"),
+    [
+        pytest.param("192.168.1.10", "ac:eb:e6:c6:e5:28", 2, id="same_mac"),
+        pytest.param("192.168.1.59", "192.168.1.59", 1, id="unmigrated_same_ip"),
+    ],
+)
 async def test_local_flow_entry_already_exists(
-    recorder_mock: Recorder, hass: HomeAssistant
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entry_ip_address: str,
+    entry_unique_id: str,
+    entry_minor_version: int,
 ) -> None:
     """Test user input for config_entry that already exists."""
 
-    test_data = {
-        CONF_IP_ADDRESS: "192.168.1.59",
-    }
-
     first_entry = MockConfigEntry(
         domain="mill",
-        data=test_data,
-        unique_id=test_data[CONF_IP_ADDRESS],
+        data={CONF_IP_ADDRESS: entry_ip_address, CONNECTION_TYPE: LOCAL},
+        unique_id=entry_unique_id,
+        minor_version=entry_minor_version,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
     )
     first_entry.add_to_hass(hass)
 
@@ -225,6 +257,7 @@ async def test_local_flow_entry_already_exists(
             "name": "panel heater gen. 3",
             "version": "0x210927",
             "operation_key": "",
+            "mac_address": "AC:EB:E6:C6:E5:28",
             "status": "ok",
         },
     ):
@@ -278,6 +311,7 @@ async def test_local_connection_error(
             "name": "panel heater gen. 3",
             "version": "0x210927",
             "operation_key": "",
+            "mac_address": "AC:EB:E6:C6:E5:28",
             "status": "ok",
         },
     ):
@@ -287,3 +321,72 @@ async def test_local_connection_error(
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_zeroconf_flow(recorder_mock: Recorder, hass: HomeAssistant) -> None:
+    """Test zeroconf discovery creates a local entry."""
+    with patch("mill_local.Mill.connect", return_value=LOCAL_STATUS):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=ZEROCONF_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "zeroconf_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "192.168.1.59"
+    assert result["data"] == {
+        CONF_IP_ADDRESS: "192.168.1.59",
+        CONNECTION_TYPE: LOCAL,
+    }
+    assert result["result"].unique_id == "ac:eb:e6:c6:e5:28"
+
+
+async def test_zeroconf_updates_ip_address(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Test zeroconf discovery updates the IP address of a known heater."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_IP_ADDRESS: "192.168.1.10", CONNECTION_TYPE: LOCAL},
+        unique_id="ac:eb:e6:c6:e5:28",
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+
+    with patch("mill_local.Mill.connect", return_value=LOCAL_STATUS):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=ZEROCONF_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_IP_ADDRESS] == "192.168.1.59"
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(TimeoutError, id="timeout"),
+        pytest.param(ClientError, id="client_error"),
+    ],
+)
+async def test_zeroconf_cannot_connect(
+    recorder_mock: Recorder, hass: HomeAssistant, side_effect: type[Exception]
+) -> None:
+    """Test zeroconf discovery aborts when the heater is unreachable."""
+    with patch("mill_local.Mill.connect", side_effect=side_effect):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=ZEROCONF_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"

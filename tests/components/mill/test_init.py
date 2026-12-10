@@ -3,6 +3,8 @@
 import asyncio
 from unittest.mock import patch
 
+from aiohttp import ClientError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import mill
@@ -101,6 +103,7 @@ async def test_setup_with_local_config(
             mill.CONF_IP_ADDRESS: "192.168.1.59",
             mill.CONNECTION_TYPE: mill.LOCAL,
         },
+        minor_version=2,
     )
     entry.add_to_hass(hass)
     with (
@@ -128,6 +131,89 @@ async def test_setup_with_local_config(
 
     assert len(mock_fetch.mock_calls) == 1
     assert len(mock_connect.mock_calls) == 1
+
+
+async def test_migrate_local_entry(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Test migration of a local entry from IP address to MAC address."""
+    entry = MockConfigEntry(
+        domain=mill.DOMAIN,
+        data={
+            mill.CONF_IP_ADDRESS: "192.168.1.59",
+            mill.CONNECTION_TYPE: mill.LOCAL,
+        },
+        unique_id="192.168.1.59",
+        minor_version=1,
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch("mill_local.Mill.fetch_heater_and_sensor_data", return_value={}),
+        patch(
+            "mill_local.Mill.connect",
+            return_value={"mac_address": "AC:EB:E6:C6:E5:28", "status": "ok"},
+        ),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.unique_id == "ac:eb:e6:c6:e5:28"
+    assert entry.minor_version == 2
+
+
+async def test_migrate_cloud_entry(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Test migration of a cloud entry keeps the unique ID."""
+    entry = MockConfigEntry(
+        domain=mill.DOMAIN,
+        data={
+            mill.CONF_USERNAME: "user",
+            mill.CONF_PASSWORD: "pswd",
+            mill.CONNECTION_TYPE: mill.CLOUD,
+        },
+        unique_id="user",
+        minor_version=1,
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch("mill.Mill.fetch_heater_and_sensor_data", return_value={}),
+        patch("mill.Mill.connect", return_value=True),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.unique_id == "user"
+    assert entry.minor_version == 2
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(TimeoutError, id="timeout"),
+        pytest.param(ClientError, id="client_error"),
+    ],
+)
+async def test_migrate_local_entry_cannot_connect(
+    recorder_mock: Recorder, hass: HomeAssistant, side_effect: type[Exception]
+) -> None:
+    """Test migration of a local entry retries when the heater is unreachable."""
+    entry = MockConfigEntry(
+        domain=mill.DOMAIN,
+        data={
+            mill.CONF_IP_ADDRESS: "192.168.1.59",
+            mill.CONNECTION_TYPE: mill.LOCAL,
+        },
+        unique_id="192.168.1.59",
+        minor_version=1,
+    )
+    entry.add_to_hass(hass)
+    with patch("mill_local.Mill.connect", side_effect=side_effect):
+        await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.unique_id == "192.168.1.59"
+    assert entry.minor_version == 1
 
 
 async def test_unload_entry(recorder_mock: Recorder, hass: HomeAssistant) -> None:
