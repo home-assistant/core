@@ -13,6 +13,7 @@ from deebot_client.commands.json import (
     SetCrossMapBorderWarning,
     SetMoveUpWarning,
     SetSafeProtect,
+    SetSweepMode,
     SetTrueDetect,
     SetVoiceAssistantState,
 )
@@ -28,6 +29,7 @@ from deebot_client.events import (
     Event,
     MoveUpWarningEvent,
     SafeProtectEvent,
+    SweepModeEvent,
     TrueDetectEvent,
     VoiceAssistantStateEvent,
     auto_empty,
@@ -150,6 +152,11 @@ class SwitchTestCase:
                     SetChildLock,
                 ),
                 SwitchTestCase(
+                    "switch.dbmini_mop_only",
+                    SweepModeEvent(True),
+                    SetSweepMode,
+                ),
+                SwitchTestCase(
                     "switch.dbmini_border_spin",
                     BorderSpinEvent(True),
                     SetBorderSpin,
@@ -178,6 +185,11 @@ class SwitchTestCase:
                     "switch.t90_pro_omni_child_lock",
                     ChildLockEvent(True),
                     SetChildLock,
+                ),
+                SwitchTestCase(
+                    "switch.t90_pro_omni_mop_only",
+                    SweepModeEvent(True),
+                    SetSweepMode,
                 ),
                 SwitchTestCase(
                     "switch.t90_pro_omni_voice_assistant",
@@ -271,6 +283,7 @@ async def test_switch_entities(
         (
             "55uoqe",
             [
+                "switch.dbmini_mop_only",
                 "switch.dbmini_border_spin",
             ],
         ),
@@ -280,6 +293,7 @@ async def test_switch_entities(
                 "switch.t90_pro_omni_continuous_cleaning",
                 "switch.t90_pro_omni_true_detect",
                 "switch.t90_pro_omni_child_lock",
+                "switch.t90_pro_omni_mop_only",
                 "switch.t90_pro_omni_voice_assistant",
             ],
         ),

@@ -24,6 +24,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.components.repairs import get_repairs
 from pytest_homeassistant.typing import WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import script
 from homeassistant.components.script import DOMAIN, EVENT_SCRIPT_STARTED
@@ -32,6 +33,7 @@ from homeassistant.components.script.const import (
     ScriptService,
 )
 from homeassistant.components.script.entity import ScriptEntity
+from homeassistant.config import async_hass_config_yaml
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -759,6 +761,102 @@ async def test_script_validator_unexpected_error_logged_once(
         await hass.services.async_call(DOMAIN, ScriptService.RELOAD, blocking=True)
 
     assert _logged_exceptions(caplog) == expected
+
+
+_FILE_AND_LINE_YAML_FILES = {
+    "configuration.yaml": """\
+script: !include scripts.yaml
+""",
+    "scripts.yaml": """\
+two_errors:
+  alias: two_errors
+  mode: not_a_mode
+  sequence:
+    - delay: 1
+    - not_an_action: 1
+    - repeat:
+        count: 2
+        sequence:
+          - delay: not_a_delay
+
+string_value:
+  alias: string_value
+  sequence:
+    - wait_template: "{{ broken"
+
+Bad Object Id:
+  sequence: []
+
+blueprint_instance:
+  alias: blueprint_instance
+  use_blueprint:
+    path: bad_blueprint.yaml
+    input:
+      a_delay: not_a_delay
+
+missing_key:
+  alias: missing_key
+  sequence:
+    - repeat:
+        sequence: []
+
+missing_section:
+  alias: missing_section
+
+blueprint_inputs:
+  alias: blueprint_inputs
+  use_blueprint:
+    path: input_blueprint.yaml
+    input:
+      a_delay: -1
+      an_action:
+        dict: not allowed
+""",
+    "blueprints/script/bad_blueprint.yaml": """\
+blueprint:
+  name: Bad blueprint
+  domain: script
+  input:
+    a_delay:
+sequence:
+  - delay: !input a_delay
+  - not_an_action: 1
+""",
+    "blueprints/script/input_blueprint.yaml": """\
+blueprint:
+  name: Input blueprint
+  domain: script
+  input:
+    a_delay:
+    an_action:
+    a_default:
+      default: -1
+sequence:
+  - delay: !input a_delay
+  - action: !input an_action
+  - delay: !input a_default
+""",
+}
+
+
+@pytest.mark.parametrize("hass_config_yaml_files", [_FILE_AND_LINE_YAML_FILES])
+@pytest.mark.usefixtures("mock_hass_config_yaml")
+async def test_bad_config_validation_file_and_line(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the errors of a config loaded from YAML have the file and the line."""
+    config = await async_hass_config_yaml(hass)
+    assert await async_setup_component(hass, script.DOMAIN, config)
+
+    assert _error_messages(caplog) == snapshot(name="log")
+    issues = await get_repairs(hass, hass_ws_client)
+    assert {
+        issue["issue_id"]: issue["translation_placeholders"]["error"]
+        for issue in issues
+    } == snapshot(name="issues")
 
 
 @pytest.mark.parametrize("running", ["no", "same", "different"])
@@ -2550,7 +2648,8 @@ async def test_blueprint_script(hass: HomeAssistant, calls: list[ServiceCall]) -
             "Blueprint 'Call service' generated invalid script with inputs"
             " {'trigger_event': 'blueprint_event',"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'sequence.service'."
+            "value should be a string at 'sequence.service'"
+            " (blueprints/script/test_service.yaml, line 7)."
             " Got {'dict': 'not allowed'}",
         ),
     ],

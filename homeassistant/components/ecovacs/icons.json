@@ -283,6 +283,9 @@
       "safe_protect": {
         "default": "mdi:shield-half-full"
       },
+      "sweep_mode": {
+        "default": "mdi:water"
+      },
       "true_detect": {
         "default": "mdi:laser-pointer"
       },

@@ -381,6 +381,9 @@
       "safe_protect": {
         "name": "Safe protect"
       },
+      "sweep_mode": {
+        "name": "Mop only"
+      },
       "true_detect": {
         "name": "True detect"
       },

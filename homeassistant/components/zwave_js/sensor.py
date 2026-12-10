@@ -106,9 +106,6 @@ from .const import (
     ATTR_METER_TYPE_NAME,
     ATTR_VALUE,
     DOMAIN,
-    ENTITY_DESC_KEY_BATTERY_LIST_STATE,
-    ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-    ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
     ENTITY_DESC_KEY_CO,
     ENTITY_DESC_KEY_ENERGY_MEASUREMENT,
     ENTITY_DESC_KEY_HUMIDITY,
@@ -135,39 +132,8 @@ from .models import (
 PARALLEL_UPDATES = 0
 
 
-# These descriptions should have a non None unit of measurement.
-ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] = {
-    (
-        ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-        UnitOfRatio.PERCENTAGE,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
-        entity_registry_enabled_default=False,
-    ),
-    (
-        ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
-        UnitOfTemperature.CELSIUS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        entity_registry_enabled_default=False,
-    ),
-}
-
 # These descriptions are without unit of measurement.
 ENTITY_DESCRIPTION_KEY_MAP = {
-    ENTITY_DESC_KEY_BATTERY_LIST_STATE: SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_LIST_STATE,
-        device_class=SensorDeviceClass.ENUM,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
     ENTITY_DESC_KEY_CO: SensorEntityDescription(
         key=ENTITY_DESC_KEY_CO,
         state_class=SensorStateClass.MEASUREMENT,
@@ -425,15 +391,10 @@ def get_entity_description(
     data: NumericSensorDataTemplateData,
 ) -> SensorEntityDescription:
     """Return the entity description for the given data."""
-    data_description_key = data.entity_description_key or ""
-    data_unit = data.unit_of_measurement or ""
-    return ENTITY_DESCRIPTION_KEY_UNIT_MAP.get(
-        (data_description_key, data_unit),
-        ENTITY_DESCRIPTION_KEY_MAP.get(
-            data_description_key,
-            SensorEntityDescription(
-                key="base_sensor", native_unit_of_measurement=data.unit_of_measurement
-            ),
+    return ENTITY_DESCRIPTION_KEY_MAP.get(
+        data.entity_description_key or "",
+        SensorEntityDescription(
+            key="base_sensor", native_unit_of_measurement=data.unit_of_measurement
         ),
     )
 
@@ -462,7 +423,7 @@ async def async_setup_entry(
 
         if isinstance(info, NewZwaveDiscoveryInfo) and (
             entity_class := info.entity_class
-        ) in (NewZWaveNumericSensor, NewZWaveMeterSensor):
+        ) in (NewZWaveNumericSensor, NewZWaveMeterSensor, NewZWaveListSensor):
             entities.append(entity_class(config_entry, driver, info))
         elif isinstance(info, NewZwaveDiscoveryInfo):
             pass  # other entity classes are not migrated yet
@@ -481,10 +442,6 @@ async def async_setup_entry(
             # already represented as binary sensors
             if is_valid_notification_binary_sensor(info):
                 return
-            entities.append(
-                ZWaveListSensor(config_entry, driver, info, entity_description)
-            )
-        elif info.platform_hint == "list":
             entities.append(
                 ZWaveListSensor(config_entry, driver, info, entity_description)
             )
@@ -782,11 +739,6 @@ class ZWaveListSensor(ZwaveSensor):
                     or info.primary_value.property_name
                 )
             )
-        else:
-            self._attr_name = self.generate_name(
-                alternate_value_name=info.primary_value.property_name,
-                additional_info=[info.primary_value.property_key_name],
-            )
         if self.info.primary_value.metadata.states:
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = list(info.primary_value.metadata.states.values())
@@ -813,6 +765,63 @@ class ZWaveListSensor(ZwaveSensor):
     @property
     @override
     def extra_state_attributes(self) -> dict[str, str] | None:
+        """Return the device specific state attributes."""
+        if (value := self.info.primary_value.value) is None:
+            return None
+        # add the value's int value as property for multi-value (list) items
+        return {ATTR_VALUE: value}
+
+
+class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
+    """Representation of a Z-Wave sensor with multiple states."""
+
+    _attr_force_update = True
+
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(config_entry, driver, info)
+        entity_description = info.entity_description
+        if not entity_description.name or entity_description.name is Undefined:
+            self._attr_name = self.generate_name(
+                alternate_value_name=info.primary_value.property_name,
+                additional_info=[info.primary_value.property_key_name],
+            )
+        if info.primary_value.metadata.states:
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = list(info.primary_value.metadata.states.values())
+
+    @callback
+    @override
+    def should_rediscover_on_metadata_update(self) -> bool:
+        """Check if metadata states have changed."""
+        return list(self.info.primary_value.metadata.states.values()) != (
+            self._attr_options or []
+        )
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return state of the sensor."""
+        value: StateType = self.info.primary_value.value
+        if value is None:
+            return None
+        states = self.info.primary_value.metadata.states
+        if (key := str(value)) in states:
+            value = str(states[key])
+        if (options := self.options) is not None and value not in options:
+            # An enum sensor can't show a value its options have no state for.
+            # The raw value is still in the 'value' attribute.
+            return None
+        return value
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return the device specific state attributes."""
         if (value := self.info.primary_value.value) is None:
             return None
@@ -984,6 +993,21 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             type={ValueType.NUMBER},
+            property={"chargingStatus", "rechargeOrReplace"},
+        ),
+        entity_class=NewZWaveListSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_list_state",
+            device_class=SensorDeviceClass.ENUM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
             property={"level"},
         ),
         entity_class=NewZWaveNumericSensor,
@@ -993,6 +1017,39 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             entity_category=EntityCategory.DIAGNOSTIC,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
+            property={"maximumCapacity"},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_maximum_capacity",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
+            property={"temperature"},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            entity_registry_enabled_default=False,
         ),
     ),
     NewZWaveDiscoverySchema(
