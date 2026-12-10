@@ -939,6 +939,13 @@ async def async_clear_discovery_topic_if_entity_removed(
 ) -> None:
     """Clear the discovery topic if the entity is removed."""
     if event.data["action"] == "remove":
+        disabled_entities = hass.data[DATA_MQTT].discovery_discovered_and_disabled
+        if (
+            discovery_hash := disabled_entities.get_discovery_hash(
+                (registry_entry.domain, DOMAIN, registry_entry.unique_id)
+            )
+        ) is not None:
+            del disabled_entities[discovery_hash]
         # publish empty payload to config topic to avoid re-adding
         await async_remove_entity_discovery_payload(
             hass,
