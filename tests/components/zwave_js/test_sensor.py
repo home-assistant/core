@@ -1334,12 +1334,120 @@ async def test_energy_sensors(
 
 
 async def test_basic_cc_sensor(
-    hass: HomeAssistant, client, basic_cc_sensor, integration
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    basic_cc_sensor: Node,
+    integration: MockConfigEntry,
 ) -> None:
     """Test a Basic CC sensor gets discovered correctly."""
-    state = hass.states.get("sensor.foo_basic")
+    entity_id = "sensor.foo_basic"
+    state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "255.0"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "foo Basic"
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
+    basic_cc_sensor.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": basic_cc_sensor.node_id,
+                "args": {
+                    "commandClassName": "Basic",
+                    "commandClass": 32,
+                    "endpoint": 0,
+                    "property": "currentValue",
+                    "newValue": 0,
+                    "prevValue": 255,
+                    "propertyName": "currentValue",
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0.0"
+
+
+@pytest.mark.parametrize(
+    ("unique_id_suffix", "entity_id"),
+    [
+        pytest.param(
+            "43-135-0-Test-Sensor",
+            "sensor.this_is_a_fake_device_sensor",
+            id="indicator_read_only_number",
+        ),
+        pytest.param("4-135-0-0-1", None, id="indicator_writeable_number"),
+        pytest.param(
+            "52-32-0-currentValue", "sensor.foo_basic", id="basic_without_target"
+        ),
+    ],
+)
+@pytest.mark.usefixtures(
+    "indicator_test", "ring_keypad", "basic_cc_sensor", "integration"
+)
+async def test_indicator_basic_sensor_discovery(
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    unique_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test which Indicator and Basic CC values get a sensor."""
+    unique_id = f"{client.driver.controller.home_id}.{unique_id_suffix}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+@pytest.mark.usefixtures("multisensor_6", "integration")
+async def test_basic_with_target_value_no_sensor(
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a Basic CC value with a target value gets no sensor."""
+    unique_id = f"{client.driver.controller.home_id}.52-32-0-currentValue"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id) is None
+    )
+
+
+async def test_indicator_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    indicator_test: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an Indicator CC sensor."""
+    entity_id = "sensor.this_is_a_fake_device_sensor"
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert entity_entry.unit_of_measurement is None
+    assert entity_entry.original_device_class is None
+    assert entity_entry.capabilities is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_indicator_sensor_state(
+    hass: HomeAssistant, indicator_test: Node, integration: MockConfigEntry
+) -> None:
+    """Test an Indicator CC sensor state."""
+    state = hass.states.get("sensor.this_is_a_fake_device_sensor")
+    assert state
+    assert state.state == "0.0"
 
 
 async def test_config_parameter_sensor(

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any, cast, override
 
-from zwave_js_server.const import CommandClass, RssiError
+from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass, RssiError
 from zwave_js_server.const.command_class.energy_production import (
     CC_SPECIFIC_PARAMETER,
     CC_SPECIFIC_SCALE as ENERGY_PRODUCTION_CC_SPECIFIC_SCALE,
@@ -105,6 +105,7 @@ from .const import (
     ATTR_METER_TYPE,
     ATTR_METER_TYPE_NAME,
     ATTR_VALUE,
+    BASIC_TARGET_VALUE_SCHEMA,
     DOMAIN,
     ENTITY_DESC_KEY_CO,
     ENTITY_DESC_KEY_ENERGY_MEASUREMENT,
@@ -412,6 +413,10 @@ async def async_setup_entry(
     @callback
     def async_add_sensor(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Sensor."""
+        if isinstance(info, NewZwaveDiscoveryInfo):
+            async_add_entities([info.entity_class(config_entry, driver, info)])
+            return
+
         entities: list[ZWaveBaseEntity] = []
 
         if info.platform_data:
@@ -421,13 +426,7 @@ async def async_setup_entry(
 
         entity_description = get_entity_description(data)
 
-        if isinstance(info, NewZwaveDiscoveryInfo) and (
-            entity_class := info.entity_class
-        ) in (NewZWaveNumericSensor, NewZWaveMeterSensor, NewZWaveListSensor):
-            entities.append(entity_class(config_entry, driver, info))
-        elif isinstance(info, NewZwaveDiscoveryInfo):
-            pass  # other entity classes are not migrated yet
-        elif info.platform_hint == "numeric_sensor":
+        if info.platform_hint == "numeric_sensor":
             entities.append(
                 ZWaveNumericSensor(
                     config_entry,
@@ -569,23 +568,6 @@ class ZwaveSensor(ZWaveBaseEntity, SensorEntity):
 
 class ZWaveNumericSensor(ZwaveSensor):
     """Representation of a Z-Wave Numeric sensor."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-        entity_description: SensorEntityDescription,
-        unit_of_measurement: str | None = None,
-    ) -> None:
-        """Initialize a ZWaveBasicSensor entity."""
-        super().__init__(
-            config_entry, driver, info, entity_description, unit_of_measurement
-        )
-        if self.info.primary_value.command_class == CommandClass.BASIC:
-            self._attr_name = self.generate_name(
-                include_value_name=True, alternate_value_name="Basic"
-            )
 
     @callback
     @override
@@ -1744,6 +1726,34 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             key="energy_production_time_hours",
             device_class=SensorDeviceClass.DURATION,
             native_unit_of_measurement=UnitOfTime.HOURS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.INDICATOR},
+            type={ValueType.NUMBER},
+            readable=True,
+            writeable=False,
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="indicator",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BASIC},
+            type={ValueType.NUMBER},
+            property={CURRENT_VALUE_PROPERTY},
+        ),
+        absent_values=[BASIC_TARGET_VALUE_SCHEMA],
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="basic_current_value", name="Basic"
         ),
     ),
 ]
