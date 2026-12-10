@@ -811,7 +811,9 @@ class AppleHomeManager:
         if entry_data := loaded_entry_data(self.hass, entry_id):
             homekit = entry_data.homekit
             if homekit.status == STATUS_RUNNING and entry_id in self.data.bridges:
-                # Catch up with what Apple Home decided while the bridge started
+                # Catch up with what Apple Home decided while the bridge
+                # started, which it could not take then
+                self._push_pending.add(entry_id)
                 self.async_schedule_reconcile()
             if homekit.status == STATUS_RUNNING and entry_id in self.data.pending_moves:
                 # Started late, so its entity leaves its bridges now
@@ -1034,20 +1036,27 @@ class AppleHomeManager:
                 self.data.bridges.pop(entry_id, None)
         try:
             for entry_id in list(unused):
-                # Not when it is back in use or paired while another was
-                # being removed, or the user manages the bridges now
-                if (
-                    entry_id not in self.data.bridges
-                    and self.data.management == MANAGEMENT_AUTO
-                    and self._unpaired(entry_id)
-                    and await self._async_remove_unpaired(entry_id)
-                ):
+                try:
+                    # Not when it is back in use or paired while another was
+                    # being removed, or the user manages the bridges now
+                    removed = (
+                        entry_id not in self.data.bridges
+                        and self.data.management == MANAGEMENT_AUTO
+                        and self._unpaired(entry_id)
+                        and await self._async_remove_unpaired(entry_id)
+                    )
+                except Exception:
+                    _LOGGER.exception(
+                        "Could not remove unused HomeKit bridge %s", entry_id
+                    )
+                    removed = False
+                if removed:
                     self._rules_cache.pop(entry_id, None)
                 else:
                     self.async_keep_unused_bridge(entry_id)
                 unused.remove(entry_id)
         finally:
-            # Also the one whose removal failed
+            # Also when it is cancelled
             for entry_id in unused:
                 self.async_keep_unused_bridge(entry_id)
         self.async_notify()
