@@ -1,5 +1,6 @@
 """Test Template config."""
 
+import copy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -489,6 +490,51 @@ async def test_trigger_schema_with_conditions(
 
 
 @pytest.mark.parametrize(
+    "condition",
+    [
+        pytest.param(
+            {"condition": "template", "options": {"value_template": "{{ 1 == 1 }}"}},
+            id="template",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "sensor.test_state", "state": "on"},
+            },
+            id="state",
+        ),
+        pytest.param(
+            {
+                "or": [
+                    {
+                        "condition": "numeric_state",
+                        "enabled": "{{ true }}",
+                        "options": {"entity_id": "sensor.test_state", "above": 5},
+                    }
+                ]
+            },
+            id="nested",
+        ),
+    ],
+)
+async def test_trigger_schema_with_conditions_with_options(
+    hass: HomeAssistant, condition: ConfigType, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test old-style conditions with their fields in options."""
+    await setup_entity(
+        hass,
+        TemplatePlatformSetup(
+            Platform.SENSOR, "test_entity", make_test_trigger("sensor.test_state")
+        ),
+        ConfigurationStyle.TRIGGER,
+        1,
+        {"conditions": condition, "state": "{{ 'yes' }}"},
+    )
+
+    assert "ERROR" not in caplog.text
+
+
+@pytest.mark.parametrize(
     ("platform", "config"),
     [
         (
@@ -942,10 +988,12 @@ async def test_combined_state_variables(
     hass: HomeAssistant, config: dict, expected: dict
 ) -> None:
     """Tests combining variables for state based template entities."""
+    original = copy.deepcopy(config)
     validated = (await async_validate_config(hass, {DOMAIN: config}))[DOMAIN][0]
     assert "variables" not in validated
     variables: ScriptVariables = validated["button"][0]["variables"]
     assert variables.as_dict() == expected
+    assert config == original
 
 
 async def test_trigger_variables_schema(hass: HomeAssistant) -> None:
