@@ -27,7 +27,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import Undefined
 
 from . import NuHeatConfigEntry
-from .const import CONF_SERIAL_NUMBER, DOMAIN, OAUTH_SCOPES
+from .const import DOMAIN
+
+OAUTH_SCOPES = ("openid", "openapi", "offline_access")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -94,14 +96,11 @@ class NuHeatConfigFlow(
                 )
 
             self._abort_if_unique_id_mismatch(reason="reauth_account_mismatch")
-            return self.async_update_reload_and_abort(
-                entry, title=account_title, data_updates=data
-            )
+            return self.async_update_reload_and_abort(entry, data_updates=data)
 
         self._abort_if_unique_id_configured()
         if any(
-            CONF_TOKEN not in entry.data
-            and entry.data.get(CONF_SERIAL_NUMBER) in serials
+            CONF_TOKEN not in entry.data and entry.unique_id in serials
             for entry in self.hass.config_entries.async_entries(DOMAIN)
         ):
             return self.async_abort(reason="reconnect_legacy")
@@ -118,11 +117,13 @@ class NuHeatConfigFlow(
         data: dict[str, Any],
     ) -> ConfigFlowResult:
         """Consolidate legacy thermostats belonging to the authorized account."""
-        if entry.data[CONF_SERIAL_NUMBER] not in serials:
+        if entry.unique_id not in serials:
             return self.async_abort(reason="migration_account_mismatch")
 
         config_entries = self.hass.config_entries
         target = account_entry or entry
+        if target.disabled_by is not None:
+            return self.async_abort(reason="reconnect_disabled")
         device_registry = dr.async_get(self.hass)
         entity_registry = er.async_get(self.hass)
         legacy_devices = [
@@ -133,7 +134,7 @@ class NuHeatConfigFlow(
             for legacy in config_entries.async_entries(DOMAIN)
             if legacy is not target
             and CONF_TOKEN not in legacy.data
-            and legacy.data.get(CONF_SERIAL_NUMBER) in serials
+            and legacy.unique_id in serials
         ]
 
         target_devices = dr.async_entries_for_config_entry(
@@ -157,6 +158,9 @@ class NuHeatConfigFlow(
                         for identifier in device.identifiers
                     )
                 ):
+                    _LOGGER.warning(
+                        "NuHeat reconnection stopped because device records conflict"
+                    )
                     return self.async_abort(reason="migration_device_conflict")
                 identifiers.update(device.identifiers)
                 connections.update(device.connections)
@@ -201,9 +205,11 @@ class NuHeatConfigFlow(
             if legacy is not entry:
                 await config_entries.async_remove(legacy.entry_id)
 
-        # A disabled legacy entry can reauthenticate before Core migrates it.
         config_entries.async_update_entry(
-            target, unique_id=unique_id, title=title, data=data, version=self.VERSION
+            target,
+            unique_id=unique_id,
+            data=data,
+            title=target.title if account_entry else title,
         )
         result = self.async_update_reload_and_abort(target)
         if target is not entry:

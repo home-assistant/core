@@ -2,13 +2,18 @@
 
 import base64
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 from typing import Any
 from unittest.mock import patch
 
-from chemelex_nuheat import HoldUntilStatus, Thermostat
-from pytest_homeassistant.common import MockConfigEntry
+from chemelex_nuheat import HoldUntilStatus, Thermostat, parse_thermostat
+from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    load_json_object_fixture,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import config_entries
@@ -102,10 +107,20 @@ async def complete_oauth_flow(
     ):
         if entry is None:
             result = await hass.config_entries.flow.async_init(
-                "nuheat", context={"source": config_entries.SOURCE_USER}
+                DOMAIN, context={"source": config_entries.SOURCE_USER}
             )
         else:
-            result = await entry.start_reauth_flow(hass)
+            flows = [
+                flow
+                for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+                if flow["context"].get("entry_id") == entry.entry_id
+            ]
+            if flows:
+                result = await hass.config_entries.flow.async_configure(
+                    flows[0]["flow_id"]
+                )
+            else:
+                result = await entry.start_reauth_flow(hass)
 
         if confirmation_step is not None:
             assert result["type"] is FlowResultType.FORM
@@ -177,11 +192,7 @@ def create_customized_registry_records(
         icon="mdi:radiator",
         labels={label.label_id},
         name=f"Custom entity {serial_number}",
-        new_entity_id=(
-            "climate.synthetic_customized_heater"
-            if serial_number == "ABC123"
-            else f"climate.custom_{serial_number.lower()}"
-        ),
+        new_entity_id=f"climate.custom_{serial_number.lower()}",
     )
     return entity, device.id
 
@@ -200,7 +211,8 @@ def thermostat(
     online: bool = True,
 ) -> Thermostat:
     """Return a normalized API model for integration tests."""
-    return Thermostat(
+    return replace(
+        parse_thermostat(load_json_object_fixture("thermostat.json", DOMAIN)),
         serial_number=serial,
         name="Bathroom" if serial == "ABC123" else "Kitchen",
         current_temperature=21.5,
@@ -265,3 +277,12 @@ def permanent(*, target: int = 2300, operating: int | None = 1) -> Thermostat:
 def scheduled() -> Thermostat:
     """Return a scheduled sample."""
     return thermostat(mode=1, hold_until=None, hold_until_status=HoldUntilStatus.NULL)
+
+
+async def advance(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float
+) -> None:
+    """Deliver scheduled callbacks using the synthetic clock."""
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()

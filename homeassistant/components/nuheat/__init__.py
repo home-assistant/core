@@ -2,7 +2,7 @@
 
 from chemelex_nuheat import NuHeatApiError, NuHeatAuthError, NuHeatClient
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_TOKEN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -11,7 +11,7 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestBaseError,
     OAuth2TokenRequestReauthError,
 )
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
@@ -82,3 +82,19 @@ async def async_migrate_entry(hass: HomeAssistant, entry: NuHeatConfigEntry) -> 
         hass.config_entries.async_update_entry(
             entry, data={CONF_SERIAL_NUMBER: entry.data[CONF_SERIAL_NUMBER]}, version=2
         )
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: NuHeatConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
+) -> bool:
+    """Allow removal of thermostats no longer associated with the account."""
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
+    coordinator = config_entry.runtime_data
+    return coordinator.last_update_success and not any(
+        coordinator.is_thermostat_present(identifier[1])
+        for identifier in device_entry.identifiers
+        if identifier[0] == DOMAIN
+    )

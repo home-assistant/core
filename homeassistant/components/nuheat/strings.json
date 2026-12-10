@@ -5,15 +5,16 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
-      "cannot_connect": "Unable to connect to NuHeat.",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_account_identity": "NuHeat authorization did not provide a valid account identity. No settings were changed.",
-      "invalid_auth": "NuHeat rejected the authorization.",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "migration_account_mismatch": "The linked NuHeat account does not contain this thermostat.",
-      "migration_device_conflict": "More than one device record matches a thermostat in this account. Reconnection stopped before moving any devices or entities.",
+      "migration_device_conflict": "More than one device record matches a thermostat in this account. Reconnection stopped before moving any devices or entities. Check the existing NuHeat entries and remove the duplicate entry for the thermostat before reconnecting.",
       "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]",
       "permission_denied": "NuHeat denied application permission. Verify the application has access.",
-      "rate_limited": "NuHeat is temporarily rate-limited. Wait for the cooldown and retry linking the existing entry.",
+      "rate_limited": "NuHeat is temporarily rate-limited. Wait for the cooldown and try again.",
       "reauth_account_mismatch": "The linked NuHeat account does not match the existing account.",
+      "reconnect_disabled": "Enable the NuHeat entry, then reconnect.",
       "reconnect_legacy": "This account contains a thermostat already configured in Home Assistant. Reconnect the existing NuHeat entry in Settings > Devices & services to keep its device and entity settings."
     },
     "step": {
@@ -58,8 +59,14 @@
     "target_temperature_required": {
       "message": "Set a target temperature within the control range before selecting this hold mode. To exit Standby into the schedule, turn the thermostat on."
     },
+    "thermostat_removed": {
+      "message": "The NuHeat thermostat was removed before the command could be sent."
+    },
     "unsupported_state": {
-      "message": "NuHeat reported thermostat state {state}, which cannot be controlled safely. Refresh before retrying."
+      "message": "Select a thermostat mode before changing the target temperature."
+    },
+    "update_failed": {
+      "message": "Unable to update NuHeat thermostats."
     },
     "write_unconfirmed": {
       "message": "NuHeat accepted the command, but readback failed. Home Assistant will read the thermostat again; check the app before repeating the command."

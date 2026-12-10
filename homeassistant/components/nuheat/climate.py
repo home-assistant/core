@@ -1,6 +1,7 @@
 """Climate entities for NuHeat thermostats."""
 
 from datetime import datetime
+from functools import partial
 from math import ceil
 from typing import Any, override
 
@@ -8,6 +9,7 @@ from chemelex_nuheat import (
     NuHeatApiError,
     NuHeatAuthError,
     NuHeatDataError,
+    NuHeatHoldTimeError,
     NuHeatPermissionError,
     NuHeatRateLimitError,
     ScheduleMode,
@@ -23,22 +25,21 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from . import NuHeatConfigEntry
-from .const import (
-    DOMAIN,
-    PRESET_MODES,
-    PRESET_PERMANENT_HOLD,
-    PRESET_RUN,
-    PRESET_TEMPORARY_HOLD,
-)
+from .const import DOMAIN
 from .coordinator import NuHeatCoordinator
 
+PRESET_RUN = "Run Schedule"
+PRESET_TEMPORARY_HOLD = "Temporary Hold"
+PRESET_PERMANENT_HOLD = "Permanent Hold"
+PRESET_MODES = [PRESET_RUN, PRESET_TEMPORARY_HOLD, PRESET_PERMANENT_HOLD]
 PARALLEL_UPDATES = 1
 
 STATE_TO_MODE = {
@@ -73,15 +74,31 @@ async def async_setup_entry(
     entry: NuHeatConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Create the thermostats present during initial setup."""
+    """Create entities for the account's thermostats."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        NuHeatClimateEntity(coordinator, serial) for serial in sorted(coordinator.data)
-    )
+    known_serials: set[str] = set()
+
+    @callback
+    def async_add_thermostats() -> None:
+        new_serials = {
+            serial
+            for serial in coordinator.data.keys() - known_serials
+            if coordinator.is_thermostat_present(serial)
+        }
+        known_serials.update(new_serials)
+        entities = []
+        for serial in sorted(new_serials):
+            entity = NuHeatClimateEntity(coordinator, serial)
+            entity.async_on_remove(partial(known_serials.discard, serial))
+            entities.append(entity)
+        async_add_entities(entities)
+
+    entry.async_on_unload(coordinator.async_add_listener(async_add_thermostats))
+    async_add_thermostats()
 
 
 class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
-    """A NuHeat thermostat using authoritative native Celsius data."""
+    """A NuHeat thermostat using native Celsius data."""
 
     _attr_has_entity_name = True
     _attr_name = None
@@ -103,11 +120,17 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
         super().__init__(coordinator)
         self._serial_number = serial_number
         self._attr_unique_id = serial_number
-        self._unloading = False
+        self._removed = False
+        self.async_on_remove(self._async_mark_removed)
+
+    @callback
+    def _async_mark_removed(self) -> None:
+        """Mark the entity removed before queued commands resume."""
+        self._removed = True
 
     @property
     def thermostat(self) -> Thermostat:
-        """Return the latest authoritative device sample."""
+        """Return the latest device sample."""
         return self.coordinator.data[self._serial_number]
 
     @property
@@ -139,15 +162,12 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
 
     @property
     @override
-    def hvac_action(self) -> HVACAction:
+    def hvac_action(self) -> HVACAction | None:
+        if self.hvac_mode is None:
+            return None
         if self.thermostat.state is ThermostatState.STANDBY:
             return HVACAction.OFF
         return HVACAction.HEATING if self.thermostat.heating else HVACAction.IDLE
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        self._unloading = True
-        await super().async_will_remove_from_hass()
 
     async def _async_command(
         self,
@@ -158,8 +178,10 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
         standby: bool = False,
     ) -> None:
         """Send one command and publish the SDK readback."""
-        if self._unloading:
-            raise HomeAssistantError("NuHeat is unloading")
+        if self._removed:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="thermostat_removed"
+            )
 
         try:
             if standby:
@@ -171,26 +193,29 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
                     temperature=temperature,
                     hold_until=hold_until,
                 )
-        except (NuHeatApiError, NuHeatAuthError, NuHeatDataError) as err:
-            if not self._unloading:
-                await self.coordinator.async_request_refresh()
+        except (
+            NuHeatApiError,
+            NuHeatAuthError,
+            NuHeatDataError,
+            NuHeatHoldTimeError,
+        ) as err:
             if isinstance(err, NuHeatApiError) and err.write_applied:
+                await self.coordinator.async_request_refresh()
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="write_unconfirmed"
                 ) from err
             if isinstance(err, NuHeatRateLimitError):
-                raise ServiceValidationError(
+                raise HomeAssistantError(
                     translation_domain=DOMAIN,
                     translation_key="rate_limited",
                     translation_placeholders={"seconds": str(ceil(err.remaining))},
                 ) from err
             if isinstance(err, NuHeatPermissionError):
-                raise ServiceValidationError(
+                raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="permission_denied"
                 ) from err
             if isinstance(err, NuHeatAuthError):
-                if entry := self.coordinator.config_entry:
-                    entry.async_start_reauth(self.hass)
+                self.coordinator.config_entry.async_start_reauth(self.hass)
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="authorization_expired"
                 ) from err
@@ -201,6 +226,8 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
         self.coordinator.async_set_updated_data(
             {**self.coordinator.data, self._serial_number: reply}
         )
+        if mode is ScheduleMode.AUTO:
+            await self.coordinator.async_request_refresh()
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -222,12 +249,13 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="unsupported_state",
-                translation_placeholders={"state": sample.state},
             )
         hold_until = (
             sample.hold_until
             if requested_mode is not HVACMode.AUTO
             and sample.state is ThermostatState.TIMED_HOLD
+            and sample.hold_until is not None
+            and sample.hold_until > dt_util.utcnow()
             else None
         )
         await self._async_command(mode, temperature, hold_until)

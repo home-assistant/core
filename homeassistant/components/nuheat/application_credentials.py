@@ -7,7 +7,8 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     LocalOAuth2ImplementationWithPkce,
 )
 
-from .const import AUTHORIZE_URL, TOKEN_URL
+AUTHORIZE_URL = "https://identity.nam.mynuheat.com/connect/authorize"
+TOKEN_URL = "https://identity.nam.mynuheat.com/connect/token"
 
 
 async def async_get_auth_implementation(
@@ -21,7 +22,6 @@ async def async_get_auth_implementation(
         authorize_url=AUTHORIZE_URL,
         token_url=TOKEN_URL,
         client_secret=credential.client_secret,
-        code_verifier_length=128,
     )
 
 

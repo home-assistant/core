@@ -1,6 +1,8 @@
 """Data coordinator for NuHeat."""
 
+from datetime import timedelta
 import logging
+from math import ceil
 from typing import TYPE_CHECKING, override
 
 from chemelex_nuheat import (
@@ -17,21 +19,26 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, SCAN_INTERVAL, SETPOINT_RECONCILE_DELAY
+from .const import DOMAIN
 
 if TYPE_CHECKING:
     from . import NuHeatConfigEntry
+
+SCAN_INTERVAL = timedelta(minutes=5)
+REFRESH_COOLDOWN = 2
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class NuHeatCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
-    """Poll the account and retain unavailable thermostats without optimism."""
+    """Poll the account and retain unavailable thermostats."""
+
+    config_entry: NuHeatConfigEntry
 
     def __init__(
         self, hass: HomeAssistant, entry: NuHeatConfigEntry, api: NuHeatClient
     ) -> None:
-        """Initialize account polling and delayed refresh cancellation."""
+        """Initialize account polling."""
         super().__init__(
             hass,
             logger=_LOGGER,
@@ -39,7 +46,7 @@ class NuHeatCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             config_entry=entry,
             update_interval=SCAN_INTERVAL,
             request_refresh_debouncer=Debouncer(
-                hass, _LOGGER, cooldown=SETPOINT_RECONCILE_DELAY, immediate=False
+                hass, _LOGGER, cooldown=REFRESH_COOLDOWN, immediate=False
             ),
         )
         self.api = api
@@ -51,13 +58,20 @@ class NuHeatCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         try:
             thermostats = await self.api.list_thermostats()
         except NuHeatAuthError as err:
-            raise ConfigEntryAuthFailed("NuHeat authorization expired") from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authorization_expired"
+            ) from err
         except NuHeatRateLimitError as err:
             raise UpdateFailed(
-                "NuHeat is rate-limited", retry_after=err.remaining
+                translation_domain=DOMAIN,
+                translation_key="rate_limited",
+                translation_placeholders={"seconds": str(ceil(err.remaining))},
+                retry_after=max(err.remaining, SCAN_INTERVAL.total_seconds()),
             ) from err
         except (NuHeatApiError, NuHeatDataError) as err:
-            raise UpdateFailed("Unable to update NuHeat thermostats") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="update_failed"
+            ) from err
         fresh = {item.serial_number: item for item in thermostats}
         # Keep command readbacks published while this list request was in flight.
         current = self.data or {}
@@ -76,7 +90,11 @@ class NuHeatCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         thermostat = (self.data or {}).get(serial_number)
         return (
             self.last_update_success
-            and serial_number in self._present_serials
+            and self.is_thermostat_present(serial_number)
             and thermostat is not None
             and thermostat.online
         )
+
+    def is_thermostat_present(self, serial_number: str) -> bool:
+        """Return whether the last successful poll included the thermostat."""
+        return serial_number in self._present_serials
