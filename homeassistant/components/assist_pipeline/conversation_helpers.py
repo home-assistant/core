@@ -1,16 +1,22 @@
 """Conversation agent selection and session data for Assist pipelines."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
+import logging
 
 from homeassistant.components import conversation
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import chat_session
 from homeassistant.util.hass_dict import HassKey
 
 from .controller import PipelineController
 from .error import IntentRecognitionError
 from .models import Pipeline
+
+_LOGGER = logging.getLogger(__name__)
 
 KEY_PIPELINE_CONVERSATION_DATA: HassKey[dict[str, PipelineConversationData]] = HassKey(
     "pipeline_conversation_data"
@@ -92,3 +98,26 @@ def async_get_pipeline_conversation_data(
     session.async_on_cleanup(do_cleanup)
     data = all_conversation_data[session.conversation_id] = PipelineConversationData()
     return data
+
+
+@contextmanager
+def convert_intent_errors() -> Generator[None]:
+    """Raise the errors of a conversation agent as intent recognition errors."""
+    try:
+        yield
+    except conversation.ConversationBusyError as src_error:
+        raise IntentRecognitionError(
+            code="intent-busy",
+            message=str(src_error),
+        ) from src_error
+    except Unauthorized as src_error:
+        raise IntentRecognitionError(
+            code="intent-unauthorized",
+            message="Not allowed to continue this conversation",
+        ) from src_error
+    except Exception as src_error:
+        _LOGGER.exception("Unexpected error during intent recognition")
+        raise IntentRecognitionError(
+            code="intent-failed",
+            message="Unexpected error during intent recognition",
+        ) from src_error
