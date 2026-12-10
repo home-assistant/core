@@ -19,12 +19,14 @@ from homeassistant.components.homekit.accessories import HomeAccessory, get_acce
 from homeassistant.components.homekit.aidmanager import AccessoryAidStorage
 from homeassistant.components.homekit.config_flow import HomeKitConfigFlow
 from homeassistant.components.homekit.const import (
+    BRIDGE_NAME,
     CONF_ENTITY_CONFIG,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
     CONF_RULES,
     CONF_UNIQUE_LINKED_SENSORS,
     DATA_MANAGER,
+    DEFAULT_PORT,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
@@ -5040,6 +5042,72 @@ async def test_rename_waiting_for_a_starting_bridge_reaches_its_storage(
     assert aid_storage is not None
     assert aid_storage.allocations["light.front_porch"] == 2
     assert "light.porch" not in aid_storage.allocations
+
+
+async def test_aid_storage_of_a_bridge_still_setting_up(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test Apple Home changes the accessory IDs a bridge loaded, before it is set up."""
+    hass.states.async_set("light.kitchen", "on")
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    aid_storage = bridge.runtime_data.homekit.aid_storage
+    assert aid_storage is not None
+
+    bridge.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
+    assert await hass.data[DATA_MANAGER].async_aid_storage(bridge.entry_id) is (
+        aid_storage
+    )
+    bridge.mock_state(hass, ConfigEntryState.LOADED)
+
+
+async def test_stored_bridge_without_entry_is_dropped(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    ws_client: AppleHomeClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a stored bridge whose entry is gone is dropped, and logged."""
+    hass.states.async_set("light.kitchen", "on")
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        bridge.entry_id, {bridge.entry_id: ["light.kitchen"], "gone": []}
+    )
+    await async_setup_homekit(hass)
+
+    overview = await ws_client.overview()
+    assert [entry["entry_id"] for entry in overview["bridges"]] == [bridge.entry_id]
+    assert "gone" not in hass.data[DATA_MANAGER].data.bridges
+    assert "Dropping HomeKit bridge gone, as its entry is gone" in caplog.text
+
+
+async def test_entry_update_checks_only_a_changed_name_and_port(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test a name or port two entries shared before does not block other edits."""
+    await async_setup_homekit(hass)
+    first = _legacy_bridge(BRIDGE_NAME, DEFAULT_PORT, {})
+    first.add_to_hass(hass)
+    # From YAML and never set up since, so it uses the same name and port
+    second = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title=BRIDGE_NAME,
+        data={},
+        options={CONF_HOMEKIT_MODE: HOMEKIT_MODE_BRIDGE},
+    )
+    second.add_to_hass(hass)
+
+    await ws_client.command(
+        type="homekit/entry/update",
+        entry_id=second.entry_id,
+        name=BRIDGE_NAME,
+        ip_address="10.0.0.5",
+    )
+
+    assert second.data["ip_address"] == "10.0.0.5"
 
 
 async def test_bridge_not_added_keeps_home_assistant_managing(
