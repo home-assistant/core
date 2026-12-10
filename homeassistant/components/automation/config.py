@@ -237,12 +237,20 @@ async def _async_validate_config_item(  # noqa: C901
         return automation_config
 
     if blueprint.is_blueprint_instance_config(config):
+        try:
+            renamed_config = _backward_compat_schema(config)
+        except probatio.Invalid as err:
+            if raise_on_errors:
+                raise
+            error = _humanize(err)
+            if warn_on_errors:
+                LOGGER.error("Failed to generate automation from blueprint: %s", error)
+            return _minimal_config(ValidationStatus.FAILED_BLUEPRINT, error)
+
         uses_blueprint = True
         blueprints = async_get_blueprints(hass)
         try:
-            blueprint_inputs = await blueprints.async_inputs_from_config(
-                _backward_compat_schema(config)
-            )
+            blueprint_inputs = await blueprints.async_inputs_from_config(renamed_config)
         except blueprint.BlueprintException as err:
             if warn_on_errors:
                 LOGGER.error(
