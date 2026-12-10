@@ -208,6 +208,9 @@
     "unit_unreachable": {
       "message": "The gateway cannot reach the air conditioner."
     },
+    "unsupported_value": {
+      "message": "The air conditioner does not support this value."
+    },
     "write_failed": {
       "message": "The gateway did not accept the command."
     },
