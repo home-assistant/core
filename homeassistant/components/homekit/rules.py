@@ -345,10 +345,10 @@ class Preview:
     # Entities also shared by another bridge, whose extra copy goes away
     removed_duplicates: list[str] = field(default_factory=list)
 
-    @property
-    def token(self) -> str:
-        """Return what the preview shows as a token, to tell when it changed."""
-        return sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+    def token(self, *scope: str | None) -> str:
+        """Return what the preview shows, and where, as a token to tell it changed."""
+        shown = json.dumps([asdict(self), scope], sort_keys=True)
+        return sha256(shown.encode()).hexdigest()
 
 
 @callback
