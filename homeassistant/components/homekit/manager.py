@@ -1538,6 +1538,8 @@ class AppleHomeManager:
             if camera_defaults and self.data.entity_config.get(entity_id) is seeded:
                 self.data.entity_config.pop(entity_id)
             raise
+        # Renamed meanwhile, its entry has the new ID
+        entity_id = accessory_entity_id(entry) or entity_id
         self.data.dismissed_suggestions.discard(entity_id)
         self._store.async_schedule_save()
         # Rules saved while its entry was created may have bridged it
