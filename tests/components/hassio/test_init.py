@@ -39,11 +39,7 @@ import aiohttp
 from freezegun.api import FrozenDateTimeFactory
 from probatio import Invalid
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    import_and_test_deprecated_constant_enum,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 from yarl import URL
 
@@ -77,10 +73,12 @@ from homeassistant.components.hassio.const import (
     OPTION_ADD_ON_BACKUP_RETAIN_COPIES,
     OPTION_CORE_BACKUP_BEFORE_UPDATE,
     REQUEST_REFRESH_DELAY,
-    HassioServiceArgument,
 )
 from homeassistant.components.hassio.handler import KEY_SUPERVISOR_CONNECTION
-from homeassistant.components.hassio.services import HassioService
+from homeassistant.components.hassio.services import (
+    HassioService,
+    HassioServiceArgument,
+)
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     HomeAssistantService,
@@ -2314,23 +2312,3 @@ async def test_supervisor_network_update_event(
     await hass.async_block_till_done()
 
     assert mock_reload_adapters.call_count == expected_reload_count
-
-
-@pytest.mark.parametrize(
-    "replacement",
-    [
-        pytest.param(HassioServiceArgument.FOLDERS, id="ATTR_FOLDERS"),
-        pytest.param(
-            HassioServiceArgument.HOMEASSISTANT_EXCLUDE_DATABASE,
-            id="ATTR_HOMEASSISTANT_EXCLUDE_DATABASE",
-        ),
-    ],
-)
-def test_deprecated_constants(
-    caplog: pytest.LogCaptureFixture,
-    replacement: HassioServiceArgument,
-) -> None:
-    """Test deprecated constants."""
-    import_and_test_deprecated_constant_enum(
-        caplog, hassio.const, replacement, "ATTR_", "2028.2.0"
-    )
