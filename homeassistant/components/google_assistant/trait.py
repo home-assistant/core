@@ -1243,7 +1243,9 @@ class TemperatureControlTrait(_Trait):
             unit = self.state.attributes[
                 WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT
             ]
-            target_temp = self.state.attributes[WaterHeaterStateAttribute.TEMPERATURE]
+            target_temp = self.state.attributes[
+                WaterHeaterStateAttribute.TARGET_TEMPERATURE
+            ]
             current_temp = self.state.attributes[
                 WaterHeaterStateAttribute.CURRENT_TEMPERATURE
             ]

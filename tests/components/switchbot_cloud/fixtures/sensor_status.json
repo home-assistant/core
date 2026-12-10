@@ -190,6 +190,25 @@
     "calibrate": true
   },
   {
+    "deviceId": "9072B4D84512",
+    "deviceType": "Smart Lock Nano",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 100,
+    "version": "V6.3",
+    "lockState": "unlocked",
+    "calibrate": true
+  },
+  {
+    "deviceId": "9072B4D84516",
+    "deviceType": "Smart SwitchBot UWB Lock",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 100,
+    "version": "V6.3",
+    "lockState": "unlocked",
+    "calibrate": true,
+    "doorState": "opened"
+  },
+  {
     "deviceId": "8F61D3B597A0",
     "deviceType": "Smart Lock Pro",
     "hubDeviceId": "FFFFFFFFFFF",
@@ -435,6 +454,14 @@
     "version": "V6.3",
     "temperature": 13,
     "humidity": 28
+  },
+  {
+    "deviceId": "AABBCCDDEEFF",
+    "deviceType": "Robot Vacuum Cleaner K11 Plus Pro",
+    "battery": 88,
+    "onlineStatus": "online",
+    "taskType": "cleanRoom",
+    "workingStatus": "ChargeDone"
   },
   {
     "deviceId": "5C742A0F8E6D",
