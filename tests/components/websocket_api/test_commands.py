@@ -4088,6 +4088,49 @@ async def test_integration_setup_info(
             "conditions",
             [{"condition": "state", "entity_id": "hello.world", "state": "paulus"}],
         ),
+        (
+            "conditions",
+            [
+                {
+                    "condition": "state",
+                    "options": {"entity_id": "hello.world", "state": "paulus"},
+                },
+                {
+                    "or": [
+                        {
+                            "condition": "numeric_state",
+                            "options": {"entity_id": "hello.world", "above": 5},
+                        },
+                        {
+                            "condition": "template",
+                            "enabled": "{{ true }}",
+                            "options": {"value_template": "{{ true }}"},
+                        },
+                        {"condition": "time", "options": {"after": "10:00"}},
+                        {"condition": "trigger", "options": {"id": "hello"}},
+                    ]
+                },
+            ],
+        ),
+        (
+            "actions",
+            [
+                {
+                    "if": [
+                        {
+                            "condition": "state",
+                            "options": {"entity_id": "hello.world", "state": "paulus"},
+                        }
+                    ],
+                    "then": [
+                        {
+                            "condition": "state",
+                            "options": {"entity_id": "hello.world", "state": "paulus"},
+                        }
+                    ],
+                }
+            ],
+        ),
         ("actions", {"service": "domain_test.test_service"}),
         ("actions", [{"service": "domain_test.test_service"}]),
     ],
@@ -4310,6 +4353,40 @@ _VALID_ACTION = {"delay": 1}
                 "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
             },
             id="trigger_not_string",
+        ),
+        pytest.param(
+            {
+                "conditions": [
+                    {"condition": "state", "options": {"state": "on"}},
+                    {
+                        "and": [
+                            {
+                                "condition": "numeric_state",
+                                "options": {
+                                    "entity_id": "sensor.test",
+                                    "above": "invalid",
+                                },
+                            }
+                        ]
+                    },
+                    {
+                        "condition": "state",
+                        "options": {
+                            "entity_id": "7d18a157b7c00adbf2982ea7de0d0362",
+                            "state": "on",
+                        },
+                    },
+                ],
+                "actions": [
+                    {
+                        "if": [{"condition": "template", "options": {}}],
+                        "then": [
+                            {"condition": "time", "options": {"after": "invalid"}}
+                        ],
+                    }
+                ],
+            },
+            id="condition_options",
         ),
     ],
 )

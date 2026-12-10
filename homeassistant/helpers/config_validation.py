@@ -55,6 +55,7 @@ from homeassistant.const import (
     CONF_IF,
     CONF_MATCH,
     CONF_NOTE,
+    CONF_OPTIONS,
     CONF_PARALLEL,
     CONF_PLATFORM,
     CONF_REPEAT,
@@ -1869,6 +1870,20 @@ def _base_condition_validator(value: Any) -> Any:
     return value
 
 
+# The conditions without a platform which can be written with their fields in options
+_OPTIONS_CONDITION_SCHEMAS: dict[str, Callable[[Any], Any]] = {
+    "numeric_state": NUMERIC_STATE_CONDITION_SCHEMA,
+    "state": STATE_CONDITION_SCHEMA,
+    "template": TEMPLATE_CONDITION_SCHEMA,
+    "time": TIME_CONDITION_SCHEMA,
+    "trigger": TRIGGER_CONDITION_SCHEMA,
+}
+
+_OPTIONS_CONDITION_BASE_SCHEMA = probatio.Schema(
+    {**CONDITION_BASE_SCHEMA, probatio.Required(CONF_CONDITION): str}
+)
+
+
 def _condition_shorthand(value: Any) -> tuple[str, str, probatio.Schema] | None:
     """Return the key, the condition and the schema of a condition shorthand."""
     if not isinstance(value, dict) or CONF_CONDITIONS in value:
@@ -1925,6 +1940,20 @@ def _condition_validator(
     # for LLM tools. Keep None in it, or the condition is no longer nullable.
     def validator(value: Any | None) -> dict[Hashable, Any]:
         if (shorthand := _condition_shorthand(value)) is None:
+            if (
+                isinstance(value, dict)
+                and CONF_OPTIONS in value
+                and isinstance(condition := value.get(CONF_CONDITION), str)
+                and (options_schema := _OPTIONS_CONDITION_SCHEMAS.get(condition))
+            ):
+                # Imported here to avoid a circular import
+                from .automation import validate_options_fields_at_top_level  # noqa: PLC0415
+
+                with validate_options_fields_at_top_level(
+                    value, _OPTIONS_CONDITION_BASE_SCHEMA
+                ) as flat_value:
+                    flat_validated: dict[Hashable, Any] = options_schema(flat_value)
+                    return flat_validated
             return condition_validator(value)
 
         # The shorthand is validated as written, so errors have the path of

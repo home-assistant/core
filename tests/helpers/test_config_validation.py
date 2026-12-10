@@ -3690,6 +3690,123 @@ def test_condition_shorthand_invalid_same_as_long_form(
     )
 
 
+@pytest.mark.parametrize("schema", _CONDITION_SCHEMAS)
+@pytest.mark.parametrize(
+    ("condition", "options", "base_fields"),
+    [
+        pytest.param(
+            "numeric_state",
+            {"entity_id": "sensor.test", "above": "5", "value_template": "{{ 1 }}"},
+            {},
+            id="numeric_state",
+        ),
+        pytest.param(
+            "state",
+            {"entity_id": "light.test", "state": "on", "for": "00:01:00"},
+            {},
+            id="state",
+        ),
+        pytest.param(
+            "state",
+            {"entity_id": "light.test", "attribute": "brightness", "state": 5},
+            {},
+            id="state_attribute",
+        ),
+        pytest.param("template", {"value_template": "{{ true }}"}, {}, id="template"),
+        pytest.param("time", {"after": "10:00", "weekday": "mon"}, {}, id="time"),
+        pytest.param("trigger", {"id": "test"}, {}, id="trigger"),
+        pytest.param(
+            "state",
+            {"entity_id": "light.test", "state": "on"},
+            {"alias": "Test", "enabled": False, "note": "A note"},
+            id="base_fields",
+        ),
+        pytest.param(
+            "state",
+            {"entity_id": "light.test", "state": "on"},
+            {"enabled": "{{ false }}"},
+            id="enabled_template",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("hass")
+def test_condition_options_same_as_top_level(
+    schema: Callable[[Any], Any],
+    condition: str,
+    options: dict[str, Any],
+    base_fields: dict[str, Any],
+) -> None:
+    """Test a condition with its fields in options gives the same flat result."""
+    config = {"condition": condition, **base_fields, "options": options}
+    submitted = copy.deepcopy(config)
+
+    validated = schema(config)
+
+    assert validated == schema({"condition": condition, **base_fields, **options})
+    assert "options" not in validated
+    assert config == submitted
+
+
+@pytest.mark.parametrize("schema", _CONDITION_SCHEMAS)
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": "on", "for": "bad"},
+            },
+            {("options", "for")},
+            id="field_in_options",
+        ),
+        pytest.param(
+            {"condition": "state", "options": {"state": "on"}},
+            {("options", "entity_id")},
+            id="missing_field",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"condition": "time", "after": "10:00"},
+            },
+            {
+                ("options", "condition"),
+                ("options", "after"),
+                ("options", "entity_id"),
+                ("options", "state"),
+            },
+            id="condition_in_options",
+        ),
+        pytest.param(
+            {
+                "condition": "or",
+                "conditions": [
+                    {"condition": "template", "options": {"value_template": "{{"}}
+                ],
+            },
+            {("conditions", 0, "options", "value_template")},
+            id="nested",
+        ),
+        pytest.param(
+            {"not": [{"condition": "time", "options": {"after": "invalid"}}]},
+            {("not", 0, "options", "after")},
+            id="nested_in_shorthand",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("hass")
+def test_condition_options_error_paths(
+    schema: Callable[[Any], Any],
+    config: dict[str, Any],
+    expected_errors: set[tuple[str | int, ...]],
+) -> None:
+    """Test errors of a condition with its fields in options are reported there."""
+    with pytest.raises(probatio.MultipleInvalid) as excinfo:
+        schema(config)
+
+    assert {tuple(error.path) for error in excinfo.value.errors} == expected_errors
+
+
 def test_whitespace() -> None:
     """Test whitespace validation."""
     schema = probatio.Schema(cv.whitespace)
