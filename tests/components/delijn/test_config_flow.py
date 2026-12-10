@@ -479,12 +479,15 @@ async def test_import_flow_errors(
     assert result["reason"] == reason
 
 
-@pytest.mark.usefixtures("mock_client", "mock_setup_entry")
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_import_flow_key_already_configured(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry_with_stop: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test the import aborts when the API key is already configured."""
-    mock_config_entry.add_to_hass(hass)
+    """Test the import aborts and reports the stops missing from the entry."""
+    mock_config_entry_with_stop.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=IMPORT_DATA
@@ -492,3 +495,17 @@ async def test_import_flow_key_already_configured(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    mock_client.get_stop.assert_not_called()
+    assert [
+        subentry.unique_id
+        for subentry in mock_config_entry_with_stop.subentries.values()
+    ] == [STOP.number]
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_yaml_import_issue_stop_not_imported_{OTHER_STOP.number}"
+    )
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"deprecated_yaml_import_issue_stop_not_imported_{STOP.number}"
+        )
+        is None
+    )

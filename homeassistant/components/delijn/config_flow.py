@@ -137,13 +137,40 @@ class DeLijnConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    @callback
+    def _async_create_stop_issue(self, translation_key: str, stop_id: str) -> None:
+        """Create a repair issue for a YAML stop that was not imported."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            f"{translation_key}_{stop_id}",
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=translation_key,
+            translation_placeholders={
+                "integration_title": INTEGRATION_TITLE,
+                "stop_id": stop_id,
+            },
+        )
+
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import the YAML configuration of the sensor platform."""
         api_key = import_data[CONF_API_KEY]
-        self._async_abort_entries_match({CONF_API_KEY: api_key})
+        imported_stops = _configured_stops(self.hass)
+
+        if any(
+            entry.data[CONF_API_KEY] == api_key
+            for entry in self._async_current_entries()
+        ):
+            for departure in import_data[CONF_NEXT_DEPARTURE]:
+                if (stop_id := departure[CONF_STOP_ID]) not in imported_stops:
+                    self._async_create_stop_issue(
+                        "deprecated_yaml_import_issue_stop_not_imported", stop_id
+                    )
+            return self.async_abort(reason="already_configured")
 
         client = DeLijnClient(api_key, async_get_clientsession(self.hass))
-        imported_stops = _configured_stops(self.hass)
         subentries: list[ConfigSubentryData] = []
 
         for departure in import_data[CONF_NEXT_DEPARTURE]:
@@ -151,18 +178,8 @@ class DeLijnConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 stop = await client.get_stop(stop_id)
             except DeLijnNotFoundError:
-                ir.async_create_issue(
-                    self.hass,
-                    DOMAIN,
-                    f"deprecated_yaml_import_issue_invalid_stop_{stop_id}",
-                    is_fixable=False,
-                    issue_domain=DOMAIN,
-                    severity=ir.IssueSeverity.WARNING,
-                    translation_key="deprecated_yaml_import_issue_invalid_stop",
-                    translation_placeholders={
-                        "integration_title": INTEGRATION_TITLE,
-                        "stop_id": stop_id,
-                    },
+                self._async_create_stop_issue(
+                    "deprecated_yaml_import_issue_invalid_stop", stop_id
                 )
                 continue
             except DeLijnAuthError:

@@ -1,5 +1,6 @@
 """Support for De Lijn (Flemish public transport) information."""
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,6 +24,7 @@ from homeassistant.helpers.entity_platform import (
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from . import DeLijnConfigEntry
 from .const import (
@@ -38,6 +40,8 @@ from .const import (
 )
 
 ATTRIBUTION = "Data provided by data.delijn.be"
+
+DATA_IMPORT_LOCK: HassKey[asyncio.Lock] = HassKey(f"{DOMAIN}_import_lock")
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
@@ -70,9 +74,12 @@ async def async_setup_platform(
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
     """Import the YAML configuration into a config entry."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data=config
-    )
+    # YAML platform blocks are set up concurrently. Import them one at a time,
+    # so each import sees the entry and stops created by the previous one.
+    async with hass.data.setdefault(DATA_IMPORT_LOCK, asyncio.Lock()):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=config
+        )
     if (
         result["type"] is FlowResultType.ABORT
         and (reason := result["reason"]) != "already_configured"

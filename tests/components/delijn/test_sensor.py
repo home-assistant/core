@@ -1,5 +1,6 @@
 """Tests for the De Lijn sensor platform."""
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import MagicMock
 
@@ -10,6 +11,7 @@ from pydelijn import (
     DeLijnError,
     DeLijnNotFoundError,
     DeLijnResponseError,
+    Stop,
 )
 import pytest
 from pytest_homeassistant.common import (
@@ -35,7 +37,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import API_KEY, STOP_NUMBER
+from .conftest import API_KEY, OTHER_STOP, STOP, STOP_NUMBER
 
 ENTITY_ID = "sensor.brugsepoort_begijnhoflaan_gent"
 
@@ -164,6 +166,66 @@ async def test_yaml_import_key_already_configured(
     assert issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, "deprecated_yaml_delijn"
     )
+
+
+@pytest.mark.parametrize(
+    ("second_api_key", "second_stop", "expected_stops", "expected_issue"),
+    [
+        pytest.param(
+            API_KEY,
+            OTHER_STOP,
+            [[STOP.number]],
+            (DOMAIN, "deprecated_yaml_import_issue_stop_not_imported_200456"),
+            id="same_key_other_stop",
+        ),
+        pytest.param(
+            "other-key",
+            STOP,
+            [[STOP.number], []],
+            (HOMEASSISTANT_DOMAIN, "deprecated_yaml_delijn"),
+            id="other_key_same_stop",
+        ),
+    ],
+)
+async def test_yaml_import_of_two_blocks(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+    second_api_key: str,
+    second_stop: Stop,
+    expected_stops: list[list[str]],
+    expected_issue: tuple[str, str],
+) -> None:
+    """Test two YAML blocks are imported one after the other."""
+    stops = {STOP.number: STOP, OTHER_STOP.number: OTHER_STOP}
+
+    async def get_stop(stop_id: str) -> Stop:
+        """Return the stop after giving the other import a chance to run."""
+        await asyncio.sleep(0.01)
+        return stops[stop_id]
+
+    mock_client.get_stop.side_effect = get_stop
+    config = {
+        "sensor": [
+            {
+                CONF_PLATFORM: DOMAIN,
+                CONF_API_KEY: api_key,
+                CONF_NEXT_DEPARTURE: [{CONF_STOP_ID: stop.number}],
+            }
+            for api_key, stop in ((API_KEY, STOP), (second_api_key, second_stop))
+        ]
+    }
+
+    assert await async_setup_component(hass, "sensor", config)
+    await hass.async_block_till_done()
+
+    assert [
+        [subentry.unique_id for subentry in entry.subentries.values()]
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    ] == expected_stops
+    assert issue_registry.async_get_issue(*expected_issue)
+    assert "does not generate unique IDs" not in caplog.text
 
 
 @pytest.mark.parametrize(
