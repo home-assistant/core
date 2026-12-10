@@ -2,7 +2,7 @@
 
 import asyncio
 from typing import Any
-from unittest.mock import ANY, MagicMock, PropertyMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock, patch
 from uuid import UUID
 
 from freezegun.api import FrozenDateTimeFactory
@@ -65,7 +65,8 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
     EntityStateAttribute,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -3133,13 +3134,13 @@ async def test_full_legacy_bridge_keeps_what_it_paired(
 
 
 @pytest.mark.parametrize(
-    "fail_converting", [pytest.param(False, id="reading_what_it_paired"), True]
+    "failing", ["reading_what_it_paired", "converting", "writing_its_rules"]
 )
 async def test_bridge_failing_to_convert_does_not_start(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
     issue_registry: ir.IssueRegistry,
-    fail_converting: bool,
+    failing: str,
 ) -> None:
     """Test a bridge that fails to convert stays off, and the others start.
 
@@ -3155,16 +3156,22 @@ async def test_bridge_failing_to_convert_does_not_start(
     second.add_to_hass(hass)
     paired = AppleHomeManager._async_paired
     convert = async_rules_from_legacy_config
+    write_rules = AppleHomeManager._async_write_bridge_rules
 
     async def _paired(manager: AppleHomeManager, entry: MockConfigEntry) -> Any:
-        if entry is first and not fail_converting:
+        if entry is first and failing == "reading_what_it_paired":
             raise ValueError("Unsupported storage version")
         return await paired(manager, entry)
 
     def _convert(hass: HomeAssistant, config: Any, *args: Any) -> Any:
-        if config[CONF_NAME] == "First" and fail_converting:
+        if config[CONF_NAME] == "First" and failing == "converting":
             raise ValueError("Unexpected filter")
         return convert(hass, config, *args)
+
+    def _write_rules(manager: AppleHomeManager, entry_id: str, rules: Rules) -> None:
+        if entry_id == first.entry_id and failing == "writing_its_rules":
+            raise ValueError("Not JSON serializable")
+        write_rules(manager, entry_id, rules)
 
     with (
         patch.object(AppleHomeManager, "_async_paired", _paired),
@@ -3172,6 +3179,7 @@ async def test_bridge_failing_to_convert_does_not_start(
             "homeassistant.components.homekit.manager.async_rules_from_legacy_config",
             _convert,
         ),
+        patch.object(AppleHomeManager, "_async_write_bridge_rules", _write_rules),
     ):
         await async_setup_homekit(hass)
 
@@ -6531,3 +6539,156 @@ async def test_hidden_tv_on_a_bridge_is_suggested_on_its_own(
         suggestion["entity_id"]: suggestion["reason"]
         for suggestion in overview["suggestions"]
     } == {"media_player.tv": "on_bridge"}
+
+
+async def test_cancelled_action_on_a_bridge_is_logged(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test an action cut short on one bridge is logged like a failed one."""
+    _set_states(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    async def _cancelled(entry_id: str, homekit: Any) -> None:
+        raise asyncio.CancelledError
+
+    await hass.data[DATA_MANAGER]._async_on_each_running(
+        [bridge.entry_id], _cancelled, "Could not update %s"
+    )
+
+    assert "Could not update First" in caplog.text
+
+
+async def test_yaml_import_that_fails_is_reported(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a YAML import failing as a whole asks to keep the YAML."""
+    with patch(
+        "homeassistant.components.homekit.async_import_new_bridges_from_yaml",
+        side_effect=ValueError,
+    ):
+        assert await async_setup_component(
+            hass, DOMAIN, {DOMAIN: [{CONF_NAME: "Lounge", CONF_PORT: 21064}]}
+        )
+        await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_unknown"
+    )
+    assert not issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param({"type": FlowResultType.FORM, "step_id": "user"}, id="form"),
+        pytest.param(
+            {"type": FlowResultType.ABORT, "reason": "already_in_progress"},
+            id="abort_without_an_issue",
+        ),
+    ],
+)
+async def test_yaml_bridge_not_created_is_reported(
+    hass: HomeAssistant, result: dict[str, Any]
+) -> None:
+    """Test a YAML bridge whose import created no entry is reported, until it does."""
+    await async_setup_homekit(hass)
+    config = {DOMAIN: [{CONF_NAME: "Lounge", CONF_PORT: 21064}]}
+
+    with patch.object(
+        hass.config_entries.flow, "async_init", AsyncMock(return_value=result)
+    ):
+        assert await async_import_new_bridges_from_yaml(hass, config) == {"unknown"}
+        assert await async_import_new_bridges_from_yaml(hass, config) == {"unknown"}
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_extra_bridge_failing_to_be_removed_runs_again(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an empty bridge whose removal fails runs again, and stays."""
+    entity_registry.async_get_or_create(
+        "switch", "demo", "fountain", suggested_object_id="fountain"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    entry = hass.config_entries.async_get_entry(extra)
+    assert entry is not None
+
+    entity_registry.async_remove("switch.fountain")
+    hass.states.async_remove("switch.fountain")
+    with patch.object(
+        AppleHomeManager, "async_remove_entry", side_effect=OSError("Disk full")
+    ):
+        await async_reconcile(hass, freezer)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert extra in hass.data[DATA_MANAGER].data.bridges
+
+
+@pytest.mark.usefixtures("bridge_size")
+async def test_take_over_keeps_a_merged_bridge_it_could_not_remove(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge merged away whose removal fails is removed again later."""
+    entity_registry.async_get_or_create(
+        "light", "demo", "porch", suggested_object_id="porch"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    await ws_client.command(type="homekit/management/set", management="manual")
+    entity_registry.async_remove("light.porch")
+    hass.states.async_remove("light.porch")
+    await async_reconcile(hass, freezer)
+
+    remove_entry = AppleHomeManager.async_remove_entry
+    failed = False
+
+    async def _fail_once(manager: AppleHomeManager, entry_id: str) -> None:
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise OSError("Disk full")
+        await remove_entry(manager, entry_id)
+
+    with patch.object(AppleHomeManager, "async_remove_entry", _fail_once):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert "Could not remove merged HomeKit bridge" in caplog.text
+    # Kept as a bridge that shares nothing, which goes once it can
+    assert hass.config_entries.async_get_entry(extra) is None
+
+
+async def test_bridge_added_when_sharing_with_it_fails(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a bridge the user adds is reported as added, also when sharing fails.
+
+    Otherwise the page would offer to add it again.
+    """
+    _set_states(hass)
+    await async_set_up_apple_home(hass, "recommended")
+
+    with patch.object(
+        AppleHomeManager, "async_reconcile", side_effect=OSError("Disk full")
+    ):
+        result = await ws_client.command(type="homekit/bridge/create", empty=True)
+
+    assert hass.config_entries.async_get_entry(result["entry_id"])
+    assert "Could not share with the new HomeKit bridge yet" in caplog.text
