@@ -761,6 +761,43 @@ async def test_empty_tts_output(
         mock_send_tts.assert_not_called()
 
 
+async def test_run_without_tts(
+    hass: HomeAssistant,
+    satellite: VoipAssistSatellite,
+) -> None:
+    """Test that a run without a response does not block the next run."""
+    satellite.addr = ("192.168.1.1", 12345)
+
+    async def async_pipeline_from_audio_stream(*args, **kwargs):
+        event_callback = kwargs["event_callback"]
+        async for _chunk in kwargs["stt_stream"]:
+            break
+
+        # A conversation entity that speaks itself gave no response
+        event_callback(
+            assist_pipeline.PipelineEvent(
+                type=assist_pipeline.PipelineEventType.RUN_END
+            )
+        )
+
+    with (
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            new=async_pipeline_from_audio_stream,
+        ),
+        patch(
+            "homeassistant.components.voip.assist_satellite.VoipAssistSatellite._send_tts",
+        ) as mock_send_tts,
+    ):
+        satellite.connection_made(Mock())
+        satellite.on_chunk(bytes(_ONE_SECOND))
+
+        async with asyncio.timeout(2):
+            await satellite._tts_done.wait()
+
+        mock_send_tts.assert_not_called()
+
+
 async def test_pipeline_error(
     hass: HomeAssistant,
     satellite: VoipAssistSatellite,
