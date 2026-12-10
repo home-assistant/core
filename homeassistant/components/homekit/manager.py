@@ -633,8 +633,10 @@ class AppleHomeManager:
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
         try:
-            for entry in self._bridge_entries():
-                await self._async_convert(entry)
+            # Rule changes wait, so a failed conversion does not undo them
+            async with self._lock:
+                for entry in self._bridge_entries():
+                    await self._async_convert(entry)
         finally:
             # Bridges wait for this, also when a conversion was cut short
             self._converted.set()
