@@ -39,7 +39,10 @@ def _pipeline_handles_audio(hass: HomeAssistant, pipeline: Pipeline) -> bool:
     if pipeline.stt_engine is not None and pipeline.tts_engine is not None:
         return True
 
-    # A conversation entity that hears and speaks itself needs no engines
+    # A conversation entity that hears and speaks itself runs without engines,
+    # but not with only one
+    if pipeline.stt_engine is not None or pipeline.tts_engine is not None:
+        return False
     agent_info = conversation.async_get_agent_info(hass, pipeline.conversation_engine)
     return (
         agent_info is not None

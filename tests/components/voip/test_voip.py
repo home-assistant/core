@@ -167,12 +167,24 @@ async def test_satellite_prepared(
         assert protocol == satellite
 
 
-async def test_satellite_prepared_conversation_entity_handles_audio(
+@pytest.mark.parametrize(
+    ("stt_engine", "tts_engine", "accepted"),
+    [
+        (None, None, True),
+        # The conversation entity does not handle audio when an engine is set
+        ("test", None, False),
+        (None, "test", False),
+    ],
+)
+async def test_conversation_entity_handles_audio(
     hass: HomeAssistant,
     voip_devices: VoIPDevices,
     voip_device: VoIPDevice,
     call_info: CallInfo,
     satellite: VoipAssistSatellite,
+    stt_engine: str | None,
+    tts_engine: str | None,
+    accepted: bool,
 ) -> None:
     """Test a call with a conversation entity that hears and speaks itself."""
     pipeline = assist_pipeline.Pipeline(
@@ -180,9 +192,9 @@ async def test_satellite_prepared_conversation_entity_handles_audio(
         conversation_language="en",
         language="en",
         name="test",
-        stt_engine=None,
+        stt_engine=stt_engine,
         stt_language=None,
-        tts_engine=None,
+        tts_engine=tts_engine,
         tts_language=None,
         tts_voice=None,
         wake_word_entity=None,
@@ -206,7 +218,9 @@ async def test_satellite_prepared_conversation_entity_handles_audio(
         ),
     ):
         protocol = make_protocol(hass, voip_devices, call_info)
-        assert protocol == satellite
+
+    assert (protocol == satellite) is accepted
+    assert isinstance(protocol, PreRecordMessageProtocol) is not accepted
 
 
 async def test_pipeline(
