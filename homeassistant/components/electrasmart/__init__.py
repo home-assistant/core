@@ -71,10 +71,14 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: ElectraSmartConfigEntry
 ) -> None:
     """Unload a config entry."""
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     if entry.disabled_by is not None:
-        # Not loaded again on its own, so it keeps nothing once settled.
+        # Not loaded again on its own, so it keeps nothing once settled - and
+        # what it settles is settled before the platforms go, so a mode a queued
+        # command accepted is on the account while the entities write the mode
+        # they carry into Home Assistant's restore state.
         await async_forget_entry(hass, entry.entry_id)
+
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 async def async_remove_entry(

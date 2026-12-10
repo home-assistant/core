@@ -404,6 +404,16 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         """
         return self._entry_state.live is not self
 
+    def last_confirmed_mode(self, device: ElectraAirConditioner) -> str | None:
+        """Return the mode the account last accepted for an AC, if known.
+
+        The mode a unit resumes to is the account's rather than the device
+        object's, so a unit the cloud reports no mode for - an off and idle one -
+        has it here. It is what the entities store when the entry is disabled,
+        which drops the registry that keeps it.
+        """
+        return self._entry_state.registry.last_confirmed_mode(device.id)
+
     def async_reconcile_after_a_write(self, mac: str) -> None:
         """Read an AC back once a write of another coordinator has landed.
 

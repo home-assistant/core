@@ -958,6 +958,77 @@ async def test_a_cancelled_forget_leaves_the_entry_usable(
     assert mock_api.set_state.await_count == 1
 
 
+async def test_a_disabled_entry_keeps_the_mode_a_queued_command_accepted(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_api: Mock,
+    mock_device: Mock,
+) -> None:
+    """A disable stores the mode a queued command accepted, not the old one.
+
+    The mode a unit resumes to is the account's, and a disable drops the registry
+    that keeps it - so the commands are drained before the platforms go, and the
+    entity writes what the account holds into Home Assistant's restore state.
+    Without that an off and idle unit comes back with no mode at all and its
+    next turn-on resumes whatever the fallback is.
+    """
+    mock_device.current_mode = None
+    mock_device.get_last_mode = Mock(return_value=None)
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+
+    async def _send(device: Mock) -> WriteResult:
+        """Accept the write the way the library does, mode and all."""
+        write_started.set()
+        await release_write.wait()
+        registry.remember_confirmed_mode(device.id, OperationMode.MODE_HEAT)
+        return WriteResult.from_response(ACCEPTED_ANSWER)
+
+    mock_api.set_state = AsyncMock(side_effect=_send)
+    command = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
+            blocking=True,
+        )
+    )
+    await async_wait_until(write_started.is_set)
+
+    # The entry is disabled while that write is still out, so the cleanup waits
+    # for the command and the mode reaches the account while it does.
+    disabling = asyncio.ensure_future(
+        hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, ConfigEntryDisabler.USER
+        )
+    )
+    await async_settle()
+    release_write.set()
+    await command
+    await disabling
+
+    # Enabling it again seeds the unit with the mode the account holds.
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, None
+        )
+        await hass.async_block_till_done()
+
+    assert mock_device.current_mode is OperationMode.MODE_HEAT
+
+
 @pytest.mark.usefixtures("temperature")
 async def test_a_disabled_entry_waits_for_the_write_it_settles(
     hass: HomeAssistant,
