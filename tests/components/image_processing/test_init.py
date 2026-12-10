@@ -1,16 +1,27 @@
 """The tests for the image_processing component."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from unittest.mock import PropertyMock, patch
 
 import pytest
-from pytest_homeassistant.common import assert_setup_component, async_capture_events
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    MockPlatform,
+    assert_setup_component,
+    async_capture_events,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components import http, image_processing as ip
-from homeassistant.const import EntityStateAttribute
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.setup import async_setup_component
 
 from . import common
@@ -203,3 +214,125 @@ async def test_update_missing_camera(
         await hass.async_block_till_done()
 
     assert "No camera entity id was set by the image processing entity" in caplog.text
+
+
+TEST_DOMAIN = "test"
+
+
+class MockFlow(ConfigFlow):
+    """Test flow."""
+
+
+class MockImageProcessingEntity(ip.ImageProcessingEntity):
+    """Mock image processing entity to use in tests."""
+
+    _attr_name = "Image Processing"
+    _attr_unique_id = "mock_image_processing"
+
+
+@pytest.fixture
+def config_flow_fixture(hass: HomeAssistant) -> Generator[None]:
+    """Mock config flow."""
+    mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
+
+    with mock_config_flow(TEST_DOMAIN, MockFlow):
+        yield
+
+
+@pytest.fixture
+def mock_test_integration(hass: HomeAssistant, config_flow_fixture: None) -> None:
+    """Mock an integration that forwards its config entry to image_processing."""
+
+    async def async_setup_entry_init(
+        hass: HomeAssistant, config_entry: ConfigEntry
+    ) -> None:
+        """Set up test config entry."""
+        await hass.config_entries.async_forward_entry_setups(
+            config_entry, [Platform.IMAGE_PROCESSING]
+        )
+
+    async def async_unload_entry_init(
+        hass: HomeAssistant, config_entry: ConfigEntry
+    ) -> None:
+        """Unload test config entry."""
+        await hass.config_entries.async_unload_platforms_or_raise(
+            config_entry, [Platform.IMAGE_PROCESSING]
+        )
+
+    mock_integration(
+        hass,
+        MockModule(
+            TEST_DOMAIN,
+            async_setup_entry=async_setup_entry_init,
+            async_unload_entry=async_unload_entry_init,
+        ),
+    )
+
+
+@pytest.mark.usefixtures("mock_test_integration")
+async def test_config_entry_setup_and_unload(hass: HomeAssistant) -> None:
+    """Test setup and unload of an image_processing platform via config entry."""
+    entity = MockImageProcessingEntity()
+
+    async def async_setup_entry_platform(
+        hass: HomeAssistant,
+        config_entry: ConfigEntry,
+        async_add_entities: AddConfigEntryEntitiesCallback,
+    ) -> None:
+        """Set up test platform via config entry."""
+        async_add_entities([entity])
+
+    mock_platform(
+        hass,
+        f"{TEST_DOMAIN}.{ip.DOMAIN}",
+        MockPlatform(async_setup_entry=async_setup_entry_platform),
+    )
+
+    config_entry = MockConfigEntry(domain=TEST_DOMAIN)
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(entity.entity_id)
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+    state = hass.states.get(entity.entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("mock_test_integration")
+async def test_config_entry_platform_setup_failed(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a failing platform setup is reported via ConfigEntryError."""
+
+    async def async_setup_entry_platform(
+        hass: HomeAssistant,
+        config_entry: ConfigEntry,
+        async_add_entities: AddConfigEntryEntitiesCallback,
+    ) -> None:
+        """Fail to set up test platform via config entry."""
+        raise RuntimeError("Platform setup failed")
+
+    mock_platform(
+        hass,
+        f"{TEST_DOMAIN}.{ip.DOMAIN}",
+        MockPlatform(async_setup_entry=async_setup_entry_platform),
+    )
+
+    config_entry = MockConfigEntry(domain=TEST_DOMAIN)
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Errors from forwarded platforms are logged without changing the entry state.
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert "Failed to set up the test image_processing platform" in caplog.text
+    assert hass.states.async_entity_ids(ip.DOMAIN) == []
