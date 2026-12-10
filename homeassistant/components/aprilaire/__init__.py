@@ -14,7 +14,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import format_mac
 
-from .const import DOMAIN
+from .const import DOMAIN, ISSUE_WRONG_DEVICE_PREFIX
 from .coordinator import AprilaireConfigEntry, AprilaireCoordinator
 
 PLATFORMS: list[Platform] = [
@@ -40,7 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AprilaireConfigEntry) ->
         if ready:
             mac_address = format_mac(coordinator.data[Attribute.MAC_ADDRESS])
 
-            issue_id = f"wrong_device_{entry.entry_id}"
+            issue_id = f"{ISSUE_WRONG_DEVICE_PREFIX}{entry.entry_id}"
             if mac_address != entry.unique_id:
                 coordinator.stop_listen()
 

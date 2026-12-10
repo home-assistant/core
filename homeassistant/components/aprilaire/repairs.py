@@ -2,12 +2,17 @@
 
 from typing import TYPE_CHECKING
 
-from homeassistant.components.repairs import FlowType, RepairsFlow, RepairsFlowResult
+from homeassistant.components.repairs import (
+    ConfirmRepairFlow,
+    FlowType,
+    RepairsFlow,
+    RepairsFlowResult,
+)
 from homeassistant.config_entries import SOURCE_RECONFIGURE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
-from .const import DOMAIN
+from .const import DOMAIN, ISSUE_WRONG_DEVICE_PREFIX
 
 
 class WrongDeviceRepairFlow(RepairsFlow):
@@ -31,9 +36,9 @@ class WrongDeviceRepairFlow(RepairsFlow):
             issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id)
             return self.async_show_form(
                 step_id="confirm",
-                description_placeholders=issue.translation_placeholders
-                if issue
-                else None,
+                description_placeholders=(
+                    issue.translation_placeholders if issue else None
+                ),
             )
         result = await self.hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": self._entry_id}
@@ -51,6 +56,8 @@ async def async_create_fix_flow(
     data: dict[str, str | int | float | None] | None,
 ) -> RepairsFlow:
     """Create the flow to fix an issue."""
-    if TYPE_CHECKING:
-        assert data is not None
-    return WrongDeviceRepairFlow(str(data["entry_id"]))
+    if issue_id.startswith(ISSUE_WRONG_DEVICE_PREFIX):
+        if TYPE_CHECKING:
+            assert data is not None
+        return WrongDeviceRepairFlow(str(data["entry_id"]))
+    return ConfirmRepairFlow()

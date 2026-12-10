@@ -11,7 +11,8 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.aprilaire.const import DOMAIN
-from homeassistant.components.repairs import FlowType
+from homeassistant.components.aprilaire.repairs import async_create_fix_flow
+from homeassistant.components.repairs import ConfirmRepairFlow, FlowType
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -147,3 +148,10 @@ async def test_wrong_device_repair_reconfigure_fails(
     assert result["reason"] == "wrong_device"
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def test_other_issue_uses_confirm_flow(hass: HomeAssistant) -> None:
+    """Test issues other than the wrong device issue get the default fix flow."""
+    flow = await async_create_fix_flow(hass, "other_issue", None)
+
+    assert isinstance(flow, ConfirmRepairFlow)
