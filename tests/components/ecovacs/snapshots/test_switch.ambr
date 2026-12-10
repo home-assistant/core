@@ -249,6 +249,56 @@
     'state': 'on',
   })
 # ---
+# name: test_switch_entities[55uoqe][switch.dbmini_mop_only:entity-registry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('ecovacs', 'E1234567890000000002')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.dbmini_mop_only',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Mop only',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Mop only',
+    'platform': 'ecovacs',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'sweep_mode',
+    'unique_id': 'E1234567890000000002_sweep_mode',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switch_entities[55uoqe][switch.dbmini_mop_only:state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'DBMini Mop only',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.dbmini_mop_only',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
 # name: test_switch_entities[55uoqe][switch.dbmini_true_detect:entity-registry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
