@@ -723,8 +723,19 @@ async def test_deprecated_state_topic_yaml_issue_follows_entity_id_change(
     assert issue.dismissed_version is not None
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected_state", "expected_in_zones"),
+    [
+        pytest.param("work", "work", [], id="zone_name"),
+        pytest.param("home", STATE_HOME, ["zone.home"], id="home"),
+    ],
+)
 async def test_discovery_update_from_state_topic_to_in_zones(
-    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    payload: str,
+    expected_state: str,
+    expected_in_zones: list[str],
 ) -> None:
     """Test the location is reset when the state topic is removed."""
     await mqtt_mock_entry()
@@ -734,8 +745,10 @@ async def test_discovery_update_from_state_topic_to_in_zones(
         '{"name": "test", "state_topic": "test-topic"}',
     )
     await hass.async_block_till_done()
-    async_fire_mqtt_message(hass, "test-topic", "work")
-    assert hass.states.get("device_tracker.test").state == "work"
+    async_fire_mqtt_message(hass, "test-topic", payload)
+    state = hass.states.get("device_tracker.test")
+    assert state.state == expected_state
+    assert state.attributes["in_zones"] == expected_in_zones
 
     async_fire_mqtt_message(
         hass,
@@ -743,7 +756,9 @@ async def test_discovery_update_from_state_topic_to_in_zones(
         '{"name": "test", "json_attributes_topic": "attributes-topic"}',
     )
     await hass.async_block_till_done()
-    assert hass.states.get("device_tracker.test").state == STATE_UNKNOWN
+    state = hass.states.get("device_tracker.test")
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["in_zones"] == []
 
     async_fire_mqtt_message(hass, "attributes-topic", '{"in_zones": ["zone.home"]}')
     state = hass.states.get("device_tracker.test")
