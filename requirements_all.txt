@@ -627,7 +627,7 @@ arris-tg2492lg==2.2.0
 arwn-client==0.2.1
 
 # homeassistant.components.asuswrt
-asusrouter==1.21.3
+asusrouter==1.21.4
 
 # homeassistant.components.dlna_dmr
 # homeassistant.components.dlna_dms
@@ -1812,7 +1812,7 @@ nextdns==5.3.0
 nhc==0.8.1
 
 # homeassistant.components.nibe_heatpump
-nibe==2.26.0
+nibe==2.27.0
 
 # homeassistant.components.nice_go
 nice-go==1.0.3
