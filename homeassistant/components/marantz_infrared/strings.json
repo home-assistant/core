@@ -1,0 +1,81 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This Marantz device has already been configured with this infrared emitter.",
+      "no_infrared_emitters": "[%key:component::infrared::common::no_infrared_emitters%]"
+    },
+    "step": {
+      "reconfigure": {
+        "data": {
+          "infrared_emitter_entity_id": "[%key:component::infrared::common::infrared_entity_id%]"
+        },
+        "data_description": {
+          "infrared_emitter_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]"
+        },
+        "description": "Change the infrared emitter used to control your Marantz device.",
+        "title": "Reconfigure Marantz IR Remote"
+      },
+      "user": {
+        "data": {
+          "infrared_emitter_entity_id": "[%key:component::infrared::common::infrared_entity_id%]",
+          "model": "Model"
+        },
+        "data_description": {
+          "infrared_emitter_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]",
+          "model": "The Marantz model to control."
+        },
+        "description": "Select the Marantz model and the infrared emitter entity to use for controlling your Marantz device.",
+        "title": "Set up Marantz IR Remote"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "loudness": {
+        "name": "Loudness"
+      },
+      "source_direct": {
+        "name": "Source direct"
+      },
+      "speaker_ab": {
+        "name": "Speaker A/B"
+      }
+    },
+    "media_player": {
+      "receiver": {
+        "state_attributes": {
+          "source": {
+            "state": {
+              "aux_1": "Aux",
+              "aux_pm8006": "Aux",
+              "cd": "CD",
+              "coax": "Coax",
+              "laserdisc": "LaserDisc",
+              "md": "MD",
+              "network": "Network",
+              "optical": "Optical",
+              "phono": "Phono",
+              "recorder": "Recorder",
+              "satellite": "Satellite",
+              "tape": "Tape",
+              "tuner": "Tuner",
+              "tv": "TV",
+              "vcr": "VCR"
+            }
+          }
+        }
+      }
+    },
+    "switch": {
+      "power_amp_direct": {
+        "name": "Power amp direct"
+      },
+      "speaker_a": {
+        "name": "Speaker A"
+      },
+      "speaker_b": {
+        "name": "Speaker B"
+      }
+    }
+  }
+}

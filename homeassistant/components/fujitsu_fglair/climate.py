@@ -1,6 +1,6 @@
 """Support for Fujitsu HVAC devices that use the Ayla Iot platform."""
 
-from typing import Any
+from typing import Any, override
 
 from ayla_iot_unofficial.fujitsu_hvac import (
     Capability,
@@ -22,10 +22,11 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.const import PRECISION_HALVES, UnitOfTemperature
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import FGLairConfigEntry, FGLairCoordinator
@@ -74,7 +75,7 @@ async def async_setup_entry(
 class FGLairDevice(FGLairEntity, ClimateEntity):
     """Represent a Fujitsu HVAC device."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_precision = PRECISION_HALVES
     _attr_target_temperature_step = 0.5
     _attr_name = None
@@ -100,28 +101,33 @@ class FGLairDevice(FGLairEntity, ClimateEntity):
         self._set_attr()
 
     @property
+    @override
     def available(self) -> bool:
         """Return if the device is available."""
         return super().available and self.coordinator_context in self.coordinator.data
 
+    @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set Fan mode."""
         await self.device.async_set_fan_speed(HA_TO_FUJI_FAN[fan_mode])
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set HVAC mode."""
         await self.device.async_set_op_mode(HA_TO_FUJI_HVAC[hvac_mode])
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         """Set swing mode."""
         await self.device.async_set_swing_mode(HA_TO_FUJI_SWING[swing_mode])
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         await self.device.async_set_set_temp(temperature)
         await self.coordinator.async_request_refresh()
@@ -148,9 +154,11 @@ class FGLairDevice(FGLairEntity, ClimateEntity):
             ]
             self._attr_min_temp = self.device.temperature_range[0]
             self._attr_max_temp = self.device.temperature_range[1]
-            self._attr_current_temperature = self.device.sensed_temp
-            self._attr_target_temperature = self.device.set_temp
+            self._attr_native_current_temperature = self.device.sensed_temp
+            self._attr_native_target_temperature = self.device.set_temp
 
+    @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         self._set_attr()
         super()._handle_coordinator_update()

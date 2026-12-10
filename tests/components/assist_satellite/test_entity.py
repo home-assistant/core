@@ -5,13 +5,14 @@ from collections.abc import Generator
 from dataclasses import asdict
 from unittest.mock import Mock, patch
 
+import probatio
 import pytest
+from pytest_homeassistant.common import MockUser
 
 from homeassistant.components import stt
 from homeassistant.components.assist_pipeline import (
     OPTION_PREFERRED,
     AudioSettings,
-    Pipeline,
     PipelineEvent,
     PipelineEventType,
     PipelineStage,
@@ -24,12 +25,16 @@ from homeassistant.components.assist_satellite import (
     AssistSatelliteAnswer,
     SatelliteBusyError,
 )
-from homeassistant.components.assist_satellite.const import PREANNOUNCE_URL
+from homeassistant.components.assist_satellite.const import DOMAIN, PREANNOUNCE_URL
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 
 from . import ENTITY_ID
 from .conftest import MockAssistSatellite
@@ -40,7 +45,7 @@ from tests.components.tts.common import MockResultStream
 @pytest.fixture
 def mock_chat_session_conversation_id() -> Generator[Mock]:
     """Mock the ulid library."""
-    with patch("homeassistant.helpers.chat_session.ulid_now") as mock_ulid_now:
+    with patch("homeassistant.helpers.chat_session.secure_ulid_now") as mock_ulid_now:
         mock_ulid_now.return_value = "mock-conversation-id"
         yield mock_ulid_now
 
@@ -69,12 +74,10 @@ async def test_entity_state(
     context = Context()
     audio_stream = object()
 
-    entity.async_set_context(context)
-
     with patch(
         "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
     ) as mock_start_pipeline:
-        await entity.async_accept_pipeline_from_satellite(audio_stream)
+        await entity.async_accept_pipeline_from_satellite(audio_stream, context=context)
 
     assert mock_start_pipeline.called
     kwargs = mock_start_pipeline.call_args[1]
@@ -132,6 +135,40 @@ async def test_entity_state(
 
     entity.tts_response_finished()
     state = hass.states.get(ENTITY_ID)
+    assert state.state == AssistSatelliteState.IDLE
+
+
+async def test_streamed_response_finished_before_tts(
+    hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
+) -> None:
+    """Test a streamed response responds when it starts, and not again at TTS."""
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    ) as mock_start_pipeline:
+        await entity.async_accept_pipeline_from_satellite(object())
+
+    event_callback = mock_start_pipeline.call_args[1]["event_callback"]
+    event_callback(PipelineEvent(PipelineEventType.INTENT_START, {}))
+    event_callback(
+        PipelineEvent(PipelineEventType.INTENT_PROGRESS, {"tts_start_streaming": True})
+    )
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == AssistSatelliteState.RESPONDING
+
+    # Like an agent that is still busy after its spoken response has played
+    entity.tts_response_finished()
+    for event_type in (
+        PipelineEventType.INTENT_END,
+        PipelineEventType.TTS_START,
+        PipelineEventType.TTS_END,
+        PipelineEventType.RUN_END,
+    ):
+        event_callback(PipelineEvent(event_type, {}))
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
     assert state.state == AssistSatelliteState.IDLE
 
 
@@ -199,7 +236,7 @@ async def test_pipeline_validation_error_ends_pipeline(
     )
 
     with patch(
-        "homeassistant.components.assist_pipeline.pipeline.PipelineRun.prepare_speech_to_text"
+        "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.prepare_speech_to_text"
     ):
         await entity.async_accept_pipeline_from_satellite(
             object(),  # type: ignore[arg-type]
@@ -361,7 +398,7 @@ async def test_announce(
         patch.object(entity, "async_announce", new=async_announce),
     ):
         await hass.services.async_call(
-            "assist_satellite",
+            DOMAIN,
             "announce",
             service_data,
             target={"entity_id": "assist_satellite.test_entity"},
@@ -456,7 +493,7 @@ async def test_announce_default_preannounce(
 
     with patch.object(entity, "async_announce", new=async_announce):
         await hass.services.async_call(
-            "assist_satellite",
+            DOMAIN,
             "announce",
             {"media_id": "test-media-id"},
             target={"entity_id": "assist_satellite.test_entity"},
@@ -464,22 +501,28 @@ async def test_announce_default_preannounce(
         )
 
 
-async def test_context_refresh(
+async def test_context_not_inherited(
     hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
 ) -> None:
-    """Test that the context will be automatically refreshed."""
+    """Test that audio from the satellite does not inherit an existing context."""
     audio_stream = object()
 
-    # Remove context
-    entity._context = None
+    # A previous action targeting the entity, such as an announce service call
+    previous_context = Context(user_id="12345")
+    entity.async_set_context(previous_context)
 
     with patch(
         "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
-    ):
+    ) as mock_start_pipeline:
         await entity.async_accept_pipeline_from_satellite(audio_stream)
 
-    # Context should have been refreshed
-    assert entity._context is not None
+    # The speaker is unknown, so the pipeline must not run as the previous user
+    context = mock_start_pipeline.call_args[1]["context"]
+    assert context is not previous_context
+    assert context.user_id is None
+
+    # The pipeline drives the entity state from here, so it owns the context
+    assert entity._context is context
 
 
 async def test_pipeline_entity(
@@ -487,19 +530,7 @@ async def test_pipeline_entity(
 ) -> None:
     """Test getting pipeline from an entity."""
     audio_stream = object()
-    pipeline = Pipeline(
-        conversation_engine="test",
-        conversation_language="en",
-        language="en",
-        name="test-pipeline",
-        stt_engine=None,
-        stt_language=None,
-        tts_engine=None,
-        tts_language=None,
-        tts_voice=None,
-        wake_word_entity=None,
-        wake_word_id=None,
-    )
+    pipeline = async_get_pipeline(hass)
 
     pipeline_entity_id = "select.pipeline"
     hass.states.async_set(pipeline_entity_id, pipeline.name)
@@ -511,15 +542,9 @@ async def test_pipeline_entity(
         assert pipeline_id == pipeline.id
         done.set()
 
-    with (
-        patch(
-            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
-            new=async_pipeline_from_audio_stream,
-        ),
-        patch(
-            "homeassistant.components.assist_satellite.entity.async_get_pipelines",
-            return_value=[pipeline],
-        ),
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+        new=async_pipeline_from_audio_stream,
     ):
         async with asyncio.timeout(1):
             await entity.async_accept_pipeline_from_satellite(audio_stream)
@@ -584,30 +609,51 @@ async def test_vad_sensitivity_entity(
             await done.wait()
 
 
-async def test_pipeline_entity_not_found(
+async def test_audio_settings_from_satellite(
     hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
 ) -> None:
-    """Test that setting the pipeline entity id to a non-existent entity raises an error."""
-    audio_stream = object()
+    """Test audio settings from the satellite are passed to the pipeline."""
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    ) as mock_start_pipeline:
+        await entity.async_accept_pipeline_from_satellite(
+            object(),
+            audio_settings=AudioSettings(
+                noise_suppression_level=2,
+                auto_gain_dbfs=15,
+                volume_multiplier=1.5,
+                is_vad_enabled=False,
+                silence_seconds=10.0,
+            ),
+        )
 
-    # Set to an entity that doesn't exist
+    # silence_seconds comes from the satellite's VAD sensitivity instead
+    assert mock_start_pipeline.call_args.kwargs["audio_settings"] == AudioSettings(
+        noise_suppression_level=2,
+        auto_gain_dbfs=15,
+        volume_multiplier=1.5,
+        is_vad_enabled=False,
+        silence_seconds=vad.VadSensitivity.to_seconds(vad.VadSensitivity.DEFAULT),
+    )
+
+
+async def test_select_entities_without_state(
+    hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
+) -> None:
+    """Test a run uses the defaults when the select entities have no state."""
+    # A disabled entity has no state
     entity._attr_pipeline_entity_id = "select.pipeline"
-
-    with pytest.raises(RuntimeError):
-        await entity.async_accept_pipeline_from_satellite(audio_stream)
-
-
-async def test_vad_sensitivity_entity_not_found(
-    hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
-) -> None:
-    """Test that setting the vad sensitivity entity id to a non-existent entity raises an error."""
-    audio_stream = object()
-
-    # Set to an entity that doesn't exist
     entity._attr_vad_sensitivity_entity_id = "select.vad_sensitivity"
 
-    with pytest.raises(RuntimeError):
-        await entity.async_accept_pipeline_from_satellite(audio_stream)
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    ) as mock_start_pipeline:
+        await entity.async_accept_pipeline_from_satellite(object())
+
+    assert mock_start_pipeline.call_args.kwargs["pipeline_id"] is None
+    assert mock_start_pipeline.call_args.kwargs[
+        "audio_settings"
+    ].silence_seconds == vad.VadSensitivity.to_seconds(vad.VadSensitivity.DEFAULT)
 
 
 @pytest.mark.parametrize(
@@ -776,7 +822,7 @@ async def test_start_conversation(
         patch.object(entity, "async_start_conversation", new=async_start_conversation),
     ):
         await hass.services.async_call(
-            "assist_satellite",
+            DOMAIN,
             "start_conversation",
             service_data,
             target={"entity_id": "assist_satellite.test_entity"},
@@ -793,20 +839,25 @@ async def test_start_conversation_reject_builtin_agent(
     entity: MockAssistSatellite,
 ) -> None:
     """Test starting a conversation on a device."""
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
-            "assist_satellite",
+            DOMAIN,
             "start_conversation",
             {"start_message": "Hey!"},
             target={"entity_id": "assist_satellite.test_entity"},
             blocking=True,
         )
+    assert exc_info.value.translation_domain == DOMAIN
+    assert (
+        exc_info.value.translation_key
+        == "builtin_agent_start_conversation_not_supported"
+    )
 
 
 async def test_start_conversation_default_preannounce(
     hass: HomeAssistant, init_components: ConfigEntry, entity: MockAssistSatellite
 ) -> None:
-    """Test starting a conversation on a device with the default preannouncement sound."""
+    """Test starting a conversation with the default preannounce sound."""
 
     async def async_start_conversation(start_announcement):
         assert PREANNOUNCE_URL in start_announcement.preannounce_media_id
@@ -821,7 +872,7 @@ async def test_start_conversation_default_preannounce(
         patch.object(entity, "async_start_conversation", new=async_start_conversation),
     ):
         await hass.services.async_call(
-            "assist_satellite",
+            DOMAIN,
             "start_conversation",
             {"start_media_id": "test-media-id"},
             target={"entity_id": "assist_satellite.test_entity"},
@@ -882,6 +933,24 @@ async def test_start_conversation_default_preannounce(
             ),
             True,
         ),
+        (
+            {
+                "answers": [
+                    {
+                        "id": "jazz_with_volume",
+                        "sentences": ["jazz at {1..100:volume} percent volume"],
+                    },
+                ],
+                "preannounce": False,
+            },
+            "jazz at forty two percent volume",
+            AssistSatelliteAnswer(
+                id="jazz_with_volume",
+                sentence="jazz at forty two percent volume",
+                slots={"volume": 42},
+            ),
+            False,
+        ),
     ],
 )
 async def test_ask_question(
@@ -896,13 +965,14 @@ async def test_ask_question(
     """Test asking a question on a device and matching an answer."""
     entity_id = "assist_satellite.test_entity"
     question_text = "What kind of music would you like to listen to?"
+    context = Context()
 
     await async_update_pipeline(
         hass, async_get_pipeline(hass), stt_engine="test-stt-engine", stt_language="en"
     )
 
     async def speech_to_text(self, *args, **kwargs):
-        self.process_event(
+        self.host.process_event(
             PipelineEvent(
                 PipelineEventType.STT_END, {"stt_output": {"text": response_text}}
             )
@@ -915,6 +985,8 @@ async def test_ask_question(
     async def async_start_conversation(start_announcement):
         # Verify state change
         assert entity.state == AssistSatelliteState.RESPONDING
+        # The question is asked on behalf of the caller
+        assert hass.states.get(entity_id).context is context
         assert (
             start_announcement.preannounce_media_id is not None
         ) is should_preannounce
@@ -923,10 +995,10 @@ async def test_ask_question(
         audio_stream = object()
         with (
             patch(
-                "homeassistant.components.assist_pipeline.pipeline.PipelineRun.prepare_speech_to_text"
+                "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.prepare_speech_to_text"
             ),
             patch(
-                "homeassistant.components.assist_pipeline.pipeline.PipelineRun.speech_to_text",
+                "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.speech_to_text",
                 speech_to_text,
             ),
         ):
@@ -957,14 +1029,283 @@ async def test_ask_question(
         patch.object(entity, "async_start_conversation", new=async_start_conversation),
     ):
         response = await hass.services.async_call(
-            "assist_satellite",
+            DOMAIN,
             "ask_question",
             {"entity_id": entity_id, "question": question_text, **service_data},
             blocking=True,
             return_response=True,
+            context=context,
         )
         assert entity.state == AssistSatelliteState.IDLE
         assert response == asdict(expected_answer)
+
+
+async def test_ask_question_requires_entity_permission(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+    hass_read_only_user: MockUser,
+) -> None:
+    """Test ask_question is denied for users without POLICY_CONTROL on the entity."""
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            "ask_question",
+            {"entity_id": "assist_satellite.test_entity", "question": "Anything?"},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+
+
+async def test_ask_question_unknown_entity(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+) -> None:
+    """Test ask_question raises a translated error for an unknown entity."""
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "ask_question",
+            {"entity_id": "assist_satellite.unknown", "question": "Anything?"},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "invalid_entity_id"
+    assert exc_info.value.translation_placeholders == {
+        "entity_id": "assist_satellite.unknown"
+    }
+
+
+@pytest.mark.parametrize("run_ends", [True, False])
+async def test_ask_question_no_answer(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+    run_ends: bool,
+) -> None:
+    """Test ask_question raises a translated error when there is no answer.
+
+    The run of the satellite ends without text, or the satellite starts no run.
+    """
+
+    async def async_start_conversation(start_announcement):
+        if run_ends:
+            entity._ask_question_future.set_result(None)
+
+    with (
+        patch("homeassistant.components.assist_satellite.entity.ANSWER_TIMEOUT", 0),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=PlayMedia(
+                url="https://www.home-assistant.io/resolved.mp3",
+                mime_type="audio/mp3",
+            ),
+        ),
+        patch.object(entity, "async_start_conversation", new=async_start_conversation),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "ask_question",
+            {
+                "entity_id": "assist_satellite.test_entity",
+                "question_media_id": "media-source://given",
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "no_answer"
+    assert entity.state == AssistSatelliteState.IDLE
+
+
+async def test_ask_question_timeout_cancels_pipeline(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+) -> None:
+    """Test the timeout of a question stops the run that waits for the answer."""
+    await async_update_pipeline(
+        hass, async_get_pipeline(hass), stt_engine="test-stt-engine", stt_language="en"
+    )
+    listening = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def speech_to_text(self, *args, **kwargs):
+        listening.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def async_start_conversation(start_announcement):
+        # The satellite starts the pipeline for the answer after the question
+        hass.async_create_task(
+            entity.async_accept_pipeline_from_satellite(
+                object(), start_stage=PipelineStage.STT
+            )
+        )
+        await listening.wait()
+
+    with (
+        patch("homeassistant.components.assist_satellite.entity.ANSWER_TIMEOUT", 0),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=PlayMedia(
+                url="https://www.home-assistant.io/resolved.mp3",
+                mime_type="audio/mp3",
+            ),
+        ),
+        patch.object(entity, "async_start_conversation", new=async_start_conversation),
+        patch(
+            "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.prepare_speech_to_text"
+        ),
+        patch(
+            "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.speech_to_text",
+            speech_to_text,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        async with asyncio.timeout(1):
+            await hass.services.async_call(
+                DOMAIN,
+                "ask_question",
+                {"entity_id": ENTITY_ID, "question_media_id": "media-source://given"},
+                blocking=True,
+                return_response=True,
+            )
+
+    assert exc_info.value.translation_key == "no_answer"
+    assert cancelled.is_set()
+    assert entity._pipeline_task is None
+    assert entity.state == AssistSatelliteState.IDLE
+
+
+async def test_ask_question_busy_keeps_answer(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+) -> None:
+    """Test satellite actions fail while the satellite listens for an answer."""
+    await async_update_pipeline(
+        hass, async_get_pipeline(hass), stt_engine="test-stt-engine", stt_language="en"
+    )
+    listening = asyncio.Event()
+    answered = asyncio.Event()
+
+    async def speech_to_text(self, *args, **kwargs):
+        listening.set()
+        await answered.wait()
+        self.host.process_event(
+            PipelineEvent(PipelineEventType.STT_END, {"stt_output": {"text": "jazz"}})
+        )
+        return "jazz"
+
+    async def async_start_conversation(start_announcement):
+        # The satellite starts the pipeline for the answer after the question
+        hass.async_create_task(
+            entity.async_accept_pipeline_from_satellite(
+                object(), start_stage=PipelineStage.STT
+            )
+        )
+
+    with (
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=PlayMedia(
+                url="https://www.home-assistant.io/resolved.mp3",
+                mime_type="audio/mp3",
+            ),
+        ),
+        patch.object(entity, "async_start_conversation", new=async_start_conversation),
+        patch(
+            "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.prepare_speech_to_text"
+        ),
+        patch(
+            "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor.speech_to_text",
+            speech_to_text,
+        ),
+    ):
+        question_task = hass.async_create_task(
+            hass.services.async_call(
+                DOMAIN,
+                "ask_question",
+                {"entity_id": ENTITY_ID, "question_media_id": "media-source://given"},
+                blocking=True,
+                return_response=True,
+            )
+        )
+        async with asyncio.timeout(1):
+            await listening.wait()
+
+            with pytest.raises(SatelliteBusyError):
+                await entity.async_internal_announce(
+                    media_id="https://www.home-assistant.io/resolved.mp3"
+                )
+            with pytest.raises(SatelliteBusyError):
+                await entity.async_internal_start_conversation(
+                    start_media_id="https://www.home-assistant.io/resolved.mp3"
+                )
+            with pytest.raises(SatelliteBusyError):
+                await entity.async_internal_ask_question(
+                    question_media_id="https://www.home-assistant.io/resolved.mp3"
+                )
+
+            answered.set()
+            response = await question_task
+
+    assert response == asdict(AssistSatelliteAnswer(id=None, sentence="jazz"))
+    assert entity.announcements == []
+
+
+async def test_announce_tts_engine_not_found(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+) -> None:
+    """Test announce raises a translated error when the TTS engine is missing."""
+    with (
+        patch(
+            "homeassistant.components.tts.async_resolve_engine",
+            return_value=None,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "announce",
+            {"message": "Hello"},
+            target={"entity_id": "assist_satellite.test_entity"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "tts_engine_not_found"
+
+
+@pytest.mark.parametrize("sentence", ["no punctuation!", "[malformed template)"])
+async def test_ask_question_invalid_sentences(
+    hass: HomeAssistant,
+    init_components: ConfigEntry,
+    entity: MockAssistSatellite,
+    sentence: str,
+) -> None:
+    """Test that invalid sentences raise an exception."""
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "ask_question",
+            {
+                "entity_id": "assist_satellite.test_entity",
+                "question": "Test",
+                "answers": [{"id": "answer", "sentences": [sentence]}],
+            },
+            blocking=True,
+            return_response=True,
+        )
 
 
 async def test_wake_word_start_keeps_responding(

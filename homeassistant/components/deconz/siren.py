@@ -1,17 +1,15 @@
 """Support for deCONZ siren."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from pydeconz.models.event import EventType
 from pydeconz.models.light.siren import Siren
 
 from homeassistant.components.siren import (
-    ATTR_DURATION,
     DOMAIN as SIREN_DOMAIN,
     SirenEntity,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -52,13 +50,15 @@ class DeconzSiren(DeconzDevice[Siren], SirenEntity):
     )
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if siren is on."""
         return self._device.is_on
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on siren."""
-        if (duration := kwargs.get(ATTR_DURATION)) is not None:
+        if (duration := kwargs.get(SirenServiceArgument.DURATION)) is not None:
             duration *= 10
         await self.hub.api.lights.sirens.set_state(
             id=self._device.resource_id,
@@ -66,6 +66,7 @@ class DeconzSiren(DeconzDevice[Siren], SirenEntity):
             duration=duration,
         )
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off siren."""
         await self.hub.api.lights.sirens.set_state(

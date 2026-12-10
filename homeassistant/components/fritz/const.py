@@ -1,6 +1,7 @@
 """Constants for the FRITZ!Box Tools integration."""
 
 from enum import StrEnum
+import logging
 from typing import Literal
 
 from fritzconnection.core.exceptions import (
@@ -16,6 +17,8 @@ from fritzconnection.core.exceptions import (
 from requests.exceptions import ConnectionError
 
 from homeassistant.const import Platform
+
+LOGGER = logging.getLogger(__package__)
 
 
 class MeshRoles(StrEnum):
@@ -45,6 +48,9 @@ DEFAULT_CONF_OLD_DISCOVERY = False
 CONF_FEATURE_DEVICE_TRACKING = "feature_device_tracking"
 DEFAULT_CONF_FEATURE_DEVICE_TRACKING = True
 
+CONF_ALLOW_MESH_INFO_NON_ADMIN = "allow_mesh_info_non_admin"
+DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN = False
+
 DSL_CONNECTION: Literal["dsl"] = "dsl"
 
 DEFAULT_DEVICE_NAME = "Unknown device"
@@ -66,8 +72,6 @@ SWITCH_TYPE_WIFINETWORK = "WiFiNetwork"
 
 BUTTON_TYPE_WOL = "WakeOnLan"
 
-UPTIME_DEVIATION = 5
-
 FRITZ_EXCEPTIONS = (
     ConnectionError,
     FritzActionError,
@@ -82,3 +86,4 @@ FRITZ_AUTH_EXCEPTIONS = (FritzAuthorizationError, FritzSecurityError)
 
 
 CONNECTION_TYPE_LAN = "LAN"
+CONNECTION_TYPE_WLAN = "WLAN"

@@ -1,15 +1,23 @@
 """Test select entity."""
 
-from __future__ import annotations
+from dataclasses import replace
 
 import pytest
-
-from homeassistant.components.assist_pipeline import Pipeline
-from homeassistant.components.assist_pipeline.pipeline import (
-    AssistDevice,
-    PipelineData,
-    PipelineStorageCollection,
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockPlatform,
+    mock_platform,
+    mock_restore_cache,
 )
+
+from homeassistant.components.assist_pipeline import (
+    DOMAIN,
+    OPTION_PREFERRED,
+    Pipeline,
+    async_update_pipeline,
+)
+from homeassistant.components.assist_pipeline.pipeline import PipelineStorageCollection
+from homeassistant.components.assist_pipeline.runtime import AssistDevice, PipelineData
 from homeassistant.components.assist_pipeline.select import (
     AssistPipelineSelect,
     VadSensitivitySelect,
@@ -17,12 +25,10 @@ from homeassistant.components.assist_pipeline.select import (
 from homeassistant.components.assist_pipeline.vad import VadSensitivity
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-
-from tests.common import MockConfigEntry, MockPlatform, mock_platform
 
 
 class SelectPlatform(MockPlatform):
@@ -50,9 +56,7 @@ class SelectPlatform(MockPlatform):
 async def init_select(hass: HomeAssistant, init_components) -> ConfigEntry:
     """Initialize select entity."""
     mock_platform(hass, "assist_pipeline.select", SelectPlatform())
-    config_entry = MockConfigEntry(
-        domain="assist_pipeline", state=ConfigEntryState.LOADED
-    )
+    config_entry = MockConfigEntry(domain=DOMAIN, state=ConfigEntryState.LOADED)
     config_entry.add_to_hass(hass)
     await hass.config_entries.async_forward_entry_setups(
         config_entry, [Platform.SELECT]
@@ -111,7 +115,9 @@ async def test_select_entity_registering_device(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test entity registering as an assist device."""
-    device = device_registry.async_get_device(identifiers={("test", "test")})
+    device = device_registry.async_get_device_by_identifier(
+        ("test", "test"), init_select.entry_id
+    )
     assert device is not None
 
     # Test device is registered
@@ -128,6 +134,7 @@ async def test_select_entity_registering_device(
 
 async def test_select_entity_changing_pipelines(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     init_select: MockConfigEntry,
     pipeline_1: Pipeline,
     pipeline_2: Pipeline,
@@ -137,7 +144,12 @@ async def test_select_entity_changing_pipelines(
     config_entry = init_select  # nicer naming
     config_entry.mock_state(hass, ConfigEntryState.LOADED)
 
-    state = hass.states.get("select.assist_pipeline_test_prefix_pipeline")
+    pipeline_entity_id = entity_registry.async_get_entity_id(
+        Platform.SELECT, DOMAIN, "test-prefix-pipeline"
+    )
+    assert pipeline_entity_id is not None
+
+    state = hass.states.get(pipeline_entity_id)
     assert state is not None
     assert state.state == "preferred"
     assert state.attributes["options"] == [
@@ -152,13 +164,13 @@ async def test_select_entity_changing_pipelines(
         "select",
         "select_option",
         {
-            "entity_id": "select.assist_pipeline_test_prefix_pipeline",
+            "entity_id": pipeline_entity_id,
             "option": pipeline_2.name,
         },
         blocking=True,
     )
 
-    state = hass.states.get("select.assist_pipeline_test_prefix_pipeline")
+    state = hass.states.get(pipeline_entity_id)
     assert state is not None
     assert state.state == pipeline_2.name
 
@@ -170,14 +182,14 @@ async def test_select_entity_changing_pipelines(
         config_entry, [Platform.SELECT]
     )
 
-    state = hass.states.get("select.assist_pipeline_test_prefix_pipeline")
+    state = hass.states.get(pipeline_entity_id)
     assert state is not None
     assert state.state == pipeline_2.name
 
     # Remove selected pipeline
     await pipeline_storage.async_delete_item(pipeline_2.id)
 
-    state = hass.states.get("select.assist_pipeline_test_prefix_pipeline")
+    state = hass.states.get(pipeline_entity_id)
     assert state is not None
     assert state.state == "preferred"
     assert state.attributes["options"] == [
@@ -187,15 +199,139 @@ async def test_select_entity_changing_pipelines(
     ]
 
 
+async def test_select_entity_preferred_option_with_same_name_pipeline(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_select: MockConfigEntry,
+    pipeline_2: Pipeline,
+) -> None:
+    """Test the preferred option does not follow a pipeline named like it."""
+    config_entry = init_select  # nicer naming
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    pipeline_entity_id = entity_registry.async_get_entity_id(
+        Platform.SELECT, DOMAIN, "test-prefix-pipeline"
+    )
+    assert pipeline_entity_id is not None
+
+    await async_update_pipeline(hass, pipeline_2, name=OPTION_PREFERRED)
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": pipeline_entity_id, "option": OPTION_PREFERRED},
+        blocking=True,
+    )
+    await async_update_pipeline(
+        hass, replace(pipeline_2, name=OPTION_PREFERRED), name="Renamed"
+    )
+
+    state = hass.states.get(pipeline_entity_id)
+    assert state is not None
+    assert state.state == OPTION_PREFERRED
+
+
+async def test_select_entity_follows_pipeline_rename(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_select: MockConfigEntry,
+    pipeline_1: Pipeline,
+    pipeline_2: Pipeline,
+) -> None:
+    """Test the entity keeps its pipeline when the pipeline is renamed."""
+    config_entry = init_select  # nicer naming
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    pipeline_entity_id = entity_registry.async_get_entity_id(
+        Platform.SELECT, DOMAIN, "test-prefix-pipeline"
+    )
+    assert pipeline_entity_id is not None
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": pipeline_entity_id, "option": pipeline_2.name},
+        blocking=True,
+    )
+
+    await async_update_pipeline(hass, pipeline_2, name="Renamed")
+
+    state = hass.states.get(pipeline_entity_id)
+    assert state is not None
+    assert state.state == "Renamed"
+    assert state.attributes["options"] == [
+        "preferred",
+        "Home Assistant",
+        "Renamed",
+        pipeline_1.name,
+    ]
+
+    # Rename while the entity is not loaded
+    assert await hass.config_entries.async_forward_entry_unload(
+        config_entry, Platform.SELECT
+    )
+    await async_update_pipeline(
+        hass, replace(pipeline_2, name="Renamed"), name="Renamed again"
+    )
+    await hass.config_entries.async_forward_entry_setups(
+        config_entry, [Platform.SELECT]
+    )
+
+    state = hass.states.get(pipeline_entity_id)
+    assert state is not None
+    assert state.state == "Renamed again"
+
+
+async def test_select_entity_restores_state_without_pipeline_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_select: MockConfigEntry,
+    pipeline_1: Pipeline,
+    pipeline_2: Pipeline,
+) -> None:
+    """Test the entity restores a state that only has the pipeline name."""
+    config_entry = init_select  # nicer naming
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    pipeline_entity_id = entity_registry.async_get_entity_id(
+        Platform.SELECT, DOMAIN, "test-prefix-pipeline"
+    )
+    assert pipeline_entity_id is not None
+
+    assert await hass.config_entries.async_forward_entry_unload(
+        config_entry, Platform.SELECT
+    )
+    mock_restore_cache(hass, [State(pipeline_entity_id, pipeline_2.name)])
+    await hass.config_entries.async_forward_entry_setups(
+        config_entry, [Platform.SELECT]
+    )
+
+    state = hass.states.get(pipeline_entity_id)
+    assert state is not None
+    assert state.state == pipeline_2.name
+
+    # The entity now knows the pipeline by ID
+    await async_update_pipeline(hass, pipeline_2, name="Renamed")
+
+    state = hass.states.get(pipeline_entity_id)
+    assert state is not None
+    assert state.state == "Renamed"
+
+
 async def test_select_entity_changing_vad_sensitivity(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     init_select: MockConfigEntry,
 ) -> None:
     """Test entity tracking vad sensitivity changes."""
     config_entry = init_select  # nicer naming
     config_entry.mock_state(hass, ConfigEntryState.LOADED)
 
-    state = hass.states.get("select.assist_pipeline_test_vad_sensitivity")
+    vad_entity_id = entity_registry.async_get_entity_id(
+        Platform.SELECT, DOMAIN, "test-vad_sensitivity"
+    )
+    assert vad_entity_id is not None
+
+    state = hass.states.get(vad_entity_id)
     assert state is not None
     assert state.state == VadSensitivity.DEFAULT.value
 
@@ -204,13 +340,13 @@ async def test_select_entity_changing_vad_sensitivity(
         "select",
         "select_option",
         {
-            "entity_id": "select.assist_pipeline_test_vad_sensitivity",
+            "entity_id": vad_entity_id,
             "option": VadSensitivity.AGGRESSIVE.value,
         },
         blocking=True,
     )
 
-    state = hass.states.get("select.assist_pipeline_test_vad_sensitivity")
+    state = hass.states.get(vad_entity_id)
     assert state is not None
     assert state.state == VadSensitivity.AGGRESSIVE.value
 
@@ -222,6 +358,6 @@ async def test_select_entity_changing_vad_sensitivity(
         config_entry, [Platform.SELECT]
     )
 
-    state = hass.states.get("select.assist_pipeline_test_vad_sensitivity")
+    state = hass.states.get(vad_entity_id)
     assert state is not None
     assert state.state == VadSensitivity.AGGRESSIVE.value

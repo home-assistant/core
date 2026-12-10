@@ -1,19 +1,17 @@
 """SendGrid notification service."""
 
-from __future__ import annotations
-
 from http import HTTPStatus
 import logging
-from typing import Any
+from typing import Any, override
 
+import probatio
 from sendgrid import SendGridAPIClient
-import voluptuous as vol
 
 from homeassistant.components.notify import (
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
     CONF_API_KEY,
@@ -33,10 +31,10 @@ DEFAULT_SENDER_NAME = "Home Assistant"
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_API_KEY): cv.string,
-        vol.Required(CONF_SENDER): vol.Email(),
-        vol.Required(CONF_RECIPIENT): vol.Email(),
-        vol.Optional(CONF_SENDER_NAME, default=DEFAULT_SENDER_NAME): cv.string,
+        probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string,
+        probatio.Required(CONF_SENDER): probatio.Email(),
+        probatio.Required(CONF_RECIPIENT): probatio.Email(),
+        probatio.Optional(CONF_SENDER_NAME, default=DEFAULT_SENDER_NAME): cv.string,
     }
 )
 
@@ -62,9 +60,10 @@ class SendgridNotificationService(BaseNotificationService):
 
         self._sg = SendGridAPIClient(self.api_key)
 
+    @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send an email to a user via SendGrid."""
-        subject = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        subject = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
 
         data = {
             "personalizations": [

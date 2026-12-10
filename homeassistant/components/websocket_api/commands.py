@@ -1,14 +1,13 @@
 """Commands part of Websocket API."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from functools import lru_cache, partial
 import json
 import logging
-from typing import Any, cast
+from typing import Any, Literal, cast
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.auth.models import User
 from homeassistant.auth.permissions.const import POLICY_READ
@@ -17,7 +16,7 @@ from homeassistant.const import (
     CONF_EXTERNAL_URL,
     EVENT_STATE_CHANGED,
     MATCH_ALL,
-    SIGNAL_BOOTSTRAP_INTEGRATIONS,
+    TargetKey,
 )
 from homeassistant.core import (
     Context,
@@ -26,6 +25,7 @@ from homeassistant.core import (
     HomeAssistant,
     ServiceResponse,
     State,
+    async_noop,
     callback,
 )
 from homeassistant.exceptions import (
@@ -38,17 +38,21 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import (
     config_validation as cv,
     entity,
+    system_state as system_state_helper,
     target as target_helpers,
     template,
+    trace,
+)
+from homeassistant.helpers.bootstrap_progress import (
+    BootstrapProgress,
+    async_subscribe_bootstrap_progress,
 )
 from homeassistant.helpers.condition import (
     async_from_config as async_condition_from_config,
     async_get_all_descriptions as async_get_all_condition_descriptions,
     async_subscribe_platform_events as async_subscribe_condition_platform_events,
     async_validate_condition_config,
-    async_validate_conditions_config,
 )
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entityfilter import (
     INCLUDE_EXCLUDE_BASE_FILTER_SCHEMA,
     convert_include_exclude_filter,
@@ -57,12 +61,13 @@ from homeassistant.helpers.event import (
     TrackTemplate,
     TrackTemplateResult,
     async_track_template_result,
+    async_track_time_interval,
 )
 from homeassistant.helpers.json import (
     JSON_DUMP,
     ExtendedJSONEncoder,
+    cached_json_bytes,
     find_paths_unserializable_data,
-    json_bytes,
     json_fragment,
 )
 from homeassistant.helpers.service import (
@@ -73,6 +78,10 @@ from homeassistant.helpers.trigger import (
     async_initialize_triggers,
     async_subscribe_platform_events as async_subscribe_trigger_platform_events,
     async_validate_trigger_config,
+)
+from homeassistant.helpers.validation_errors import (
+    ValidationErrors,
+    validation_errors_as_dicts,
 )
 from homeassistant.loader import (
     IntegrationNotFound,
@@ -85,6 +94,7 @@ from homeassistant.setup import (
     async_get_setup_timings,
     async_wait_component,
 )
+from homeassistant.util import slugify
 from homeassistant.util.json import format_unserializable_data
 
 from . import const, decorators, messages
@@ -112,6 +122,7 @@ def async_register_commands(
     async_reg(hass, handle_call_service)
     async_reg(hass, handle_entity_source)
     async_reg(hass, handle_execute_script)
+    async_reg(hass, handle_explain_target)
     async_reg(hass, handle_extract_from_target)
     async_reg(hass, handle_fire_event)
     async_reg(hass, handle_get_conditions_for_target)
@@ -125,9 +136,13 @@ def async_register_commands(
     async_reg(hass, handle_manifest_list)
     async_reg(hass, handle_ping)
     async_reg(hass, handle_render_template)
-    async_reg(hass, handle_subscribe_bootstrap_integrations)
+    async_reg(hass, handle_slugify)
+    async_reg(hass, handle_subscribe_bootstrap_progress)
+    async_reg(hass, handle_subscribe_condition)
     async_reg(hass, handle_subscribe_condition_platforms)
     async_reg(hass, handle_subscribe_events)
+    async_reg(hass, handle_subscribe_system_state)
+    async_reg(hass, handle_dismiss_system_state)
     async_reg(hass, handle_subscribe_trigger)
     async_reg(hass, handle_subscribe_trigger_platforms)
     async_reg(hass, handle_test_condition)
@@ -177,8 +192,8 @@ def _forward_events_unconditional(
 @callback
 @decorators.websocket_command(
     {
-        vol.Required("type"): "subscribe_events",
-        vol.Optional("event_type", default=MATCH_ALL): str,
+        probatio.Required("type"): "subscribe_events",
+        probatio.Optional("event_type", default=MATCH_ALL): str,
     }
 )
 def handle_subscribe_events(
@@ -219,31 +234,75 @@ def handle_subscribe_events(
 @callback
 @decorators.websocket_command(
     {
-        vol.Required("type"): "subscribe_bootstrap_integrations",
+        probatio.Required("type"): "subscribe_bootstrap_progress",
     }
 )
-def handle_subscribe_bootstrap_integrations(
+def handle_subscribe_bootstrap_progress(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Handle subscribe bootstrap integrations command."""
+    """Handle subscribe bootstrap progress command."""
 
     @callback
-    def forward_bootstrap_integrations(message: dict[str, Any]) -> None:
-        """Forward bootstrap integrations to websocket."""
+    def forward_bootstrap_progress(message: BootstrapProgress) -> None:
+        """Forward bootstrap progress to websocket."""
         connection.send_message(messages.event_message(msg["id"], message))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
-        hass, SIGNAL_BOOTSTRAP_INTEGRATIONS, forward_bootstrap_integrations
+    # Subscribing sends the current progress, which must follow the result.
+    connection.send_result(msg["id"])
+    connection.subscriptions[msg["id"]] = async_subscribe_bootstrap_progress(
+        hass, forward_bootstrap_progress
     )
 
+
+@callback
+@decorators.require_admin
+@decorators.websocket_command(
+    {
+        probatio.Required("type"): "subscribe_system_state",
+    }
+)
+def handle_subscribe_system_state(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Handle subscribe system state command."""
+
+    @callback
+    def forward_system_state(
+        system_state: system_state_helper.SystemState,
+    ) -> None:
+        """Forward the system state to the websocket."""
+        connection.send_message(
+            messages.event_message(msg["id"], system_state.as_dict())
+        )
+
+    connection.subscriptions[msg["id"]] = system_state_helper.async_subscribe(
+        hass, forward_system_state
+    )
+
+    connection.send_result(msg["id"])
+    forward_system_state(system_state_helper.async_get(hass))
+
+
+@callback
+@decorators.require_admin
+@decorators.websocket_command(
+    {
+        probatio.Required("type"): "dismiss_system_state",
+    }
+)
+def handle_dismiss_system_state(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Handle dismiss system state command."""
+    system_state_helper.async_dismiss(hass)
     connection.send_result(msg["id"])
 
 
 @callback
 @decorators.websocket_command(
     {
-        vol.Required("type"): "unsubscribe_events",
-        vol.Required("subscription"): cv.positive_int,
+        probatio.Required("type"): "unsubscribe_events",
+        probatio.Required("subscription"): cv.positive_int,
     }
 )
 def handle_unsubscribe_events(
@@ -261,12 +320,12 @@ def handle_unsubscribe_events(
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "call_service",
-        vol.Required("domain"): str,
-        vol.Required("service"): str,
-        vol.Optional("target"): cv.ENTITY_SERVICE_FIELDS,
-        vol.Optional("service_data"): dict,
-        vol.Optional("return_response", default=False): bool,
+        probatio.Required("type"): "call_service",
+        probatio.Required("domain"): str,
+        probatio.Required("service"): str,
+        probatio.Optional("target"): cv.ENTITY_SERVICE_FIELDS,
+        probatio.Optional("service_data"): dict,
+        probatio.Optional("return_response", default=False): bool,
     }
 )
 @decorators.async_response
@@ -315,7 +374,7 @@ async def handle_call_service(
                     "child_service": err.service,
                 },
             )
-    except vol.Invalid as err:
+    except probatio.Invalid as err:
         connection.send_error(msg["id"], const.ERR_INVALID_FORMAT, str(err))
     except ServiceValidationError as err:
         connection.logger.error(err)
@@ -329,9 +388,24 @@ async def handle_call_service(
             translation_placeholders=err.translation_placeholders,
         )
     except HomeAssistantError as err:
-        connection.logger.error(
-            "Error during service call to %s.%s: %s", msg["domain"], msg["service"], err
-        )
+        call_data = {**msg.get("service_data", {}), **msg.get("target", {})}
+        if target := {
+            key: value for key, value in call_data.items() if key in TargetKey
+        }:
+            connection.logger.error(
+                "Error during service call to %s.%s with target %s: %s",
+                msg["domain"],
+                msg["service"],
+                target,
+                err,
+            )
+        else:
+            connection.logger.error(
+                "Error during service call to %s.%s: %s",
+                msg["domain"],
+                msg["service"],
+                err,
+            )
         connection.logger.debug("", exc_info=True)
         connection.send_error(
             msg["id"],
@@ -362,7 +436,7 @@ def _async_get_allowed_states(
 
 
 @callback
-@decorators.websocket_command({vol.Required("type"): "get_states"})
+@decorators.websocket_command({probatio.Required("type"): "get_states"})
 def handle_get_states(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
@@ -434,8 +508,8 @@ def _forward_entity_changes(
 @callback
 @decorators.websocket_command(
     {
-        vol.Required("type"): "subscribe_entities",
-        vol.Optional("entity_ids"): cv.entity_ids,
+        probatio.Required("type"): "subscribe_entities",
+        probatio.Optional("entity_ids"): cv.entity_ids,
         **INCLUDE_EXCLUDE_BASE_FILTER_SCHEMA.schema,
     }
 )
@@ -537,7 +611,7 @@ async def _async_get_all_condition_descriptions_json(hass: HomeAssistant) -> byt
         # If the descriptions are the same, return the cached JSON payload
         if cached_descriptions is descriptions:
             return cast(bytes, cached_json_payload)
-    json_payload = json_bytes(
+    json_payload = cached_json_bytes(
         {
             condition: description
             for condition, description in descriptions.items()
@@ -548,7 +622,9 @@ async def _async_get_all_condition_descriptions_json(hass: HomeAssistant) -> byt
     return json_payload
 
 
-@decorators.websocket_command({vol.Required("type"): "condition_platforms/subscribe"})
+@decorators.websocket_command(
+    {probatio.Required("type"): "condition_platforms/subscribe"}
+)
 @decorators.async_response
 async def handle_subscribe_condition_platforms(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
@@ -584,12 +660,12 @@ async def _async_get_all_service_descriptions_json(hass: HomeAssistant) -> bytes
         # If the descriptions are the same, return the cached JSON payload
         if cached_descriptions is descriptions:
             return cast(bytes, cached_json_payload)
-    json_payload = json_bytes(descriptions)
+    json_payload = cached_json_bytes(descriptions)
     hass.data[ALL_SERVICE_DESCRIPTIONS_JSON_CACHE] = (descriptions, json_payload)
     return json_payload
 
 
-@decorators.websocket_command({vol.Required("type"): "get_services"})
+@decorators.websocket_command({probatio.Required("type"): "get_services"})
 @decorators.async_response
 async def handle_get_services(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
@@ -609,7 +685,7 @@ async def _async_get_all_trigger_descriptions_json(hass: HomeAssistant) -> bytes
         # If the descriptions are the same, return the cached JSON payload
         if cached_descriptions is descriptions:
             return cast(bytes, cached_json_payload)
-    json_payload = json_bytes(
+    json_payload = cached_json_bytes(
         {
             trigger: description
             for trigger, description in descriptions.items()
@@ -620,7 +696,9 @@ async def _async_get_all_trigger_descriptions_json(hass: HomeAssistant) -> bytes
     return json_payload
 
 
-@decorators.websocket_command({vol.Required("type"): "trigger_platforms/subscribe"})
+@decorators.websocket_command(
+    {probatio.Required("type"): "trigger_platforms/subscribe"}
+)
 @decorators.async_response
 async def handle_subscribe_trigger_platforms(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
@@ -647,7 +725,7 @@ async def handle_subscribe_trigger_platforms(
 
 
 @callback
-@decorators.websocket_command({vol.Required("type"): "get_config"})
+@decorators.websocket_command({probatio.Required("type"): "get_config"})
 def handle_get_config(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
@@ -661,7 +739,10 @@ def handle_get_config(
 
 
 @decorators.websocket_command(
-    {vol.Required("type"): "manifest/list", vol.Optional("integrations"): [str]}
+    {
+        probatio.Required("type"): "manifest/list",
+        probatio.Optional("integrations"): [str],
+    }
 )
 @decorators.async_response
 async def handle_manifest_list(
@@ -685,7 +766,7 @@ async def handle_manifest_list(
 
 
 @decorators.websocket_command(
-    {vol.Required("type"): "manifest/get", vol.Required("integration"): str}
+    {probatio.Required("type"): "manifest/get", probatio.Required("integration"): str}
 )
 @decorators.async_response
 async def handle_manifest_get(
@@ -701,7 +782,7 @@ async def handle_manifest_get(
 
 
 @callback
-@decorators.websocket_command({vol.Required("type"): "integration/setup_info"})
+@decorators.websocket_command({probatio.Required("type"): "integration/setup_info"})
 def handle_integration_setup_info(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
@@ -716,12 +797,23 @@ def handle_integration_setup_info(
 
 
 @callback
-@decorators.websocket_command({vol.Required("type"): "ping"})
+@decorators.websocket_command({probatio.Required("type"): "ping"})
 def handle_ping(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Handle ping command."""
     connection.send_message(pong_message(msg["id"]))
+
+
+@callback
+@decorators.websocket_command(
+    {probatio.Required("type"): "slugify", probatio.Required("text"): str}
+)
+def handle_slugify(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Handle slugify command."""
+    connection.send_result(msg["id"], {"slug": slugify(msg["text"])})
 
 
 @lru_cache
@@ -732,13 +824,13 @@ def _cached_template(template_str: str, hass: HomeAssistant) -> template.Templat
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "render_template",
-        vol.Required("template"): str,
-        vol.Optional("entity_ids"): cv.entity_ids,
-        vol.Optional("variables"): dict,
-        vol.Optional("timeout"): vol.Coerce(float),
-        vol.Optional("strict", default=False): bool,
-        vol.Optional("report_errors", default=False): bool,
+        probatio.Required("type"): "render_template",
+        probatio.Required("template"): str,
+        probatio.Optional("entity_ids"): cv.entity_ids,
+        probatio.Optional("variables"): dict,
+        probatio.Optional("timeout"): probatio.Coerce(float),
+        probatio.Optional("strict", default=False): bool,
+        probatio.Optional("report_errors", default=False): bool,
     }
 )
 @decorators.async_response
@@ -839,7 +931,7 @@ def _serialize_entity_sources(
 
 
 @callback
-@decorators.websocket_command({vol.Required("type"): "entity/source"})
+@decorators.websocket_command({probatio.Required("type"): "entity/source"})
 def handle_entity_source(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
@@ -862,9 +954,10 @@ def handle_entity_source(
 @callback
 @decorators.websocket_command(
     {
-        vol.Required("type"): "extract_from_target",
-        vol.Required("target"): cv.TARGET_FIELDS,
-        vol.Optional("expand_group", default=False): bool,
+        probatio.Required("type"): "extract_from_target",
+        probatio.Required("target"): cv.TARGET_FIELDS,
+        probatio.Optional("expand_group", default=False): bool,
+        probatio.Optional("primary_entities_only", default=True): bool,
     }
 )
 def handle_extract_from_target(
@@ -874,7 +967,10 @@ def handle_extract_from_target(
 
     target_selection = target_helpers.TargetSelection(msg["target"])
     extracted = target_helpers.async_extract_referenced_entity_ids(
-        hass, target_selection, expand_group=msg["expand_group"]
+        hass,
+        target_selection,
+        expand_group=msg["expand_group"],
+        primary_entities_only=msg["primary_entities_only"],
     )
 
     extracted_dict = {
@@ -892,11 +988,69 @@ def handle_extract_from_target(
     connection.send_result(msg["id"], extracted_dict)
 
 
+@callback
 @decorators.websocket_command(
     {
-        vol.Required("type"): "get_triggers_for_target",
-        vol.Required("target"): cv.TARGET_FIELDS,
-        vol.Optional("expand_group", default=True): bool,
+        probatio.Required("type"): "explain_target",
+        probatio.Required("target"): cv.ENTITY_SERVICE_FIELDS,
+        probatio.Optional("expand_group", default=True): bool,
+        probatio.Optional("primary_entities_only", default=True): bool,
+    }
+)
+def handle_explain_target(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Handle explain target command."""
+    explanation = target_helpers.async_explain_target(
+        hass,
+        target_helpers.TargetSelection(msg["target"]),
+        expand_group=msg["expand_group"],
+        primary_entities_only=msg["primary_entities_only"],
+    )
+
+    def _item(item: target_helpers.TargetItemEntities) -> dict[str, Any]:
+        return {
+            "type": item.type,
+            "id": item.id,
+            "entities": sorted(
+                entity_id
+                for entity_id in item.entities
+                if connection.user.permissions.check_entity(entity_id, POLICY_READ)
+            ),
+        }
+
+    connection.send_result(
+        msg["id"],
+        {
+            "includes": [
+                {
+                    **_item(include),
+                    "referenced_areas": sorted(include.referenced_areas),
+                    "referenced_devices": sorted(include.referenced_devices),
+                }
+                for include in explanation.includes
+            ],
+            "excludes": [
+                {
+                    "type": exclude.type,
+                    "id": exclude.id,
+                    "removed": [
+                        item
+                        for removed in exclude.removed
+                        if (item := _item(removed))["entities"]
+                    ],
+                }
+                for exclude in explanation.excludes
+            ],
+        },
+    )
+
+
+@decorators.websocket_command(
+    {
+        probatio.Required("type"): "get_triggers_for_target",
+        probatio.Required("target"): cv.TARGET_FIELDS,
+        probatio.Optional("expand_group", default=True): bool,
     }
 )
 @decorators.async_response
@@ -905,8 +1059,8 @@ async def handle_get_triggers_for_target(
 ) -> None:
     """Handle get triggers for target command.
 
-    This command returns all triggers that can be used with any entities that are currently
-    part of a target.
+    This command returns all triggers that can be used
+    with any entities that are currently part of a target.
     """
     triggers = await async_get_triggers_for_target(
         hass, msg["target"], msg["expand_group"]
@@ -917,9 +1071,9 @@ async def handle_get_triggers_for_target(
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "get_conditions_for_target",
-        vol.Required("target"): cv.TARGET_FIELDS,
-        vol.Optional("expand_group", default=True): bool,
+        probatio.Required("type"): "get_conditions_for_target",
+        probatio.Required("target"): cv.TARGET_FIELDS,
+        probatio.Optional("expand_group", default=True): bool,
     }
 )
 @decorators.async_response
@@ -928,8 +1082,8 @@ async def handle_get_conditions_for_target(
 ) -> None:
     """Handle get conditions for target command.
 
-    This command returns all conditions that can be used with any entities that are currently
-    part of a target.
+    This command returns all conditions that can be used
+    with any entities that are currently part of a target.
     """
     conditions = await async_get_conditions_for_target(
         hass, msg["target"], msg["expand_group"]
@@ -940,9 +1094,9 @@ async def handle_get_conditions_for_target(
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "get_services_for_target",
-        vol.Required("target"): cv.TARGET_FIELDS,
-        vol.Optional("expand_group", default=True): bool,
+        probatio.Required("type"): "get_services_for_target",
+        probatio.Required("target"): cv.TARGET_FIELDS,
+        probatio.Optional("expand_group", default=True): bool,
     }
 )
 @decorators.async_response
@@ -951,8 +1105,8 @@ async def handle_get_services_for_target(
 ) -> None:
     """Handle get services for target command.
 
-    This command returns all services that can be used with any entities that are currently
-    part of a target.
+    This command returns all services that can be used
+    with any entities that are currently part of a target.
     """
     services = await async_get_services_for_target(
         hass, msg["target"], msg["expand_group"]
@@ -963,9 +1117,9 @@ async def handle_get_services_for_target(
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "subscribe_trigger",
-        vol.Required("trigger"): cv.TRIGGER_SCHEMA,
-        vol.Optional("variables"): dict,
+        probatio.Required("type"): "subscribe_trigger",
+        probatio.Required("trigger"): cv.TRIGGER_SCHEMA,
+        probatio.Optional("variables"): dict,
     }
 )
 @decorators.require_admin
@@ -974,7 +1128,25 @@ async def handle_subscribe_trigger(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Handle subscribe trigger command."""
-    trigger_config = await async_validate_trigger_config(hass, msg["trigger"])
+    # Validating the trigger config can fail on bad user input. Handle those
+    # errors here so they are reported to the client without being logged as
+    # unexpected errors by the default websocket error handler.
+    try:
+        trigger_config = await async_validate_trigger_config(hass, msg["trigger"])
+    except probatio.Invalid as err:
+        err.prepend(["trigger"])
+        connection.send_error(msg["id"], const.ERR_INVALID_FORMAT, str(err))
+        return
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"],
+            const.ERR_HOME_ASSISTANT_ERROR,
+            str(err),
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        )
+        return
 
     @callback
     def forward_triggers(
@@ -1003,16 +1175,16 @@ async def handle_subscribe_trigger(
     ) or (
         # Some triggers won't return an unsub function. Since the caller expects
         # a subscription, we're going to fake one.
-        lambda: None
+        async_noop
     )
     connection.send_result(msg["id"])
 
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "test_condition",
-        vol.Required("condition"): cv.CONDITION_SCHEMA,
-        vol.Optional("variables"): dict,
+        probatio.Required("type"): "test_condition",
+        probatio.Required("condition"): cv.CONDITION_SCHEMA,
+        probatio.Optional("variables"): dict,
     }
 )
 @decorators.require_admin
@@ -1021,20 +1193,145 @@ async def handle_test_condition(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Handle test condition command."""
-    # Do static + dynamic validation of the condition
-    config = await async_validate_condition_config(hass, msg["condition"])
-    # Test the condition
-    check_condition = await async_condition_from_config(hass, config)
-    connection.send_result(
-        msg["id"], {"result": check_condition(hass, msg.get("variables"))}
-    )
+    # Validating and instantiating the condition can fail on bad user input.
+    # Handle those errors here so they are reported to the client without being
+    # logged as unexpected errors by the default websocket error handler.
+    try:
+        # Do static + dynamic validation of the condition
+        config = await async_validate_condition_config(hass, msg["condition"])
+        condition = await async_condition_from_config(hass, config)
+    except probatio.Invalid as err:
+        err.prepend(["condition"])
+        connection.send_error(msg["id"], const.ERR_INVALID_FORMAT, str(err))
+        return
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"],
+            const.ERR_HOME_ASSISTANT_ERROR,
+            str(err),
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        )
+        return
+
+    # Template errors (e.g. undefined variables) are recorded in the trace
+    # instead of being logged. Capture the trace and forward them to the client
+    # alongside the result.
+    condition_trace = trace.trace_get()
+    try:
+        with trace.suppress_template_error_logging():
+            check_result = condition.async_check(variables=msg.get("variables"))
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"],
+            const.ERR_HOME_ASSISTANT_ERROR,
+            str(err),
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        )
+    else:
+        result: dict[str, Any] = {"result": check_result}
+        if template_errors := [
+            template_error
+            for elements in condition_trace.values()
+            for element in elements
+            for template_error in element.template_errors
+        ]:
+            result["template_errors"] = template_errors
+        connection.send_result(msg["id"], result)
+    finally:
+        condition.async_unload()
 
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "execute_script",
-        vol.Required("sequence"): cv.SCRIPT_SCHEMA,
-        vol.Optional("variables"): dict,
+        probatio.Required("type"): "subscribe_condition",
+        probatio.Required("condition"): cv.CONDITION_SCHEMA,
+    }
+)
+@decorators.async_response
+async def handle_subscribe_condition(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Handle subscribe condition command."""
+    try:
+        condition_config = await async_validate_condition_config(hass, msg["condition"])
+        condition = await async_condition_from_config(hass, condition_config)
+    except probatio.Invalid as err:
+        err.prepend(["condition"])
+        connection.send_error(msg["id"], const.ERR_INVALID_FORMAT, str(err))
+        return
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"],
+            const.ERR_HOME_ASSISTANT_ERROR,
+            str(err),
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        )
+        return
+
+    event_data: dict[str, Any] = {}
+
+    @callback
+    def evaluate_condition(now: datetime | None) -> None:
+        """Forward events to websocket."""
+        nonlocal event_data
+        new_event_data: dict[str, Any]
+
+        condition_trace = trace.trace_get()
+        try:
+            with trace.suppress_template_error_logging():
+                new_event_data = {"result": condition.async_check()}
+        except HomeAssistantError as err:
+            new_event_data = {"error": str(err)}
+
+        # Template errors (e.g. undefined variables) are recorded in the trace
+        # instead of being logged. Forward them to the client so they are not
+        # lost, even when the condition still evaluated to a result.
+        if template_errors := [
+            template_error
+            for elements in condition_trace.values()
+            for element in elements
+            for template_error in element.template_errors
+        ]:
+            new_event_data["template_errors"] = template_errors
+
+        if new_event_data == event_data:
+            return
+        event_data = new_event_data
+        connection.send_event(msg["id"], event_data)
+
+    @callback
+    def unsubscribe() -> None:
+        """Unsubscribe from condition updates."""
+        condition.async_unload()
+        for unsub in unsubs:
+            unsub()
+
+    unsubs = [await condition.async_track_changes(partial(evaluate_condition, None))]
+    if condition.needs_polling:
+        unsubs.append(
+            async_track_time_interval(
+                hass,
+                evaluate_condition,
+                timedelta(seconds=1),
+                name="websocket_api_condition_subscription",
+            )
+        )
+    connection.subscriptions[msg["id"]] = unsubscribe
+    connection.send_result(msg["id"])
+    evaluate_condition(None)
+
+
+@decorators.websocket_command(
+    {
+        probatio.Required("type"): "execute_script",
+        probatio.Required("sequence"): cv.SCRIPT_SCHEMA,
+        probatio.Optional("variables"): dict,
     }
 )
 @decorators.require_admin
@@ -1044,12 +1341,13 @@ async def handle_execute_script(
 ) -> None:
     """Handle execute script command."""
     # Circular dep
-    from homeassistant.helpers.script import (  # noqa: PLC0415
-        Script,
-        async_validate_actions_config,
-    )
+    from homeassistant.helpers.script import Script, async_validate_actions_config  # noqa: PLC0415
 
-    script_config = await async_validate_actions_config(hass, msg["sequence"])
+    try:
+        script_config = await async_validate_actions_config(hass, msg["sequence"])
+    except probatio.Invalid as err:
+        err.prepend(["sequence"])
+        raise
 
     context = connection.context(msg)
     script_obj = Script(hass, script_config, f"{const.DOMAIN} script", const.DOMAIN)
@@ -1069,6 +1367,8 @@ async def handle_execute_script(
             translation_placeholders=err.translation_placeholders,
         )
         return
+    finally:
+        await script_obj.async_unload()
     connection.send_result(
         msg["id"],
         {
@@ -1081,9 +1381,9 @@ async def handle_execute_script(
 @callback
 @decorators.websocket_command(
     {
-        vol.Required("type"): "fire_event",
-        vol.Required("event_type"): str,
-        vol.Optional("event_data"): dict,
+        probatio.Required("type"): "fire_event",
+        probatio.Required("event_type"): str,
+        probatio.Optional("event_data"): dict,
     }
 )
 @decorators.require_admin
@@ -1099,10 +1399,10 @@ def handle_fire_event(
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "validate_config",
-        vol.Optional("triggers"): cv.match_all,
-        vol.Optional("conditions"): cv.match_all,
-        vol.Optional("actions"): cv.match_all,
+        probatio.Required("type"): "validate_config",
+        probatio.Optional("triggers"): cv.match_all,
+        probatio.Optional("conditions"): cv.match_all,
+        probatio.Optional("actions"): cv.match_all,
     }
 )
 @decorators.async_response
@@ -1115,27 +1415,21 @@ async def handle_validate_config(
 
     result = {}
 
-    for key, schema, validator in (
-        ("triggers", cv.TRIGGER_SCHEMA, async_validate_trigger_config),
-        (
-            "conditions",
-            cv.CONDITIONS_SCHEMA,
-            async_validate_conditions_config,
-        ),
-        ("actions", cv.SCRIPT_SCHEMA, script.async_validate_actions_config),
-    ):
+    key: Literal["triggers", "conditions", "actions"]
+    for key in ("triggers", "conditions", "actions"):
         if key not in msg:
             continue
 
         try:
-            await validator(hass, schema(msg[key]))
-        except (
-            vol.Invalid,
-            HomeAssistantError,
-        ) as err:
-            result[key] = {"valid": False, "error": str(err)}
+            await script.async_validate_block_collect_errors(hass, key, msg[key])
+        except ValidationErrors as err:
+            result[key] = {
+                "valid": False,
+                "error": str(err),
+                "errors": validation_errors_as_dicts(err),
+            }
         else:
-            result[key] = {"valid": True, "error": None}
+            result[key] = {"valid": True, "error": None, "errors": []}
 
     connection.send_result(msg["id"], result)
 
@@ -1143,8 +1437,8 @@ async def handle_validate_config(
 @callback
 @decorators.websocket_command(
     {
-        vol.Required("type"): "supported_features",
-        vol.Required("features"): {str: int},
+        probatio.Required("type"): "supported_features",
+        probatio.Required("features"): {str: int},
     }
 )
 def handle_supported_features(
@@ -1167,8 +1461,8 @@ async def handle_integration_descriptions(
 
 @decorators.websocket_command(
     {
-        vol.Required("type"): "integration/wait",
-        vol.Required("domain"): str,
+        probatio.Required("type"): "integration/wait",
+        probatio.Required("domain"): str,
     }
 )
 @decorators.async_response

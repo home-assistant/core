@@ -5,41 +5,10 @@ import json
 from typing import Any
 from unittest.mock import call, patch
 
+import probatio
 import pytest
-import voluptuous as vol
-
-from homeassistant.components import mqtt, water_heater
-from homeassistant.components.mqtt.water_heater import (
-    MQTT_WATER_HEATER_ATTRIBUTES_BLOCKED,
-)
-from homeassistant.components.water_heater import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_OPERATION_MODE,
-    DEFAULT_MAX_TEMP,
-    DEFAULT_MIN_TEMP,
-    STATE_ECO,
-    STATE_ELECTRIC,
-    STATE_GAS,
-    STATE_HEAT_PUMP,
-    STATE_HIGH_DEMAND,
-    STATE_PERFORMANCE,
-    WaterHeaterEntityFeature,
-)
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    STATE_OFF,
-    STATE_UNKNOWN,
-    UnitOfTemperature,
-)
-from homeassistant.core import HomeAssistant
-from homeassistant.util.unit_conversion import TemperatureConverter
-from homeassistant.util.unit_system import (
-    METRIC_SYSTEM,
-    US_CUSTOMARY_SYSTEM,
-    UnitSystem,
-)
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -69,10 +38,36 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message
+from homeassistant.components import water_heater
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.mqtt.water_heater import (
+    MQTT_WATER_HEATER_ATTRIBUTES_BLOCKED,
+)
+from homeassistant.components.water_heater import (
+    DEFAULT_MAX_TEMP,
+    DEFAULT_MIN_TEMP,
+    STATE_ECO,
+    STATE_ELECTRIC,
+    STATE_GAS,
+    STATE_HEAT_PUMP,
+    STATE_HIGH_DEMAND,
+    STATE_PERFORMANCE,
+    WaterHeaterEntityFeature,
+    WaterHeaterService,
+    WaterHeaterStateAttribute,
+)
+from homeassistant.const import STATE_OFF, STATE_UNKNOWN, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.util.unit_conversion import TemperatureConverter
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
+
 from tests.components.water_heater import common
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 ENTITY_WATER_HEATER = "water_heater.test"
 
@@ -96,7 +91,7 @@ _DEFAULT_MAX_TEMP_CELSIUS = round(
 
 
 DEFAULT_CONFIG = {
-    mqtt.DOMAIN: {
+    DOMAIN: {
         water_heater.DOMAIN: {
             "name": "test",
             "mode_command_topic": "mode-topic",
@@ -166,11 +161,9 @@ async def test_set_operation_mode_bad_attr_and_state(
 
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "off"
-    with pytest.raises(vol.Invalid) as excinfo:
+    with pytest.raises(probatio.Invalid) as excinfo:
         await common.async_set_operation_mode(hass, None, ENTITY_WATER_HEATER)  # type:ignore[arg-type]
-    assert "string value is None for dictionary value @ data['operation_mode']" in str(
-        excinfo.value
-    )
+    assert "string value is None at 'operation_mode'" in str(excinfo.value)
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "off"
 
@@ -187,7 +180,9 @@ async def test_set_operation(
     await common.async_set_operation_mode(hass, "eco", ENTITY_WATER_HEATER)
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "eco"
-    mqtt_mock.async_publish.assert_called_once_with("mode-topic", "eco", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "mode-topic", "eco", 0, False, message_expiry_interval=None
+    )
 
 
 @pytest.mark.parametrize(
@@ -291,22 +286,30 @@ async def test_set_operation_with_power_command(
     await common.async_set_operation_mode(hass, "electric", ENTITY_WATER_HEATER)
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "electric"
-    mqtt_mock.async_publish.assert_has_calls([call("mode-topic", "electric", 0, False)])
+    mqtt_mock.async_publish.assert_has_calls(
+        [call("mode-topic", "electric", 0, False, message_expiry_interval=None)]
+    )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_set_operation_mode(hass, "off", ENTITY_WATER_HEATER)
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "off"
-    mqtt_mock.async_publish.assert_has_calls([call("mode-topic", "off", 0, False)])
+    mqtt_mock.async_publish.assert_has_calls(
+        [call("mode-topic", "off", 0, False, message_expiry_interval=None)]
+    )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_turn_on(hass, ENTITY_WATER_HEATER)
     # the water heater is not updated optimistically as this is not supported
-    mqtt_mock.async_publish.assert_has_calls([call("power-command", "ON", 0, False)])
+    mqtt_mock.async_publish.assert_has_calls(
+        [call("power-command", "ON", 0, False, message_expiry_interval=None)]
+    )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_turn_off(hass, ENTITY_WATER_HEATER)
-    mqtt_mock.async_publish.assert_has_calls([call("power-command", "OFF", 0, False)])
+    mqtt_mock.async_publish.assert_has_calls(
+        [call("power-command", "OFF", 0, False, message_expiry_interval=None)]
+    )
     mqtt_mock.async_publish.reset_mock()
 
 
@@ -331,7 +334,9 @@ async def test_turn_on_and_off_optimistic_with_power_command(
     await common.async_set_operation_mode(hass, "electric", ENTITY_WATER_HEATER)
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "electric"
-    mqtt_mock.async_publish.assert_has_calls([call("mode-topic", "electric", 0, False)])
+    mqtt_mock.async_publish.assert_has_calls(
+        [call("mode-topic", "electric", 0, False, message_expiry_interval=None)]
+    )
     mqtt_mock.async_publish.reset_mock()
     await common.async_set_operation_mode(hass, "off", ENTITY_WATER_HEATER)
     state = hass.states.get(ENTITY_WATER_HEATER)
@@ -341,7 +346,9 @@ async def test_turn_on_and_off_optimistic_with_power_command(
     # the water heater is not updated optimistically as this is not supported
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "off"
-    mqtt_mock.async_publish.assert_has_calls([call("power-command", "ON", 0, False)])
+    mqtt_mock.async_publish.assert_has_calls(
+        [call("power-command", "ON", 0, False, message_expiry_interval=None)]
+    )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_set_operation_mode(hass, "gas", ENTITY_WATER_HEATER)
@@ -351,7 +358,9 @@ async def test_turn_on_and_off_optimistic_with_power_command(
     # the water heater is not updated optimistically as this is not supported
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "gas"
-    mqtt_mock.async_publish.assert_has_calls([call("power-command", "OFF", 0, False)])
+    mqtt_mock.async_publish.assert_has_calls(
+        [call("power-command", "OFF", 0, False, message_expiry_interval=None)]
+    )
     mqtt_mock.async_publish.reset_mock()
 
 
@@ -368,7 +377,7 @@ async def test_set_target_temperature(
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.state == "performance"
     mqtt_mock.async_publish.assert_called_once_with(
-        "mode-topic", "performance", 0, False
+        "mode-topic", "performance", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
     await common.async_set_temperature(
@@ -377,7 +386,7 @@ async def test_set_target_temperature(
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert state.attributes.get("temperature") == 50
     mqtt_mock.async_publish.assert_called_once_with(
-        "temperature-topic", "50.0", 0, False
+        "temperature-topic", "50.0", 0, False, message_expiry_interval=None
     )
 
     # also test directly supplying the operation mode to set_temperature
@@ -390,8 +399,8 @@ async def test_set_target_temperature(
     assert state.attributes.get("temperature") == 47
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("mode-topic", "eco", 0, False),
-            call("temperature-topic", "47.0", 0, False),
+            call("mode-topic", "eco", 0, False, message_expiry_interval=None),
+            call("temperature-topic", "47.0", 0, False, message_expiry_interval=None),
         ]
     )
 
@@ -489,8 +498,7 @@ async def test_receive_mqtt_temperature(
     async_fire_mqtt_message(hass, "current_temperature", "")
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert (
-        "Invalid empty payload for attribute _attr_current_temperature, ignoring update"
-        in caplog.text
+        "Invalid empty payload for current temperature, ignoring update" in caplog.text
     )
     assert state.attributes.get("current_temperature") == 53
 
@@ -537,7 +545,7 @@ async def test_custom_availability_payload(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 water_heater.DOMAIN: {
                     "name": "test",
                     "mode_command_topic": "mode-topic",
@@ -602,7 +610,7 @@ async def test_get_with_templates(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 water_heater.DOMAIN: {
                     "name": "test",
                     "mode_command_topic": "mode-topic",
@@ -626,7 +634,7 @@ async def test_set_and_templates(
     # Mode
     await common.async_set_operation_mode(hass, "heat_pump", ENTITY_WATER_HEATER)
     mqtt_mock.async_publish.assert_called_once_with(
-        "mode-topic", "mode: heat_pump", 0, False
+        "mode-topic", "mode: heat_pump", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get(ENTITY_WATER_HEATER)
@@ -637,7 +645,7 @@ async def test_set_and_templates(
         hass, temperature=107, entity_id=ENTITY_WATER_HEATER
     )
     mqtt_mock.async_publish.assert_called_once_with(
-        "temperature-topic", "temp: 107.0", 0, False
+        "temperature-topic", "temp: 107.0", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get(ENTITY_WATER_HEATER)
@@ -645,10 +653,14 @@ async def test_set_and_templates(
 
     # Power
     await common.async_turn_on(hass, entity_id=ENTITY_WATER_HEATER)
-    mqtt_mock.async_publish.assert_called_once_with("power-topic", "pwr: ON", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "power-topic", "pwr: ON", 0, False, message_expiry_interval=None
+    )
     mqtt_mock.async_publish.reset_mock()
     await common.async_turn_off(hass, entity_id=ENTITY_WATER_HEATER)
-    mqtt_mock.async_publish.assert_called_once_with("power-topic", "pwr: OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "power-topic", "pwr: OFF", 0, False, message_expiry_interval=None
+    )
     mqtt_mock.async_publish.reset_mock()
 
 
@@ -847,7 +859,7 @@ async def test_discovery_update_attr(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 water_heater.DOMAIN: [
                     {
                         "name": "Test 1",
@@ -876,9 +888,19 @@ async def test_unique_id(
 @pytest.mark.parametrize(
     ("topic", "value", "attribute", "attribute_value"),
     [
-        ("current_temperature_topic", "22.1", ATTR_CURRENT_TEMPERATURE, 22.1),
-        ("mode_state_topic", "eco", ATTR_OPERATION_MODE, None),
-        ("temperature_state_topic", "19.9", ATTR_TEMPERATURE, 19.9),
+        (
+            "current_temperature_topic",
+            "22.1",
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
+            22.1,
+        ),
+        ("mode_state_topic", "eco", WaterHeaterStateAttribute.OPERATION_MODE, None),
+        (
+            "temperature_state_topic",
+            "19.9",
+            WaterHeaterStateAttribute.TARGET_TEMPERATURE,
+            19.9,
+        ),
     ],
 )
 async def test_encoding_subscribable_topics(
@@ -890,7 +912,7 @@ async def test_encoding_subscribable_topics(
     attribute_value: Any,
 ) -> None:
     """Test handling of incoming encoded payload."""
-    config = copy.deepcopy(DEFAULT_CONFIG[mqtt.DOMAIN][water_heater.DOMAIN])
+    config = copy.deepcopy(DEFAULT_CONFIG[DOMAIN][water_heater.DOMAIN])
     await help_test_encoding_subscribable_topics(
         hass,
         mqtt_mock_entry,
@@ -907,7 +929,7 @@ async def test_discovery_removal_water_heater(
     hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
 ) -> None:
     """Test removal of discovered water heater."""
-    data = json.dumps(DEFAULT_CONFIG[mqtt.DOMAIN][water_heater.DOMAIN])
+    data = json.dumps(DEFAULT_CONFIG[DOMAIN][water_heater.DOMAIN])
     await help_test_discovery_removal(hass, mqtt_mock_entry, water_heater.DOMAIN, data)
 
 
@@ -988,7 +1010,7 @@ async def test_entity_id_update_subscriptions(
 ) -> None:
     """Test MQTT subscriptions are managed when entity_id is updated."""
     config = {
-        mqtt.DOMAIN: {
+        DOMAIN: {
             water_heater.DOMAIN: {
                 "name": "test",
                 "mode_state_topic": "test-topic",
@@ -1015,7 +1037,7 @@ async def test_entity_debug_info_message(
 ) -> None:
     """Test MQTT debug info."""
     config = {
-        mqtt.DOMAIN: {
+        DOMAIN: {
             water_heater.DOMAIN: {
                 "name": "test",
                 "mode_command_topic": "command-topic",
@@ -1028,7 +1050,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         water_heater.DOMAIN,
         config,
-        water_heater.SERVICE_SET_OPERATION_MODE,
+        WaterHeaterService.SET_OPERATION_MODE,
         command_topic="command-topic",
         command_payload="eco",
         state_topic="test-topic",
@@ -1091,28 +1113,28 @@ async def test_precision_whole(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            water_heater.SERVICE_SET_OPERATION_MODE,
+            WaterHeaterService.SET_OPERATION_MODE,
             "mode_command_topic",
             {"operation_mode": "electric"},
             "electric",
             "mode_command_template",
         ),
         (
-            water_heater.SERVICE_SET_TEMPERATURE,
+            WaterHeaterService.SET_TEMPERATURE,
             "temperature_command_topic",
             {"temperature": "20.1"},
             20.1,
             "temperature_command_template",
         ),
         (
-            water_heater.SERVICE_TURN_ON,
+            WaterHeaterService.TURN_ON,
             "power_command_topic",
             {},
             "ON",
             "power_command_template",
         ),
         (
-            water_heater.SERVICE_TURN_OFF,
+            WaterHeaterService.TURN_OFF,
             "power_command_topic",
             {},
             "OFF",
@@ -1250,6 +1272,6 @@ async def test_value_template_fails(
     await mqtt_mock_entry()
     async_fire_mqtt_message(hass, "test-topic", '{"some_var": null }')
     assert (
-        "TypeError: unsupported operand type(s) for *: 'NoneType' and 'int' rendering template"
-        in caplog.text
+        "TypeError: unsupported operand type(s) for *:"
+        " 'NoneType' and 'int' rendering template" in caplog.text
     )

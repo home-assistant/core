@@ -1,11 +1,12 @@
 """Support for Qbus binary sensor."""
 
 from dataclasses import dataclass
-from typing import cast
+from typing import override
 
 from qbusmqttapi.discovery import QbusMqttDevice, QbusMqttOutput
 from qbusmqttapi.factory import QbusMqttTopicFactory
-from qbusmqttapi.state import QbusMqttDeviceState, QbusMqttWeatherState
+from qbusmqttapi.state.device import QbusMqttDeviceState
+from qbusmqttapi.state.weather import QbusMqttWeatherState
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -84,7 +85,7 @@ async def async_setup_entry(
         async_add_entities(entities)
 
     _check_outputs()
-    entry.async_on_unload(coordinator.async_add_listener(_check_outputs))
+    coordinator.async_add_listener(_check_outputs)
 
 
 class QbusWeatherBinarySensor(QbusEntity, BinarySensorEntity):
@@ -103,10 +104,13 @@ class QbusWeatherBinarySensor(QbusEntity, BinarySensorEntity):
 
         self.entity_description = description
 
+    @override
     async def _handle_state_received(self, state: QbusMqttWeatherState) -> None:
-        if value := state.read_property(self.entity_description.property, None):
+        if (
+            value := state.read_property(self.entity_description.property, None)
+        ) is not None:
             self._attr_is_on = (
-                None if value is None else cast(str, value).lower() == "true"
+                value if isinstance(value, bool) else str(value).lower() == "true"
             )
 
 
@@ -127,6 +131,7 @@ class QbusControllerConnectedBinarySensor(BinarySensorEntity):
             identifiers={create_device_identifier(controller)}
         )
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Run when entity about to be added to hass."""
         topic = QbusMqttTopicFactory().get_device_state_topic(self._controller.id)

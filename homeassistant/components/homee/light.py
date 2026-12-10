@@ -1,23 +1,19 @@
 """The Homee light platform."""
 
-from typing import Any
+from typing import Any, override
 
 from pyHomee.const import AttributeType
 from pyHomee.model import HomeeAttribute, HomeeNode
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.color import (
     brightness_to_value,
     color_hs_to_RGB,
     color_RGB_to_hs,
+    color_RGB_to_xy,
+    color_xy_to_RGB,
     value_to_brightness,
 )
 
@@ -33,11 +29,19 @@ LIGHT_ATTRIBUTES = [
     AttributeType.DIMMING_LEVEL,
 ]
 
+# The COLOR_MODE attribute follows Zigbee color mode semantics:
+# 0 = hue/saturation, 1 = xy, 2 = color temperature.
+HOMEE_COLOR_MODES = {
+    0: ColorMode.HS,
+    1: ColorMode.XY,
+    2: ColorMode.COLOR_TEMP,
+}
+
 PARALLEL_UPDATES = 0
 
 
 def is_light_node(node: HomeeNode) -> bool:
-    """Determine if a node is controllable as a homee light based on its profile and attributes."""
+    """Determine if a node is controllable as a homee light."""
     assert node.attribute_map is not None
     return node.profile in LIGHT_PROFILES and AttributeType.ON_OFF in node.attribute_map
 
@@ -87,13 +91,14 @@ def decimal_to_rgb_list(color: float) -> list[int]:
 
 
 async def add_light_entities(
+    hass: HomeAssistant,
     config_entry: HomeeConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
     nodes: list[HomeeNode],
 ) -> None:
     """Add homee light entities."""
     async_add_entities(
-        HomeeLight(node, light, config_entry)
+        HomeeLight(hass, node, light, config_entry)
         for node in nodes
         for light in get_light_attribute_sets(node)
         if is_light_node(node)
@@ -107,7 +112,9 @@ async def async_setup_entry(
 ) -> None:
     """Add the homee platform for the light entity."""
 
-    await setup_homee_platform(add_light_entities, async_add_entities, config_entry)
+    await setup_homee_platform(
+        hass, add_light_entities, async_add_entities, config_entry
+    )
 
 
 class HomeeLight(HomeeNodeEntity, LightEntity):
@@ -115,12 +122,13 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
 
     def __init__(
         self,
+        hass: HomeAssistant,
         node: HomeeNode,
         light: dict[AttributeType, HomeeAttribute],
         entry: HomeeConfigEntry,
     ) -> None:
         """Initialize a Homee light."""
-        super().__init__(node, entry)
+        super().__init__(hass, node, entry)
 
         self._on_off_attr: HomeeAttribute = light[AttributeType.ON_OFF]
         self._dimmer_attr: HomeeAttribute | None = light.get(
@@ -132,8 +140,8 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
         )
         self._mode_attr: HomeeAttribute | None = light.get(AttributeType.COLOR_MODE)
 
-        self._attr_supported_color_modes = self._get_supported_color_modes()
-        self._attr_color_mode = get_color_mode(self._attr_supported_color_modes)
+        self._supported_color_modes = self._get_supported_color_modes()
+        self._default_color_mode = get_color_mode(self._supported_color_modes)
 
         if self._temp_attr is not None:
             self._attr_min_color_temp_kelvin = int(self._temp_attr.minimum)
@@ -152,6 +160,7 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
         )
 
     @property
+    @override
     def brightness(self) -> int:
         """Return the brightness of the light."""
         assert self._dimmer_attr is not None
@@ -161,6 +170,7 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
         )
 
     @property
+    @override
     def hs_color(self) -> tuple[float, float] | None:
         """Return the color of the light."""
         assert self._col_attr is not None
@@ -168,23 +178,50 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
         return color_RGB_to_hs(*rgb)
 
     @property
+    @override
+    def xy_color(self) -> tuple[float, float]:
+        """Return the xy color of the light."""
+        assert self._col_attr is not None
+        rgb = decimal_to_rgb_list(self._col_attr.current_value)
+        return color_RGB_to_xy(rgb[0], rgb[1], rgb[2])
+
+    @property
+    @override
     def color_temp_kelvin(self) -> int:
         """Return the color temperature of the light."""
         assert self._temp_attr is not None
         return int(self._temp_attr.current_value)
 
     @property
+    @override
+    def supported_color_modes(self) -> set[ColorMode]:
+        """Return the supported color modes."""
+        return self._supported_color_modes
+
+    @property
+    @override
+    def color_mode(self) -> ColorMode:
+        """Return the color mode of the light."""
+        if self._mode_attr is not None:
+            mode = HOMEE_COLOR_MODES.get(int(self._mode_attr.current_value))
+            if mode in self._supported_color_modes:
+                return mode
+        return self._default_color_mode
+
+    @property
+    @override
     def is_on(self) -> bool:
         """Return true if light is on."""
         return bool(self._on_off_attr.current_value)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
-        if ATTR_BRIGHTNESS in kwargs and self._dimmer_attr is not None:
+        if LightServiceArgument.BRIGHTNESS in kwargs and self._dimmer_attr is not None:
             target_value = round(
                 brightness_to_value(
                     (self._dimmer_attr.minimum, self._dimmer_attr.maximum),
-                    kwargs[ATTR_BRIGHTNESS],
+                    kwargs[LightServiceArgument.BRIGHTNESS],
                 )
             )
             await self.async_set_homee_value(self._dimmer_attr, target_value)
@@ -192,18 +229,29 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
             # If no brightness value is given, just turn on.
             await self.async_set_homee_value(self._on_off_attr, 1)
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs and self._temp_attr is not None:
+        if (
+            LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
+            and self._temp_attr is not None
+        ):
             await self.async_set_homee_value(
-                self._temp_attr, kwargs[ATTR_COLOR_TEMP_KELVIN]
+                self._temp_attr, kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             )
-        if ATTR_HS_COLOR in kwargs:
-            color = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            color = kwargs[LightServiceArgument.HS_COLOR]
             if self._col_attr is not None:
                 await self.async_set_homee_value(
                     self._col_attr,
                     rgb_list_to_decimal(color_hs_to_RGB(*color)),
                 )
+        if LightServiceArgument.XY_COLOR in kwargs:
+            color = kwargs[LightServiceArgument.XY_COLOR]
+            if self._col_attr is not None:
+                await self.async_set_homee_value(
+                    self._col_attr,
+                    rgb_list_to_decimal(color_xy_to_RGB(*color)),
+                )
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the light to turn off."""
         await self.async_set_homee_value(self._on_off_attr, 0)
@@ -215,7 +263,7 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
         if self._temp_attr is not None and self._temp_attr.editable:
             color_modes.add(ColorMode.COLOR_TEMP)
         if self._col_attr is not None:
-            color_modes.add(ColorMode.HS)
+            color_modes.update({ColorMode.HS, ColorMode.XY})
 
         # If no other color modes are available, set one of those.
         if len(color_modes) == 0:

@@ -6,38 +6,49 @@ import logging
 from unittest.mock import call, patch
 
 import pytest
+from pytest_homeassistant.common import (
+    MockModule,
+    MockPlatform,
+    RegistryEntryWithDefaults,
+    assert_setup_component,
+    async_fire_time_changed,
+    mock_integration,
+    mock_platform,
+    mock_registry,
+    mock_restore_cache,
+    patch_yaml_files,
+)
 
 from homeassistant.components import device_tracker, zone
-from homeassistant.components.device_tracker import SourceType, const, legacy
+from homeassistant.components.device_tracker import (
+    DOMAIN,
+    DeviceTrackerEntityStateAttribute,
+    SourceType,
+    TrackerEntity,
+    TrackerEntityStateAttribute,
+    TrackingType,
+    const,
+    legacy,
+)
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_GPS_ACCURACY,
-    ATTR_ICON,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     CONF_PLATFORM,
     STATE_HOME,
     STATE_NOT_HOME,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import discovery
+from homeassistant.helpers import discovery, issue_registry as ir
+from homeassistant.helpers.discovery import DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.json import JSONEncoder
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import common
 from .common import MockScanner, mock_legacy_device_tracker_setup
-
-from tests.common import (
-    RegistryEntryWithDefaults,
-    assert_setup_component,
-    async_fire_time_changed,
-    mock_registry,
-    mock_restore_cache,
-    patch_yaml_files,
-)
 
 TEST_PLATFORM = {device_tracker.DOMAIN: {CONF_PLATFORM: "test"}}
 
@@ -349,9 +360,9 @@ async def test_entity_attributes(
 
     attrs = hass.states.get(entity_id).attributes
 
-    assert friendly_name == attrs.get(ATTR_FRIENDLY_NAME)
-    assert icon == attrs.get(ATTR_ICON)
-    assert picture == attrs.get(ATTR_ENTITY_PICTURE)
+    assert friendly_name == attrs.get(EntityStateAttribute.FRIENDLY_NAME)
+    assert icon == attrs.get(EntityStateAttribute.ICON)
+    assert picture == attrs.get(EntityStateAttribute.ENTITY_PICTURE)
 
 
 @patch("homeassistant.components.device_tracker.legacy.DeviceTracker.async_see")
@@ -515,6 +526,20 @@ async def test_see_state(hass: HomeAssistant, yaml_devices: str) -> None:
     assert attrs["number"] == 1
 
 
+@pytest.mark.usefixtures("improved_presence_detection", "yaml_devices")
+async def test_see_location_accuracy_overlap(hass: HomeAssistant) -> None:
+    """Test legacy devices always use the default overlap test."""
+    assert await async_setup_component(hass, device_tracker.DOMAIN, TEST_PLATFORM)
+    await hass.config.async_update(latitude=50.0, longitude=60.0, radius=200)
+    await hass.async_block_till_done()
+
+    # The accuracy circle only overlaps the home zone, ~222 m from its center
+    common.async_see(hass, dev_id="phone", gps=[50.002, 60.0], gps_accuracy=100)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("device_tracker.phone").state == STATE_HOME
+
+
 async def test_see_passive_zone_state(
     hass: HomeAssistant,
     mock_device_tracker_conf: list[legacy.Device],
@@ -621,10 +646,10 @@ async def test_see_failures(
 async def test_async_added_to_hass(hass: HomeAssistant) -> None:
     """Test restoring state."""
     attr = {
-        ATTR_LONGITUDE: 18,
-        ATTR_LATITUDE: -33,
-        const.ATTR_SOURCE_TYPE: "gps",
-        ATTR_GPS_ACCURACY: 2,
+        EntityStateAttribute.LONGITUDE: 18,
+        EntityStateAttribute.LATITUDE: -33,
+        DeviceTrackerEntityStateAttribute.SOURCE_TYPE: "gps",
+        TrackerEntityStateAttribute.GPS_ACCURACY: 2,
         const.ATTR_BATTERY: 100,
     }
     mock_restore_cache(hass, [State("device_tracker.jk", "home", attr)])
@@ -729,3 +754,150 @@ def test_see_schema_allowing_ios_calls() -> None:
             "hostname": "beer",
         }
     )
+
+
+async def test_modern_platform_setup(hass: HomeAssistant) -> None:
+    """Test modern platform setup."""
+
+    test_domain = "test"
+
+    entity1 = TrackerEntity()
+    entity1.entity_id = "device_tracker.test1"
+    entity1._attr_source_type = SourceType.ROUTER
+
+    entity2 = TrackerEntity()
+    entity2.entity_id = "device_tracker.test2"
+    entity2._attr_location_name = "home"
+    entity2._attr_location_accuracy = 1
+    entity2._attr_latitude = 10.0
+    entity2._attr_longitude = 5.0
+    entity2._attr_source_type = SourceType.GPS
+
+    entity3 = TrackerEntity()
+    entity3.entity_id = "device_tracker.test3"
+    entity3._attr_location_name = "not_home"
+    entity3._attr_source_type = SourceType.ROUTER
+
+    async def async_setup_platform(
+        hass: HomeAssistant,
+        config: ConfigType,
+        async_add_entities: AddEntitiesCallback,
+        discovery_info: DiscoveryInfoType | None = None,
+    ) -> bool:
+        async_add_entities([entity1, entity2, entity3])
+        return True
+
+    async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+        hass.async_create_task(
+            discovery.async_load_platform(
+                hass, "device_tracker", test_domain, {}, config
+            )
+        )
+        return True
+
+    mock_integration(
+        hass,
+        MockModule(test_domain, async_setup=async_setup),
+    )
+    mock_platform(
+        hass,
+        f"{test_domain}.device_tracker",
+        MockPlatform(async_setup_platform=async_setup_platform),
+    )
+
+    await async_setup_component(hass, "homeassistant", {})
+    await async_setup_component(hass, DOMAIN, {})
+    await async_setup_component(hass, test_domain, {})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity1.entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes == {
+        "in_zones": [],
+        "source_type": SourceType.ROUTER,
+        "tracking_type": TrackingType.POSITION,
+    }
+
+    state = hass.states.get(entity2.entity_id)
+    assert state
+    assert state.state == STATE_HOME
+    assert state.attributes == {
+        "in_zones": [],
+        "source_type": SourceType.GPS,
+        "tracking_type": TrackingType.POSITION,
+        "latitude": 10.0,
+        "longitude": 5.0,
+        "gps_accuracy": 1,
+    }
+
+    state = hass.states.get(entity3.entity_id)
+    assert state
+    assert state.state == STATE_NOT_HOME
+    assert state.attributes == {
+        "in_zones": [],
+        "source_type": SourceType.ROUTER,
+        "tracking_type": TrackingType.POSITION,
+    }
+
+
+async def test_unsupported_legacy_config_creates_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test unsupported legacy config creates issue."""
+
+    integration_domain = "test"
+
+    async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+        hass.async_create_task(
+            discovery.async_load_platform(
+                hass, "device_tracker", integration_domain, {}, config
+            )
+        )
+        return True
+
+    mock_integration(
+        hass,
+        MockModule(integration_domain, async_setup=async_setup),
+    )
+    mock_platform(
+        hass,
+        f"{integration_domain}.device_tracker",
+        MockPlatform(),
+    )
+
+    await async_setup_component(hass, "homeassistant", {})
+    await async_setup_component(
+        hass,
+        device_tracker.DOMAIN,
+        {device_tracker.DOMAIN: {"platform": integration_domain, "something": "value"}},
+    )
+    await async_setup_component(hass, integration_domain, {})
+    await hass.async_block_till_done()
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    assert len(hass.states.async_all(device_tracker.DOMAIN)) == 0
+    assert (
+        f"The {integration_domain} platform for the {device_tracker.DOMAIN} integration does not support platform"
+        " setup, please remove it from your config" in caplog.text
+    )
+
+    issue = issue_registry.async_get_issue(
+        "homeassistant",
+        f"platform_integration_no_support_{device_tracker.DOMAIN}_{integration_domain}",
+    )
+
+    assert issue
+    assert issue.issue_domain == integration_domain
+    assert issue.learn_more_url is None
+    assert issue.translation_key == "platform_setup_not_supported"
+    assert issue.severity == ir.IssueSeverity.ERROR
+    assert issue.translation_placeholders == {
+        "platform_domain": device_tracker.DOMAIN,
+        "integration_domain": integration_domain,
+        "platform_key": f"platform: {integration_domain}",
+        "yaml_example": f"```yaml\n{device_tracker.DOMAIN}:\n  - platform: {integration_domain}\n```",
+    }

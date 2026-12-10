@@ -4,8 +4,9 @@ import math
 import struct
 
 import pytest
+from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.modbus.const import (
     CALL_TYPE_REGISTER_HOLDING,
     CALL_TYPE_REGISTER_INPUT,
@@ -33,7 +34,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ADDRESS,
     CONF_COUNT,
     CONF_DEVICE_CLASS,
@@ -47,14 +47,13 @@ from homeassistant.const import (
     CONF_UNIQUE_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .conftest import TEST_ENTITY_NAME, ReadResult
-
-from tests.common import mock_restore_cache_with_extra_data
 
 ENTITY_ID = f"{SENSOR_DOMAIN}.{TEST_ENTITY_NAME}".replace(" ", "_")
 SLAVE_UNIQUE_ID = "ground_floor_sensor"
@@ -230,7 +229,10 @@ async def test_config_sensor(hass: HomeAssistant, mock_modbus) -> None:
                     },
                 ]
             },
-            f"{TEST_ENTITY_NAME}: Size of structure is 16 bytes but `{CONF_COUNT}: 2` is 4 bytes",
+            (
+                f"{TEST_ENTITY_NAME}: Size of structure is 16 bytes"
+                f" but `{CONF_COUNT}: 2` is 4 bytes"
+            ),
         ),
         (
             {
@@ -258,7 +260,10 @@ async def test_config_sensor(hass: HomeAssistant, mock_modbus) -> None:
                     },
                 ]
             },
-            f"{TEST_ENTITY_NAME}: Size of structure is 0 bytes but `{CONF_COUNT}: 4` is 8 bytes",
+            (
+                f"{TEST_ENTITY_NAME}: Size of structure is 0 bytes"
+                f" but `{CONF_COUNT}: 4` is 8 bytes"
+            ),
         ),
         (
             {
@@ -272,7 +277,10 @@ async def test_config_sensor(hass: HomeAssistant, mock_modbus) -> None:
                     },
                 ]
             },
-            f"{TEST_ENTITY_NAME}: Size of structure is 1 bytes but `{CONF_COUNT}: 4` is 8 bytes",
+            (
+                f"{TEST_ENTITY_NAME}: Size of structure is 1 bytes"
+                f" but `{CONF_COUNT}: 4` is 8 bytes"
+            ),
         ),
         (
             {
@@ -287,7 +295,11 @@ async def test_config_sensor(hass: HomeAssistant, mock_modbus) -> None:
                     },
                 ]
             },
-            f"{TEST_ENTITY_NAME}: `{CONF_SWAP}:{CONF_SWAP_WORD}` illegal with `{CONF_DATA_TYPE}: {DataType.CUSTOM}`",
+            (
+                f"{TEST_ENTITY_NAME}:"
+                f" `{CONF_SWAP}:{CONF_SWAP_WORD}` illegal with"
+                f" `{CONF_DATA_TYPE}: {DataType.CUSTOM}`"
+            ),
         ),
     ],
 )
@@ -1234,7 +1246,7 @@ async def test_unpack_ok(hass: HomeAssistant, mock_do_cycle, expected) -> None:
                 0x4129,
                 0x109A,
             ],
-            "0,10.60,0.00,10.57",
+            "None,10.60,0.00,10.57",
         ),
         (
             {
@@ -1250,7 +1262,7 @@ async def test_unpack_ok(hass: HomeAssistant, mock_do_cycle, expected) -> None:
                 0x0000,
                 0x000A,
             ],
-            "0,10.00",
+            "None,10.00",
         ),
         (
             {
@@ -1391,8 +1403,8 @@ async def test_wrap_regs_ok_sensor(
     assert hass.states.get(ENTITY_ID).state == expected
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == expected
@@ -1460,16 +1472,16 @@ async def test_service_sensor_update(hass: HomeAssistant, mock_modbus_ha) -> Non
     mock_modbus_ha.read_input_registers.return_value = ReadResult([27])
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == "27"
     mock_modbus_ha.read_input_registers.return_value = ReadResult([32])
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == "32"

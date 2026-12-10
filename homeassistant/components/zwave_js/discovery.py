@@ -1,7 +1,5 @@
 """Map Z-Wave nodes and values to Home Assistant entities."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from dataclasses import dataclass
 from typing import cast
@@ -18,30 +16,11 @@ from zwave_js_server.const.command_class.barrier_operator import (
     SIGNALING_STATE_PROPERTY,
 )
 from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPERTY
-from zwave_js_server.const.command_class.humidity_control import (
-    HUMIDITY_CONTROL_MODE_PROPERTY,
-)
-from zwave_js_server.const.command_class.lock import (
-    CURRENT_MODE_PROPERTY,
-    DOOR_STATUS_PROPERTY,
-    LOCKED_PROPERTY,
-)
 from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
-    VALUE_PROPERTY,
 )
-from zwave_js_server.const.command_class.protection import LOCAL_PROPERTY, RF_PROPERTY
-from zwave_js_server.const.command_class.sound_switch import (
-    DEFAULT_TONE_ID_PROPERTY,
-    DEFAULT_VOLUME_PROPERTY,
-    TONE_ID_PROPERTY,
-)
-from zwave_js_server.const.command_class.thermostat import (
-    THERMOSTAT_CURRENT_TEMP_PROPERTY,
-    THERMOSTAT_FAN_MODE_PROPERTY,
-    THERMOSTAT_MODE_PROPERTY,
-    THERMOSTAT_SETPOINT_PROPERTY,
-)
+from zwave_js_server.const.command_class.sound_switch import DEFAULT_VOLUME_PROPERTY
+from zwave_js_server.const.command_class.thermostat import THERMOSTAT_FAN_MODE_PROPERTY
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import (
@@ -55,19 +34,28 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
-from .const import COVER_POSITION_PROPERTY_KEYS, COVER_TILT_PROPERTY_KEYS, LOGGER
+from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
+from .const import (
+    BASIC_TARGET_VALUE_SCHEMA,
+    COVER_POSITION_PROPERTY_KEYS,
+    COVER_TILT_PROPERTY_KEYS,
+    LOGGER,
+    SIREN_TONE_SCHEMA,
+    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+)
 from .discovery_data_template import (
-    BaseDiscoverySchemaDataTemplate,
     ConfigurableFanValueMappingDataTemplate,
     CoverTiltDataTemplate,
-    DynamicCurrentTempClimateDataTemplate,
     FanValueMapping,
     FixedFanValueMappingDataTemplate,
     NumericSensorDataTemplate,
 )
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
+from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
+from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import (
+    BaseDiscoverySchemaDataTemplate,
     FirmwareVersionRange,
     NewZWaveDiscoverySchema,
     ValueType,
@@ -75,12 +63,23 @@ from .models import (
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
 )
+from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
+from .siren import DISCOVERY_SCHEMAS as SIREN_SCHEMAS
 
+# The order is significant, since new schemas are tried in this order.
+# LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
+# so the current lock mode select also discovers the value, but the select
+# schema consumes it.
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
+    Platform.CLIMATE: CLIMATE_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
+    Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
+    Platform.LOCK: LOCK_SCHEMAS,
+    Platform.SELECT: SELECT_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
+    Platform.SIREN: SIREN_SCHEMAS,
 }
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
 
@@ -112,6 +111,8 @@ class ZWaveDiscoverySchema:
     firmware_version_range: FirmwareVersionRange | None = None
     # [optional] the node's generic device class must match ANY of these values
     device_class_generic: set[str] | None = None
+    # [optional] the node's or endpoint's generic device class must NOT match ANY of these values
+    not_device_class_generic: set[str] | None = None
     # [optional] the node's specific device class must match ANY of these values
     device_class_specific: set[str] | None = None
     # [optional] additional values that ALL need to be present
@@ -130,19 +131,10 @@ class ZWaveDiscoverySchema:
     entity_registry_enabled_default: bool = True
     # [optional] the entity category for the discovered entity
     entity_category: EntityCategory | None = None
+    # [optional] if True, a value matching this schema is consumed but produces no
+    # entity (used to suppress redundant endpoint values while blocking fallthrough)
+    discovery_suppressed: bool = False
 
-
-DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.DOOR_LOCK},
-    property={CURRENT_MODE_PROPERTY},
-    type={ValueType.NUMBER},
-)
-
-SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SWITCH_MULTILEVEL},
-    property={CURRENT_VALUE_PROPERTY},
-    type={ValueType.NUMBER},
-)
 
 SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_MULTILEVEL},
@@ -158,12 +150,6 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_COLOR},
     property={CURRENT_COLOR_PROPERTY},
     property_key={None},
-)
-
-SIREN_TONE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SOUND_SWITCH},
-    property={TONE_ID_PROPERTY},
-    type={ValueType.NUMBER},
 )
 
 WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
@@ -258,6 +244,18 @@ DISCOVERY_SCHEMAS = [
             FanValueMapping(speeds=[(1, 25), (26, 50), (51, 75), (76, 99)]),
         ),
     ),
+    # Leviton VRF01 fan controllers using switch multilevel CC
+    ZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        hint="has_fan_value_mapping",
+        manufacturer_id={0x001D},
+        product_id={0x0209, 0x0334},
+        product_type={0x1001},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
+        ),
+    ),
     # Inovelli LZW36 light / fan controller combo using switch multilevel CC
     # The fan is endpoint 2, the light is endpoint 1.
     ZWaveDiscoverySchema(
@@ -297,9 +295,44 @@ DISCOVERY_SCHEMAS = [
         ),
     ),
     # Fibaro Shutter Fibaro FGR222
+    # Operating mode (10) set to roller blind (0, 1)
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
-        hint="shutter_tilt",
+        hint="shutter",
+        manufacturer_id={0x010F},
+        product_type={0x0301, 0x0302},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={10},
+                endpoint={0},
+                value={0, 1},
+            )
+        ],
+    ),
+    # Fibaro Shutter Fibaro FGR222
+    # Operating mode (10) set to gate (3, 4)
+    ZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        hint="gate",
+        manufacturer_id={0x010F},
+        product_type={0x0301, 0x0302},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={10},
+                endpoint={0},
+                value={3, 4},
+            )
+        ],
+    ),
+    # Fibaro Shutter Fibaro FGR222
+    # Operating mode (10) set to venetian blind (2)
+    ZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        hint="blind_tilt",
         manufacturer_id={0x010F},
         product_id={0x1000, 0x1001},
         product_type={0x0301, 0x0302},
@@ -323,17 +356,39 @@ DISCOVERY_SCHEMAS = [
                 command_class={CommandClass.MANUFACTURER_PROPRIETARY},
                 property={"fibaro"},
                 property_key={"venetianBlindsTilt"},
+            ),
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={10},
+                endpoint={0},
+                value={2},
+            ),
+        ],
+    ),
+    # Fibaro Shutter Fibaro FGR222
+    # Operating mode (10) set to venetian blind (2)
+    ZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        hint="blind",
+        manufacturer_id={0x010F},
+        product_type={0x0301, 0x0302},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={10},
+                endpoint={0},
+                value={2},
             )
         ],
     ),
     # Fibaro Shutter Fibaro FGR223
-    # Combine both switch_multilevel endpoints into shutter_tilt
+    # Combine both switch_multilevel endpoints into blind_tilt
     # if operating mode (151) is set to venetian blind (2)
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
-        hint="shutter_tilt",
+        hint="blind_tilt",
         manufacturer_id={0x010F},
-        product_id={0x1000, 0x1001},
         product_type={0x0303},
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SWITCH_MULTILEVEL},
@@ -363,15 +418,14 @@ DISCOVERY_SCHEMAS = [
         ],
     ),
     # Fibaro Shutter Fibaro FGR223
-    # Disable endpoint 2 (slat),
-    # as these are either combined with endpoint one as shutter_tilt
-    # or it has no practical function.
+    # Suppress endpoint 2 (slat): it is either combined with endpoint 1 as blind_tilt
+    # or has no practical function. The value is consumed to block fallthrough to a
+    # generic cover schema, but no entity is created.
     # CC: Switch_Multilevel
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
         hint="shutter",
         manufacturer_id={0x010F},
-        product_id={0x1000, 0x1001},
         product_type={0x0303},
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SWITCH_MULTILEVEL},
@@ -379,7 +433,41 @@ DISCOVERY_SCHEMAS = [
             endpoint={2},
             type={ValueType.NUMBER},
         ),
-        entity_registry_enabled_default=False,
+        discovery_suppressed=True,
+    ),
+    # Fibaro Shutter Fibaro FGR223
+    # Operating mode (151) set to roller blind (1, 5, 6)
+    ZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        hint="shutter",
+        manufacturer_id={0x010F},
+        product_type={0x0303},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={151},
+                endpoint={0},
+                value={1, 5, 6},
+            )
+        ],
+    ),
+    # Fibaro Shutter Fibaro FGR223
+    # Operating mode (151) set to gate (3, 4)
+    ZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        hint="gate",
+        manufacturer_id={0x010F},
+        product_type={0x0303},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={151},
+                endpoint={0},
+                value={3, 4},
+            )
+        ],
     ),
     # Fibaro Nice BiDi-ZWave (IBT4ZWAVE)
     ZWaveDiscoverySchema(
@@ -392,13 +480,13 @@ DISCOVERY_SCHEMAS = [
         required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
     ),
     # Shelly Qubino Wave Shutter QNSH-001P10
-    # Combine both switch_multilevel endpoints into shutter_tilt
+    # Combine both switch_multilevel endpoints into blind_tilt
     # if operating mode (71) is set to venetian blind (1)
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
-        hint="shutter_tilt",
+        hint="blind_tilt",
         manufacturer_id={0x0460},
-        product_id={0x0082, 0x0083},
+        product_id={0x0082, 0x0083, 0x0085},
         product_type={0x0003},
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SWITCH_MULTILEVEL},
@@ -428,15 +516,15 @@ DISCOVERY_SCHEMAS = [
         ],
     ),
     # Shelly Qubino Wave Shutter QNSH-001P10
-    # Disable endpoint 2 (slat),
-    # as these are either combined with endpoint one as shutter_tilt
-    # or it has no practical function.
+    # Suppress endpoint 2 (slat): it is either combined with endpoint 1 as blind_tilt
+    # or has no practical function. The value is consumed to block fallthrough to a
+    # generic cover schema, but no entity is created.
     # CC: Switch_Multilevel
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
         hint="shutter",
         manufacturer_id={0x0460},
-        product_id={0x0082, 0x0083},
+        product_id={0x0082, 0x0083, 0x0085},
         product_type={0x0003},
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SWITCH_MULTILEVEL},
@@ -444,7 +532,25 @@ DISCOVERY_SCHEMAS = [
             endpoint={2},
             type={ValueType.NUMBER},
         ),
-        entity_registry_enabled_default=False,
+        discovery_suppressed=True,
+    ),
+    # Shelly Qubino Wave Shutter QNSH-001P10
+    ZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        hint="shutter",
+        manufacturer_id={0x0460},
+        product_id={0x0082, 0x0083, 0x0085},
+        product_type={0x0003},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+    ),
+    # Aeotec Nano Shutter ZW141
+    ZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        hint="shutter",
+        manufacturer_id={0x0371},
+        product_id={0x008D},
+        product_type={0x0003, 0x0103, 0x0203},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     ),
     # Qubino flush shutter
     ZWaveDiscoverySchema(
@@ -505,21 +611,6 @@ DISCOVERY_SCHEMAS = [
         assumed_state=True,
         entity_registry_enabled_default=False,
     ),
-    # Merten 507801 Connect Roller Shutter.
-    # Disable endpoint 2, as it has no practical function. CC: Protection
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        manufacturer_id={0x007A},
-        product_id={0x0001},
-        product_type={0x8003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.PROTECTION},
-            property={LOCAL_PROPERTY, RF_PROPERTY},
-            endpoint={2},
-            type={ValueType.NUMBER},
-        ),
-        entity_registry_enabled_default=False,
-    ),
     # ZVIDAR Z-CM-V01 (SmartWings/Deyi WM25L/V Z-Wave Motor for Roller Shade)
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
@@ -527,6 +618,15 @@ DISCOVERY_SCHEMAS = [
         manufacturer_id={0x045A},
         product_id={0x0507},
         product_type={0x0904},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+    ),
+    # Simon IO: Roller Blind (700 Series)
+    ZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        hint="shutter",
+        manufacturer_id={0x0267},
+        product_id={0x0000},
+        product_type={0x0102},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     ),
     # Vision Security ZL7432 In Wall Dual Relay Switch
@@ -537,171 +637,6 @@ DISCOVERY_SCHEMAS = [
         product_type={0x2017},
         primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
         assumed_state=True,
-    ),
-    # Heatit Z-TRM6
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        hint="dynamic_current_temp",
-        manufacturer_id={0x019B},
-        product_id={0x3001},
-        product_type={0x0030},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_MODE},
-            property={THERMOSTAT_MODE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        data_template=DynamicCurrentTempClimateDataTemplate(
-            lookup_table={
-                # Floor sensor
-                "Floor": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=4,
-                ),
-                # Internal sensor
-                "Internal": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=2,
-                ),
-                # Internal with limit by floor sensor
-                "Internal with floor limit": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=2,
-                ),
-                # External sensor (connected to device)
-                "External": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=3,
-                ),
-                # External sensor (connected to device) with limit by floor sensor (2x sensors)
-                "External with floor limit": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=3,
-                ),
-                # PWER - Power regulator mode (no sensor used).
-                # This mode is not supported by the climate entity.
-                # Heating is set by adjusting parameter 25.
-                # P25: Set % of time the relay should be active when using PWER mode.
-                # (30-minute duty cycle)
-                # Use the air temperature as current temperature in the climate entity
-                # as we have nothing else.
-                "Power regulator": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=2,
-                ),
-            },
-            dependent_value=ZwaveValueID(
-                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
-            ),
-        ),
-    ),
-    # Heatit Z-TRM3
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        hint="dynamic_current_temp",
-        manufacturer_id={0x019B},
-        product_id={0x0203},
-        product_type={0x0003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_MODE},
-            property={THERMOSTAT_MODE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        data_template=DynamicCurrentTempClimateDataTemplate(
-            lookup_table={
-                # Internal Sensor
-                "A": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=2,
-                ),
-                "AF": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=2,
-                ),
-                # External Sensor
-                "A2": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=3,
-                ),
-                "A2F": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=3,
-                ),
-                # Floor sensor
-                "F": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=4,
-                ),
-            },
-            dependent_value=ZwaveValueID(
-                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
-            ),
-        ),
-    ),
-    # Heatit Z-TRM2fx
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        hint="dynamic_current_temp",
-        manufacturer_id={0x019B},
-        product_id={0x0202},
-        product_type={0x0003},
-        firmware_version_range=FirmwareVersionRange(min="3.0"),
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_MODE},
-            property={THERMOSTAT_MODE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        data_template=DynamicCurrentTempClimateDataTemplate(
-            lookup_table={
-                # External Sensor
-                "A2": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=2,
-                ),
-                "A2F": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=2,
-                ),
-                # Floor sensor
-                "F": ZwaveValueID(
-                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
-                    command_class=CommandClass.SENSOR_MULTILEVEL,
-                    endpoint=3,
-                ),
-            },
-            dependent_value=ZwaveValueID(
-                property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
-            ),
-        ),
-    ),
-    # FortrezZ SSA1/SSA2/SSA3
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        hint="multilevel_switch",
-        manufacturer_id={0x0084},
-        product_id={0x0107, 0x0108, 0x0109, 0x010B, 0x0205},
-        product_type={0x0311, 0x0313, 0x0331, 0x0341, 0x0343},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=BaseDiscoverySchemaDataTemplate(
-            {
-                0: "Off",
-                33: "Strobe ONLY",
-                66: "Siren ONLY",
-                99: "Siren & Strobe FULL Alarm",
-            },
-        ),
     ),
     # ZWA-2, discover LED control as configuration, default disabled
     ## Production firmware (1.0) -> Color Switch CC
@@ -733,41 +668,6 @@ DISCOVERY_SCHEMAS = [
         entity_category=EntityCategory.CONFIG,
     ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # locks
-    # Door Lock CC
-    ZWaveDiscoverySchema(
-        platform=Platform.LOCK,
-        primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
-        allow_multi=True,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
-        hint="door_lock",
-    ),
-    # Only discover the Lock CC if the Door Lock CC isn't also present on the node
-    ZWaveDiscoverySchema(
-        platform=Platform.LOCK,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.LOCK},
-            property={LOCKED_PROPERTY},
-            type={ValueType.BOOLEAN},
-        ),
-        absent_values=[DOOR_LOCK_CURRENT_MODE_SCHEMA],
-    ),
-    # door lock door status
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="property",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.LOCK,
-                CommandClass.DOOR_LOCK,
-            },
-            property={DOOR_STATUS_PROPERTY},
-            type={ValueType.ANY},
-        ),
-    ),
     # thermostat fan
     ZWaveDiscoverySchema(
         platform=Platform.FAN,
@@ -777,89 +677,6 @@ DISCOVERY_SCHEMAS = [
             property={THERMOSTAT_FAN_MODE_PROPERTY},
             type={ValueType.NUMBER},
         ),
-        entity_registry_enabled_default=False,
-    ),
-    # humidifier
-    # hygrostats supporting mode (and optional setpoint)
-    ZWaveDiscoverySchema(
-        platform=Platform.HUMIDIFIER,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.HUMIDITY_CONTROL_MODE},
-            property={HUMIDITY_CONTROL_MODE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-    ),
-    # climate
-    # thermostats supporting mode (and optional setpoint)
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_MODE},
-            property={THERMOSTAT_MODE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-    ),
-    # thermostats supporting setpoint only (and thus not mode)
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_SETPOINT},
-            property={THERMOSTAT_SETPOINT_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        absent_values=[  # mode must not be present to prevent dupes
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.THERMOSTAT_MODE},
-                property={THERMOSTAT_MODE_PROPERTY},
-                type={ValueType.NUMBER},
-            ),
-        ],
-    ),
-    # binary sensors
-    # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
-    # be enabled by default
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        device_class_generic={"Binary Sensor"},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_BINARY},
-            type={ValueType.BOOLEAN},
-        ),
-    ),
-    # Legacy binary sensors are phased out (replaced by notification sensors)
-    # Disable by default to not confuse users
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_BINARY},
-            type={ValueType.BOOLEAN},
-        ),
-        entity_registry_enabled_default=False,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.BATTERY,
-                CommandClass.SENSOR_ALARM,
-            },
-            type={ValueType.BOOLEAN},
-        ),
-    ),
-    # binary sensor for Indicator CC
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.BOOLEAN},
-            readable=True,
-            writeable=False,
-        ),
-        entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
     ),
     # generic text sensors
@@ -877,67 +694,10 @@ DISCOVERY_SCHEMAS = [
         hint="numeric_sensor",
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
-                CommandClass.ENERGY_PRODUCTION,
                 CommandClass.SENSOR_ALARM,
                 CommandClass.SENSOR_MULTILEVEL,
             },
             type={ValueType.NUMBER},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"maximumCapacity"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"temperature"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="list",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"chargingStatus", "rechargeOrReplace"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.NUMBER},
-            readable=True,
-            writeable=False,
-        ),
-        data_template=NumericSensorDataTemplate(),
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    # Meter sensors for Meter CC
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="meter",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.METER,
-            },
-            type={ValueType.NUMBER},
-            property={VALUE_PROPERTY},
         ),
         data_template=NumericSensorDataTemplate(),
     ),
@@ -1053,13 +813,15 @@ DISCOVERY_SCHEMAS = [
         device_class_generic={"Thermostat"},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     ),
-    # Handle the different combinations of Binary Switch, Multilevel Switch and Color Switch
+    # Handle the different combinations of Binary Switch,
+    # Multilevel Switch and Color Switch
     # to create switches and/or (colored) lights. The goal is to:
     # - couple Color Switch CC with Multilevel Switch CC if possible
     # - couple Color Switch CC with Binary Switch CC as the first fallback
     # - use Color Switch CC standalone as the last fallback
     #
-    # Multilevel Switch CC (+ Color Switch CC) -> Dimmable light with or without color support.
+    # Multilevel Switch CC (+ Color Switch CC) -> Dimmable
+    # light with or without color support.
     ZWaveDiscoverySchema(
         platform=Platform.LIGHT,
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
@@ -1106,47 +868,7 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.NUMBER},
             property={CURRENT_VALUE_PROPERTY},
         ),
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.BASIC},
-                type={ValueType.NUMBER},
-                property={TARGET_VALUE_PROPERTY},
-            )
-        ],
-    ),
-    # sensor for Basic CC without target
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BASIC},
-            type={ValueType.NUMBER},
-            property={CURRENT_VALUE_PROPERTY},
-        ),
-        absent_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.BASIC},
-                type={ValueType.NUMBER},
-                property={TARGET_VALUE_PROPERTY},
-            )
-        ],
-    ),
-    # sirens
-    ZWaveDiscoverySchema(
-        platform=Platform.SIREN,
-        primary_value=SIREN_TONE_SCHEMA,
-    ),
-    # select
-    # siren default tone
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        hint="Default tone",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SOUND_SWITCH},
-            property={DEFAULT_TONE_ID_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        required_values=[SIREN_TONE_SCHEMA],
+        required_values=[BASIC_TARGET_VALUE_SCHEMA],
     ),
     # number
     # siren default volume
@@ -1159,16 +881,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.NUMBER},
         ),
         required_values=[SIREN_TONE_SCHEMA],
-    ),
-    # select
-    # protection CC
-    ZWaveDiscoverySchema(
-        platform=Platform.SELECT,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.PROTECTION},
-            property={LOCAL_PROPERTY, RF_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
     ),
     # button
     # Notification CC idle
@@ -1194,19 +906,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.BOOLEAN},
         ),
         entity_category=EntityCategory.CONFIG,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="notification",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.NOTIFICATION,
-            },
-            type={ValueType.NUMBER},
-        ),
-        # set allow-multi to true because some of the notification sensors
-        # can not be mapped to a binary sensor and must be handled as a regular sensor
-        allow_multi=True,
     ),
     # alarmType, alarmLevel (Notification CC)
     ZWaveDiscoverySchema(
@@ -1284,19 +983,19 @@ def async_discover_single_value(
             continue
 
         # check firmware_version_range
-        if schema.firmware_version_range is not None and (
-            (
+        if schema.firmware_version_range is not None:
+            # skip schema if device firmware version is unknown
+            if value.node.firmware_version is None:
+                continue
+            node_firmware = AwesomeVersion(value.node.firmware_version)
+            if (
                 schema.firmware_version_range.min is not None
-                and schema.firmware_version_range.min_ver
-                > AwesomeVersion(value.node.firmware_version)
-            )
-            or (
+                and schema.firmware_version_range.min_ver > node_firmware
+            ) or (
                 schema.firmware_version_range.max is not None
-                and schema.firmware_version_range.max_ver
-                < AwesomeVersion(value.node.firmware_version)
-            )
-        ):
-            continue
+                and schema.firmware_version_range.max_ver < node_firmware
+            ):
+                continue
 
         # check device_class_generic
         # If the value has an endpoint but it is missing on the node
@@ -1317,6 +1016,29 @@ def async_discover_single_value(
                 or not any(
                     device_class.generic.label == val
                     for val in schema.device_class_generic
+                )
+            )
+        ):
+            continue
+
+        # check not_device_class_generic
+        # Skip the schema if the endpoint's or the node's generic device class
+        # matches any of the excluded values.
+        if schema.not_device_class_generic and (
+            (
+                (endpoint := value.endpoint) is not None
+                and (node_endpoint := value.node.endpoints.get(endpoint)) is not None
+                and (device_class := node_endpoint.device_class) is not None
+                and any(
+                    device_class.generic.label == val
+                    for val in schema.not_device_class_generic
+                )
+            )
+            or (
+                (device_class := value.node.device_class) is not None
+                and any(
+                    device_class.generic.label == val
+                    for val in schema.not_device_class_generic
                 )
             )
         ):
@@ -1419,6 +1141,7 @@ def async_discover_single_value(
                 additional_value_ids_to_watch=additional_value_ids_to_watch,
                 entity_registry_enabled_default=schema.entity_registry_enabled_default,
                 entity_category=schema.entity_category,
+                discovery_suppressed=schema.discovery_suppressed,
             )
 
         yield discovery_info
@@ -1576,6 +1299,15 @@ def check_value(
         )
     ):
         return False
+    if (
+        schema.not_available_states_keys is not None
+        and value.metadata.states is not None
+        and any(
+            str(key) in value.metadata.states
+            for key in schema.not_available_states_keys
+        )
+    ):
+        return False
     # check available cc specific
     if schema.all_available_cc_specific is not None and (
         value.metadata.cc_specific is None
@@ -1590,6 +1322,15 @@ def check_value(
         or not any(
             key in value.metadata.cc_specific and value.metadata.cc_specific[key] == val
             for key, val in schema.any_available_cc_specific
+        )
+    ):
+        return False
+    if (
+        schema.not_any_available_cc_specific is not None
+        and value.metadata.cc_specific is not None
+        and any(
+            key in value.metadata.cc_specific and value.metadata.cc_specific[key] == val
+            for key, val in schema.not_any_available_cc_specific
         )
     ):
         return False

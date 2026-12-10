@@ -45,9 +45,9 @@ class MinecraftServerData:
 class MinecraftServerType(StrEnum):
     """Enumeration of Minecraft Server types."""
 
-    BEDROCK_EDITION = "Bedrock Edition"
-    JAVA_EDITION = "Java Edition"
     LEGACY_JAVA_EDITION = "Legacy Java Edition"
+    JAVA_EDITION = "Java Edition"
+    BEDROCK_EDITION = "Bedrock Edition"
 
 
 class MinecraftServerAddressError(Exception):
@@ -89,7 +89,7 @@ class MinecraftServer:
                 self._server = await LegacyServer.async_lookup(self._address)
         except (ValueError, LifetimeTimeout) as error:
             raise MinecraftServerAddressError(
-                f"Lookup of '{self._address}' failed: {self._get_error_message(error)}"
+                f"Lookup of '{self._address}' failed: {error!r}"
             ) from error
 
         self._server.timeout = DATA_UPDATE_TIMEOUT
@@ -101,7 +101,7 @@ class MinecraftServer:
         )
 
     async def async_is_online(self) -> bool:
-        """Check if the server is online, supporting both Java and Bedrock Edition servers."""
+        """Check if the server is online."""
         try:
             await self.async_get_data()
         except (
@@ -111,14 +111,14 @@ class MinecraftServer:
             _LOGGER.debug(
                 "Connection check of %s server failed: %s",
                 self._server_type,
-                self._get_error_message(error),
+                repr(error),
             )
             return False
 
         return True
 
     async def async_get_data(self) -> MinecraftServerData:
-        """Get updated data from the server, supporting both Java and Bedrock Edition servers."""
+        """Get updated data from the server."""
         status_response: (
             BedrockStatusResponse | JavaStatusResponse | LegacyStatusResponse
         )
@@ -130,9 +130,9 @@ class MinecraftServer:
 
         try:
             status_response = await self._server.async_status(tries=DATA_UPDATE_RETRIES)
-        except OSError as error:
+        except Exception as error:
             raise MinecraftServerConnectionError(
-                f"Status request to '{self._address}' failed: {self._get_error_message(error)}"
+                f"Status request to '{self._address}' failed: {error!r}"
             ) from error
 
         if isinstance(status_response, JavaStatusResponse):
@@ -192,11 +192,3 @@ class MinecraftServer:
             protocol_version=status_response.version.protocol,
             version=status_response.version.name,
         )
-
-    def _get_error_message(self, error: BaseException) -> str:
-        """Get error message of an exception."""
-        if not str(error):
-            # Fallback to error type in case of an empty error message.
-            return repr(error)
-
-        return str(error)

@@ -7,13 +7,12 @@ rules:
   has-entity-name:
     status: exempt
     comment: Integration does not have entities
-  action-setup:
-    status: todo
-    comment: |
-      The integration does action setup in `async_setup_entry` which needs to be
-      moved to `async_setup`.
+  action-setup: done
   appropriate-polling: done
   test-before-configure: done
+  docs-triggers:
+    status: exempt
+    comment: This integration does not have any triggers.
   entity-event-setup:
     status: exempt
     comment: Integration does not subscribe to events.
@@ -22,6 +21,9 @@ rules:
   docs-installation-instructions: done
   docs-removal-instructions: todo
   test-before-setup: done
+  docs-conditions:
+    status: exempt
+    comment: This integration does not have any conditions.
   docs-high-level-description: done
   config-flow-test-coverage: done
   docs-actions: done
@@ -29,7 +31,7 @@ rules:
 
   # Silver
   log-when-unavailable: todo
-  config-entry-unloading: todo
+  config-entry-unloading: done
   reauthentication-flow: done
   action-exceptions: todo
   docs-installation-parameters: todo
@@ -64,5 +66,5 @@ rules:
 
   # Platinum
   async-dependency: todo
-  strict-typing: todo
+  strict-typing: done
   inject-websession: todo

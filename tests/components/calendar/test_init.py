@@ -1,35 +1,38 @@
 """The tests for the calendar component."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from datetime import timedelta
 from http import HTTPStatus
 import re
+from types import ModuleType
 from typing import Any
 
 from freezegun import freeze_time
+import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockUser,
+    async_fire_time_changed,
+    import_and_test_deprecated_constant,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
-import voluptuous as vol
 
+from homeassistant.components import calendar
 from homeassistant.components.calendar import (
-    CREATE_EVENT_SERVICE,
     DOMAIN,
-    SERVICE_GET_EVENTS,
     CalendarEntity,
     CalendarEntityDescription,
+    CalendarService,
+    CalendarServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 from homeassistant.util import dt as dt_util
 
 from .conftest import MockCalendarEntity, MockConfigEntry
-
-from tests.common import async_fire_time_changed
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
 
 
 @pytest.fixture(name="frozen_time")
@@ -59,7 +62,10 @@ async def mock_setup_platform(
     mock_setup_integration: None,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Fixture to setup platforms used in the test and fixtures are set up in the right order."""
+    """Fixture to set up platforms used in the test.
+
+    Ensures fixtures are set up in the right order.
+    """
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -232,7 +238,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             DOMAIN,
-            CREATE_EVENT_SERVICE,
+            CalendarService.CREATE_EVENT,
             {
                 "start_date_time": "1997-07-14T17:00:00+00:00",
                 "end_date_time": "1997-07-15T04:00:00+00:00",
@@ -248,36 +254,36 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
     [
         (
             {},
-            vol.error.MultipleInvalid,
-            "must contain at least one of start_date, start_date_time, in",
+            probatio.error.MultipleInvalid,
+            "at least one of ['start_date', 'start_date_time', 'in'] is required",
         ),
         (
             {
                 "start_date": "2022-04-01",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Start and end dates must both be specified",
         ),
         (
             {
                 "end_date": "2022-04-02",
             },
-            vol.error.MultipleInvalid,
-            "must contain at least one of start_date, start_date_time, in.",
+            probatio.error.MultipleInvalid,
+            "at least one of ['start_date', 'start_date_time', 'in'] is required",
         ),
         (
             {
                 "start_date_time": "2022-04-01T06:00:00",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Start and end datetimes must both be specified",
         ),
         (
             {
                 "end_date_time": "2022-04-02T07:00:00",
             },
-            vol.error.MultipleInvalid,
-            "must contain at least one of start_date, start_date_time, in.",
+            probatio.error.MultipleInvalid,
+            "at least one of ['start_date', 'start_date_time', 'in'] is required",
         ),
         (
             {
@@ -285,8 +291,8 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                 "start_date_time": "2022-04-01T06:00:00",
                 "end_date_time": "2022-04-02T07:00:00",
             },
-            vol.error.MultipleInvalid,
-            "must contain at most one of start_date, start_date_time, in.",
+            probatio.error.MultipleInvalid,
+            "at most one of ['start_date', 'start_date_time', 'in'] is allowed",
         ),
         (
             {
@@ -294,7 +300,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                 "end_date_time": "2022-04-01T07:00:00",
                 "end_date": "2022-04-02",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Start and end dates must both be specified",
         ),
         (
@@ -302,7 +308,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                 "start_date": "2022-04-01",
                 "end_date_time": "2022-04-02T07:00:00",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Start and end dates must both be specified",
         ),
         (
@@ -310,7 +316,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                 "start_date_time": "2022-04-01T07:00:00",
                 "end_date": "2022-04-02",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Start and end dates must both be specified",
         ),
         (
@@ -320,7 +326,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                     "weeks": 2,
                 }
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "two or more values in the same group of exclusion 'event_types'",
         ),
         (
@@ -331,8 +337,8 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                     "days": 2,
                 },
             },
-            vol.error.MultipleInvalid,
-            "must contain at most one of start_date, start_date_time, in.",
+            probatio.error.MultipleInvalid,
+            "at most one of ['start_date', 'start_date_time', 'in'] is allowed",
         ),
         (
             {
@@ -342,15 +348,15 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                     "days": 2,
                 },
             },
-            vol.error.MultipleInvalid,
-            "must contain at most one of start_date, start_date_time, in.",
+            probatio.error.MultipleInvalid,
+            "at most one of ['start_date', 'start_date_time', 'in'] is allowed",
         ),
         (
             {
                 "start_date_time": "2022-04-01T06:00:00+00:00",
                 "end_date_time": "2022-04-01T07:00:00+01:00",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Expected all values to have the same timezone",
         ),
         (
@@ -358,7 +364,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                 "start_date_time": "2022-04-01T07:00:00",
                 "end_date_time": "2022-04-01T06:00:00",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Expected minimum event duration",
         ),
         (
@@ -366,7 +372,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                 "start_date": "2022-04-02",
                 "end_date": "2022-04-01",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Expected minimum event duration",
         ),
         (
@@ -374,7 +380,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
                 "start_date": "2022-04-01",
                 "end_date": "2022-04-01",
             },
-            vol.error.MultipleInvalid,
+            probatio.error.MultipleInvalid,
             "Expected minimum event duration",
         ),
     ],
@@ -405,10 +411,10 @@ async def test_create_event_service_invalid_params(
 ) -> None:
     """Test creating an event using the create_event service."""
 
-    with pytest.raises(expected_error, match=error_match):
+    with pytest.raises(expected_error, match=re.escape(error_match)):
         await hass.services.async_call(
             DOMAIN,
-            CREATE_EVENT_SERVICE,
+            CalendarService.CREATE_EVENT,
             {
                 "summary": "Bastille Day Party",
                 **date_fields,
@@ -425,7 +431,7 @@ async def test_create_event_service_invalid_params(
     ("service", "expected"),
     [
         (
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             {
                 "calendar.calendar_1": {
                     "events": [
@@ -481,7 +487,7 @@ async def test_list_events_service(
 @pytest.mark.parametrize(
     ("service"),
     [
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
     ],
 )
 @pytest.mark.parametrize(
@@ -519,10 +525,10 @@ async def test_list_events_service_duration(
 
 async def test_list_events_positive_duration(hass: HomeAssistant) -> None:
     """Test listing events requires a positive duration."""
-    with pytest.raises(vol.Invalid, match="should be positive"):
+    with pytest.raises(probatio.Invalid, match="should be positive"):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             {
                 "entity_id": "calendar.calendar_1",
                 "duration": "-01:00:00",
@@ -536,10 +542,10 @@ async def test_list_events_exclusive_fields(hass: HomeAssistant) -> None:
     """Test listing events specifying fields that are exclusive."""
     end = dt_util.now() + timedelta(days=1)
 
-    with pytest.raises(vol.Invalid, match="at most one of"):
+    with pytest.raises(probatio.Invalid, match="at most one of"):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             {
                 "entity_id": "calendar.calendar_1",
                 "end_date_time": end,
@@ -552,10 +558,10 @@ async def test_list_events_exclusive_fields(hass: HomeAssistant) -> None:
 
 async def test_list_events_missing_fields(hass: HomeAssistant) -> None:
     """Test listing events missing some required fields."""
-    with pytest.raises(vol.Invalid, match="at least one of"):
+    with pytest.raises(probatio.Invalid, match="at least one of"):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             {
                 "entity_id": "calendar.calendar_1",
             },
@@ -575,18 +581,24 @@ async def test_list_events_missing_fields(hass: HomeAssistant) -> None:
                 "start_date_time": "2023-06-22T04:30:00-06:00",
                 "end_date_time": "2023-06-22T04:30:00-06:00",
             },
-            "Expected end time to be after start time (2023-06-22 04:30:00-06:00, 2023-06-22 04:30:00-06:00)",
+            "Expected end time to be after start time"
+            " (2023-06-22 04:30:00-06:00,"
+            " 2023-06-22 04:30:00-06:00)",
         ),
         (
             {
                 "start_date_time": "2023-06-22T04:30:00",
                 "end_date_time": "2023-06-22T04:30:00",
             },
-            "Expected end time to be after start time (2023-06-22 04:30:00, 2023-06-22 04:30:00)",
+            "Expected end time to be after start time"
+            " (2023-06-22 04:30:00,"
+            " 2023-06-22 04:30:00)",
         ),
         (
             {"start_date_time": "2023-06-22", "end_date_time": "2023-06-22"},
-            "Expected end time to be after start time (2023-06-22 00:00:00, 2023-06-22 00:00:00)",
+            "Expected end time to be after start time"
+            " (2023-06-22 00:00:00,"
+            " 2023-06-22 00:00:00)",
         ),
         (
             {"start_date_time": "2023-06-22 10:00:00", "duration": "0"},
@@ -601,10 +613,10 @@ async def test_list_events_service_same_dates(
 ) -> None:
     """Test listing events from the service call using the same start and end time."""
 
-    with pytest.raises(vol.error.MultipleInvalid, match=re.escape(error_msg)):
+    with pytest.raises(probatio.error.MultipleInvalid, match=re.escape(error_msg)):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             service_data={
                 "entity_id": "calendar.calendar_1",
                 **service_data,
@@ -669,13 +681,13 @@ async def test_calendar_initial_color_none(
     ("description_color", "attr_color", "expected_color"),
     [
         # no description and no attr_initial_color
-        (UNDEFINED, UNDEFINED, None),
+        (Undefined, Undefined, None),
         # no description and attr_initial_color "A"
-        (UNDEFINED, "#AAAAAA", "#AAAAAA"),
+        (Undefined, "#AAAAAA", "#AAAAAA"),
         # no description and attr_initial_color None
-        (UNDEFINED, None, None),
+        (Undefined, None, None),
         # description setting the color "B", and no attr_initial_color
-        ("#BBBBBB", UNDEFINED, "#BBBBBB"),
+        ("#BBBBBB", Undefined, "#BBBBBB"),
         # description setting the color "B", but overridden by attr_initial_color "A"
         ("#BBBBBB", "#AAAAAA", "#AAAAAA"),
         # description setting the color "B", but overridden by attr_initial_color None
@@ -683,8 +695,8 @@ async def test_calendar_initial_color_none(
     ],
 )
 async def test_calendar_initial_color_precedence(
-    description_color: str | None | object,
-    attr_color: str | None | object,
+    description_color: str | object | None,
+    attr_color: str | object | None,
     expected_color: str | None,
 ) -> None:
     """Test that _attr_initial_color takes precedence over entity_description."""
@@ -696,22 +708,22 @@ async def test_calendar_initial_color_precedence(
 
         def __init__(
             self,
-            description_color: str | None | object,
-            attr_color: str | None | object,
+            description_color: str | object | None,
+            attr_color: str | object | None,
         ) -> None:
             """Initialize entity."""
             self._attr_name = "Test"
             self._attr_unique_id = "test_precedence"
 
-            # Only set entity_description if description_color is not UNDEFINED
-            if description_color is not UNDEFINED:
+            # Only set entity_description if description_color is not Undefined
+            if description_color is not Undefined:
                 self.entity_description = CalendarEntityDescription(
                     key="test",
                     initial_color=description_color,
                 )
 
-            # Only set _attr_initial_color if attr_color is not UNDEFINED
-            if attr_color is not UNDEFINED:
+            # Only set _attr_initial_color if attr_color is not Undefined
+            if attr_color is not Undefined:
                 self._attr_initial_color = attr_color
 
     entity = TestCalendarEntity(description_color, attr_color)
@@ -752,6 +764,42 @@ async def test_websocket_handle_subscribe_calendar_events(
     assert events[0]["uid"] == "calendar-event-uid-1"
     assert events[0]["rrule"] == "FREQ=WEEKLY;COUNT=3"
     assert events[0]["recurrence_id"] == "20260415"
+
+
+async def test_websocket_subscribers_share_one_fetch(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    test_entities: list[MockCalendarEntity],
+) -> None:
+    """Test subscribers watching the same range share a single event fetch."""
+    entity = test_entities[0]
+    start = dt_util.now()
+    end = start + timedelta(days=1)
+
+    for _ in range(3):
+        client = await hass_ws_client(hass)
+        await client.send_json_auto_id(
+            {
+                "type": "calendar/event/subscribe",
+                "entity_id": "calendar.calendar_1",
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            }
+        )
+        assert (await client.receive_json())["success"]
+        assert (await client.receive_json())["type"] == "event"
+
+    entity.async_get_events.reset_mock()
+
+    entity.create_event(
+        start=start + timedelta(hours=2),
+        end=start + timedelta(hours=3),
+        summary="New Event",
+    )
+    entity.async_write_ha_state()
+    await hass.async_block_till_done()
+
+    assert entity.async_get_events.call_count == 1
 
 
 async def test_websocket_subscribe_updates_on_state_change(
@@ -952,3 +1000,188 @@ async def test_websocket_subscribe_debounces_rapid_updates(
 
     # The final message has all events
     assert len(messages[-1]["event"]["events"]) == 6
+
+
+async def test_events_http_api_unauthorized(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test that the events HTTP API enforces per-entity read permission."""
+    hass_admin_user.groups = []
+    hass_admin_user.mock_policy(
+        {"entities": {"entity_ids": {"calendar.calendar_2": True}}}
+    )
+    client = await hass_client()
+    start = dt_util.now()
+    end = start + timedelta(days=1)
+    response = await client.get(
+        f"/api/calendars/calendar.calendar_1?start={start.isoformat()}&end={end.isoformat()}"
+    )
+    assert response.status == HTTPStatus.UNAUTHORIZED
+    # Allowed entity still works
+    response = await client.get(
+        f"/api/calendars/calendar.calendar_2?start={start.isoformat()}&end={end.isoformat()}"
+    )
+    assert response.status == HTTPStatus.OK
+
+
+async def test_calendars_http_api_filters_unauthorized(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test that the calendar list filters out entities the user cannot read."""
+    hass_admin_user.groups = []
+    hass_admin_user.mock_policy(
+        {"entities": {"entity_ids": {"calendar.calendar_2": True}}}
+    )
+    client = await hass_client()
+    response = await client.get("/api/calendars")
+    assert response.status == HTTPStatus.OK
+    data = await response.json()
+    assert data == [{"entity_id": "calendar.calendar_2", "name": "Calendar 2"}]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        {
+            "type": "calendar/event/create",
+            "entity_id": "calendar.calendar_1",
+            "event": {
+                "summary": "Bastille Day Party",
+                "dtstart": "1997-07-14T17:00:00+00:00",
+                "dtend": "1997-07-15T04:00:00+00:00",
+            },
+        },
+        {
+            "type": "calendar/event/delete",
+            "entity_id": "calendar.calendar_1",
+            "uid": "some-uid",
+        },
+        {
+            "type": "calendar/event/update",
+            "entity_id": "calendar.calendar_1",
+            "uid": "some-uid",
+            "event": {
+                "summary": "Bastille Day Party",
+                "dtstart": "1997-07-14T17:00:00+00:00",
+                "dtend": "1997-07-15T04:00:00+00:00",
+            },
+        },
+    ],
+)
+async def test_websocket_event_mutate_unauthorized(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    command: dict[str, Any],
+) -> None:
+    """Test that mutating event WS commands enforce per-entity control permission."""
+    hass_admin_user.groups = []
+    hass_admin_user.mock_policy({})
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(command)
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+
+
+async def test_websocket_subscribe_unauthorized(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test calendar event subscription enforces per-entity read permission."""
+    hass_admin_user.groups = []
+    hass_admin_user.mock_policy({})
+    client = await hass_ws_client(hass)
+    start = dt_util.now()
+    end = start + timedelta(days=1)
+    await client.send_json_auto_id(
+        {
+            "type": "calendar/event/subscribe",
+            "entity_id": "calendar.calendar_1",
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+        }
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "CREATE_EVENT_SERVICE",
+            "CalendarService.CREATE_EVENT",
+            CalendarService.CREATE_EVENT,
+            id="CREATE_EVENT_SERVICE",
+        ),
+        pytest.param(
+            "EVENT_DURATION",
+            "CalendarServiceArgument.DURATION",
+            CalendarServiceArgument.DURATION,
+            id="EVENT_DURATION",
+        ),
+        pytest.param(
+            "EVENT_END_DATE",
+            "CalendarServiceArgument.END_DATE",
+            CalendarServiceArgument.END_DATE,
+            id="EVENT_END_DATE",
+        ),
+        pytest.param(
+            "EVENT_END_DATETIME",
+            "CalendarServiceArgument.END_DATE_TIME",
+            CalendarServiceArgument.END_DATE_TIME,
+            id="EVENT_END_DATETIME",
+        ),
+        pytest.param(
+            "EVENT_IN",
+            "CalendarServiceArgument.IN",
+            CalendarServiceArgument.IN,
+            id="EVENT_IN",
+        ),
+        pytest.param(
+            "EVENT_START_DATE",
+            "CalendarServiceArgument.START_DATE",
+            CalendarServiceArgument.START_DATE,
+            id="EVENT_START_DATE",
+        ),
+        pytest.param(
+            "EVENT_START_DATETIME",
+            "CalendarServiceArgument.START_DATE_TIME",
+            CalendarServiceArgument.START_DATE_TIME,
+            id="EVENT_START_DATETIME",
+        ),
+        pytest.param(
+            "SERVICE_GET_EVENTS",
+            "CalendarService.GET_EVENTS",
+            CalendarService.GET_EVENTS,
+            id="SERVICE_GET_EVENTS",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "module",
+    [pytest.param(calendar, id="root"), pytest.param(calendar.const, id="const")],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: CalendarService | CalendarServiceArgument,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        module,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
+    )

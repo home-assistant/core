@@ -1,28 +1,17 @@
 """Platform for light integration."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any
+from typing import Any, override
 
 from PySrDaliGateway import CallbackEventType, Device
 from PySrDaliGateway.helper import is_light_device
 from PySrDaliGateway.types import LightStatus
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGBW_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, MANUFACTURER
-from .entity import DaliDeviceEntity
+from .entity import DaliDeviceEntity, exception_handler
 from .types import DaliCenterConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,7 +29,7 @@ async def async_setup_entry(
     devices = runtime_data.devices
 
     async_add_entities(
-        DaliCenterLight(device)
+        DaliCenterLight(hass, device, entry)
         for device in devices
         if is_light_device(device.dev_type)
     )
@@ -54,18 +43,12 @@ class DaliCenterLight(DaliDeviceEntity, LightEntity):
     _attr_max_color_temp_kelvin = 8000
     _white_level: int | None = None
 
-    def __init__(self, light: Device) -> None:
+    def __init__(
+        self, hass: HomeAssistant, light: Device, entry: DaliCenterConfigEntry
+    ) -> None:
         """Initialize the light entity."""
-        super().__init__(light)
+        super().__init__(hass, light, entry)
         self._light = light
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, light.dev_id)},
-            name=light.name,
-            manufacturer=MANUFACTURER,
-            model=light.model,
-            via_device=(DOMAIN, light.gw_sn),
-        )
-
         self._determine_features()
 
     def _determine_features(self) -> None:
@@ -80,26 +63,31 @@ class DaliCenterLight(DaliDeviceEntity, LightEntity):
         supported_modes.add(self._attr_color_mode)
         self._attr_supported_color_modes = supported_modes
 
+    @exception_handler
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
         _LOGGER.debug(
             "Turning on light %s with kwargs: %s", self._attr_unique_id, kwargs
         )
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        rgbw_color = kwargs.get(ATTR_RGBW_COLOR)
-        self._light.turn_on(
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        rgbw_color = kwargs.get(LightServiceArgument.RGBW_COLOR)
+        await self._light.async_turn_on(
             brightness=brightness,
             color_temp_kelvin=color_temp_kelvin,
             hs_color=hs_color,
             rgbw_color=rgbw_color,
         )
 
+    @exception_handler
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
-        self._light.turn_off()
+        await self._light.async_turn_off()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Handle entity addition to Home Assistant."""
         await super().async_added_to_hass()

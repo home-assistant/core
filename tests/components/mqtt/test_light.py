@@ -191,26 +191,8 @@ from typing import Any
 from unittest.mock import call, patch
 
 import pytest
-
-from homeassistant.components import light, mqtt
-from homeassistant.components.mqtt.light.schema_basic import (
-    CONF_BRIGHTNESS_COMMAND_TOPIC,
-    CONF_COLOR_TEMP_COMMAND_TOPIC,
-    CONF_EFFECT_COMMAND_TOPIC,
-    CONF_EFFECT_LIST,
-    CONF_HS_COMMAND_TOPIC,
-    CONF_RGB_COMMAND_TOPIC,
-    CONF_RGBW_COMMAND_TOPIC,
-    CONF_RGBWW_COMMAND_TOPIC,
-    CONF_XY_COMMAND_TOPIC,
-    MQTT_LIGHT_ATTRIBUTES_BLOCKED,
-    VALUE_TEMPLATE_KEYS,
-)
-from homeassistant.components.mqtt.models import PublishPayloadType
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_OFF, STATE_ON, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant, State
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message, mock_restore_cache
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -240,19 +222,41 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message, mock_restore_cache
+from homeassistant.components import light
+from homeassistant.components.light import (
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
+)
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.mqtt.light.schema_basic import (
+    CONF_BRIGHTNESS_COMMAND_TOPIC,
+    CONF_COLOR_TEMP_COMMAND_TOPIC,
+    CONF_EFFECT_COMMAND_TOPIC,
+    CONF_EFFECT_LIST,
+    CONF_HS_COMMAND_TOPIC,
+    CONF_RGB_COMMAND_TOPIC,
+    CONF_RGBW_COMMAND_TOPIC,
+    CONF_RGBWW_COMMAND_TOPIC,
+    CONF_XY_COMMAND_TOPIC,
+    MQTT_LIGHT_ATTRIBUTES_BLOCKED,
+    VALUE_TEMPLATE_KEYS,
+)
+from homeassistant.components.mqtt.models import PublishPayloadType
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
+from homeassistant.core import HomeAssistant, State
+
 from tests.components.light import common
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 DEFAULT_CONFIG = {
-    mqtt.DOMAIN: {light.DOMAIN: {"name": "test", "command_topic": "test-topic"}}
+    DOMAIN: {light.DOMAIN: {"name": "test", "command_topic": "test-topic"}}
 }
 
 
-@pytest.mark.parametrize(
-    "hass_config", [{mqtt.DOMAIN: {light.DOMAIN: {"name": "test"}}}]
-)
+@pytest.mark.parametrize("hass_config", [{DOMAIN: {light.DOMAIN: {"name": "test"}}}])
 async def test_fail_setup_if_no_command_topic(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
@@ -267,7 +271,7 @@ async def test_fail_setup_if_no_command_topic(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "test_light_rgb/status",
@@ -293,8 +297,10 @@ async def test_no_color_brightness_color_temp_hs_white_xy_if_no_topics(
     assert state.attributes.get("rgbw_color") is None
     assert state.attributes.get("rgbww_color") is None
     assert state.attributes.get("xy_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) is None
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == ["onoff"]
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == ["onoff"]
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "ON")
 
@@ -308,8 +314,10 @@ async def test_no_color_brightness_color_temp_hs_white_xy_if_no_topics(
     assert state.attributes.get("rgbw_color") is None
     assert state.attributes.get("rgbww_color") is None
     assert state.attributes.get("xy_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "onoff"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == ["onoff"]
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "onoff"
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == ["onoff"]
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "OFF")
 
@@ -413,15 +421,21 @@ async def test_no_min_max_kelvin(
     async_fire_mqtt_message(hass, "test-topic", "ON")
     state = hass.states.get("light.test")
     assert state is not None and state.state == STATE_UNKNOWN
-    assert state.attributes.get(light.ATTR_MIN_COLOR_TEMP_KELVIN) == min_kelvin
-    assert state.attributes.get(light.ATTR_MAX_COLOR_TEMP_KELVIN) == max_kelvin
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN)
+        == min_kelvin
+    )
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN)
+        == max_kelvin
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "test_light_rgb/status",
@@ -469,9 +483,12 @@ async def test_controlling_state_via_topic(
     assert state.attributes.get("rgbw_color") is None
     assert state.attributes.get("rgbww_color") is None
     assert state.attributes.get("xy_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) is None
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "1")
     state = hass.states.get("light.test")
@@ -485,8 +502,11 @@ async def test_controlling_state_via_topic(
     assert state.attributes.get("rgbw_color") is None
     assert state.attributes.get("rgbww_color") is None
     assert state.attributes.get("xy_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "0")
     state = hass.states.get("light.test")
@@ -496,51 +516,81 @@ async def test_controlling_state_via_topic(
     async_fire_mqtt_message(hass, "test_light_rgb/brightness/status", "100")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("brightness") is None
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_temp/status", "300")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("brightness") == 100
-    assert light_state.attributes.get(light.ATTR_COLOR_TEMP_KELVIN) == 3333
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "color_temp"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert (
+        light_state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == 3333
+    )
+    assert (
+        light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "color_temp"
+    )
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/effect/status", "rainbow")
     light_state = hass.states.get("light.test")
     assert light_state.attributes["effect"] == "rainbow"
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "color_temp"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert (
+        light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "color_temp"
+    )
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/rgb/status", "125,125,125")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("rgb_color") == (125, 125, 125)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "rgb"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgb"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/rgbw/status", "80,40,20,10")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("rgbw_color") == (80, 40, 20, 10)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "rgbw"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgbw"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/rgbww/status", "80,40,20,10,8")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("rgbww_color") == (80, 40, 20, 10, 8)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "rgbww"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgbww"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/hs/status", "200,50")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("hs_color") == (200, 50)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "hs"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "hs"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/xy/status", "0.675,0.322")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("xy_color") == (0.675, 0.322)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "xy"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "xy"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
 
 @pytest.mark.parametrize(
@@ -548,15 +598,23 @@ async def test_controlling_state_via_topic(
     [
         (
             {
-                mqtt.DOMAIN: {
+                DOMAIN: {
                     light.DOMAIN: {
                         "name": "test",
                         "state_topic": "test_light_color_temp/status",
                         "command_topic": "test_light_color_temp/set",
-                        "brightness_state_topic": "test_light_color_temp/brightness/status",
-                        "brightness_command_topic": "test_light_color_temp/brightness/set",
-                        "color_temp_state_topic": "test_light_color_temp/color_temp/status",
-                        "color_temp_command_topic": "test_light_color_temp/color_temp/set",
+                        "brightness_state_topic": (
+                            "test_light_color_temp/brightness/status"
+                        ),
+                        "brightness_command_topic": (
+                            "test_light_color_temp/brightness/set"
+                        ),
+                        "color_temp_state_topic": (
+                            "test_light_color_temp/color_temp/status"
+                        ),
+                        "color_temp_command_topic": (
+                            "test_light_color_temp/color_temp/set"
+                        ),
                         "color_temp_kelvin": False,
                     }
                 }
@@ -566,15 +624,23 @@ async def test_controlling_state_via_topic(
         ),
         (
             {
-                mqtt.DOMAIN: {
+                DOMAIN: {
                     light.DOMAIN: {
                         "name": "test",
                         "state_topic": "test_light_color_temp/status",
                         "command_topic": "test_light_color_temp/set",
-                        "brightness_state_topic": "test_light_color_temp/brightness/status",
-                        "brightness_command_topic": "test_light_color_temp/brightness/set",
-                        "color_temp_state_topic": "test_light_color_temp/color_temp/status",
-                        "color_temp_command_topic": "test_light_color_temp/color_temp/set",
+                        "brightness_state_topic": (
+                            "test_light_color_temp/brightness/status"
+                        ),
+                        "brightness_command_topic": (
+                            "test_light_color_temp/brightness/set"
+                        ),
+                        "color_temp_state_topic": (
+                            "test_light_color_temp/color_temp/status"
+                        ),
+                        "color_temp_command_topic": (
+                            "test_light_color_temp/color_temp/set"
+                        ),
                         "color_temp_kelvin": True,
                     }
                 }
@@ -599,9 +665,12 @@ async def test_controlling_color_mode_state_via_topic(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get("color_temp_kelvin") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) is None
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_color_temp/status", "ON")
     async_fire_mqtt_message(hass, "test_light_color_temp/brightness/status", "70")
@@ -609,8 +678,13 @@ async def test_controlling_color_mode_state_via_topic(
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("brightness") == 70
     assert light_state.attributes["color_temp_kelvin"] == kelvin
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "color_temp"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert (
+        light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "color_temp"
+    )
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
 
 @pytest.mark.parametrize(
@@ -787,7 +861,7 @@ async def test_received_rgbx_values_set_state_optimistic(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "test_light_rgb/status",
@@ -835,7 +909,7 @@ async def test_invalid_state_via_topic(
     assert state.attributes.get("effect") is None
     assert state.attributes.get("hs_color") is None
     assert state.attributes.get("xy_color") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "1")
     async_fire_mqtt_message(hass, "test_light_rgb/color_mode/status", "rgb")
@@ -919,7 +993,7 @@ async def test_invalid_state_via_topic(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "test_scale/status",
@@ -944,7 +1018,7 @@ async def test_brightness_controlling_scale(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get("brightness") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_scale/status", "on")
 
@@ -969,7 +1043,7 @@ async def test_brightness_controlling_scale(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "test_scale_rgb/status",
@@ -994,7 +1068,7 @@ async def test_brightness_from_rgb_controlling_scale(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get("brightness") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_scale_rgb/status", "on")
     async_fire_mqtt_message(hass, "test_scale_rgb/rgb/status", "255,0,0")
@@ -1020,8 +1094,14 @@ async def test_brightness_from_rgb_controlling_scale(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_scale_rgb/set", "on", 0, False),
-            call("test_scale_rgb/rgb/set", "191,95,47", 0, False),
+            call("test_scale_rgb/set", "on", 0, False, message_expiry_interval=None),
+            call(
+                "test_scale_rgb/rgb/set",
+                "191,95,47",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1037,7 +1117,7 @@ async def test_brightness_from_rgb_controlling_scale(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "test_light_rgb/status",
@@ -1096,8 +1176,11 @@ async def test_controlling_state_via_topic_with_templates(
     assert state.attributes.get("brightness") == 50
     assert state.attributes.get("rgb_color") == (1, 2, 3)
     assert state.attributes.get("effect") == "rainbow"
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "rgb"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgb"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(
         hass, "test_light_rgb/rgbw/status", '{"hello": [1, 2, 3, 4]}'
@@ -1105,8 +1188,11 @@ async def test_controlling_state_via_topic_with_templates(
     state = hass.states.get("light.test")
     assert state.state == STATE_ON
     assert state.attributes.get("rgbw_color") == (1, 2, 3, 4)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "rgbw"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgbw"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(
         hass, "test_light_rgb/rgbww/status", '{"hello": [1, 2, 3, 4, 5]}'
@@ -1114,30 +1200,42 @@ async def test_controlling_state_via_topic_with_templates(
     state = hass.states.get("light.test")
     assert state.state == STATE_ON
     assert state.attributes.get("rgbww_color") == (1, 2, 3, 4, 5)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "rgbww"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgbww"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(
         hass, "test_light_rgb/color_temp/status", '{"hello": "300"}'
     )
     state = hass.states.get("light.test")
     assert state.attributes.get("color_temp_kelvin") == 3333
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "color_temp"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "color_temp"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/hs/status", '{"hello": [100,50]}')
     state = hass.states.get("light.test")
     assert state.attributes.get("hs_color") == (100, 50)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "hs"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "hs"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(
         hass, "test_light_rgb/xy/status", '{"hello": [0.123,0.123]}'
     )
     state = hass.states.get("light.test")
     assert state.attributes.get("xy_color") == (0.123, 0.123)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "xy"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "xy"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/brightness/status", '{"hello": 100}')
     state = hass.states.get("light.test")
@@ -1157,7 +1255,7 @@ async def test_controlling_state_via_topic_with_templates(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light_rgb/set",
@@ -1204,15 +1302,24 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.attributes.get("hs_color") == (100, 100)
     assert state.attributes.get("effect") == "random"
     assert state.attributes.get("color_temp_kelvin") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "hs"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "hs"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "light.test", effect="colorloop")
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 2, False),
-            call("test_light_rgb/effect/set", "colorloop", 2, False),
+            call("test_light_rgb/set", "on", 2, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/effect/set",
+                "colorloop",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1221,27 +1328,45 @@ async def test_sending_mqtt_commands_and_optimistic(
     state = hass.states.get("light.test")
     assert state.state == STATE_ON
     assert state.attributes.get("effect") == "colorloop"
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "hs"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "hs"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     await common.async_turn_off(hass, "light.test")
     mqtt_mock.async_publish.assert_called_once_with(
-        "test_light_rgb/set", "off", 2, False
+        "test_light_rgb/set", "off", 2, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("light.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(light.ATTR_COLOR_MODE) is None
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     await common.async_turn_on(
         hass, "light.test", brightness=10, rgb_color=(80, 40, 20)
     )
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 2, False),
-            call("test_light_rgb/brightness/set", "10", 2, False),
-            call("test_light_rgb/rgb/set", "80,40,20", 2, False),
+            call("test_light_rgb/set", "on", 2, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/brightness/set",
+                "10",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
+            call(
+                "test_light_rgb/rgb/set",
+                "80,40,20",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1251,17 +1376,32 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.state == STATE_ON
     assert state.attributes.get("brightness") == 10
     assert state.attributes.get("rgb_color") == (80, 40, 20)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "rgb"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgb"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     await common.async_turn_on(
         hass, "light.test", brightness=20, rgbw_color=(80, 40, 20, 10)
     )
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 2, False),
-            call("test_light_rgb/brightness/set", "20", 2, False),
-            call("test_light_rgb/rgbw/set", "80,40,20,10", 2, False),
+            call("test_light_rgb/set", "on", 2, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/brightness/set",
+                "20",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
+            call(
+                "test_light_rgb/rgbw/set",
+                "80,40,20,10",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1271,17 +1411,32 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.state == STATE_ON
     assert state.attributes.get("brightness") == 20
     assert state.attributes.get("rgbw_color") == (80, 40, 20, 10)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "rgbw"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgbw"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     await common.async_turn_on(
         hass, "light.test", brightness=40, rgbww_color=(80, 40, 20, 10, 8)
     )
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 2, False),
-            call("test_light_rgb/brightness/set", "40", 2, False),
-            call("test_light_rgb/rgbww/set", "80,40,20,10,8", 2, False),
+            call("test_light_rgb/set", "on", 2, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/brightness/set",
+                "40",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
+            call(
+                "test_light_rgb/rgbww/set",
+                "80,40,20,10,8",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1291,15 +1446,30 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.state == STATE_ON
     assert state.attributes.get("brightness") == 40
     assert state.attributes.get("rgbww_color") == (80, 40, 20, 10, 8)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "rgbww"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgbww"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     await common.async_turn_on(hass, "light.test", brightness=50, hs_color=(359, 78))
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 2, False),
-            call("test_light_rgb/brightness/set", "50", 2, False),
-            call("test_light_rgb/hs/set", "359.0,78.0", 2, False),
+            call("test_light_rgb/set", "on", 2, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/brightness/set",
+                "50",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
+            call(
+                "test_light_rgb/hs/set",
+                "359.0,78.0",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1309,15 +1479,30 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.state == STATE_ON
     assert state.attributes.get("brightness") == 50
     assert state.attributes.get("hs_color") == (359.0, 78.0)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "hs"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "hs"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     await common.async_turn_on(hass, "light.test", brightness=60, xy_color=(0.2, 0.3))
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 2, False),
-            call("test_light_rgb/brightness/set", "60", 2, False),
-            call("test_light_rgb/xy/set", "0.2,0.3", 2, False),
+            call("test_light_rgb/set", "on", 2, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/brightness/set",
+                "60",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
+            call(
+                "test_light_rgb/xy/set",
+                "0.2,0.3",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1327,13 +1512,22 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.state == STATE_ON
     assert state.attributes.get("brightness") == 60
     assert state.attributes.get("xy_color") == (0.2, 0.3)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "xy"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "xy"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     await common.async_turn_on(hass, "light.test", color_temp_kelvin=8000)
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/color_temp/set", "125", 2, False),
+            call(
+                "test_light_rgb/color_temp/set",
+                "125",
+                2,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1343,15 +1537,18 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.state == STATE_ON
     assert state.attributes.get("brightness") == 60
     assert state.attributes.get("color_temp_kelvin") == 8000
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "color_temp"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "color_temp"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light_rgb/set",
@@ -1379,8 +1576,14 @@ async def test_sending_mqtt_rgb_command_with_template(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 0, False),
-            call("test_light_rgb/rgb/set", "#ff8040", 0, False),
+            call("test_light_rgb/set", "on", 0, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/rgb/set",
+                "#ff8040",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1394,7 +1597,7 @@ async def test_sending_mqtt_rgb_command_with_template(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light_rgb/set",
@@ -1422,8 +1625,14 @@ async def test_sending_mqtt_rgbw_command_with_template(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 0, False),
-            call("test_light_rgb/rgbw/set", "#ff804020", 0, False),
+            call("test_light_rgb/set", "on", 0, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/rgbw/set",
+                "#ff804020",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1437,7 +1646,7 @@ async def test_sending_mqtt_rgbw_command_with_template(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light_rgb/set",
@@ -1465,8 +1674,14 @@ async def test_sending_mqtt_rgbww_command_with_template(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_rgb/set", "on", 0, False),
-            call("test_light_rgb/rgbww/set", "#ff80402010", 0, False),
+            call("test_light_rgb/set", "on", 0, False, message_expiry_interval=None),
+            call(
+                "test_light_rgb/rgbww/set",
+                "#ff80402010",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1481,12 +1696,16 @@ async def test_sending_mqtt_rgbww_command_with_template(
     [
         (
             {
-                mqtt.DOMAIN: {
+                DOMAIN: {
                     light.DOMAIN: {
                         "name": "test",
                         "command_topic": "test_light_color_temp/set",
-                        "color_temp_command_topic": "test_light_color_temp/color_temp/set",
-                        "color_temp_command_template": "{{ (1000 / value) | round(0) }}",
+                        "color_temp_command_topic": (
+                            "test_light_color_temp/color_temp/set"
+                        ),
+                        "color_temp_command_template": (
+                            "{{ (1000 / value) | round(0) }}"
+                        ),
                         "color_temp_kelvin": False,
                         "payload_on": "on",
                         "payload_off": "off",
@@ -1498,11 +1717,13 @@ async def test_sending_mqtt_rgbww_command_with_template(
         ),
         (
             {
-                mqtt.DOMAIN: {
+                DOMAIN: {
                     light.DOMAIN: {
                         "name": "test",
                         "command_topic": "test_light_color_temp/set",
-                        "color_temp_command_topic": "test_light_color_temp/color_temp/set",
+                        "color_temp_command_topic": (
+                            "test_light_color_temp/color_temp/set"
+                        ),
                         "color_temp_command_template": "{{ (0.5 * value) | round(0) }}",
                         "color_temp_kelvin": True,
                         "payload_on": "on",
@@ -1529,8 +1750,20 @@ async def test_sending_mqtt_color_temp_command_with_template(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_color_temp/set", "on", 0, False),
-            call("test_light_color_temp/color_temp/set", payload, 0, False),
+            call(
+                "test_light_color_temp/set",
+                "on",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call(
+                "test_light_color_temp/color_temp/set",
+                payload,
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -1544,7 +1777,7 @@ async def test_sending_mqtt_color_temp_command_with_template(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -1571,22 +1804,24 @@ async def test_on_command_first(
     #    test_light/bright: 50
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/set", "ON", 0, False),
-            call("test_light/bright", "50", 0, False),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
+            call("test_light/bright", "50", 0, False, message_expiry_interval=None),
         ],
     )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -1612,22 +1847,24 @@ async def test_on_command_last(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/bright", "50", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call("test_light/bright", "50", 0, False, message_expiry_interval=None),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
     )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -1654,19 +1891,23 @@ async def test_on_command_brightness(
     # Should get the following MQTT messages.
     #    test_light/bright: 255
     mqtt_mock.async_publish.assert_called_once_with(
-        "test_light/bright", "255", 0, False
+        "test_light/bright", "255", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
     mqtt_mock.async_publish.reset_mock()
 
     # Turn on w/ brightness
     await common.async_turn_on(hass, "light.test", brightness=50)
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/bright", "50", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/bright", "50", 0, False, message_expiry_interval=None
+    )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_turn_off(hass, "light.test")
@@ -1677,8 +1918,8 @@ async def test_on_command_brightness(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgb", "255,128,0", 0, False),
-            call("test_light/bright", "50", 0, False),
+            call("test_light/rgb", "255,128,0", 0, False, message_expiry_interval=None),
+            call("test_light/bright", "50", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1688,7 +1929,7 @@ async def test_on_command_brightness(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -1716,33 +1957,39 @@ async def test_on_command_brightness_scaled(
     # Should get the following MQTT messages.
     #    test_light/bright: 100
     mqtt_mock.async_publish.assert_called_once_with(
-        "test_light/bright", "100", 0, False
+        "test_light/bright", "100", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
     mqtt_mock.async_publish.reset_mock()
 
     # Turn on w/ brightness
     await common.async_turn_on(hass, "light.test", brightness=50)
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/bright", "20", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/bright", "20", 0, False, message_expiry_interval=None
+    )
     mqtt_mock.async_publish.reset_mock()
 
     # Turn on w/ max brightness
     await common.async_turn_on(hass, "light.test", brightness=255)
 
     mqtt_mock.async_publish.assert_called_once_with(
-        "test_light/bright", "100", 0, False
+        "test_light/bright", "100", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     # Turn on w/ min brightness
     await common.async_turn_on(hass, "light.test", brightness=1)
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/bright", "1", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/bright", "1", 0, False, message_expiry_interval=None
+    )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_turn_off(hass, "light.test")
@@ -1753,8 +2000,8 @@ async def test_on_command_brightness_scaled(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgb", "255,128,0", 0, False),
-            call("test_light/bright", "1", 0, False),
+            call("test_light/rgb", "255,128,0", 0, False, message_expiry_interval=None),
+            call("test_light/bright", "1", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1764,7 +2011,7 @@ async def test_on_command_brightness_scaled(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -1790,8 +2037,10 @@ async def test_on_command_rgb(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgb", "127,127,127", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgb", "127,127,127", 0, False, message_expiry_interval=None
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1804,8 +2053,10 @@ async def test_on_command_rgb(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgb", "255,255,255", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgb", "255,255,255", 0, False, message_expiry_interval=None
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1818,8 +2069,8 @@ async def test_on_command_rgb(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgb", "1,1,1", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call("test_light/rgb", "1,1,1", 0, False, message_expiry_interval=None),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1827,15 +2078,17 @@ async def test_on_command_rgb(
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
     # Ensure color gets scaled with brightness.
     await common.async_turn_on(hass, "light.test", rgb_color=(255, 128, 0))
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgb", "1,0,0", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call("test_light/rgb", "1,0,0", 0, False, message_expiry_interval=None),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1848,8 +2101,8 @@ async def test_on_command_rgb(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgb", "255,128,0", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call("test_light/rgb", "255,128,0", 0, False, message_expiry_interval=None),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1860,7 +2113,7 @@ async def test_on_command_rgb(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -1886,8 +2139,14 @@ async def test_on_command_rgbw(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbw", "127,127,127,127", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbw",
+                "127,127,127,127",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1900,8 +2159,14 @@ async def test_on_command_rgbw(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbw", "255,255,255,255", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbw",
+                "255,255,255,255",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1914,8 +2179,8 @@ async def test_on_command_rgbw(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbw", "1,1,1,1", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call("test_light/rgbw", "1,1,1,1", 0, False, message_expiry_interval=None),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1923,15 +2188,17 @@ async def test_on_command_rgbw(
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
     # Ensure color gets scaled with brightness.
     await common.async_turn_on(hass, "light.test", rgbw_color=(255, 128, 0, 16))
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbw", "1,0,0,0", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call("test_light/rgbw", "1,0,0,0", 0, False, message_expiry_interval=None),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1944,8 +2211,14 @@ async def test_on_command_rgbw(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbw", "255,128,0,16", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbw",
+                "255,128,0,16",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1956,7 +2229,7 @@ async def test_on_command_rgbw(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -1982,8 +2255,14 @@ async def test_on_command_rgbww(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbww", "127,127,127,127,127", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbww",
+                "127,127,127,127,127",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -1996,8 +2275,14 @@ async def test_on_command_rgbww(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbww", "255,255,255,255,255", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbww",
+                "255,255,255,255,255",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -2010,8 +2295,10 @@ async def test_on_command_rgbww(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbww", "1,1,1,1,1", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbww", "1,1,1,1,1", 0, False, message_expiry_interval=None
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -2019,15 +2306,19 @@ async def test_on_command_rgbww(
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
     # Ensure color gets scaled with brightness.
     await common.async_turn_on(hass, "light.test", rgbww_color=(255, 128, 0, 16, 32))
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbww", "1,0,0,0,0", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbww", "1,0,0,0,0", 0, False, message_expiry_interval=None
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -2040,8 +2331,14 @@ async def test_on_command_rgbww(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbww", "255,128,0,16,32", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbww",
+                "255,128,0,16,32",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -2052,7 +2349,7 @@ async def test_on_command_rgbww(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -2079,8 +2376,10 @@ async def test_on_command_rgb_template(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgb", "127/127/127", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgb", "127/127/127", 0, False, message_expiry_interval=None
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -2088,19 +2387,23 @@ async def test_on_command_rgb_template(
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
                     "rgbw_command_topic": "test_light/rgbw",
-                    "rgbw_command_template": "{{ red }}/{{ green }}/{{ blue }}/{{ white }}",
+                    "rgbw_command_template": (
+                        "{{ red }}/{{ green }}/{{ blue }}/{{ white }}"
+                    ),
                 }
             }
         }
@@ -2121,8 +2424,14 @@ async def test_on_command_rgbw_template(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbw", "127/127/127/127", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbw",
+                "127/127/127/127",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -2130,14 +2439,16 @@ async def test_on_command_rgbw_template(
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -2165,8 +2476,14 @@ async def test_on_command_rgbww_template(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/rgbww", "127/127/127/127/127", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/rgbww",
+                "127/127/127/127/127",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -2174,14 +2491,16 @@ async def test_on_command_rgbww_template(
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "tasmota_B94927/cmnd/POWER",
@@ -2193,10 +2512,14 @@ async def test_on_command_rgbww_template(
                     "on_command_type": "brightness",
                     "brightness_value_template": "{{ value_json.Dimmer }}",
                     "rgb_command_topic": "tasmota_B94927/cmnd/Color2",
-                    "rgb_value_template": "{{value_json.Color.split(',')[0:3]|join(',')}}",
+                    "rgb_value_template": (
+                        "{{value_json.Color.split(',')[0:3]|join(',')}}"
+                    ),
                     "white_command_topic": "tasmota_B94927/cmnd/White",
                     "white_scale": 100,
-                    "color_mode_value_template": "{% if value_json.White %} white {% else %} rgb {% endif %}",
+                    "color_mode_value_template": (
+                        "{% if value_json.White %} white {% else %} rgb {% endif %}"
+                    ),
                     "qos": "0",
                 }
             }
@@ -2215,14 +2538,23 @@ async def test_on_command_white(
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get("brightness") is None
     assert state.attributes.get("rgb_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) is None
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "light.test", brightness=192)
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("tasmota_B94927/cmnd/Dimmer", "75", 0, False),
+            call(
+                "tasmota_B94927/cmnd/Dimmer",
+                "75",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -2231,7 +2563,13 @@ async def test_on_command_white(
     await common.async_turn_on(hass, "light.test", white=255)
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("tasmota_B94927/cmnd/White", "100", 0, False),
+            call(
+                "tasmota_B94927/cmnd/White",
+                "100",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -2240,7 +2578,13 @@ async def test_on_command_white(
     await common.async_turn_on(hass, "light.test", white=64)
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("tasmota_B94927/cmnd/White", "25", 0, False),
+            call(
+                "tasmota_B94927/cmnd/White",
+                "25",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -2249,7 +2593,13 @@ async def test_on_command_white(
     await common.async_turn_on(hass, "light.test")
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("tasmota_B94927/cmnd/Dimmer", "25", 0, False),
+            call(
+                "tasmota_B94927/cmnd/Dimmer",
+                "25",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -2257,7 +2607,7 @@ async def test_on_command_white(
 
     await common.async_turn_off(hass, "light.test")
     mqtt_mock.async_publish.assert_called_once_with(
-        "tasmota_B94927/cmnd/POWER", "OFF", 0, False
+        "tasmota_B94927/cmnd/POWER", "OFF", 0, False, message_expiry_interval=None
     )
 
 
@@ -2265,7 +2615,7 @@ async def test_on_command_white(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "test_light_rgb/status",
@@ -2314,9 +2664,12 @@ async def test_explicit_color_mode(
     assert state.attributes.get("rgbw_color") is None
     assert state.attributes.get("rgbww_color") is None
     assert state.attributes.get("xy_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) is None
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "1")
     state = hass.states.get("light.test")
@@ -2330,8 +2683,11 @@ async def test_explicit_color_mode(
     assert state.attributes.get("rgbw_color") is None
     assert state.attributes.get("rgbww_color") is None
     assert state.attributes.get("xy_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "0")
     state = hass.states.get("light.test")
@@ -2341,86 +2697,130 @@ async def test_explicit_color_mode(
     async_fire_mqtt_message(hass, "test_light_rgb/brightness/status", "100")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("brightness") is None
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_temp/status", "300")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/effect/status", "rainbow")
     light_state = hass.states.get("light.test")
     assert light_state.attributes["effect"] == "rainbow"
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/rgb/status", "125,125,125")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/rgbw/status", "80,40,20,10")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/rgbww/status", "80,40,20,10,8")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/hs/status", "200,50")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/xy/status", "0.675,0.322")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_mode/status", "color_temp")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "color_temp"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert (
+        light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "color_temp"
+    )
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_mode/status", "rgb")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("rgb_color") == (125, 125, 125)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "rgb"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgb"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_mode/status", "rgbw")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("rgbw_color") == (80, 40, 20, 10)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "rgbw"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgbw"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_mode/status", "rgbww")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("rgbww_color") == (80, 40, 20, 10, 8)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "rgbww"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgbww"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_mode/status", "hs")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("hs_color") == (200, 50)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "hs"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "hs"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_mode/status", "xy")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("xy_color") == (0.675, 0.322)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "xy"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "xy"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "test_light_rgb/status",
@@ -2454,9 +2854,12 @@ async def test_explicit_color_mode_templated(
     assert state.attributes.get("brightness") is None
     assert state.attributes.get("color_temp_kelvin") is None
     assert state.attributes.get("hs_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) is None
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "1")
     state = hass.states.get("light.test")
@@ -2464,8 +2867,11 @@ async def test_explicit_color_mode_templated(
     assert state.attributes.get("brightness") is None
     assert state.attributes.get("color_temp_kelvin") is None
     assert state.attributes.get("hs_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "0")
     state = hass.states.get("light.test")
@@ -2475,40 +2881,57 @@ async def test_explicit_color_mode_templated(
     async_fire_mqtt_message(hass, "test_light_rgb/brightness/status", "100")
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("brightness") is None
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/color_temp/status", "300")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(hass, "test_light_rgb/hs/status", "200,50")
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "unknown"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "unknown"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(
         hass, "test_light_rgb/color_mode/status", '{"color_mode":"color_temp"}'
     )
     light_state = hass.states.get("light.test")
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "color_temp"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert (
+        light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "color_temp"
+    )
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(
         hass, "test_light_rgb/color_mode/status", '{"color_mode":"hs"}'
     )
     light_state = hass.states.get("light.test")
     assert light_state.attributes.get("hs_color") == (200, 50)
-    assert light_state.attributes.get(light.ATTR_COLOR_MODE) == "hs"
-    assert light_state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert light_state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "hs"
+    assert (
+        light_state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "state_topic": "tasmota_B94927/tele/STATE",
@@ -2548,9 +2971,12 @@ async def test_white_state_update(
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get("brightness") is None
     assert state.attributes.get("rgb_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) is None
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(
         hass,
@@ -2561,8 +2987,11 @@ async def test_white_state_update(
     assert state.state == STATE_ON
     assert state.attributes.get("brightness") == 128
     assert state.attributes.get("rgb_color") is None
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "white"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "white"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
     async_fire_mqtt_message(
         hass,
@@ -2573,15 +3002,18 @@ async def test_white_state_update(
     assert state.state == STATE_ON
     assert state.attributes.get("brightness") == 128
     assert state.attributes.get("rgb_color") == (128, 64, 32)
-    assert state.attributes.get(light.ATTR_COLOR_MODE) == "rgb"
-    assert state.attributes.get(light.ATTR_SUPPORTED_COLOR_MODES) == color_modes
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == "rgb"
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
+        == color_modes
+    )
 
 
 @pytest.mark.parametrize(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light/set",
@@ -2608,8 +3040,14 @@ async def test_effect(
     #    test_light/set: 'ON'
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light/effect/set", "rainbow", 0, False),
-            call("test_light/set", "ON", 0, False),
+            call(
+                "test_light/effect/set",
+                "rainbow",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call("test_light/set", "ON", 0, False, message_expiry_interval=None),
         ],
         any_order=True,
     )
@@ -2617,7 +3055,9 @@ async def test_effect(
 
     await common.async_turn_off(hass, "light.test")
 
-    mqtt_mock.async_publish.assert_called_once_with("test_light/set", "OFF", 0, False)
+    mqtt_mock.async_publish.assert_called_once_with(
+        "test_light/set", "OFF", 0, False, message_expiry_interval=None
+    )
 
 
 @pytest.mark.parametrize("hass_config", [DEFAULT_CONFIG])
@@ -2724,7 +3164,7 @@ async def test_discovery_update_attr(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: [
                     {
                         "name": "Test 1",
@@ -2834,14 +3274,18 @@ async def test_discovery_update_light_topic_and_template(
             [
                 (
                     "test_light_rgb/state1",
-                    '{"state1":{"state":"ON", "brightness":100, "ct":123, "white":100, "fx":"cycle"}}',
+                    (
+                        '{"state1":{"state":"ON",'
+                        ' "brightness":100, "ct":123,'
+                        ' "white":100, "fx":"cycle"}}'
+                    ),
                 )
             ],
             "on",
             [
-                (light.ATTR_BRIGHTNESS, 100),
-                (light.ATTR_COLOR_TEMP_KELVIN, 8130),
-                (light.ATTR_EFFECT, "cycle"),
+                (LightEntityStateAttribute.BRIGHTNESS, 100),
+                (LightEntityStateAttribute.COLOR_TEMP_KELVIN, 8130),
+                (LightEntityStateAttribute.EFFECT, "cycle"),
             ],
         ),
         (
@@ -2885,36 +3329,52 @@ async def test_discovery_update_light_topic_and_template(
             [
                 (
                     "test_light_rgb/state2",
-                    '{"state2":{"state":"ON", "brightness":50, "ct":200, "white":50, "fx":"loop"}}',
+                    (
+                        '{"state2":{"state":"ON",'
+                        ' "brightness":50, "ct":200,'
+                        ' "white":50, "fx":"loop"}}'
+                    ),
                 )
             ],
             "on",
             [
-                (light.ATTR_BRIGHTNESS, 50),
-                (light.ATTR_COLOR_TEMP_KELVIN, 5000),
-                (light.ATTR_EFFECT, "loop"),
+                (LightEntityStateAttribute.BRIGHTNESS, 50),
+                (LightEntityStateAttribute.COLOR_TEMP_KELVIN, 5000),
+                (LightEntityStateAttribute.EFFECT, "loop"),
             ],
         ),
         (
             [
                 (
                     "test_light_rgb/state1",
-                    '{"state1":{"state":"ON", "brightness":100, "ct":123, "fx":"cycle"}}',
+                    (
+                        '{"state1":{"state":"ON",'
+                        ' "brightness":100, "ct":123,'
+                        ' "fx":"cycle"}}'
+                    ),
                 ),
                 (
                     "test_light_rgb/state1",
-                    '{"state2":{"state":"ON", "brightness":100, "ct":123, "fx":"cycle"}}',
+                    (
+                        '{"state2":{"state":"ON",'
+                        ' "brightness":100, "ct":123,'
+                        ' "fx":"cycle"}}'
+                    ),
                 ),
                 (
                     "test_light_rgb/state2",
-                    '{"state1":{"state":"ON", "brightness":100, "ct":123, "fx":"cycle"}}',
+                    (
+                        '{"state1":{"state":"ON",'
+                        ' "brightness":100, "ct":123,'
+                        ' "fx":"cycle"}}'
+                    ),
                 ),
             ],
             "on",
             [
-                (light.ATTR_BRIGHTNESS, 50),
-                (light.ATTR_COLOR_TEMP_KELVIN, 5000),
-                (light.ATTR_EFFECT, "loop"),
+                (LightEntityStateAttribute.BRIGHTNESS, 50),
+                (LightEntityStateAttribute.COLOR_TEMP_KELVIN, 5000),
+                (LightEntityStateAttribute.EFFECT, "loop"),
             ],
         ),
         (
@@ -3092,14 +3552,18 @@ async def test_discovery_update_light_template(
             [
                 (
                     "test_light_rgb/state1",
-                    '{"state1":{"state":"ON", "brightness":100, "ct":123, "white":100, "fx":"cycle"}}',
+                    (
+                        '{"state1":{"state":"ON",'
+                        ' "brightness":100, "ct":123,'
+                        ' "white":100, "fx":"cycle"}}'
+                    ),
                 )
             ],
             "on",
             [
-                (light.ATTR_BRIGHTNESS, 100),
-                (light.ATTR_COLOR_TEMP_KELVIN, 8130),
-                (light.ATTR_EFFECT, "cycle"),
+                (LightEntityStateAttribute.BRIGHTNESS, 100),
+                (LightEntityStateAttribute.COLOR_TEMP_KELVIN, 8130),
+                (LightEntityStateAttribute.EFFECT, "cycle"),
             ],
         ),
         (
@@ -3115,7 +3579,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_HS_COLOR, (1, 2))],
+            [(LightEntityStateAttribute.HS_COLOR, (1, 2))],
         ),
         (
             [
@@ -3125,7 +3589,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_RGB_COLOR, (255, 127, 63))],
+            [(LightEntityStateAttribute.RGB_COLOR, (255, 127, 63))],
         ),
         (
             [
@@ -3135,7 +3599,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_XY_COLOR, (0.3, 0.4))],
+            [(LightEntityStateAttribute.XY_COLOR, (0.3, 0.4))],
         ),
     ]
     state_data2 = [
@@ -3143,28 +3607,36 @@ async def test_discovery_update_light_template(
             [
                 (
                     "test_light_rgb/state1",
-                    '{"state2":{"state":"ON", "brightness":50, "ct":200, "white":50, "fx":"loop"}}',
+                    (
+                        '{"state2":{"state":"ON",'
+                        ' "brightness":50, "ct":200,'
+                        ' "white":50, "fx":"loop"}}'
+                    ),
                 )
             ],
             "on",
             [
-                (light.ATTR_BRIGHTNESS, 50),
-                (light.ATTR_COLOR_TEMP_KELVIN, 5000),
-                (light.ATTR_EFFECT, "loop"),
+                (LightEntityStateAttribute.BRIGHTNESS, 50),
+                (LightEntityStateAttribute.COLOR_TEMP_KELVIN, 5000),
+                (LightEntityStateAttribute.EFFECT, "loop"),
             ],
         ),
         (
             [
                 (
                     "test_light_rgb/state1",
-                    '{"state1":{"state":"ON", "brightness":100, "ct":123, "fx":"cycle"}}',
+                    (
+                        '{"state1":{"state":"ON",'
+                        ' "brightness":100, "ct":123,'
+                        ' "fx":"cycle"}}'
+                    ),
                 ),
             ],
             "on",
             [
-                (light.ATTR_BRIGHTNESS, 50),
-                (light.ATTR_COLOR_TEMP_KELVIN, 5000),
-                (light.ATTR_EFFECT, "loop"),
+                (LightEntityStateAttribute.BRIGHTNESS, 50),
+                (LightEntityStateAttribute.COLOR_TEMP_KELVIN, 5000),
+                (LightEntityStateAttribute.EFFECT, "loop"),
             ],
         ),
         (
@@ -3185,7 +3657,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_HS_COLOR, (1.2, 2.2))],
+            [(LightEntityStateAttribute.HS_COLOR, (1.2, 2.2))],
         ),
         (
             [
@@ -3195,7 +3667,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_HS_COLOR, (1.2, 2.2))],
+            [(LightEntityStateAttribute.HS_COLOR, (1.2, 2.2))],
         ),
         (
             [
@@ -3205,7 +3677,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_RGB_COLOR, (63, 127, 255))],
+            [(LightEntityStateAttribute.RGB_COLOR, (63, 127, 255))],
         ),
         (
             [
@@ -3215,7 +3687,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_RGB_COLOR, (63, 127, 255))],
+            [(LightEntityStateAttribute.RGB_COLOR, (63, 127, 255))],
         ),
         (
             [
@@ -3225,7 +3697,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_XY_COLOR, (0.4, 0.3))],
+            [(LightEntityStateAttribute.XY_COLOR, (0.4, 0.3))],
         ),
         (
             [
@@ -3235,7 +3707,7 @@ async def test_discovery_update_light_template(
                 )
             ],
             "on",
-            [(light.ATTR_XY_COLOR, (0.4, 0.3))],
+            [(LightEntityStateAttribute.XY_COLOR, (0.4, 0.3))],
         ),
     ]
 
@@ -3344,7 +3816,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         light.DOMAIN,
         DEFAULT_CONFIG,
-        light.SERVICE_TURN_ON,
+        LightService.TURN_ON,
     )
 
 
@@ -3352,7 +3824,7 @@ async def test_entity_debug_info_message(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_max_mireds/set",
@@ -3370,15 +3842,21 @@ async def test_max_mireds(
     await mqtt_mock_entry()
 
     state = hass.states.get("light.test")
-    assert state.attributes.get(light.ATTR_MIN_COLOR_TEMP_KELVIN) == 2702
-    assert state.attributes.get(light.ATTR_MAX_COLOR_TEMP_KELVIN) == 6535
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN)
+        == 2702
+    )
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN)
+        == 6535
+    )
 
 
 @pytest.mark.parametrize(
     ("service", "topic", "parameters", "payload", "template", "tpl_par", "tpl_output"),
     [
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "command_topic",
             None,
             "ON",
@@ -3387,70 +3865,76 @@ async def test_max_mireds(
             None,
         ),
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "white_command_topic",
-            {light.ATTR_WHITE: "255"},
+            {LightServiceArgument.WHITE: "255"},
             255,
             None,
             None,
             None,
         ),
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "brightness_command_topic",
-            {light.ATTR_COLOR_TEMP_KELVIN: "5000", light.ATTR_BRIGHTNESS: "50"},
+            {
+                LightServiceArgument.COLOR_TEMP_KELVIN: "5000",
+                LightServiceArgument.BRIGHTNESS: "50",
+            },
             50,
             "brightness_command_template",
             "value",
             b"5",
         ),
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "effect_command_topic",
-            {light.ATTR_RGB_COLOR: [255, 128, 0], light.ATTR_EFFECT: "color_loop"},
+            {
+                LightServiceArgument.RGB_COLOR: [255, 128, 0],
+                LightServiceArgument.EFFECT: "color_loop",
+            },
             "color_loop",
             "effect_command_template",
             "value",
             b"c",
         ),
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "color_temp_command_topic",
-            {light.ATTR_COLOR_TEMP_KELVIN: "5000"},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: "5000"},
             200,
             "color_temp_command_template",
             "value",
             b"2",
         ),
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "rgb_command_topic",
-            {light.ATTR_RGB_COLOR: [255, 128, 0]},
+            {LightServiceArgument.RGB_COLOR: [255, 128, 0]},
             "255,128,0",
             "rgb_command_template",
             "red",
             b"2",
         ),
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "hs_command_topic",
-            {light.ATTR_RGB_COLOR: [255, 128, 0]},
+            {LightServiceArgument.RGB_COLOR: [255, 128, 0]},
             "30.118,100.0",
             "hs_command_template",
             "hue",
             b"3",
         ),
         (
-            light.SERVICE_TURN_ON,
+            LightService.TURN_ON,
             "xy_command_topic",
-            {light.ATTR_HS_COLOR: [30.118, 100.0]},
+            {LightServiceArgument.HS_COLOR: [30.118, 100.0]},
             "0.611,0.375",
             "xy_command_template",
             "x * 10",
             b"6",
         ),
         (
-            light.SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
             "command_topic",
             None,
             "OFF",
@@ -3476,9 +3960,9 @@ async def test_publishing_with_custom_encoding(
     domain = light.DOMAIN
     config: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG)
     if topic == "effect_command_topic":
-        config[mqtt.DOMAIN][domain]["effect_list"] = ["random", "color_loop"]
+        config[DOMAIN][domain]["effect_list"] = ["random", "color_loop"]
     elif topic == "white_command_topic":
-        config[mqtt.DOMAIN][domain]["rgb_command_topic"] = "some-cmd-topic"
+        config[DOMAIN][domain]["rgb_command_topic"] = "some-cmd-topic"
 
     await help_test_publishing_with_custom_encoding(
         hass,
@@ -3512,42 +3996,42 @@ async def test_reloadable(
         (
             "color_mode_state_topic",
             "rgb",
-            light.ATTR_COLOR_MODE,
+            LightEntityStateAttribute.COLOR_MODE,
             "rgb",
             ("state_topic", "ON"),
         ),
         (
             "color_temp_state_topic",
             "200",
-            light.ATTR_COLOR_TEMP_KELVIN,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN,
             5000,
             ("state_topic", "ON"),
         ),
         (
             "effect_state_topic",
             "random",
-            light.ATTR_EFFECT,
+            LightEntityStateAttribute.EFFECT,
             "random",
             ("state_topic", "ON"),
         ),
         (
             "hs_state_topic",
             "200,50",
-            light.ATTR_HS_COLOR,
+            LightEntityStateAttribute.HS_COLOR,
             (200, 50),
             ("state_topic", "ON"),
         ),
         (
             "xy_state_topic",
             "128,128",
-            light.ATTR_XY_COLOR,
+            LightEntityStateAttribute.XY_COLOR,
             (128, 128),
             ("state_topic", "ON"),
         ),
         (
             "rgb_state_topic",
             "255,0,240",
-            light.ATTR_RGB_COLOR,
+            LightEntityStateAttribute.RGB_COLOR,
             (255, 0, 240),
             ("state_topic", "ON"),
         ),
@@ -3563,7 +4047,7 @@ async def test_encoding_subscribable_topics(
     init_payload: tuple[str, str] | None,
 ) -> None:
     """Test handling of incoming encoded payload."""
-    config: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG[mqtt.DOMAIN][light.DOMAIN])
+    config: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG[DOMAIN][light.DOMAIN])
     config[CONF_EFFECT_COMMAND_TOPIC] = "light/CONF_EFFECT_COMMAND_TOPIC"
     config[CONF_RGB_COMMAND_TOPIC] = "light/CONF_RGB_COMMAND_TOPIC"
     config[CONF_BRIGHTNESS_COMMAND_TOPIC] = "light/CONF_BRIGHTNESS_COMMAND_TOPIC"
@@ -3604,7 +4088,7 @@ async def test_encoding_subscribable_topics_brightness(
     init_payload: tuple[str, str] | None,
 ) -> None:
     """Test handling of incoming encoded payload for a brightness only light."""
-    config = copy.deepcopy(DEFAULT_CONFIG[mqtt.DOMAIN][light.DOMAIN])
+    config = copy.deepcopy(DEFAULT_CONFIG[DOMAIN][light.DOMAIN])
     config[CONF_BRIGHTNESS_COMMAND_TOPIC] = "light/CONF_BRIGHTNESS_COMMAND_TOPIC"
 
     await help_test_encoding_subscribable_topics(
@@ -3624,7 +4108,7 @@ async def test_encoding_subscribable_topics_brightness(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light_brightness/set",
@@ -3651,8 +4135,20 @@ async def test_sending_mqtt_brightness_command_with_template(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_brightness/set", "on", 0, False),
-            call("test_light_brightness/brightness/set", "10", 0, False),
+            call(
+                "test_light_brightness/set",
+                "on",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
+            call(
+                "test_light_brightness/brightness/set",
+                "10",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -3666,7 +4162,7 @@ async def test_sending_mqtt_brightness_command_with_template(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light_brightness/set",
@@ -3695,12 +4191,19 @@ async def test_sending_mqtt_effect_command_with_template(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_brightness/set", "on", 0, False),
+            call(
+                "test_light_brightness/set",
+                "on",
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
             call(
                 "test_light_brightness/effect/set",
                 '{ "effect": "colorloop" }',
                 0,
                 False,
+                message_expiry_interval=None,
             ),
         ],
         any_order=True,
@@ -3714,12 +4217,14 @@ async def test_sending_mqtt_effect_command_with_template(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light_hs/set",
                     "hs_command_topic": "test_light_hs/hs_color/set",
-                    "hs_command_template": '{"hue": {{ hue | int }}, "sat": {{ sat | int}}}',
+                    "hs_command_template": (
+                        '{"hue": {{ hue | int }}, "sat": {{ sat | int}}}'
+                    ),
                     "qos": 0,
                 }
             }
@@ -3739,8 +4244,14 @@ async def test_sending_mqtt_hs_command_with_template(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_hs/set", "ON", 0, False),
-            call("test_light_hs/hs_color/set", '{"hue": 30, "sat": 100}', 0, False),
+            call("test_light_hs/set", "ON", 0, False, message_expiry_interval=None),
+            call(
+                "test_light_hs/hs_color/set",
+                '{"hue": 30, "sat": 100}',
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -3754,7 +4265,7 @@ async def test_sending_mqtt_hs_command_with_template(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 light.DOMAIN: {
                     "name": "test",
                     "command_topic": "test_light_xy/set",
@@ -3782,8 +4293,14 @@ async def test_sending_mqtt_xy_command_with_template(
 
     mqtt_mock.async_publish.assert_has_calls(
         [
-            call("test_light_xy/set", "ON", 0, False),
-            call("test_light_xy/xy_color/set", '{"Color": "9896,22479"}', 0, False),
+            call("test_light_xy/set", "ON", 0, False, message_expiry_interval=None),
+            call(
+                "test_light_xy/xy_color/set",
+                '{"Color": "9896,22479"}',
+                0,
+                False,
+                message_expiry_interval=None,
+            ),
         ],
         any_order=True,
     )
@@ -3902,6 +4419,6 @@ async def test_value_template_fails(
     await mqtt_mock_entry()
     async_fire_mqtt_message(hass, "test-topic", '{"some_var": null }')
     assert (
-        "TypeError: unsupported operand type(s) for *: 'NoneType' and 'int' rendering template"
-        in caplog.text
+        "TypeError: unsupported operand type(s) for *:"
+        " 'NoneType' and 'int' rendering template" in caplog.text
     )

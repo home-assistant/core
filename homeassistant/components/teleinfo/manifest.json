@@ -1,22 +1,14 @@
 {
   "domain": "teleinfo",
   "name": "Teleinfo",
+  "categories": ["energy.meters_monitoring"],
   "codeowners": ["@esciara"],
   "config_flow": true,
+  "connectivity": ["serial"],
   "dependencies": ["usb"],
   "documentation": "https://www.home-assistant.io/integrations/teleinfo",
   "integration_type": "device",
   "iot_class": "local_polling",
   "quality_scale": "silver",
-  "requirements": ["pyteleinfo==0.4.0"],
-  "usb": [
-    {
-      "pid": "6015",
-      "vid": "0403"
-    },
-    {
-      "pid": "EA60",
-      "vid": "10C4"
-    }
-  ]
+  "requirements": ["pyteleinfo==0.4.0"]
 }

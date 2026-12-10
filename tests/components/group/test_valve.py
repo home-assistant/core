@@ -6,35 +6,29 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import assert_setup_component, async_fire_time_changed
 
 from homeassistant.components.group.valve import DEFAULT_NAME
 from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
     DOMAIN as VALVE_DOMAIN,
+    ValveEntityStateAttribute,
+    ValveService,
+    ValveServiceArgument,
     ValveState,
 )
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     CONF_ENTITIES,
     CONF_UNIQUE_ID,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    SERVICE_SET_VALVE_POSITION,
-    SERVICE_STOP_VALVE,
-    SERVICE_TOGGLE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import assert_setup_component, async_fire_time_changed
 
 VALVE_GROUP = "valve.valve_group"
 DEMO_VALVE1 = "valve.front_garden"
@@ -106,11 +100,11 @@ async def test_state(hass: HomeAssistant) -> None:
     state = hass.states.get(VALVE_GROUP)
     # No entity has a valid state -> group state unavailable
     assert state.state == STATE_UNAVAILABLE
-    assert state.attributes[ATTR_FRIENDLY_NAME] == DEFAULT_NAME
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == DEFAULT_NAME
     assert ATTR_ENTITY_ID not in state.attributes
-    assert ATTR_ASSUMED_STATE not in state.attributes
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert ValveEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
     # Test group members exposed as attribute
     hass.states.async_set(DEMO_VALVE1, STATE_UNKNOWN, {})
@@ -264,11 +258,11 @@ async def test_attributes(
     """Test handling of state attributes."""
     state = hass.states.get(VALVE_GROUP)
     assert state.state == STATE_UNAVAILABLE
-    assert state.attributes[ATTR_FRIENDLY_NAME] == DEFAULT_NAME
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == DEFAULT_NAME
     assert ATTR_ENTITY_ID not in state.attributes
-    assert ATTR_ASSUMED_STATE not in state.attributes
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert ValveEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
     # Set entity as closed
     hass.states.async_set(DEMO_VALVE1, ValveState.CLOSED, {})
@@ -305,28 +299,33 @@ async def test_attributes(
     assert state.state == STATE_UNKNOWN
 
     # Add Entity that supports open / close / stop
-    hass.states.async_set(DEMO_VALVE1, ValveState.OPEN, {ATTR_SUPPORTED_FEATURES: 11})
-    await hass.async_block_till_done()
-
-    state = hass.states.get(VALVE_GROUP)
-    assert state.state == ValveState.OPEN
-    assert ATTR_ASSUMED_STATE not in state.attributes
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 11
-    assert ATTR_CURRENT_POSITION not in state.attributes
-
-    # Add Entity that supports set_valve_position
     hass.states.async_set(
-        DEMO_VALVE_POS1,
-        ValveState.OPEN,
-        {ATTR_SUPPORTED_FEATURES: 4, ATTR_CURRENT_POSITION: 70},
+        DEMO_VALVE1, ValveState.OPEN, {EntityStateAttribute.SUPPORTED_FEATURES: 11}
     )
     await hass.async_block_till_done()
 
     state = hass.states.get(VALVE_GROUP)
     assert state.state == ValveState.OPEN
-    assert ATTR_ASSUMED_STATE not in state.attributes
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 15
-    assert state.attributes[ATTR_CURRENT_POSITION] == 70
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 11
+    assert ValveEntityStateAttribute.CURRENT_POSITION not in state.attributes
+
+    # Add Entity that supports set_valve_position
+    hass.states.async_set(
+        DEMO_VALVE_POS1,
+        ValveState.OPEN,
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: 4,
+            ValveEntityStateAttribute.CURRENT_POSITION: 70,
+        },
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(VALVE_GROUP)
+    assert state.state == ValveState.OPEN
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 15
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 70
 
     ### Test state when group members have different states ###
 
@@ -337,9 +336,9 @@ async def test_attributes(
 
     state = hass.states.get(VALVE_GROUP)
     assert state.state == ValveState.OPEN
-    assert ATTR_ASSUMED_STATE not in state.attributes
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 11
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 11
+    assert ValveEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
     # Test entity registry integration
     entry = entity_registry.async_get(VALVE_GROUP)
@@ -352,7 +351,10 @@ async def test_attributes(
 async def test_open_valves(hass: HomeAssistant) -> None:
     """Test open valve function."""
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_OPEN_VALVE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.OPEN,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
 
     for _ in range(10):
@@ -362,11 +364,21 @@ async def test_open_valves(hass: HomeAssistant) -> None:
 
     state = hass.states.get(VALVE_GROUP)
     assert state.state == ValveState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 100
 
     assert hass.states.get(DEMO_VALVE1).state == ValveState.OPEN
-    assert hass.states.get(DEMO_VALVE_POS1).attributes[ATTR_CURRENT_POSITION] == 100
-    assert hass.states.get(DEMO_VALVE_POS2).attributes[ATTR_CURRENT_POSITION] == 100
+    assert (
+        hass.states.get(DEMO_VALVE_POS1).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
+    assert (
+        hass.states.get(DEMO_VALVE_POS2).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
 
 
 @pytest.mark.parametrize("config_count", [(CONFIG_ALL, 2)])
@@ -374,7 +386,10 @@ async def test_open_valves(hass: HomeAssistant) -> None:
 async def test_close_valves(hass: HomeAssistant) -> None:
     """Test close valve function."""
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_CLOSE_VALVE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.CLOSE,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
 
     for _ in range(10):
@@ -384,11 +399,21 @@ async def test_close_valves(hass: HomeAssistant) -> None:
 
     state = hass.states.get(VALVE_GROUP)
     assert state.state == ValveState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 0
 
     assert hass.states.get(DEMO_VALVE1).state == ValveState.CLOSED
-    assert hass.states.get(DEMO_VALVE_POS1).attributes[ATTR_CURRENT_POSITION] == 0
-    assert hass.states.get(DEMO_VALVE_POS2).attributes[ATTR_CURRENT_POSITION] == 0
+    assert (
+        hass.states.get(DEMO_VALVE_POS1).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
+    assert (
+        hass.states.get(DEMO_VALVE_POS2).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
 
 
 @pytest.mark.parametrize("config_count", [(CONFIG_ALL, 2)])
@@ -397,7 +422,10 @@ async def test_toggle_valves(hass: HomeAssistant) -> None:
     """Test toggle valve function."""
     # Start valves in open state
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_OPEN_VALVE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.OPEN,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
     for _ in range(10):
         future = dt_util.utcnow() + timedelta(seconds=1)
@@ -409,7 +437,10 @@ async def test_toggle_valves(hass: HomeAssistant) -> None:
 
     # Toggle will close valves
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_TOGGLE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.TOGGLE,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
     for _ in range(10):
         future = dt_util.utcnow() + timedelta(seconds=1)
@@ -418,15 +449,28 @@ async def test_toggle_valves(hass: HomeAssistant) -> None:
 
     state = hass.states.get(VALVE_GROUP)
     assert state.state == ValveState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 0
 
     assert hass.states.get(DEMO_VALVE1).state == ValveState.CLOSED
-    assert hass.states.get(DEMO_VALVE_POS1).attributes[ATTR_CURRENT_POSITION] == 0
-    assert hass.states.get(DEMO_VALVE_POS2).attributes[ATTR_CURRENT_POSITION] == 0
+    assert (
+        hass.states.get(DEMO_VALVE_POS1).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
+    assert (
+        hass.states.get(DEMO_VALVE_POS2).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
 
     # Toggle again will open valves
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_TOGGLE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.TOGGLE,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
     for _ in range(10):
         future = dt_util.utcnow() + timedelta(seconds=1)
@@ -435,11 +479,21 @@ async def test_toggle_valves(hass: HomeAssistant) -> None:
 
     state = hass.states.get(VALVE_GROUP)
     assert state.state == ValveState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 100
 
     assert hass.states.get(DEMO_VALVE1).state == ValveState.OPEN
-    assert hass.states.get(DEMO_VALVE_POS1).attributes[ATTR_CURRENT_POSITION] == 100
-    assert hass.states.get(DEMO_VALVE_POS2).attributes[ATTR_CURRENT_POSITION] == 100
+    assert (
+        hass.states.get(DEMO_VALVE_POS1).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
+    assert (
+        hass.states.get(DEMO_VALVE_POS2).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
 
 
 @pytest.mark.parametrize("config_count", [(CONFIG_ALL, 2)])
@@ -447,7 +501,10 @@ async def test_toggle_valves(hass: HomeAssistant) -> None:
 async def test_stop_valves(hass: HomeAssistant) -> None:
     """Test stop valve function."""
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_OPEN_VALVE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.OPEN,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
     future = dt_util.utcnow() + timedelta(seconds=1)
     async_fire_time_changed(hass, future)
@@ -457,7 +514,10 @@ async def test_stop_valves(hass: HomeAssistant) -> None:
     assert state.state == ValveState.OPENING
 
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_STOP_VALVE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.STOP,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
     future = dt_util.utcnow() + timedelta(seconds=1)
     async_fire_time_changed(hass, future)
@@ -465,11 +525,24 @@ async def test_stop_valves(hass: HomeAssistant) -> None:
 
     state = hass.states.get(VALVE_GROUP)
     assert state.state == ValveState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 60  # (40 + 80) / 2
+    assert (
+        state.attributes[ValveEntityStateAttribute.CURRENT_POSITION]
+        == 60  # (40 + 80) / 2
+    )
 
     assert hass.states.get(DEMO_VALVE1).state == ValveState.OPEN
-    assert hass.states.get(DEMO_VALVE_POS1).attributes[ATTR_CURRENT_POSITION] == 80
-    assert hass.states.get(DEMO_VALVE_POS2).attributes[ATTR_CURRENT_POSITION] == 40
+    assert (
+        hass.states.get(DEMO_VALVE_POS1).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 80
+    )
+    assert (
+        hass.states.get(DEMO_VALVE_POS2).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 40
+    )
 
 
 @pytest.mark.parametrize("config_count", [(CONFIG_ALL, 2)])
@@ -478,8 +551,8 @@ async def test_set_valve_position(hass: HomeAssistant) -> None:
     """Test set valve position function."""
     await hass.services.async_call(
         VALVE_DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: VALVE_GROUP, ATTR_POSITION: 50},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: VALVE_GROUP, ValveServiceArgument.POSITION: 50},
         blocking=True,
     )
     for _ in range(4):
@@ -489,11 +562,21 @@ async def test_set_valve_position(hass: HomeAssistant) -> None:
 
     state = hass.states.get(VALVE_GROUP)
     assert state.state == ValveState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 50
 
     assert hass.states.get(DEMO_VALVE1).state == ValveState.OPEN
-    assert hass.states.get(DEMO_VALVE_POS1).attributes[ATTR_CURRENT_POSITION] == 50
-    assert hass.states.get(DEMO_VALVE_POS2).attributes[ATTR_CURRENT_POSITION] == 50
+    assert (
+        hass.states.get(DEMO_VALVE_POS1).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 50
+    )
+    assert (
+        hass.states.get(DEMO_VALVE_POS2).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 50
+    )
 
 
 @pytest.mark.parametrize("config_count", [(CONFIG_POS, 2)])
@@ -501,7 +584,10 @@ async def test_set_valve_position(hass: HomeAssistant) -> None:
 async def test_is_opening_closing(hass: HomeAssistant) -> None:
     """Test is_opening property."""
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_OPEN_VALVE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.OPEN,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -516,7 +602,10 @@ async def test_is_opening_closing(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_CLOSE_VALVE, {ATTR_ENTITY_ID: VALVE_GROUP}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.CLOSE,
+        {TargetKey.ENTITY_ID: VALVE_GROUP},
+        blocking=True,
     )
 
     # Both valves closing -> closing
@@ -525,7 +614,9 @@ async def test_is_opening_closing(hass: HomeAssistant) -> None:
     assert hass.states.get(VALVE_GROUP).state == ValveState.CLOSING
 
     hass.states.async_set(
-        DEMO_VALVE_POS1, ValveState.OPENING, {ATTR_SUPPORTED_FEATURES: 11}
+        DEMO_VALVE_POS1,
+        ValveState.OPENING,
+        {EntityStateAttribute.SUPPORTED_FEATURES: 11},
     )
     await hass.async_block_till_done()
 
@@ -535,7 +626,9 @@ async def test_is_opening_closing(hass: HomeAssistant) -> None:
     assert hass.states.get(VALVE_GROUP).state == ValveState.OPENING
 
     hass.states.async_set(
-        DEMO_VALVE_POS1, ValveState.CLOSING, {ATTR_SUPPORTED_FEATURES: 11}
+        DEMO_VALVE_POS1,
+        ValveState.CLOSING,
+        {EntityStateAttribute.SUPPORTED_FEATURES: 11},
     )
     await hass.async_block_till_done()
 
@@ -546,7 +639,9 @@ async def test_is_opening_closing(hass: HomeAssistant) -> None:
 
     # Closed + Closing -> Closing
     hass.states.async_set(
-        DEMO_VALVE_POS1, ValveState.CLOSED, {ATTR_SUPPORTED_FEATURES: 11}
+        DEMO_VALVE_POS1,
+        ValveState.CLOSED,
+        {EntityStateAttribute.SUPPORTED_FEATURES: 11},
     )
     await hass.async_block_till_done()
     assert hass.states.get(DEMO_VALVE_POS2).state == ValveState.CLOSING
@@ -555,7 +650,7 @@ async def test_is_opening_closing(hass: HomeAssistant) -> None:
 
     # Open + Closing -> Closing
     hass.states.async_set(
-        DEMO_VALVE_POS1, ValveState.OPEN, {ATTR_SUPPORTED_FEATURES: 11}
+        DEMO_VALVE_POS1, ValveState.OPEN, {EntityStateAttribute.SUPPORTED_FEATURES: 11}
     )
     await hass.async_block_till_done()
     assert hass.states.get(DEMO_VALVE_POS2).state == ValveState.CLOSING
@@ -564,10 +659,14 @@ async def test_is_opening_closing(hass: HomeAssistant) -> None:
 
     # Closed + Opening -> Closing
     hass.states.async_set(
-        DEMO_VALVE_POS2, ValveState.OPENING, {ATTR_SUPPORTED_FEATURES: 11}
+        DEMO_VALVE_POS2,
+        ValveState.OPENING,
+        {EntityStateAttribute.SUPPORTED_FEATURES: 11},
     )
     hass.states.async_set(
-        DEMO_VALVE_POS1, ValveState.CLOSED, {ATTR_SUPPORTED_FEATURES: 11}
+        DEMO_VALVE_POS1,
+        ValveState.CLOSED,
+        {EntityStateAttribute.SUPPORTED_FEATURES: 11},
     )
     await hass.async_block_till_done()
     assert hass.states.get(DEMO_VALVE_POS2).state == ValveState.OPENING
@@ -576,7 +675,7 @@ async def test_is_opening_closing(hass: HomeAssistant) -> None:
 
     # Open + Opening -> Closing
     hass.states.async_set(
-        DEMO_VALVE_POS1, ValveState.OPEN, {ATTR_SUPPORTED_FEATURES: 11}
+        DEMO_VALVE_POS1, ValveState.OPEN, {EntityStateAttribute.SUPPORTED_FEATURES: 11}
     )
     await hass.async_block_till_done()
     assert hass.states.get(DEMO_VALVE_POS2).state == ValveState.OPENING
@@ -596,47 +695,56 @@ async def test_assumed_state(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get(VALVE_GROUP)
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
     # One member with assumed_state=True -> group has assumed_state=True
-    hass.states.async_set(DEMO_VALVE1, ValveState.OPEN, {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        DEMO_VALVE1, ValveState.OPEN, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get(VALVE_GROUP)
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     # Multiple members with assumed_state=True -> group has assumed_state=True
     hass.states.async_set(
-        DEMO_VALVE_POS2, ValveState.CLOSED, {ATTR_ASSUMED_STATE: True}
+        DEMO_VALVE_POS2, ValveState.CLOSED, {EntityStateAttribute.ASSUMED_STATE: True}
     )
-    hass.states.async_set(DEMO_VALVE2, ValveState.CLOSED, {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        DEMO_VALVE2, ValveState.CLOSED, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get(VALVE_GROUP)
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     # Unavailable member with assumed_state=True -> group has assumed_state=True
     hass.states.async_set(DEMO_VALVE1, ValveState.OPEN, {})
     hass.states.async_set(DEMO_VALVE_POS2, ValveState.CLOSED, {})
-    hass.states.async_set(DEMO_VALVE2, STATE_UNAVAILABLE, {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        DEMO_VALVE2, STATE_UNAVAILABLE, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get(VALVE_GROUP)
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     # Unknown member with assumed_state=True -> group has assumed_state=True
-    hass.states.async_set(DEMO_VALVE2, STATE_UNKNOWN, {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        DEMO_VALVE2, STATE_UNKNOWN, {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     await hass.async_block_till_done()
 
     state = hass.states.get(VALVE_GROUP)
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
-    # All members without assumed_state -> group doesn't have assumed_state in attributes
+    # All members without assumed_state -> group doesn't have
+    # assumed_state in attributes
     hass.states.async_set(DEMO_VALVE2, ValveState.CLOSED, {})
     await hass.async_block_till_done()
 
     state = hass.states.get(VALVE_GROUP)
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 async def test_nested_group(hass: HomeAssistant) -> None:
@@ -678,8 +786,8 @@ async def test_nested_group(hass: HomeAssistant) -> None:
     async with asyncio.timeout(0.5):
         await hass.services.async_call(
             VALVE_DOMAIN,
-            SERVICE_CLOSE_VALVE,
-            {ATTR_ENTITY_ID: "valve.nested_group"},
+            ValveService.CLOSE,
+            {TargetKey.ENTITY_ID: "valve.nested_group"},
             blocking=True,
         )
     assert hass.states.get(DEMO_VALVE_POS1).state == ValveState.CLOSING

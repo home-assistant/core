@@ -9,9 +9,10 @@ upload_image:
       required: true
       selector:
         media:
+          image_upload: true
           accept:
             - image/*
-    advanced_options:
+    additional_fields:
       collapsed: true
       fields:
         rotation:

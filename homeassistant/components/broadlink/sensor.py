@@ -1,6 +1,6 @@
 """Support for Broadlink sensors."""
 
-from __future__ import annotations
+from typing import TYPE_CHECKING, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -10,18 +10,18 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
-    PERCENTAGE,
+    UnitOfDensity,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
     UnitOfPower,
+    UnitOfRatio,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import BROADLINK_DATA
 from .entity import BroadlinkEntity
 
 SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
@@ -37,25 +37,25 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
     ),
     SensorEntityDescription(
         key="pm10",
-        native_unit_of_measurement=CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
+        native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         device_class=SensorDeviceClass.PM10,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
         key="pm2_5",
-        native_unit_of_measurement=CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
+        native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         device_class=SensorDeviceClass.PM25,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
         key="pm1",
-        native_unit_of_measurement=CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
+        native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         device_class=SensorDeviceClass.PM1,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
         key="humidity",
-        native_unit_of_measurement=PERCENTAGE,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         device_class=SensorDeviceClass.HUMIDITY,
         state_class=SensorStateClass.MEASUREMENT,
     ),
@@ -108,20 +108,34 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Broadlink sensor."""
-    device = hass.data[DOMAIN].devices[config_entry.entry_id]
-    sensor_data = device.update_manager.coordinator.data
-    sensors = [
-        BroadlinkSensor(device, description)
-        for description in SENSOR_TYPES
-        if description.key in sensor_data
-        and (
-            # These devices have optional sensors.
-            # We don't create entities if the value is 0.
-            sensor_data[description.key] != 0
-            or device.api.type not in {"RM4PRO", "RM4MINI"}
-        )
-    ]
-    async_add_entities(sensors)
+    device = hass.data[BROADLINK_DATA].devices[config_entry.entry_id]
+    if TYPE_CHECKING:
+        assert device.update_manager is not None
+    coordinator = device.update_manager.coordinator
+    # These devices have optional sensors that read 0 when absent, so their
+    # entities are only added once the sensor reports a value.
+    optional_sensors = device.api.type in {"RM4PRO", "RM4MINI"}
+    added_keys: set[str] = set()
+
+    @callback
+    def _async_add_sensors() -> None:
+        sensor_data = coordinator.data
+        if TYPE_CHECKING:
+            assert sensor_data is not None
+        sensors = [
+            BroadlinkSensor(device, description)
+            for description in SENSOR_TYPES
+            if description.key in sensor_data
+            and description.key not in added_keys
+            and (sensor_data[description.key] != 0 or not optional_sensors)
+        ]
+        if sensors:
+            added_keys.update(sensor.entity_description.key for sensor in sensors)
+            async_add_entities(sensors)
+
+    _async_add_sensors()
+    if optional_sensors:
+        config_entry.async_on_unload(coordinator.async_add_listener(_async_add_sensors))
 
 
 class BroadlinkSensor(BroadlinkEntity, SensorEntity):
@@ -137,6 +151,7 @@ class BroadlinkSensor(BroadlinkEntity, SensorEntity):
         self._attr_native_value = self._coordinator.data[description.key]
         self._attr_unique_id = f"{device.unique_id}-{description.key}"
 
+    @override
     def _update_state(self, data):
         """Update the state of the entity."""
         self._attr_native_value = data[self.entity_description.key]

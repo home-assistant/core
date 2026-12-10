@@ -1,32 +1,34 @@
 """Tests for the PS4 media player platform."""
 
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from pyps4_2ndscreen.credential import get_ddp_message
 from pyps4_2ndscreen.ddp import DEFAULT_UDP_PORT
 from pyps4_2ndscreen.media_art import TYPE_APP as PS_TYPE_APP
+from pytest_homeassistant.common import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import ps4
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_TITLE,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.components.ps4.const import (
+    ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_IMAGE_URL,
+    ATTR_MEDIA_TITLE,
     CONFIG_ENTRY_VERSION as VERSION,
     DEFAULT_REGION,
     DOMAIN,
     GAMES_FILE,
     PS4_DATA,
 )
+from homeassistant.components.ps4.media_player import PS4Device
+from homeassistant.components.ps4.services import PS4ServiceArgument
 from homeassistant.const import (
-    ATTR_COMMAND,
-    ATTR_ENTITY_ID,
     ATTR_LOCKED,
     CONF_HOST,
     CONF_NAME,
@@ -36,12 +38,11 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_PLAYING,
     STATE_UNKNOWN,
+    CommonServiceArgument,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
 
 MOCK_CREDS = "123412341234abcd12341234abcd12341234abcd12341234abcd12341234abcd"
 MOCK_NAME = "ha_ps4_name"
@@ -144,7 +145,7 @@ async def setup_mock_component(
 
     mock_entry.add_to_hass(hass)
 
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(mock_entry.entry_id)
 
     await hass.async_block_till_done()
 
@@ -194,7 +195,10 @@ async def test_state_standby_is_set(hass: HomeAssistant) -> None:
 async def test_state_playing_is_set(hass: HomeAssistant) -> None:
     """Test that state is set to playing."""
     mock_entity_id = await setup_mock_component(hass)
-    mock_func = "homeassistant.components.ps4.media_player.pyps4.Ps4Async.async_get_ps_store_data"
+    mock_func = (
+        "homeassistant.components.ps4.media_player"
+        ".pyps4.Ps4Async.async_get_ps_store_data"
+    )
 
     with patch(mock_func, return_value=None):
         await mock_ddp_response(hass, MOCK_STATUS_PLAYING)
@@ -221,7 +225,10 @@ async def test_state_none_is_set(hass: HomeAssistant) -> None:
 async def test_media_attributes_are_fetched(hass: HomeAssistant) -> None:
     """Test that media attributes are fetched."""
     mock_entity_id = await setup_mock_component(hass)
-    mock_func = "homeassistant.components.ps4.media_player.pyps4.Ps4Async.async_get_ps_store_data"
+    mock_func = (
+        "homeassistant.components.ps4.media_player"
+        ".pyps4.Ps4Async.async_get_ps_store_data"
+    )
 
     # Mock result from fetching data.
     mock_result = MagicMock()
@@ -239,11 +246,24 @@ async def test_media_attributes_are_fetched(hass: HomeAssistant) -> None:
     assert len(mock_fetch.mock_calls) == 1
 
     assert mock_state.state == STATE_PLAYING
-    assert len(mock_attrs.get(ATTR_INPUT_SOURCE_LIST)) == 1
-    assert mock_attrs.get(ATTR_INPUT_SOURCE_LIST)[0] == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_ID) == MOCK_TITLE_ID
-    assert mock_attrs.get(ATTR_MEDIA_TITLE) == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_TYPE) == MOCK_TITLE_TYPE
+    assert (
+        len(mock_attrs.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)) == 1
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)[0]
+        == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
+        == MOCK_TITLE_ID
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MOCK_TITLE_TYPE
+    )
 
     # Change state so that the next fetch is called.
     await mock_ddp_response(hass, MOCK_STATUS_STANDBY)
@@ -259,7 +279,10 @@ async def test_media_attributes_are_fetched(hass: HomeAssistant) -> None:
     mock_attrs = dict(mock_state.attributes)
 
     assert len(mock_fetch_app.mock_calls) == 1
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.APP
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MediaType.APP
+    )
 
 
 async def test_media_attributes_are_loaded(
@@ -283,11 +306,24 @@ async def test_media_attributes_are_loaded(
 
     assert mock_state.state == STATE_PLAYING
 
-    assert len(mock_attrs.get(ATTR_INPUT_SOURCE_LIST)) == 1
-    assert mock_attrs.get(ATTR_INPUT_SOURCE_LIST)[0] == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_ID) == MOCK_TITLE_ID
-    assert mock_attrs.get(ATTR_MEDIA_TITLE) == MOCK_TITLE_NAME
-    assert mock_attrs.get(ATTR_MEDIA_CONTENT_TYPE) == MOCK_TITLE_TYPE
+    assert (
+        len(mock_attrs.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)) == 1
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST)[0]
+        == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
+        == MOCK_TITLE_ID
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MOCK_TITLE_TYPE
+    )
 
 
 async def test_device_info_is_set_from_status_correctly(
@@ -306,8 +342,10 @@ async def test_device_info_is_set_from_status_correctly(
 
     mock_state = hass.states.get(mock_entity_id).state
 
-    mock_d_entries = device_registry.devices
-    mock_entry = device_registry.async_get_device(identifiers={(DOMAIN, MOCK_HOST_ID)})
+    mock_d_entries = device_registry._devices
+    mock_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_HOST_ID), MOCK_ENTRY_ID
+    )
     assert mock_state == STATE_OFF
 
     assert len(mock_d_entries) == 1
@@ -315,6 +353,24 @@ async def test_device_info_is_set_from_status_correctly(
     assert mock_entry.model == MOCK_DEVICE_MODEL
     assert mock_entry.sw_version == mock_version
     assert mock_entry.identifiers == {(DOMAIN, MOCK_HOST_ID)}
+
+
+async def test_device_registry(
+    hass: HomeAssistant,
+    patch_get_status: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the device registry entry, including the network MAC connection."""
+    patch_get_status.return_value = MOCK_STATUS_STANDBY
+    await setup_mock_component(hass)
+
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_HOST_ID), MOCK_ENTRY_ID
+    )
+    assert device_entry == snapshot
 
 
 async def test_device_info_is_assummed(
@@ -332,7 +388,7 @@ async def test_device_info_is_assummed(
         identifiers={(DOMAIN, MOCK_HOST_ID)},
         sw_version=MOCK_HOST_VERSION,
     )
-    mock_d_entries = device_registry.devices
+    mock_d_entries = device_registry._devices
     assert len(mock_d_entries) == 1
 
     # Create a entity_registry entry which is using identifiers from device.
@@ -362,7 +418,7 @@ async def test_device_info_assummed_works(
     """Reverse test that device info assumption works."""
     mock_entity_id = await setup_mock_component(hass)
     mock_state = hass.states.get(mock_entity_id).state
-    mock_d_entries = device_registry.devices
+    mock_d_entries = device_registry._devices
 
     # Ensure that state is not set.
     assert mock_state == STATE_UNKNOWN
@@ -378,7 +434,7 @@ async def test_turn_on(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "turn_on", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "turn_on", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -392,7 +448,7 @@ async def test_turn_off(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "turn_off", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "turn_off", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -406,7 +462,7 @@ async def test_toggle(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "toggle", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "toggle", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -422,7 +478,7 @@ async def test_media_pause(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "media_pause", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "media_pause", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -438,7 +494,7 @@ async def test_media_stop(hass: HomeAssistant) -> None:
 
     with patch(mock_func) as mock_call:
         await hass.services.async_call(
-            "media_player", "media_stop", {ATTR_ENTITY_ID: mock_entity_id}
+            "media_player", "media_stop", {TargetKey.ENTITY_ID: mock_entity_id}
         )
         await hass.async_block_till_done()
 
@@ -461,7 +517,10 @@ async def test_select_source(
         await hass.services.async_call(
             "media_player",
             "select_source",
-            {ATTR_ENTITY_ID: mock_entity_id, ATTR_INPUT_SOURCE: MOCK_TITLE_NAME},
+            {
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.SOURCE: MOCK_TITLE_NAME,
+            },
             blocking=True,
         )
 
@@ -485,8 +544,8 @@ async def test_select_source_caps(
             "media_player",
             "select_source",
             {
-                ATTR_ENTITY_ID: mock_entity_id,
-                ATTR_INPUT_SOURCE: MOCK_TITLE_NAME.upper(),
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.SOURCE: MOCK_TITLE_NAME.upper(),
             },
             blocking=True,
         )
@@ -510,7 +569,10 @@ async def test_select_source_id(
         await hass.services.async_call(
             "media_player",
             "select_source",
-            {ATTR_ENTITY_ID: mock_entity_id, ATTR_INPUT_SOURCE: MOCK_TITLE_ID},
+            {
+                TargetKey.ENTITY_ID: mock_entity_id,
+                MediaPlayerServiceArgument.SOURCE: MOCK_TITLE_ID,
+            },
             blocking=True,
         )
 
@@ -525,7 +587,10 @@ async def test_ps4_send_command(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             DOMAIN,
             "send_command",
-            {ATTR_ENTITY_ID: mock_entity_id, ATTR_COMMAND: "ps"},
+            {
+                CommonServiceArgument.ENTITY_ID: mock_entity_id,
+                PS4ServiceArgument.COMMAND: "ps",
+            },
             blocking=True,
         )
 
@@ -538,7 +603,7 @@ async def test_entry_is_unloaded(hass: HomeAssistant) -> None:
         domain=ps4.DOMAIN, data=MOCK_DATA, version=VERSION, entry_id=MOCK_ENTRY_ID
     )
     mock_entity_id = await setup_mock_component(hass, mock_entry)
-    mock_unload = await ps4.async_unload_entry(hass, mock_entry)
+    mock_unload = await hass.config_entries.async_unload(mock_entry.entry_id)
 
     assert mock_unload is True
     assert not hass.data[PS4_DATA].devices
@@ -547,3 +612,74 @@ async def test_entry_is_unloaded(hass: HomeAssistant) -> None:
     assert not hass.data[PS4_DATA].protocol.callbacks
 
     assert hass.states.get(mock_entity_id) is None
+
+
+async def test_title_data_fetched_from_poll(
+    hass: HomeAssistant, patch_get_status: MagicMock
+) -> None:
+    """Test title data is fetched when parsing status in an executor thread."""
+    patch_get_status.return_value = MOCK_STATUS_PLAYING
+
+    mock_result = MagicMock()
+    mock_result.name = MOCK_TITLE_NAME
+    mock_result.cover_art = MOCK_TITLE_ART_URL
+    mock_result.game_type = "not_an_app"
+
+    mock_func = (
+        "homeassistant.components.ps4.media_player"
+        ".pyps4.Ps4Async.async_get_ps_store_data"
+    )
+    with patch(mock_func, return_value=mock_result) as mock_fetch:
+        mock_entity_id = await setup_mock_component(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert len(mock_fetch.mock_calls) == 1
+
+    mock_state = hass.states.get(mock_entity_id)
+    mock_attrs = dict(mock_state.attributes)
+
+    assert mock_state.state == STATE_PLAYING
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) == MOCK_TITLE_NAME
+    )
+    assert (
+        mock_attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MOCK_TITLE_TYPE
+    )
+
+
+async def test_title_data_fetched_before_entity_added(
+    hass: HomeAssistant, patch_get_status: MagicMock
+) -> None:
+    """Test fetching title data before the entity is added does not raise.
+
+    Entities are added with update_before_add, so the first poll runs while the
+    entity has no entity_id yet, and the fetch it starts can finish before the
+    entity is added.
+    """
+    patch_get_status.return_value = MOCK_STATUS_PLAYING
+
+    mock_result = MagicMock()
+    mock_result.name = MOCK_TITLE_NAME
+    mock_result.cover_art = MOCK_TITLE_ART_URL
+    mock_result.game_type = "not_an_app"
+
+    mock_entry = MockConfigEntry(
+        domain=ps4.DOMAIN, data=MOCK_DATA, version=VERSION, entry_id=MOCK_ENTRY_ID
+    )
+    mock_entity = PS4Device(
+        mock_entry,
+        MOCK_NAME,
+        MOCK_HOST,
+        MOCK_REGION,
+        MagicMock(async_get_ps_store_data=AsyncMock(return_value=mock_result)),
+        MOCK_CREDS,
+    )
+    mock_entity.hass = hass
+    assert mock_entity.entity_id is None
+
+    await mock_entity.async_get_title_data(MOCK_TITLE_ID, MOCK_TITLE_NAME)
+
+    # The data is kept, the platform writes it out when the entity is added
+    assert mock_entity.media_title == MOCK_TITLE_NAME
+    assert mock_entity.media_content_type == MediaType.GAME

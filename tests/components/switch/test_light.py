@@ -3,10 +3,11 @@
 import pytest
 
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_SUPPORTED_COLOR_MODES,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
 )
+from homeassistant.components.switch import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -45,13 +46,15 @@ async def test_default_state(hass: HomeAssistant) -> None:
     assert state.attributes.get("color_temp") is None
     assert state.attributes.get("effect_list") is None
     assert state.attributes.get("effect") is None
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.ONOFF]
-    assert state.attributes.get(ATTR_COLOR_MODE) is None
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [ColorMode.ONOFF]
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
 
 
 async def test_light_service_calls(hass: HomeAssistant) -> None:
     """Test service calls to light."""
-    await async_setup_component(hass, "switch", {"switch": [{"platform": "demo"}]})
+    await async_setup_component(hass, DOMAIN, {"switch": [{"platform": "demo"}]})
     await async_setup_component(
         hass,
         "light",
@@ -73,7 +76,9 @@ async def test_light_service_calls(hass: HomeAssistant) -> None:
     assert hass.states.get("switch.decorative_lights").state == "on"
     assert hass.states.get("light.light_switch").state == "on"
     assert (
-        hass.states.get("light.light_switch").attributes.get(ATTR_COLOR_MODE)
+        hass.states.get("light.light_switch").attributes.get(
+            LightEntityStateAttribute.COLOR_MODE
+        )
         == ColorMode.ONOFF
     )
 
@@ -86,7 +91,7 @@ async def test_light_service_calls(hass: HomeAssistant) -> None:
 
 async def test_switch_service_calls(hass: HomeAssistant) -> None:
     """Test service calls to switch."""
-    await async_setup_component(hass, "switch", {"switch": [{"platform": "demo"}]})
+    await async_setup_component(hass, DOMAIN, {"switch": [{"platform": "demo"}]})
     await async_setup_component(
         hass,
         "light",

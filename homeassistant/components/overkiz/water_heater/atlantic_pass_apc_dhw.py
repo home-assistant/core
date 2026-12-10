@@ -1,6 +1,6 @@
 """Support for Atlantic Pass APC DHW."""
 
-from typing import Any, cast
+from typing import Any, cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
 
@@ -11,8 +11,9 @@ from homeassistant.components.water_heater import (
     STATE_PERFORMANCE,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 
 from ..entity import OverkizEntity
 
@@ -20,7 +21,7 @@ from ..entity import OverkizEntity
 class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
     """Representation of Atlantic Pass APC DHW."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         WaterHeaterEntityFeature.TARGET_TEMPERATURE
         | WaterHeaterEntityFeature.OPERATION_MODE
@@ -29,12 +30,13 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
     _attr_operation_list = [STATE_OFF, STATE_HEAT_PUMP, STATE_PERFORMANCE]
 
     @property
-    def target_temperature(self) -> float:
+    @override
+    def native_target_temperature(self) -> float:
         """Return the temperature corresponding to the PRESET."""
         if self.is_boost_mode_on:
             return cast(
                 float,
-                self.executor.select_state(
+                self.device.states.get_value(
                     OverkizState.CORE_COMFORT_TARGET_DWH_TEMPERATURE
                 ),
             )
@@ -42,19 +44,20 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
         if self.is_eco_mode_on:
             return cast(
                 float,
-                self.executor.select_state(
+                self.device.states.get_value(
                     OverkizState.CORE_ECO_TARGET_DWH_TEMPERATURE
                 ),
             )
 
         return cast(
             float,
-            self.executor.select_state(OverkizState.CORE_TARGET_DWH_TEMPERATURE),
+            self.device.states.get_value(OverkizState.CORE_TARGET_DWH_TEMPERATURE),
         )
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new temperature."""
-        temperature = kwargs[ATTR_TEMPERATURE]
+        temperature = kwargs[WaterHeaterServiceArgument.TEMPERATURE]
 
         if self.is_eco_mode_on:
             await self.executor.async_execute_command(
@@ -78,7 +81,7 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
     def is_boost_mode_on(self) -> bool:
         """Return true if boost mode is on."""
         return (
-            self.executor.select_state(OverkizState.CORE_BOOST_ON_OFF)
+            self.device.states.get_value(OverkizState.CORE_BOOST_ON_OFF)
             == OverkizCommandParam.ON
         )
 
@@ -86,19 +89,21 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
     def is_eco_mode_on(self) -> bool:
         """Return true if eco mode is on."""
         return (
-            self.executor.select_state(OverkizState.IO_PASS_APCDWH_MODE)
+            self.device.states.get_value(OverkizState.IO_PASS_APCDWH_MODE)
             == OverkizCommandParam.ECO
         )
 
     @property
+    @override
     def is_away_mode_on(self) -> bool:
         """Return true if away mode is on."""
         return (
-            self.executor.select_state(OverkizState.CORE_DWH_ON_OFF)
+            self.device.states.get_value(OverkizState.CORE_DWH_ON_OFF)
             == OverkizCommandParam.OFF
         )
 
     @property
+    @override
     def current_operation(self) -> str:
         """Return current operation."""
         if self.is_boost_mode_on:
@@ -109,6 +114,7 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
             return STATE_OFF
         return STATE_HEAT_PUMP
 
+    @override
     async def async_set_operation_mode(self, operation_mode: str) -> None:
         """Set new operation mode."""
         boost_state = OverkizCommandParam.OFF
@@ -126,6 +132,7 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
             OverkizCommand.SET_DHW_ON_OFF_STATE, regular_state
         )
 
+    @override
     async def async_turn_away_mode_on(self) -> None:
         """Turn away mode on."""
         await self.executor.async_execute_command(
@@ -135,6 +142,7 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
             OverkizCommand.SET_DHW_ON_OFF_STATE, OverkizCommandParam.OFF
         )
 
+    @override
     async def async_turn_away_mode_off(self) -> None:
         """Turn away mode off."""
         await self.executor.async_execute_command(

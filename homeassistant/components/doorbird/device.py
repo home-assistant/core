@@ -1,7 +1,5 @@
 """Support for DoorBird devices."""
 
-from __future__ import annotations
-
 from collections import defaultdict
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -212,6 +210,22 @@ class ConfiguredDoorBird:
         """Get device slug."""
         return slugify(self._name)
 
+    def event_names_of_type(self, event_type: str) -> list[str]:
+        """Return the configured event names of an event type.
+
+        Models without the schedule API have no descriptions, so fall back to
+        the type a default event name implies.
+        """
+        described = {event.event: event.event_type for event in self.event_descriptions}
+        default_types = dict(DEFAULT_EVENT_TYPES)
+        return [
+            event_name
+            for event, event_name in zip(
+                self.events, self.door_station_events, strict=True
+            )
+            if (described.get(event_name) or default_types.get(event)) == event_type
+        ]
+
     def _get_event_name(self, event: str) -> str:
         return f"{self.slug}_{event}"
 
@@ -252,7 +266,7 @@ class ConfiguredDoorBird:
         return {
             "timestamp": dt_util.utcnow().isoformat(),
             "live_video_url": self._device.live_video_url,
-            "live_image_url": self._device.live_image_url,
+            "live_image_url": self._device.live_image_url(),
             "rtsp_live_video_url": self._device.rtsp_live_video_url,
             "html5_viewer_url": self._device.html5_viewer_url,
             ATTR_ENTITY_ID: self._event_entity_ids.get(event),

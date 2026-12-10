@@ -3,35 +3,15 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE as CLIMATE_ATTR_CURRENT_TEMPERATURE,
-    HVACMode,
-)
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.components.water_heater import (
-    ATTR_CURRENT_TEMPERATURE as WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
-)
-from homeassistant.components.weather import (
-    ATTR_WEATHER_TEMPERATURE,
-    ATTR_WEATHER_TEMPERATURE_UNIT,
-)
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    CONF_ENTITY_ID,
-    UnitOfTemperature,
-)
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
+    TargetSupport,
     TriggerStateDescription,
     arm_trigger,
-    assert_trigger_behavior_any,
+    assert_trigger_behavior_all,
+    assert_trigger_behavior_each,
     assert_trigger_behavior_first,
-    assert_trigger_behavior_last,
-    assert_trigger_gated_by_labs_flag,
     assert_trigger_options_supported,
+    assert_triggers_target_support,
     parametrize_numerical_attribute_changed_trigger_states,
     parametrize_numerical_attribute_crossed_threshold_trigger_states,
     parametrize_numerical_state_value_changed_trigger_states,
@@ -40,11 +20,35 @@ from tests.components.common import (
     target_entities,
 )
 
+from homeassistant.components.climate import (
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    HVACMode,
+)
+from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.temperature.trigger import TRIGGERS
+from homeassistant.components.water_heater import (
+    WaterHeaterCapabilityAttribute,
+    WaterHeaterStateAttribute,
+)
+from homeassistant.components.weather import (
+    WeatherEntityCapabilityAttribute,
+    WeatherEntityStateAttribute,
+)
+from homeassistant.const import EntityStateAttribute, TargetKey, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+
 _SENSOR_UNIT_ATTRIBUTES = {
-    ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+}
+_CLIMATE_UNIT_ATTRIBUTES = {
+    ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+}
+_WATER_HEATER_UNIT_ATTRIBUTES = {
+    WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
 }
 _WEATHER_UNIT_ATTRIBUTES = {
-    ATTR_WEATHER_TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+    WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
 }
 
 
@@ -72,20 +76,6 @@ async def target_weathers(hass: HomeAssistant) -> dict[str, list[str]]:
     return await target_entities(hass, "weather")
 
 
-@pytest.mark.parametrize(
-    "trigger_key",
-    [
-        "temperature.changed",
-        "temperature.crossed_threshold",
-    ],
-)
-async def test_temperature_triggers_gated_by_labs_flag(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, trigger_key: str
-) -> None:
-    """Test the temperature triggers are gated by the labs flag."""
-    await assert_trigger_gated_by_labs_flag(hass, caplog, trigger_key)
-
-
 _CELSIUS_CROSSED_THRESHOLD = {
     "threshold": {
         "type": "above",
@@ -96,7 +86,12 @@ _CELSIUS_CROSSED_THRESHOLD = {
 _CHANGED_THRESHOLD = {"threshold": {"type": "any"}}
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
+_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
+    "changed": TargetSupport.STANDARD,
+    "crossed_threshold": TargetSupport.STANDARD,
+}
+
+
 @pytest.mark.parametrize(
     ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
     [
@@ -121,10 +116,14 @@ async def test_temperature_trigger_options_validation(
     )
 
 
+def test_trigger_target_support() -> None:
+    """Certify the trigger registry matches its declared target support."""
+    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
+
+
 # --- Sensor domain tests (value in state.state) ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("sensor"),
@@ -146,7 +145,7 @@ async def test_temperature_trigger_options_validation(
         ),
     ],
 )
-async def test_temperature_trigger_sensor_behavior_any(
+async def test_temperature_trigger_sensor_behavior_each(
     hass: HomeAssistant,
     target_sensors: dict[str, list[str]],
     trigger_target_config: dict,
@@ -156,8 +155,8 @@ async def test_temperature_trigger_sensor_behavior_any(
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature trigger fires for sensor entities with device_class temperature."""
-    await assert_trigger_behavior_any(
+    """Test trigger fires for sensor entities with device_class temperature."""
+    await assert_trigger_behavior_each(
         hass,
         target_entities=target_sensors,
         trigger_target_config=trigger_target_config,
@@ -169,7 +168,6 @@ async def test_temperature_trigger_sensor_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("sensor"),
@@ -195,7 +193,7 @@ async def test_temperature_trigger_sensor_crossed_threshold_behavior_first(
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature crossed_threshold trigger fires on the first sensor state change."""
+    """Test crossed_threshold trigger fires on first sensor state change."""
     await assert_trigger_behavior_first(
         hass,
         target_entities=target_sensors,
@@ -208,7 +206,6 @@ async def test_temperature_trigger_sensor_crossed_threshold_behavior_first(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("sensor"),
@@ -224,7 +221,7 @@ async def test_temperature_trigger_sensor_crossed_threshold_behavior_first(
         ),
     ],
 )
-async def test_temperature_trigger_sensor_crossed_threshold_behavior_last(
+async def test_temperature_trigger_sensor_crossed_threshold_behavior_all(
     hass: HomeAssistant,
     target_sensors: dict[str, list[str]],
     trigger_target_config: dict,
@@ -234,8 +231,8 @@ async def test_temperature_trigger_sensor_crossed_threshold_behavior_last(
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature crossed_threshold trigger fires when the last sensor changes state."""
-    await assert_trigger_behavior_last(
+    """Test crossed_threshold trigger fires when all sensors have changed state."""
+    await assert_trigger_behavior_all(
         hass,
         target_entities=target_sensors,
         trigger_target_config=trigger_target_config,
@@ -250,7 +247,6 @@ async def test_temperature_trigger_sensor_crossed_threshold_behavior_last(
 # --- Climate domain tests (value in current_temperature attribute) ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("climate"),
@@ -261,18 +257,22 @@ async def test_temperature_trigger_sensor_crossed_threshold_behavior_last(
         *parametrize_numerical_attribute_changed_trigger_states(
             "temperature.changed",
             HVACMode.AUTO,
-            CLIMATE_ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             HVACMode.AUTO,
-            CLIMATE_ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
-async def test_temperature_trigger_climate_behavior_any(
+async def test_temperature_trigger_climate_behavior_each(
     hass: HomeAssistant,
     target_climates: dict[str, list[str]],
     trigger_target_config: dict,
@@ -283,7 +283,7 @@ async def test_temperature_trigger_climate_behavior_any(
     states: list[TriggerStateDescription],
 ) -> None:
     """Test temperature trigger fires for climate entities."""
-    await assert_trigger_behavior_any(
+    await assert_trigger_behavior_each(
         hass,
         target_entities=target_climates,
         trigger_target_config=trigger_target_config,
@@ -295,7 +295,6 @@ async def test_temperature_trigger_climate_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("climate"),
@@ -306,8 +305,10 @@ async def test_temperature_trigger_climate_behavior_any(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             HVACMode.AUTO,
-            CLIMATE_ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
@@ -321,7 +322,7 @@ async def test_temperature_trigger_climate_crossed_threshold_behavior_first(
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature crossed_threshold trigger fires on the first climate state change."""
+    """Test crossed_threshold trigger fires on first climate state change."""
     await assert_trigger_behavior_first(
         hass,
         target_entities=target_climates,
@@ -334,7 +335,6 @@ async def test_temperature_trigger_climate_crossed_threshold_behavior_first(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("climate"),
@@ -345,12 +345,14 @@ async def test_temperature_trigger_climate_crossed_threshold_behavior_first(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             HVACMode.AUTO,
-            CLIMATE_ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
-async def test_temperature_trigger_climate_crossed_threshold_behavior_last(
+async def test_temperature_trigger_climate_crossed_threshold_behavior_all(
     hass: HomeAssistant,
     target_climates: dict[str, list[str]],
     trigger_target_config: dict,
@@ -360,8 +362,8 @@ async def test_temperature_trigger_climate_crossed_threshold_behavior_last(
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature crossed_threshold trigger fires when the last climate changes state."""
-    await assert_trigger_behavior_last(
+    """Test crossed_threshold trigger fires when all climate entities have changed state."""
+    await assert_trigger_behavior_all(
         hass,
         target_entities=target_climates,
         trigger_target_config=trigger_target_config,
@@ -376,7 +378,6 @@ async def test_temperature_trigger_climate_crossed_threshold_behavior_last(
 # --- Water heater domain tests (value in current_temperature attribute) ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("water_heater"),
@@ -387,18 +388,22 @@ async def test_temperature_trigger_climate_crossed_threshold_behavior_last(
         *parametrize_numerical_attribute_changed_trigger_states(
             "temperature.changed",
             "eco",
-            WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "eco",
-            WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
-async def test_temperature_trigger_water_heater_behavior_any(
+async def test_temperature_trigger_water_heater_behavior_each(
     hass: HomeAssistant,
     target_water_heaters: dict[str, list[str]],
     trigger_target_config: dict,
@@ -409,7 +414,7 @@ async def test_temperature_trigger_water_heater_behavior_any(
     states: list[TriggerStateDescription],
 ) -> None:
     """Test temperature trigger fires for water_heater entities."""
-    await assert_trigger_behavior_any(
+    await assert_trigger_behavior_each(
         hass,
         target_entities=target_water_heaters,
         trigger_target_config=trigger_target_config,
@@ -421,7 +426,6 @@ async def test_temperature_trigger_water_heater_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("water_heater"),
@@ -432,8 +436,10 @@ async def test_temperature_trigger_water_heater_behavior_any(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "eco",
-            WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
@@ -447,7 +453,7 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_first
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature crossed_threshold trigger fires on the first water_heater state change."""
+    """Test crossed_threshold fires on first water_heater state change."""
     await assert_trigger_behavior_first(
         hass,
         target_entities=target_water_heaters,
@@ -460,7 +466,6 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_first
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("water_heater"),
@@ -471,12 +476,14 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_first
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "eco",
-            WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
-async def test_temperature_trigger_water_heater_crossed_threshold_behavior_last(
+async def test_temperature_trigger_water_heater_crossed_threshold_behavior_all(
     hass: HomeAssistant,
     target_water_heaters: dict[str, list[str]],
     trigger_target_config: dict,
@@ -486,8 +493,8 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_last(
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature crossed_threshold trigger fires when the last water_heater changes state."""
-    await assert_trigger_behavior_last(
+    """Test crossed_threshold fires when all water_heater entities have changed state."""
+    await assert_trigger_behavior_all(
         hass,
         target_entities=target_water_heaters,
         trigger_target_config=trigger_target_config,
@@ -502,7 +509,6 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_last(
 # --- Weather domain tests (value in temperature attribute) ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("weather"),
@@ -513,20 +519,22 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_last(
         *parametrize_numerical_attribute_changed_trigger_states(
             "temperature.changed",
             "sunny",
-            ATTR_WEATHER_TEMPERATURE,
+            WeatherEntityStateAttribute.TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
             unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "sunny",
-            ATTR_WEATHER_TEMPERATURE,
+            WeatherEntityStateAttribute.TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
             unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
-async def test_temperature_trigger_weather_behavior_any(
+async def test_temperature_trigger_weather_behavior_each(
     hass: HomeAssistant,
     target_weathers: dict[str, list[str]],
     trigger_target_config: dict,
@@ -537,7 +545,7 @@ async def test_temperature_trigger_weather_behavior_any(
     states: list[TriggerStateDescription],
 ) -> None:
     """Test temperature trigger fires for weather entities."""
-    await assert_trigger_behavior_any(
+    await assert_trigger_behavior_each(
         hass,
         target_entities=target_weathers,
         trigger_target_config=trigger_target_config,
@@ -549,7 +557,6 @@ async def test_temperature_trigger_weather_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("weather"),
@@ -560,9 +567,10 @@ async def test_temperature_trigger_weather_behavior_any(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "sunny",
-            ATTR_WEATHER_TEMPERATURE,
+            WeatherEntityStateAttribute.TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
             unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
@@ -576,7 +584,7 @@ async def test_temperature_trigger_weather_crossed_threshold_behavior_first(
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature crossed_threshold trigger fires on the first weather state change."""
+    """Test crossed_threshold trigger fires on first weather state change."""
     await assert_trigger_behavior_first(
         hass,
         target_entities=target_weathers,
@@ -589,7 +597,6 @@ async def test_temperature_trigger_weather_crossed_threshold_behavior_first(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("weather"),
@@ -600,13 +607,14 @@ async def test_temperature_trigger_weather_crossed_threshold_behavior_first(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "sunny",
-            ATTR_WEATHER_TEMPERATURE,
+            WeatherEntityStateAttribute.TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
             unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
+            attribute_required=True,
         ),
     ],
 )
-async def test_temperature_trigger_weather_crossed_threshold_behavior_last(
+async def test_temperature_trigger_weather_crossed_threshold_behavior_all(
     hass: HomeAssistant,
     target_weathers: dict[str, list[str]],
     trigger_target_config: dict,
@@ -616,8 +624,8 @@ async def test_temperature_trigger_weather_crossed_threshold_behavior_last(
     trigger_options: dict[str, Any],
     states: list[TriggerStateDescription],
 ) -> None:
-    """Test temperature crossed_threshold trigger fires when the last weather changes state."""
-    await assert_trigger_behavior_last(
+    """Test crossed_threshold fires when all weather entities have changed state."""
+    await assert_trigger_behavior_all(
         hass,
         target_entities=target_weathers,
         trigger_target_config=trigger_target_config,
@@ -632,11 +640,10 @@ async def test_temperature_trigger_weather_crossed_threshold_behavior_last(
 # --- Unit conversion tests ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
     hass: HomeAssistant,
 ) -> None:
-    """Test temperature trigger converts sensor value from °C to °F for threshold comparison."""
+    """Test trigger converts sensor value from C to F for comparison."""
     calls: list[str] = []
     entity_id = "sensor.test_temp"
 
@@ -645,8 +652,8 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
         entity_id,
         "20",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -660,7 +667,7 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
                 "value": {"number": 70, "unit_of_measurement": "°F"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -669,8 +676,8 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
         entity_id,
         "20",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -681,8 +688,8 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
         entity_id,
         "22",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -690,11 +697,10 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
     calls.clear()
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
     hass: HomeAssistant,
 ) -> None:
-    """Test temperature trigger converts sensor value from °F to °C for threshold comparison."""
+    """Test trigger converts sensor value from F to C for comparison."""
     calls: list[str] = []
     entity_id = "sensor.test_temp"
 
@@ -703,8 +709,8 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
         entity_id,
         "70",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -718,7 +724,7 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
                 "value": {"number": 25, "unit_of_measurement": "°C"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -727,8 +733,8 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
         entity_id,
         "70",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -739,8 +745,8 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
         entity_id,
         "80",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -748,7 +754,6 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
     calls.clear()
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 async def test_temperature_trigger_unit_conversion_changed(
     hass: HomeAssistant,
 ) -> None:
@@ -756,13 +761,14 @@ async def test_temperature_trigger_unit_conversion_changed(
     calls: list[str] = []
     entity_id = "sensor.test_temp"
 
-    # Sensor reports in °C, trigger configured in °F: above 68°F (20°C), below 77°F (25°C)
+    # Sensor reports in C, trigger configured in F:
+    # above 68F (20C), below 77F (25C)
     hass.states.async_set(
         entity_id,
         "18",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -777,7 +783,7 @@ async def test_temperature_trigger_unit_conversion_changed(
                 "value_max": {"number": 77, "unit_of_measurement": "°F"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -786,8 +792,8 @@ async def test_temperature_trigger_unit_conversion_changed(
         entity_id,
         "19",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -798,8 +804,8 @@ async def test_temperature_trigger_unit_conversion_changed(
         entity_id,
         "22",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -811,15 +817,14 @@ async def test_temperature_trigger_unit_conversion_changed(
         entity_id,
         "26",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
     assert len(calls) == 0
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 async def test_temperature_trigger_unit_conversion_weather(
     hass: HomeAssistant,
 ) -> None:
@@ -827,13 +832,14 @@ async def test_temperature_trigger_unit_conversion_weather(
     calls: list[str] = []
     entity_id = "weather.test"
 
-    # Weather reports temperature in °F, trigger configured in °C with threshold above 25°C
+    # Weather reports in F, trigger configured in C with threshold
+    # above 25C
     hass.states.async_set(
         entity_id,
         "sunny",
         {
-            ATTR_WEATHER_TEMPERATURE: 70,
-            ATTR_WEATHER_TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WeatherEntityStateAttribute.TEMPERATURE: 70,
+            WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -847,7 +853,7 @@ async def test_temperature_trigger_unit_conversion_weather(
                 "value": {"number": 25, "unit_of_measurement": "°C"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -856,8 +862,8 @@ async def test_temperature_trigger_unit_conversion_weather(
         entity_id,
         "sunny",
         {
-            ATTR_WEATHER_TEMPERATURE: 70,
-            ATTR_WEATHER_TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WeatherEntityStateAttribute.TEMPERATURE: 70,
+            WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -868,10 +874,88 @@ async def test_temperature_trigger_unit_conversion_weather(
         entity_id,
         "sunny",
         {
-            ATTR_WEATHER_TEMPERATURE: 80,
-            ATTR_WEATHER_TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WeatherEntityStateAttribute.TEMPERATURE: 80,
+            WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
     assert len(calls) == 1
     calls.clear()
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "state", "temperature_attribute", "unit_attribute"),
+    [
+        pytest.param(
+            "climate.test",
+            HVACMode.AUTO,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT,
+            id="climate",
+        ),
+        pytest.param(
+            "water_heater.test",
+            "eco",
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT,
+            id="water_heater",
+        ),
+    ],
+)
+async def test_temperature_trigger_unit_conversion_temperature_unit_attribute(
+    hass: HomeAssistant,
+    entity_id: str,
+    state: str,
+    temperature_attribute: str,
+    unit_attribute: str,
+) -> None:
+    """Test the trigger uses the temperature_unit attribute, not the system unit."""
+    calls: list[str] = []
+
+    # The system unit is °C, the entity reports in °F
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            temperature_attribute: 70,
+            unit_attribute: UnitOfTemperature.FAHRENHEIT,
+        },
+    )
+    await hass.async_block_till_done()
+
+    await arm_trigger(
+        hass,
+        "temperature.crossed_threshold",
+        {
+            "threshold": {
+                "type": "above",
+                "value": {"number": 25, "unit_of_measurement": "°C"},
+            }
+        },
+        {TargetKey.ENTITY_ID: [entity_id]},
+        calls,
+    )
+
+    # 70°F = 21.1°C, below 25°C - should NOT trigger
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            temperature_attribute: 70,
+            unit_attribute: UnitOfTemperature.FAHRENHEIT,
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    # 80°F = 26.7°C, above 25°C - should trigger
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            temperature_attribute: 80,
+            unit_attribute: UnitOfTemperature.FAHRENHEIT,
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 1

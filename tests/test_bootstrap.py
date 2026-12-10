@@ -3,31 +3,15 @@
 import asyncio
 from collections.abc import Generator, Iterable
 import contextlib
-import glob
-import logging
 import os
+from pathlib import Path
 import sys
+from time import monotonic
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from syrupy.assertion import SnapshotAssertion
-
-from homeassistant import bootstrap, config as config_util, core, loader, runner
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    BASE_PLATFORMS,
-    CONF_DEBUG,
-    SIGNAL_BOOTSTRAP_INTEGRATIONS,
-)
-from homeassistant.core import CoreState, HomeAssistant, async_get_hass, callback
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.translation import async_translations_loaded
-from homeassistant.helpers.typing import ConfigType
-from homeassistant.loader import Integration
-
-from .common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     MockModule,
     MockPlatform,
@@ -36,19 +20,31 @@ from .common import (
     mock_integration,
     mock_platform,
 )
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant import bootstrap, config as config_util, core, loader, runner
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import BASE_PLATFORMS, CONF_DEBUG
+from homeassistant.core import CoreState, HomeAssistant, async_get_hass, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import bootstrap_progress
+from homeassistant.helpers.translation import async_translations_loaded
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import Integration
 
 VERSION_PATH = os.path.join(get_test_config_dir(), config_util.VERSION_FILE)
 
-CONFIG_LOG_FILE = get_test_config_dir("home-assistant.log")
-ARG_LOG_FILE = "test.log"
 
-
-def cleanup_log_files() -> None:
-    """Remove all log files."""
-    for f in glob.glob(f"{CONFIG_LOG_FILE}*"):
-        os.remove(f)
-    for f in glob.glob(f"{ARG_LOG_FILE}*"):
-        os.remove(f)
+@pytest.fixture
+def config_log_file(
+    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Isolate the default and relative log paths for this test."""
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    hass.config.config_dir = str(config_dir)
+    monkeypatch.chdir(tmp_path)
+    return config_dir / "home-assistant.log"
 
 
 @pytest.fixture(autouse=True)
@@ -73,11 +69,16 @@ def disable_block_async_io(disable_block_async_io):
     """Disable the loop protection from block_async_io after each test."""
 
 
+@pytest.fixture(autouse=True)
+def disable_block_shared_serial(disable_block_shared_serial: None) -> None:
+    """Restore pyserial after each test."""
+
+
 @pytest.fixture(scope="module", autouse=True)
 def mock_http_start_stop() -> Generator[None]:
     """Mock HTTP start and stop."""
     with (
-        patch("homeassistant.components.http.start_http_server_and_save_config"),
+        patch("homeassistant.components.http.HomeAssistantHTTP.start"),
         patch("homeassistant.components.http.HomeAssistantHTTP.stop"),
     ):
         yield
@@ -94,14 +95,9 @@ async def test_home_assistant_core_config_validation(hass: HomeAssistant) -> Non
 
 
 async def test_async_enable_logging(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, config_log_file: Path
 ) -> None:
     """Test to ensure logging is migrated to the queue handlers."""
-
-    # Ensure we start with a clean slate
-    cleanup_log_files()
-    assert len(glob.glob(CONFIG_LOG_FILE)) == 0
-    assert len(glob.glob(ARG_LOG_FILE)) == 0
 
     with (
         patch("logging.getLogger"),
@@ -115,7 +111,7 @@ async def test_async_enable_logging(
     ):
         await bootstrap.async_enable_logging(hass)
         mock_async_activate_log_queue_handler.assert_called_once()
-        assert len(glob.glob(CONFIG_LOG_FILE)) > 0
+        assert config_log_file.is_file()
 
         mock_async_activate_log_queue_handler.reset_mock()
         await bootstrap.async_enable_logging(
@@ -124,57 +120,93 @@ async def test_async_enable_logging(
             log_file="test.log",
         )
         mock_async_activate_log_queue_handler.assert_called_once()
-        assert len(glob.glob(ARG_LOG_FILE)) > 0
+        assert Path("test.log").is_file()
 
     assert "Error rolling over log file" in caplog.text
 
-    cleanup_log_files()
-
 
 @pytest.mark.parametrize(
-    ("extra_env", "log_file_count", "old_log_file_count"),
-    [({}, 0, 1), ({"HA_DUPLICATE_LOG_FILE": "1"}, 1, 0)],
+    ("env", "log_file_enabled", "data_logging_disabled_reason"),
+    [
+        pytest.param(
+            {"SUPERVISOR": "1"},
+            False,
+            None,
+            id="supervisor",
+        ),
+        pytest.param(
+            {"SUPERVISOR": "1", "HA_DUPLICATE_LOG_FILE": "1"},
+            True,
+            None,
+            id="supervisor-duplicate-log-file",
+        ),
+        pytest.param(
+            {"HA_DISABLE_LOG_FILE": "1"},
+            False,
+            "environment",
+            id="disable-log-file",
+        ),
+        pytest.param(
+            {"HA_DISABLE_LOG_FILE": "0"},
+            True,
+            None,
+            id="disable-log-file-false",
+        ),
+        pytest.param(
+            {"HA_DISABLE_LOG_FILE": "invalid"},
+            True,
+            None,
+            id="disable-log-file-invalid",
+        ),
+    ],
 )
-async def test_async_enable_logging_supervisor(
+async def test_async_enable_logging_log_file_disable_control(
     hass: HomeAssistant,
-    caplog: pytest.LogCaptureFixture,
-    extra_env: dict[str, str],
-    log_file_count: int,
-    old_log_file_count: int,
+    monkeypatch: pytest.MonkeyPatch,
+    env: dict[str, str],
+    config_log_file: Path,
+    log_file_enabled: bool,
+    data_logging_disabled_reason: str | None,
 ) -> None:
-    """Test to ensure the default log file is not created on Supervisor installations."""
+    """Test the default log file disable controls."""
+    old_log_file = config_log_file.with_suffix(".log.old")
+    data_logging = str(config_log_file) if log_file_enabled else None
 
-    # Ensure we start with a clean slate
-    cleanup_log_files()
-    assert len(glob.glob(CONFIG_LOG_FILE)) == 0
-    assert len(glob.glob(ARG_LOG_FILE)) == 0
+    for env_var in ("SUPERVISOR", "HA_DUPLICATE_LOG_FILE", "HA_DISABLE_LOG_FILE"):
+        monkeypatch.delenv(env_var, raising=False)
+    for env_var, value in env.items():
+        monkeypatch.setenv(env_var, value)
 
     with (
-        patch.dict(os.environ, {"SUPERVISOR": "1", **extra_env}),
         patch(
             "homeassistant.bootstrap.async_activate_log_queue_handler"
         ) as mock_async_activate_log_queue_handler,
         patch("logging.getLogger"),
     ):
         await bootstrap.async_enable_logging(hass)
-        assert len(glob.glob(CONFIG_LOG_FILE)) == log_file_count
+        assert config_log_file.is_file() is log_file_enabled
+        assert not old_log_file.exists()
+        assert hass.data.get(bootstrap.DATA_LOGGING) == data_logging
+        assert (
+            hass.data.get(bootstrap.DATA_LOGGING_DISABLED_REASON)
+            == data_logging_disabled_reason
+        )
+        assert hass.config.as_dict()["logging"] == {
+            "log_file_disabled_reason": data_logging_disabled_reason,
+        }
         mock_async_activate_log_queue_handler.assert_called_once()
         mock_async_activate_log_queue_handler.reset_mock()
 
-        # Check that if the log file exists, it is renamed
-        def write_log_file():
-            with open(
-                get_test_config_dir("home-assistant.log"), "w", encoding="utf8"
-            ) as f:
-                f.write("test")
-
-        await hass.async_add_executor_job(write_log_file)
-        assert len(glob.glob(CONFIG_LOG_FILE)) == 1
-        assert len(glob.glob(f"{CONFIG_LOG_FILE}.old")) == 0
-
+        # Simulate a log left by a previous run.
+        await hass.async_add_executor_job(config_log_file.touch)
         await bootstrap.async_enable_logging(hass)
-        assert len(glob.glob(CONFIG_LOG_FILE)) == log_file_count
-        assert len(glob.glob(f"{CONFIG_LOG_FILE}.old")) == old_log_file_count
+        assert config_log_file.is_file() is log_file_enabled
+        assert old_log_file.is_file() is not log_file_enabled
+        assert hass.data.get(bootstrap.DATA_LOGGING) == data_logging
+        assert (
+            hass.data.get(bootstrap.DATA_LOGGING_DISABLED_REASON)
+            == data_logging_disabled_reason
+        )
         mock_async_activate_log_queue_handler.assert_called_once()
         mock_async_activate_log_queue_handler.reset_mock()
 
@@ -184,10 +216,9 @@ async def test_async_enable_logging_supervisor(
             log_file="test.log",
         )
         mock_async_activate_log_queue_handler.assert_called_once()
-        # Even on Supervisor, the log file should be created if it is explicitly specified
-        assert len(glob.glob(ARG_LOG_FILE)) > 0
-
-    cleanup_log_files()
+        # The log file should be created if it is explicitly specified.
+        assert Path("test.log").is_file()
+        assert bootstrap.DATA_LOGGING in hass.data
 
 
 async def test_load_hassio(hass: HomeAssistant) -> None:
@@ -221,8 +252,6 @@ async def test_config_does_not_turn_off_debug(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_asyncio_debug_on_turns_hass_debug_on(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
 ) -> None:
@@ -280,7 +309,7 @@ async def test_setting_up_empty_config(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test default integrations are set up with empty config."""
-    await bootstrap._async_set_up_integrations(hass, {})
+    await bootstrap._async_set_up_integrations(hass, {}, monotonic())
 
     assert all(
         domain in hass.config.components for domain in bootstrap.DEFAULT_INTEGRATIONS
@@ -295,7 +324,7 @@ async def test_setting_up_config(
 ) -> None:
     """Test we set up domains in config."""
     await bootstrap._async_set_up_integrations(
-        hass, {"group hello": {}, "homeassistant": {}}
+        hass, {"group hello": {}, "homeassistant": {}}, monotonic()
     )
 
     assert "group" in hass.config.components
@@ -341,7 +370,9 @@ async def test_setup_after_deps_all_present(hass: HomeAssistant) -> None:
         "homeassistant.components.logger.async_setup", gen_domain_setup("logger")
     ):
         await bootstrap._async_set_up_integrations(
-            hass, {"root": {}, "first_dep": {}, "second_dep": {}, "logger": {}}
+            hass,
+            {"root": {}, "first_dep": {}, "second_dep": {}, "logger": {}},
+            monotonic(),
         )
 
     assert "root" in hass.config.components
@@ -389,7 +420,7 @@ async def test_setup_after_deps_in_stage_1(hass: HomeAssistant) -> None:
     )
 
     await bootstrap._async_set_up_integrations(
-        hass, {"cloud": {}, "normal_integration": {}, "an_after_dep": {}}
+        hass, {"cloud": {}, "normal_integration": {}, "an_after_dep": {}}, monotonic()
     )
 
     assert "normal_integration" in hass.config.components
@@ -462,7 +493,7 @@ async def test_setup_after_deps_manifests_are_loaded_even_if_not_setup(
     )
 
     await bootstrap._async_set_up_integrations(
-        hass, {"cloud": {}, "normal_integration": {}}
+        hass, {"cloud": {}, "normal_integration": {}}, monotonic()
     )
 
     assert "normal_integration" in hass.config.components
@@ -546,6 +577,7 @@ async def test_setup_frontend_before_recorder(hass: HomeAssistant) -> None:
             "normal_integration": {},
             "an_after_dep": {},
         },
+        monotonic(),
     )
 
     assert "frontend" in hass.config.components
@@ -553,9 +585,11 @@ async def test_setup_frontend_before_recorder(hass: HomeAssistant) -> None:
     assert "recorder" in hass.config.components
     assert "http" in hass.config.components
 
-    assert order == [
-        "http",
-        "an_after_dep",
+    # http (a dependency) and an_after_dep (an after_dependency) are both set
+    # up in the frontend substage of stage 0; their relative order depends on
+    # set iteration order and is not guaranteed.
+    assert set(order[:2]) == {"http", "an_after_dep"}
+    assert order[2:] == [
         "frontend",
         "recorder",
         "normal_integration",
@@ -603,7 +637,9 @@ async def test_setup_after_deps_via_platform(hass: HomeAssistant) -> None:
     hass.bus.async_listen_once("component_loaded", continue_loading)
 
     await bootstrap._async_set_up_integrations(
-        hass, {"light": {"platform": "platform_int"}, "after_dep_of_platform_int": {}}
+        hass,
+        {"light": {"platform": "platform_int"}, "after_dep_of_platform_int": {}},
+        monotonic(),
     )
 
     assert "light" in hass.config.components
@@ -644,7 +680,9 @@ async def test_setup_after_deps_not_trigger_load(hass: HomeAssistant) -> None:
         ),
     )
 
-    await bootstrap._async_set_up_integrations(hass, {"root": {}, "second_dep": {}})
+    await bootstrap._async_set_up_integrations(
+        hass, {"root": {}, "second_dep": {}}, monotonic()
+    )
 
     assert "root" in hass.config.components
     assert "first_dep" not in hass.config.components
@@ -676,22 +714,13 @@ async def test_setup_after_deps_not_present(hass: HomeAssistant) -> None:
     )
 
     await bootstrap._async_set_up_integrations(
-        hass, {"root": {}, "first_dep": {}, "second_dep": {}}
+        hass, {"root": {}, "first_dep": {}, "second_dep": {}}, monotonic()
     )
 
     assert "root" in hass.config.components
     assert "first_dep" not in hass.config.components
     assert "second_dep" in hass.config.components
     assert order == ["root", "second_dep"]
-
-
-@pytest.fixture
-def mock_is_virtual_env() -> Generator[Mock]:
-    """Mock is_virtual_env."""
-    with patch(
-        "homeassistant.bootstrap.is_virtual_env", return_value=False
-    ) as is_virtual_env:
-        yield is_virtual_env
 
 
 @pytest.fixture
@@ -702,19 +731,10 @@ def mock_enable_logging() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_mount_local_lib_path() -> Generator[AsyncMock]:
-    """Mock enable logging."""
-    with patch(
-        "homeassistant.bootstrap.async_mount_local_lib_path"
-    ) as mount_local_lib_path:
-        yield mount_local_lib_path
-
-
-@pytest.fixture
 def mock_process_ha_config_upgrade() -> Generator[Mock]:
     """Mock enable logging."""
     with patch(
-        "homeassistant.config.process_ha_config_upgrade"
+        "homeassistant.config.process_ha_config_upgrade", return_value=None
     ) as process_ha_config_upgrade:
         yield process_ha_config_upgrade
 
@@ -732,8 +752,6 @@ def mock_ensure_config_exists() -> Generator[AsyncMock]:
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_setup_hass(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
     caplog: pytest.LogCaptureFixture,
@@ -744,7 +762,7 @@ async def test_setup_hass(
     log_file = Mock()
     log_no_color = Mock()
 
-    with patch.object(bootstrap, "LOG_SLOW_STARTUP_INTERVAL", 5000):
+    with patch.object(bootstrap_progress, "LOG_SLOW_STARTUP_INTERVAL", 5000):
         hass = await bootstrap.async_setup_hass(
             runner.RuntimeConfig(
                 config_dir=get_test_config_dir(),
@@ -771,9 +789,9 @@ async def test_setup_hass(
         log_file,
         log_no_color,
     )
-    assert len(mock_mount_local_lib_path.mock_calls) == 1
     assert len(mock_ensure_config_exists.mock_calls) == 1
     assert len(mock_process_ha_config_upgrade.mock_calls) == 1
+    assert config_util.DATA_PREVIOUS_VERSION not in hass.data
 
     # debug in RuntimeConfig should set it it in hass.config
     assert hass.config.debug is True
@@ -782,11 +800,30 @@ async def test_setup_hass(
 
 
 @pytest.mark.parametrize("hass_config", [{"browser": {}, "frontend": {}}])
+@pytest.mark.usefixtures(
+    "mock_hass_config", "mock_enable_logging", "mock_ensure_config_exists"
+)
+async def test_setup_hass_keeps_previous_version(
+    mock_process_ha_config_upgrade: Mock,
+) -> None:
+    """Test the version that ran before an update is kept for the trigger."""
+    mock_process_ha_config_upgrade.return_value = "2026.9.4"
+
+    hass = await bootstrap.async_setup_hass(
+        runner.RuntimeConfig(
+            config_dir=get_test_config_dir(),
+            skip_pip=True,
+            recovery_mode=False,
+        ),
+    )
+
+    assert hass.data[config_util.DATA_PREVIOUS_VERSION] == "2026.9.4"
+
+
+@pytest.mark.parametrize("hass_config", [{"browser": {}, "frontend": {}}])
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_setup_hass_takes_longer_than_log_slow_startup(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
     caplog: pytest.LogCaptureFixture,
@@ -802,8 +839,8 @@ async def test_setup_hass_takes_longer_than_log_slow_startup(
         return True
 
     with (
-        patch.object(bootstrap, "LOG_SLOW_STARTUP_INTERVAL", 0.005),
-        patch.object(bootstrap, "SLOW_STARTUP_CHECK_INTERVAL", 0.005),
+        patch.object(bootstrap_progress, "LOG_SLOW_STARTUP_INTERVAL", 0.005),
+        patch.object(bootstrap_progress, "SLOW_STARTUP_CHECK_INTERVAL", 0.005),
         patch(
             "homeassistant.components.frontend.async_setup",
             side_effect=_async_setup_that_blocks_startup,
@@ -826,8 +863,6 @@ async def test_setup_hass_takes_longer_than_log_slow_startup(
 
 async def test_setup_hass_invalid_yaml(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
 ) -> None:
@@ -848,13 +883,10 @@ async def test_setup_hass_invalid_yaml(
         )
 
     assert "recovery_mode" in hass.config.components
-    assert len(mock_mount_local_lib_path.mock_calls) == 0
 
 
 async def test_setup_hass_config_dir_nonexistent(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
 ) -> None:
@@ -879,8 +911,6 @@ async def test_setup_hass_config_dir_nonexistent(
 
 async def test_setup_hass_recovery_mode(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
 ) -> None:
@@ -910,18 +940,18 @@ async def test_setup_hass_recovery_mode(
     mock_hass.assert_called_once()
 
     assert "recovery_mode" in hass.config.components
-    assert len(mock_mount_local_lib_path.mock_calls) == 0
 
     # Validate we didn't try to set up config entry.
     assert "browser" not in hass.config.components
     assert len(browser_setup.mock_calls) == 0
 
+    # Downloading custom integrations is the last thing recovery mode needs
+    assert "marketplace" not in hass.config.components
+
 
 @pytest.mark.parametrize("domain", ["cloud", "backup"])
 async def test_setup_hass_recovery_mode_with_failing_integration(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
     domain: str,
@@ -950,8 +980,6 @@ async def test_setup_hass_recovery_mode_with_failing_integration(
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_setup_hass_safe_mode(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
     caplog: pytest.LogCaptureFixture,
@@ -985,8 +1013,6 @@ async def test_setup_hass_safe_mode(
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_setup_hass_recovery_mode_and_safe_mode(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
     caplog: pytest.LogCaptureFixture,
@@ -1018,21 +1044,29 @@ async def test_setup_hass_recovery_mode_and_safe_mode(
 
 
 @pytest.mark.parametrize("hass_config", [{"frontend": {}}])
+@pytest.mark.parametrize(
+    "storage_key",
+    [
+        # Loading the entity registry waits for the device registry
+        "core.device_registry",
+        # Loading restore state waits for the entity registry
+        "core.entity_registry",
+    ],
+)
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_storage_version_too_new_triggers_recovery_mode(
     hass_storage: dict[str, Any],
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
     caplog: pytest.LogCaptureFixture,
+    storage_key: str,
 ) -> None:
     """Test that a storage file with a newer major version triggers recovery mode."""
-    hass_storage["core.entity_registry"] = {
+    hass_storage[storage_key] = {
         "version": 99,
         "minor_version": 1,
-        "key": "core.entity_registry",
+        "key": storage_key,
         "data": {},
     }
 
@@ -1052,7 +1086,7 @@ async def test_storage_version_too_new_triggers_recovery_mode(
     assert hass.config.recovery_mode is True
     assert "recovery_mode" in hass.config.components
     assert (
-        "Storage file core.entity_registry was created"
+        f"Storage file {storage_key} was created"
         " by a newer version of Home Assistant" in caplog.text
     )
 
@@ -1061,8 +1095,6 @@ async def test_storage_version_too_new_triggers_recovery_mode(
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_setup_hass_invalid_core_config(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
 ) -> None:
@@ -1100,8 +1132,6 @@ async def test_setup_hass_invalid_core_config(
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_setup_recovery_mode_if_no_frontend(
     mock_enable_logging: AsyncMock,
-    mock_is_virtual_env: Mock,
-    mock_mount_local_lib_path: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
 ) -> None:
@@ -1128,70 +1158,6 @@ async def test_setup_recovery_mode_if_no_frontend(
     assert hass.config.skip_pip
     assert hass.config.internal_url == "http://192.168.1.100:8123"
     assert hass.config.external_url == "https://abcdef.ui.nabu.casa"
-
-
-@pytest.mark.parametrize("load_registries", [False])
-@patch("homeassistant.bootstrap.DEFAULT_INTEGRATIONS", set())
-async def test_empty_integrations_list_is_only_sent_at_the_end_of_bootstrap(
-    hass: HomeAssistant,
-) -> None:
-    """Test empty integrations list is only sent at the end of bootstrap."""
-    # setup times only tracked when not running
-    hass.set_state(CoreState.not_running)
-
-    order = []
-
-    def gen_domain_setup(domain):
-        async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-            order.append(domain)
-            await asyncio.sleep(0.05)
-
-            async def _background_task():
-                await asyncio.sleep(0.1)
-
-            await hass.async_create_task(_background_task())
-            return True
-
-        return async_setup
-
-    mock_integration(
-        hass,
-        MockModule(
-            domain="normal_integration",
-            async_setup=gen_domain_setup("normal_integration"),
-            partial_manifest={"after_dependencies": ["an_after_dep"]},
-        ),
-    )
-    mock_integration(
-        hass,
-        MockModule(
-            domain="an_after_dep",
-            async_setup=gen_domain_setup("an_after_dep"),
-        ),
-    )
-
-    integrations = []
-
-    @callback
-    def _bootstrap_integrations(data):
-        integrations.append(data)
-
-    async_dispatcher_connect(
-        hass, SIGNAL_BOOTSTRAP_INTEGRATIONS, _bootstrap_integrations
-    )
-    with patch.object(bootstrap, "SLOW_STARTUP_CHECK_INTERVAL", 0.025):
-        await bootstrap._async_set_up_integrations(
-            hass, {"normal_integration": {}, "an_after_dep": {}}
-        )
-        await hass.async_block_till_done()
-
-    assert integrations[0] != {}
-    assert "an_after_dep" in integrations[0]
-    assert integrations[-2] != {}
-    assert integrations[-1] == {}
-
-    assert "normal_integration" in hass.config.components
-    assert order == ["an_after_dep", "normal_integration"]
 
 
 @pytest.mark.parametrize("load_registries", [False])
@@ -1223,7 +1189,9 @@ async def test_warning_logged_on_wrap_up_timeout(
     )
 
     with patch.object(bootstrap, "WRAP_UP_TIMEOUT", 0):
-        await bootstrap._async_set_up_integrations(hass, {"normal_integration": {}})
+        await bootstrap._async_set_up_integrations(
+            hass, {"normal_integration": {}}, monotonic()
+        )
 
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
@@ -1238,13 +1206,16 @@ async def test_tasks_logged_that_block_stage_1(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test we log tasks that delay stage 1 startup."""
+    task: asyncio.Task | None = None
 
     def gen_domain_setup(domain):
         async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-            async def _not_marked_background_task():
-                await asyncio.sleep(0.2)
+            nonlocal task
 
-            hass.async_create_task(_not_marked_background_task())
+            async def _not_marked_background_task():
+                await hass.loop.create_future()
+
+            task = hass.async_create_task(_not_marked_background_task())
             await asyncio.sleep(0.1)
             return True
 
@@ -1263,12 +1234,18 @@ async def test_tasks_logged_that_block_stage_1(
     with (
         patch.object(bootstrap, "STAGE_1_TIMEOUT", 0),
         patch.object(bootstrap, "COOLDOWN_TIME", 0),
+        patch.object(bootstrap, "WRAP_UP_TIMEOUT", 0),
         patch.object(
             bootstrap, "STAGE_1_INTEGRATIONS", {*original_stage_1, "normal_integration"}
         ),
     ):
-        await bootstrap._async_set_up_integrations(hass, {"normal_integration": {}})
-        await hass.async_block_till_done()
+        await bootstrap._async_set_up_integrations(
+            hass, {"normal_integration": {}}, monotonic()
+        )
+
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
 
     assert "Setup timed out for stage 1 waiting on" in caplog.text
     assert "waiting on" in caplog.text
@@ -1280,14 +1257,17 @@ async def test_tasks_logged_that_block_stage_2(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test we log tasks that delay stage 2 startup."""
-    done_future = hass.loop.create_future()
+    task: asyncio.Task | None = None
 
     def gen_domain_setup(domain):
         async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-            async def _not_marked_background_task():
-                await done_future
+            nonlocal task
 
-            hass.async_create_task(_not_marked_background_task())
+            async def _not_marked_background_task():
+                await hass.loop.create_future()
+
+            task = hass.async_create_task(_not_marked_background_task())
+            await asyncio.sleep(0.1)
             return True
 
         return async_setup
@@ -1301,36 +1281,22 @@ async def test_tasks_logged_that_block_stage_2(
         ),
     )
 
-    wanted_messages = {
-        "Setup timed out for stage 2 waiting on",
-        "waiting on",
-        "_not_marked_background_task",
-    }
-
-    def on_message_logged(log_record: logging.LogRecord, *args):
-        for message in list(wanted_messages):
-            if message in log_record.message:
-                wanted_messages.remove(message)
-        if not done_future.done() and not wanted_messages:
-            done_future.set_result(None)
-            return
-
     with (
         patch.object(bootstrap, "STAGE_2_TIMEOUT", 0),
         patch.object(bootstrap, "COOLDOWN_TIME", 0),
-        patch.object(
-            caplog.handler,
-            "emit",
-            wraps=caplog.handler.emit,
-            side_effect=on_message_logged,
-        ),
+        patch.object(bootstrap, "WRAP_UP_TIMEOUT", 0),
     ):
-        await bootstrap._async_set_up_integrations(hass, {"normal_integration": {}})
-        async with asyncio.timeout(2):
-            await done_future
-        await hass.async_block_till_done()
+        await bootstrap._async_set_up_integrations(
+            hass, {"normal_integration": {}}, monotonic()
+        )
 
-    assert not wanted_messages
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+    assert "Setup timed out for stage 2 waiting on" in caplog.text
+    assert "waiting on" in caplog.text
+    assert "_not_marked_background_task" in caplog.text
 
 
 @pytest.mark.parametrize("load_registries", [False])
@@ -1342,7 +1308,9 @@ async def test_bootstrap_is_cancellation_safe(
     with patch.object(
         bootstrap, "async_setup_component", side_effect=asyncio.CancelledError
     ):
-        await bootstrap._async_set_up_integrations(hass, {"cancel_integration": {}})
+        await bootstrap._async_set_up_integrations(
+            hass, {"cancel_integration": {}}, monotonic()
+        )
         await hass.async_block_till_done()
 
     assert "Error setting up integration cancel_integration" in caplog.text
@@ -1361,7 +1329,7 @@ async def test_bootstrap_log_already_setup_stage(
 ) -> None:
     """Test logging when all integrations in a stage were already setup."""
     with patch.object(bootstrap, "STAGE_1_INTEGRATIONS", {"frontend"}):
-        await bootstrap._async_set_up_integrations(hass, {})
+        await bootstrap._async_set_up_integrations(hass, {}, monotonic())
         await hass.async_block_till_done()
 
     assert "Already set up stage 1: {'frontend'}" in caplog.text
@@ -1396,7 +1364,7 @@ async def test_bootstrap_dependencies(
     calls: list[str] = []
     assertions: list[bool] = []
 
-    async def async_mqtt_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_mqtt_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Assert the mqtt config entry was set up."""
         calls.append("mqtt")
         # assert the integration is not yet set up
@@ -1408,7 +1376,6 @@ async def test_bootstrap_dependencies(
             )
         )
         assertions.append(integration not in hass.config.components)
-        return True
 
     async def async_integration_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         """Assert the mqtt config entry was set up."""
@@ -1540,6 +1507,54 @@ async def test_bootstrap_dependency_not_found(
     assert "Unable to resolve dependencies for bad_integration" in caplog.text
 
 
+@pytest.mark.parametrize("load_registries", [False])
+@patch("homeassistant.bootstrap.DEFAULT_INTEGRATIONS", set())
+async def test_bootstrap_dropped_integration_dependencies(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test dependencies only a dropped integration needs are not set up."""
+    hass.set_state(CoreState.not_running)
+    # A stage 1 integration and a stage 2 integration.
+    mock_integration(hass, MockModule(domain="bluetooth"))
+    mock_integration(hass, MockModule(domain="dependency_only"))
+    # The after dependency cycle drops both from the domains to set up.
+    mock_integration(
+        hass,
+        MockModule(
+            domain="cycle_a",
+            dependencies=["bluetooth", "dependency_only"],
+            partial_manifest={"after_dependencies": ["cycle_b"]},
+        ),
+    )
+    mock_integration(
+        hass,
+        MockModule(
+            domain="cycle_b", partial_manifest={"after_dependencies": ["cycle_a"]}
+        ),
+    )
+    # An after dependency does not get an integration set up.
+    mock_integration(
+        hass,
+        MockModule(
+            domain="good_integration",
+            partial_manifest={"after_dependencies": ["dependency_only"]},
+        ),
+    )
+
+    await bootstrap._async_set_up_integrations(
+        hass, {"cycle_a": {}, "cycle_b": {}, "good_integration": {}}, monotonic()
+    )
+
+    assert "Unable to resolve (after) dependencies for cycle_a" in caplog.text
+    assert "Unable to resolve (after) dependencies for cycle_b" in caplog.text
+    assert "good_integration" in hass.config.components
+    assert "bluetooth" not in hass.config.components
+    assert "dependency_only" not in hass.config.components
+    # No domain is left waiting to be loaded.
+    assert hass.data["setup_done"] == {}
+
+
 async def test_pre_import_no_requirements(hass: HomeAssistant) -> None:
     """Test pre-imported and do not have any requirements."""
     pre_imports = [
@@ -1619,8 +1634,8 @@ async def test_cancellation_does_not_leak_upward_from_async_setup_entry(
     await bootstrap._async_setup_multi_components(hass, {"test_package"}, {})
     await hass.async_block_till_done()
     assert (
-        "Error setting up entry Mock Title for test_package_raises_cancelled_error_config_entry"
-        in caplog.text
+        "Error setting up entry Mock Title"
+        " for test_package_raises_cancelled_error_config_entry" in caplog.text
     )
 
     assert "test_package" in hass.config.components
@@ -1686,6 +1701,7 @@ async def test_setup_does_base_platforms_first(hass: HomeAssistant) -> None:
                 "logger": {},
                 "binary_sensor": {},
             },
+            monotonic(),
         )
 
     assert "binary_sensor" in hass.config.components
@@ -1771,7 +1787,8 @@ async def test_no_base_platforms_loaded_before_recorder(hass: HomeAssistant) -> 
         if domain_with_base_platforms_deps:
             problems[domain] = domain_with_base_platforms_deps
     assert not problems, (
-        f"Integrations that are setup before recorder have base platforms in their dependencies: {problems}"
+        "Integrations that are setup before recorder have"
+        f" base platforms in their dependencies: {problems}"
     )
 
     base_platform_py_files = {f"{base_platform}.py" for base_platform in base_platforms}
@@ -1785,7 +1802,8 @@ async def test_no_base_platforms_loaded_before_recorder(hass: HomeAssistant) -> 
         if integration_base_platforms_files:
             problems[domain] = integration_base_platforms_files
     assert not problems, (
-        f"Integrations that are setup before recorder implement base platforms: {problems}"
+        "Integrations that are setup before recorder"
+        f" implement base platforms: {problems}"
     )
 
 

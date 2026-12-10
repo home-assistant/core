@@ -1,5 +1,7 @@
 """Number entity for myUplink."""
 
+from typing import override
+
 from aiohttp import ClientError
 from myuplink import DevicePoint
 
@@ -118,11 +120,15 @@ class MyUplinkNumber(MyUplinkEntity, NumberEntity):
             self.entity_description = entity_description
 
     @property
-    def native_value(self) -> float:
+    @override
+    def native_value(self) -> float | None:
         """Number state value."""
-        device_point = self.coordinator.data.points[self.device_id][self.point_id]
+        device_point = self.coordinator.data.points[self.device_id].get(self.point_id)
+        if device_point is None:
+            return None
         return float(device_point.value)
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Update the current value."""
         try:

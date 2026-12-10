@@ -30,14 +30,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -57,7 +51,6 @@
           'model_id': None,
           'name': 'Envoy <<envoyserial>>',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '<<envoyserial>>',
           'sw_version': '7.6.175',
         }),
@@ -65,7 +58,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -120,7 +113,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -175,7 +168,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -227,7 +220,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -284,14 +277,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -311,7 +298,6 @@
           'model_id': None,
           'name': 'Inverter 1',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '1',
           'sw_version': None,
         }),
@@ -319,7 +305,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -371,7 +357,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -411,7 +397,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -451,7 +437,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -491,7 +477,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -531,7 +517,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -571,7 +557,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -611,7 +597,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -654,7 +640,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -694,7 +680,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -734,7 +720,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -774,7 +760,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -814,7 +800,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -853,12 +839,11 @@
       }),
     ]),
     'envoy_model_data': dict({
-      'ctmeter_consumption': None,
-      'ctmeter_consumption_phases': None,
-      'ctmeter_production': None,
-      'ctmeter_production_phases': None,
-      'ctmeter_storage': None,
-      'ctmeter_storage_phases': None,
+      'acb_inventory': None,
+      'acb_power': None,
+      'battery_aggregate': None,
+      'c6cc': None,
+      'collar': None,
       'ctmeters': dict({
       }),
       'ctmeters_phases': dict({
@@ -871,6 +856,10 @@
       'encharge_inventory': None,
       'encharge_power': None,
       'enpower': None,
+      'generator': None,
+      'generator_config': None,
+      'generator_mode': None,
+      'generator_schedule': None,
       'inverters': dict({
         '1': dict({
           '__type': "<class 'pyenphase.models.inverter.EnvoyInverter'>",
@@ -905,6 +894,7 @@
         'INVERTERS',
         'PRODUCTION',
       ]),
+      'token_lifetime': 200,
     }),
     'fixtures': dict({
     }),
@@ -945,14 +935,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -972,7 +956,6 @@
           'model_id': None,
           'name': 'Envoy <<envoyserial>>',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '<<envoyserial>>',
           'sw_version': '7.6.175',
         }),
@@ -980,7 +963,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1035,7 +1018,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1090,7 +1073,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -1142,7 +1125,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1199,14 +1182,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -1226,7 +1203,6 @@
           'model_id': None,
           'name': 'Inverter 1',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '1',
           'sw_version': None,
         }),
@@ -1234,7 +1210,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1286,7 +1262,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1326,7 +1302,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1366,7 +1342,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1406,7 +1382,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1446,7 +1422,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1486,7 +1462,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1526,7 +1502,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1569,7 +1545,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1609,7 +1585,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1649,7 +1625,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1689,7 +1665,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1729,7 +1705,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -1768,12 +1744,11 @@
       }),
     ]),
     'envoy_model_data': dict({
-      'ctmeter_consumption': None,
-      'ctmeter_consumption_phases': None,
-      'ctmeter_production': None,
-      'ctmeter_production_phases': None,
-      'ctmeter_storage': None,
-      'ctmeter_storage_phases': None,
+      'acb_inventory': None,
+      'acb_power': None,
+      'battery_aggregate': None,
+      'c6cc': None,
+      'collar': None,
       'ctmeters': dict({
       }),
       'ctmeters_phases': dict({
@@ -1786,6 +1761,10 @@
       'encharge_inventory': None,
       'encharge_power': None,
       'enpower': None,
+      'generator': None,
+      'generator_config': None,
+      'generator_mode': None,
+      'generator_schedule': None,
       'inverters': dict({
         '1': dict({
           '__type': "<class 'pyenphase.models.inverter.EnvoyInverter'>",
@@ -1820,52 +1799,46 @@
         'INVERTERS',
         'PRODUCTION',
       ]),
+      'token_lifetime': 200,
     }),
     'fixtures': dict({
-      '/admin/lib/tariff': 'Testing request replies.',
-      '/admin/lib/tariff_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/api/v1/production': 'Testing request replies.',
-      '/api/v1/production/inverters': 'Testing request replies.',
-      '/api/v1/production/inverters_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/api/v1/production_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/home': 'Testing request replies.',
-      '/home_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/info': 'Testing request replies.',
-      '/info_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ensemble/dry_contacts': 'Testing request replies.',
-      '/ivp/ensemble/dry_contacts_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ensemble/generator': 'Testing request replies.',
-      '/ivp/ensemble/generator_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ensemble/inventory': 'Testing request replies.',
-      '/ivp/ensemble/inventory_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ensemble/power': 'Testing request replies.',
-      '/ivp/ensemble/power_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ensemble/secctrl': 'Testing request replies.',
-      '/ivp/ensemble/secctrl_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ensemble/status': 'Testing request replies.',
-      '/ivp/ensemble/status_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/meters': 'Testing request replies.',
-      '/ivp/meters/readings': 'Testing request replies.',
-      '/ivp/meters/readings_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/meters_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/pdm/device_data': 'Testing request replies.',
-      '/ivp/pdm/device_data_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/sc/pvlimit': 'Testing request replies.',
-      '/ivp/sc/pvlimit_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ss/dry_contact_settings': 'Testing request replies.',
-      '/ivp/ss/dry_contact_settings_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ss/gen_config': 'Testing request replies.',
-      '/ivp/ss/gen_config_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ss/gen_schedule': 'Testing request replies.',
-      '/ivp/ss/gen_schedule_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/ivp/ss/pel_settings': 'Testing request replies.',
-      '/ivp/ss/pel_settings_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/production': 'Testing request replies.',
-      '/production.json': 'Testing request replies.',
-      '/production.json?details=1': 'Testing request replies.',
-      '/production.json?details=1_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/production.json_log': '{"headers":{"Hello":"World"},"code":200}',
-      '/production_log': '{"headers":{"Hello":"World"},"code":200}',
+      '/admin/lib/tariff': 'Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.',
+      '/admin/lib/tariff_log': dict({
+        'code': 200,
+        'error': 'ClientResponseError',
+        'line': '4',
+        'mask_state': 'unchanged',
+      }),
+      '/api/v1/production/inverters': 'sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.',
+      '/api/v1/production/inverters_log': dict({
+        'code': 200,
+        'line': '1, second half',
+        'mask_state': 'masked',
+      }),
+      '/info': 'Lorem ipsum dolor sit amet, consectetur adipiscing elit,',
+      '/info_log': dict({
+        'code': 200,
+        'line': '1, first half',
+        'mask_state': 'unchanged',
+      }),
+      '/ivp/ensemble/power': 'Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.',
+      '/ivp/ensemble/power_log': dict({
+        'code': 200,
+        'line': '3',
+        'mask_state': 'unchanged',
+      }),
+      '/ivp/meters/readings': 'quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.',
+      '/ivp/meters/readings_log': dict({
+        'code': 200,
+        'line': '2, second half',
+        'mask_state': 'failed',
+      }),
+      '/ivp/pdm/device_data': 'Ut enim ad minim veniam,',
+      '/ivp/pdm/device_data_log': dict({
+        'code': 200,
+        'line': '2, first half',
+        'mask_state': 'removed',
+      }),
     }),
     'raw_data': dict({
       'varies_by': 'firmware_version',
@@ -1904,14 +1877,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -1931,7 +1898,6 @@
           'model_id': None,
           'name': 'Envoy <<envoyserial>>',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '<<envoyserial>>',
           'sw_version': '7.6.175',
         }),
@@ -1939,7 +1905,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -1994,7 +1960,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2049,7 +2015,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -2101,7 +2067,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2158,14 +2124,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -2185,7 +2145,6 @@
           'model_id': None,
           'name': 'Inverter 1',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '1',
           'sw_version': None,
         }),
@@ -2193,7 +2152,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2245,7 +2204,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2285,7 +2244,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2325,7 +2284,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2365,7 +2324,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2405,7 +2364,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2445,7 +2404,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2485,7 +2444,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2528,7 +2487,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2568,7 +2527,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2608,7 +2567,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2648,7 +2607,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2688,7 +2647,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -2727,12 +2686,11 @@
       }),
     ]),
     'envoy_model_data': dict({
-      'ctmeter_consumption': None,
-      'ctmeter_consumption_phases': None,
-      'ctmeter_production': None,
-      'ctmeter_production_phases': None,
-      'ctmeter_storage': None,
-      'ctmeter_storage_phases': None,
+      'acb_inventory': None,
+      'acb_power': None,
+      'battery_aggregate': None,
+      'c6cc': None,
+      'collar': None,
       'ctmeters': dict({
       }),
       'ctmeters_phases': dict({
@@ -2745,6 +2703,10 @@
       'encharge_inventory': None,
       'encharge_power': None,
       'enpower': None,
+      'generator': None,
+      'generator_config': None,
+      'generator_mode': None,
+      'generator_schedule': None,
       'inverters': dict({
         '1': dict({
           '__type': "<class 'pyenphase.models.inverter.EnvoyInverter'>",
@@ -2779,74 +2741,10 @@
         'INVERTERS',
         'PRODUCTION',
       ]),
+      'token_lifetime': 200,
     }),
     'fixtures': dict({
-      '/admin/lib/tariff_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/api/v1/production/inverters_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/api/v1/production_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/home_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/info_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ensemble/dry_contacts_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ensemble/generator_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ensemble/inventory_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ensemble/power_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ensemble/secctrl_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ensemble/status_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/meters/readings_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/meters_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/pdm/device_data_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/sc/pvlimit_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ss/dry_contact_settings_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ss/gen_config_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ss/gen_schedule_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/ivp/ss/pel_settings_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/production.json?details=1_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/production.json_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
-      '/production_log': dict({
-        'Error': "EnvoyError('Test')",
-      }),
+      'collection_aborted_log': 'Error: EnvoyError',
     }),
     'raw_data': dict({
       'varies_by': 'firmware_version',
@@ -2884,14 +2782,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -2911,7 +2803,6 @@
           'model_id': None,
           'name': 'Inverter 1',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '1',
           'sw_version': None,
         }),
@@ -2919,7 +2810,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -2971,7 +2862,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3011,7 +2902,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3051,7 +2942,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3091,7 +2982,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3131,7 +3022,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3171,7 +3062,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3211,7 +3102,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3251,7 +3142,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3291,7 +3182,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -3329,7 +3220,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3372,7 +3263,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3412,7 +3303,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3454,14 +3345,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
             list([
@@ -3485,7 +3370,6 @@
           'model_id': None,
           'name': 'Envoy <<envoyserial>>',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '<<envoyserial>>',
           'sw_version': '7.6.175',
         }),
@@ -3493,7 +3377,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3548,7 +3432,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -3600,7 +3484,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3655,7 +3539,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3711,12 +3595,11 @@
       }),
     ]),
     'envoy_model_data': dict({
-      'ctmeter_consumption': None,
-      'ctmeter_consumption_phases': None,
-      'ctmeter_production': None,
-      'ctmeter_production_phases': None,
-      'ctmeter_storage': None,
-      'ctmeter_storage_phases': None,
+      'acb_inventory': None,
+      'acb_power': None,
+      'battery_aggregate': None,
+      'c6cc': None,
+      'collar': None,
       'ctmeters': dict({
       }),
       'ctmeters_phases': dict({
@@ -3729,6 +3612,10 @@
       'encharge_inventory': None,
       'encharge_power': None,
       'enpower': None,
+      'generator': None,
+      'generator_config': None,
+      'generator_mode': None,
+      'generator_schedule': None,
       'inverters': dict({
         '1': dict({
           '__type': "<class 'pyenphase.models.inverter.EnvoyInverter'>",
@@ -3769,6 +3656,7 @@
         'INVERTERS',
         'PRODUCTION',
       ]),
+      'token_lifetime': 200,
     }),
     'fixtures': dict({
     }),
@@ -3808,14 +3696,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -3835,7 +3717,6 @@
           'model_id': None,
           'name': 'Inverter 1',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '1',
           'sw_version': None,
         }),
@@ -3843,7 +3724,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3895,7 +3776,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3935,7 +3816,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -3975,7 +3856,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4015,7 +3896,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4055,7 +3936,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4095,7 +3976,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4135,7 +4016,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4175,7 +4056,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4215,7 +4096,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4253,7 +4134,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4296,7 +4177,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4336,7 +4217,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4378,14 +4259,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -4405,7 +4280,6 @@
           'model_id': None,
           'name': 'Collar 482520020939',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '482520020939',
           'sw_version': '3.0.6-D0',
         }),
@@ -4413,7 +4287,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4458,7 +4332,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4502,7 +4376,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4546,7 +4420,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4591,7 +4465,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4635,7 +4509,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4689,14 +4563,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -4716,7 +4584,6 @@
           'model_id': None,
           'name': 'C6 Combiner 482523040549',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '482523040549',
           'sw_version': '0.1.20-D1',
         }),
@@ -4724,7 +4591,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4769,7 +4636,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4816,14 +4683,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -4843,7 +4704,6 @@
           'model_id': None,
           'name': 'Enpower 654321',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '654321',
           'sw_version': '1.2.2064_release/20.34',
         }),
@@ -4851,7 +4711,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4896,7 +4756,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -4940,7 +4800,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -4967,7 +4827,7 @@
               'object_id_base': 'Reserve battery level',
               'options': dict({
               }),
-              'original_device_class': 'battery',
+              'original_device_class': None,
               'original_icon': None,
               'original_name': 'Reserve battery level',
               'platform': 'enphase_envoy',
@@ -4980,7 +4840,6 @@
             }),
             'state': dict({
               'attributes': dict({
-                'device_class': 'battery',
                 'friendly_name': 'Enpower 654321 Reserve battery level',
                 'max': 100.0,
                 'min': 0.0,
@@ -4995,7 +4854,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5050,7 +4909,87 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': dict({
+                'state_class': 'measurement',
+              }),
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': 'integration',
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.enpower_654321_communication_level_2_4_ghz',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Communication level 2.4 GHz',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Communication level 2.4 GHz',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'comm_level_2_4_ghz',
+              'unique_id': '654321_comm_level_2_4_ghz',
+              'unit_of_measurement': None,
+            }),
+            'state': None,
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': dict({
+                'state_class': 'measurement',
+              }),
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': 'integration',
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.enpower_654321_communication_level_sub_ghz',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Communication level sub-GHz',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Communication level sub-GHz',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'comm_level_sub_ghz',
+              'unique_id': '654321_comm_level_sub_ghz',
+              'unit_of_measurement': None,
+            }),
+            'state': None,
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -5095,7 +5034,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5147,7 +5086,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -5191,7 +5130,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -5237,14 +5176,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -5264,7 +5197,6 @@
           'model_id': None,
           'name': 'Envoy <<envoyserial>>',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '<<envoyserial>>',
           'sw_version': '7.1.2',
         }),
@@ -5272,7 +5204,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5324,7 +5256,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5367,7 +5299,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5410,7 +5342,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5453,7 +5385,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5496,7 +5428,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5551,7 +5483,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5594,7 +5526,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5637,7 +5569,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5680,7 +5612,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5735,7 +5667,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5778,7 +5710,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5821,7 +5753,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5864,7 +5796,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5919,7 +5851,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -5962,7 +5894,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6005,7 +5937,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6048,7 +5980,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6091,7 +6023,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6134,7 +6066,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6177,7 +6109,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6220,7 +6152,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6269,7 +6201,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -6318,7 +6250,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6373,7 +6305,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6416,7 +6348,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6459,7 +6391,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6502,7 +6434,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6557,7 +6489,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6600,7 +6532,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6643,7 +6575,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6686,7 +6618,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6741,7 +6673,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6784,7 +6716,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6827,7 +6759,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6870,7 +6802,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6925,7 +6857,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -6968,7 +6900,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7011,7 +6943,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7054,7 +6986,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -7106,7 +7038,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -7147,7 +7079,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -7188,7 +7120,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -7229,7 +7161,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7284,7 +7216,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7327,7 +7259,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7370,7 +7302,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7413,7 +7345,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -7465,7 +7397,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -7506,7 +7438,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -7547,7 +7479,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -7588,7 +7520,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7643,7 +7575,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7686,7 +7618,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7729,7 +7661,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7772,7 +7704,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7815,7 +7747,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7858,7 +7790,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7901,7 +7833,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7944,7 +7876,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -7999,7 +7931,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8042,7 +7974,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8085,7 +8017,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8128,7 +8060,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8183,7 +8115,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8226,7 +8158,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8269,7 +8201,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8312,7 +8244,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8367,7 +8299,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8410,7 +8342,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8453,7 +8385,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8496,7 +8428,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8536,7 +8468,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8576,7 +8508,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8616,7 +8548,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8656,7 +8588,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8696,7 +8628,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8736,7 +8668,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8776,7 +8708,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8816,7 +8748,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8856,7 +8788,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8896,7 +8828,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8936,7 +8868,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -8976,7 +8908,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9016,7 +8948,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9056,7 +8988,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9096,7 +9028,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9136,7 +9068,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9176,7 +9108,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9216,7 +9148,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9256,7 +9188,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9296,7 +9228,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9336,7 +9268,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9376,7 +9308,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9416,7 +9348,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9456,7 +9388,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9496,7 +9428,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9536,7 +9468,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9576,7 +9508,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9616,7 +9548,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9659,7 +9591,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9702,7 +9634,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9745,7 +9677,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9788,7 +9720,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9843,7 +9775,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9886,7 +9818,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9929,7 +9861,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -9972,7 +9904,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10027,7 +9959,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10070,7 +10002,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10113,7 +10045,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10156,7 +10088,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10211,7 +10143,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10254,7 +10186,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10297,7 +10229,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10340,7 +10272,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10395,7 +10327,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10438,7 +10370,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10481,7 +10413,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10524,7 +10456,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10579,7 +10511,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10622,7 +10554,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10665,7 +10597,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10708,7 +10640,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10763,7 +10695,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10806,7 +10738,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10849,7 +10781,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10892,7 +10824,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10935,7 +10867,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -10978,7 +10910,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11021,7 +10953,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11064,7 +10996,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11119,7 +11051,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11162,7 +11094,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11205,7 +11137,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11248,7 +11180,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11303,7 +11235,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11346,7 +11278,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11389,7 +11321,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11432,7 +11364,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11487,7 +11419,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11530,7 +11462,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11573,7 +11505,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -11616,7 +11548,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11654,7 +11586,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11692,7 +11624,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11730,7 +11662,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11768,7 +11700,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11806,7 +11738,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11844,7 +11776,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11882,7 +11814,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11920,7 +11852,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11958,7 +11890,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -11996,7 +11928,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12034,7 +11966,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12072,7 +12004,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12110,7 +12042,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12148,7 +12080,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12186,7 +12118,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12224,7 +12156,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12262,7 +12194,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12300,7 +12232,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12338,7 +12270,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12376,7 +12308,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12414,7 +12346,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12452,7 +12384,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12490,7 +12422,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12528,7 +12460,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12566,7 +12498,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12604,7 +12536,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12642,7 +12574,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -12680,7 +12612,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -12724,7 +12656,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -12768,7 +12700,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -12812,7 +12744,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -12856,7 +12788,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -12900,7 +12832,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -12944,7 +12876,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -12988,7 +12920,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13032,7 +12964,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13076,7 +13008,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13120,7 +13052,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13164,7 +13096,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13208,7 +13140,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13252,7 +13184,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13296,7 +13228,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13340,7 +13272,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13384,7 +13316,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13428,7 +13360,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13472,7 +13404,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13516,7 +13448,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13560,7 +13492,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13604,7 +13536,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13648,7 +13580,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13692,7 +13624,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13736,7 +13668,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13780,7 +13712,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13824,7 +13756,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13868,7 +13800,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13912,7 +13844,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13955,7 +13887,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -13998,7 +13930,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14041,7 +13973,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14084,7 +14016,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14124,7 +14056,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14164,7 +14096,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14204,7 +14136,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14244,7 +14176,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14284,7 +14216,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14324,7 +14256,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14364,7 +14296,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14404,7 +14336,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14444,7 +14376,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14484,7 +14416,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14524,7 +14456,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14564,7 +14496,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14604,7 +14536,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14644,7 +14576,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14684,7 +14616,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14724,7 +14656,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14764,7 +14696,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14804,7 +14736,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14844,7 +14776,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14884,7 +14816,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14924,7 +14856,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -14964,7 +14896,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15004,7 +14936,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15044,7 +14976,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15084,7 +15016,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15124,7 +15056,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15164,7 +15096,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15204,7 +15136,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15247,7 +15179,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15290,7 +15222,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15333,7 +15265,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15376,7 +15308,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15431,7 +15363,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15474,7 +15406,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15517,7 +15449,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15560,7 +15492,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15615,7 +15547,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15658,7 +15590,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15701,7 +15633,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15744,7 +15676,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15799,7 +15731,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15842,7 +15774,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15885,7 +15817,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15928,7 +15860,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -15971,7 +15903,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16014,7 +15946,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16057,7 +15989,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16100,7 +16032,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16155,7 +16087,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16198,7 +16130,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16241,7 +16173,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16284,7 +16216,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16339,7 +16271,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16382,7 +16314,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16425,7 +16357,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16468,7 +16400,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16523,7 +16455,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16566,7 +16498,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16609,7 +16541,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16652,7 +16584,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16704,7 +16636,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16728,7 +16660,7 @@
               'object_id_base': 'Reserve battery level',
               'options': dict({
               }),
-              'original_device_class': 'battery',
+              'original_device_class': None,
               'original_icon': None,
               'original_name': 'Reserve battery level',
               'platform': 'enphase_envoy',
@@ -16741,7 +16673,6 @@
             }),
             'state': dict({
               'attributes': dict({
-                'device_class': 'battery',
                 'friendly_name': 'Envoy <<envoyserial>> Reserve battery level',
                 'state_class': 'measurement',
                 'unit_of_measurement': '%',
@@ -16753,7 +16684,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16796,7 +16727,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16839,7 +16770,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16882,7 +16813,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16925,7 +16856,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -16968,7 +16899,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17011,7 +16942,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17054,7 +16985,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17097,7 +17028,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17140,7 +17071,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17183,7 +17114,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17226,7 +17157,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17269,7 +17200,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17312,7 +17243,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17355,7 +17286,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17398,7 +17329,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17441,7 +17372,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17484,7 +17415,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17527,7 +17458,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17570,7 +17501,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17613,7 +17544,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17656,7 +17587,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17699,7 +17630,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17742,7 +17673,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17785,7 +17716,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17828,7 +17759,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17871,7 +17802,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17914,7 +17845,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -17957,7 +17888,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18000,7 +17931,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18043,7 +17974,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18086,7 +18017,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18131,14 +18062,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -18158,7 +18083,6 @@
           'model_id': None,
           'name': 'Encharge <<envoyserial>>56',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': '<<envoyserial>>56',
           'sw_version': '2.6.5973_rel/22.11',
         }),
@@ -18166,7 +18090,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -18211,7 +18135,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -18255,7 +18179,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18307,7 +18231,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18356,7 +18280,87 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': dict({
+                'state_class': 'measurement',
+              }),
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': 'integration',
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.encharge_<<envoyserial>>56_communication_level_2_4_ghz',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Communication level 2.4 GHz',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Communication level 2.4 GHz',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'comm_level_2_4_ghz',
+              'unique_id': '<<envoyserial>>56_comm_level_2_4_ghz',
+              'unit_of_measurement': None,
+            }),
+            'state': None,
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': dict({
+                'state_class': 'measurement',
+              }),
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': 'integration',
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.encharge_<<envoyserial>>56_communication_level_sub_ghz',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Communication level sub-GHz',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Communication level sub-GHz',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'comm_level_sub_ghz',
+              'unique_id': '<<envoyserial>>56_comm_level_sub_ghz',
+              'unit_of_measurement': None,
+            }),
+            'state': None,
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -18401,7 +18405,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18453,7 +18457,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18507,14 +18511,893 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
+          'configuration_url': None,
+          'connections': list([
           ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
+          'disabled_by': None,
+          'entry_type': None,
+          'hw_version': None,
+          'identifiers': list([
+            list([
+              'enphase_envoy',
+              '<<envoyserial>>_generator',
             ]),
+          ]),
+          'labels': list([
+          ]),
+          'manufacturer': 'Generac',
+          'model': 'G007042-3, G007043-3 (22kW)',
+          'model_id': None,
+          'name': 'Generator <<envoyserial>>',
+          'name_by_user': None,
+          'serial_number': None,
+          'sw_version': None,
+        }),
+        'entities': list([
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'binary_sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'binary_sensor.generator_<<envoyserial>>_present',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Present',
+              'options': dict({
+              }),
+              'original_device_class': 'connectivity',
+              'original_icon': None,
+              'original_name': 'Present',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_present',
+              'unique_id': '<<envoyserial>>_generator_present',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'device_class': 'connectivity',
+                'friendly_name': 'Generator <<envoyserial>> Present',
+              }),
+              'entity_id': 'binary_sensor.generator_<<envoyserial>>_present',
+              'state': 'on',
+            }),
           }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'binary_sensor',
+              'entity_category': None,
+              'entity_id': 'binary_sensor.generator_<<envoyserial>>_schedule_enabled',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Schedule enabled',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Schedule enabled',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_schedule_enabled',
+              'unique_id': '<<envoyserial>>_generator_schedule_enabled',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Schedule enabled',
+              }),
+              'entity_id': 'binary_sensor.generator_<<envoyserial>>_schedule_enabled',
+              'state': 'on',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': dict({
+                'max': 60,
+                'min': 10,
+                'mode': 'auto',
+                'step': 10,
+              }),
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'number',
+              'entity_category': 'config',
+              'entity_id': 'number.generator_<<envoyserial>>_exercise_duration',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Exercise duration',
+              'options': dict({
+              }),
+              'original_device_class': 'duration',
+              'original_icon': None,
+              'original_name': 'Exercise duration',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_exercise_duration',
+              'unique_id': '<<envoyserial>>_generator_exercise_duration',
+              'unit_of_measurement': 'min',
+            }),
+            'state': dict({
+              'attributes': dict({
+                'device_class': 'duration',
+                'friendly_name': 'Generator <<envoyserial>> Exercise duration',
+                'max': 60,
+                'min': 10,
+                'mode': 'auto',
+                'step': 10,
+                'unit_of_measurement': 'min',
+              }),
+              'entity_id': 'number.generator_<<envoyserial>>_exercise_duration',
+              'state': '10',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': dict({
+                'max': 4,
+                'min': 1,
+                'mode': 'auto',
+                'step': 1,
+              }),
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'number',
+              'entity_category': 'config',
+              'entity_id': 'number.generator_<<envoyserial>>_exercise_interval',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Exercise interval',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Exercise interval',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_exercise_interval',
+              'unique_id': '<<envoyserial>>_generator_exercise_interval',
+              'unit_of_measurement': 'w',
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Exercise interval',
+                'max': 4,
+                'min': 1,
+                'mode': 'auto',
+                'step': 1,
+                'unit_of_measurement': 'w',
+              }),
+              'entity_id': 'number.generator_<<envoyserial>>_exercise_interval',
+              'state': '1',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': dict({
+                'options': list([
+                  'mon',
+                  'tue',
+                  'wed',
+                  'thu',
+                  'fri',
+                  'sat',
+                  'sun',
+                ]),
+              }),
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'select',
+              'entity_category': 'config',
+              'entity_id': 'select.generator_<<envoyserial>>_exercise_day',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Exercise day',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Exercise day',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_exercise_day',
+              'unique_id': '<<envoyserial>>_generator_exercise_day',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Exercise day',
+                'options': list([
+                  'mon',
+                  'tue',
+                  'wed',
+                  'thu',
+                  'fri',
+                  'sat',
+                  'sun',
+                ]),
+              }),
+              'entity_id': 'select.generator_<<envoyserial>>_exercise_day',
+              'state': 'thu',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': None,
+              'entity_id': 'sensor.generator_<<envoyserial>>_admin_state',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Admin state',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Admin state',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_admin_state',
+              'unique_id': '<<envoyserial>>_generator_admin_state',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Admin state',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_admin_state',
+              'state': 'open',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.generator_<<envoyserial>>_cool_down_time',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Cool-down time',
+              'options': dict({
+                'sensor': dict({
+                  'suggested_display_precision': 2,
+                }),
+              }),
+              'original_device_class': 'duration',
+              'original_icon': None,
+              'original_name': 'Cool-down time',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_cool_down_mins',
+              'unique_id': '<<envoyserial>>_generator_cool_down_mins',
+              'unit_of_measurement': 'min',
+            }),
+            'state': dict({
+              'attributes': dict({
+                'device_class': 'duration',
+                'friendly_name': 'Generator <<envoyserial>> Cool-down time',
+                'unit_of_measurement': 'min',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_cool_down_time',
+              'state': '5',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.generator_<<envoyserial>>_generator_type',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Generator type',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Generator type',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_gen_type',
+              'unique_id': '<<envoyserial>>_generator_gen_type',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Generator type',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_generator_type',
+              'state': 'Standby',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.generator_<<envoyserial>>_maximum_continuous_current',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Maximum continuous current',
+              'options': dict({
+                'sensor': dict({
+                  'suggested_display_precision': 1,
+                }),
+              }),
+              'original_device_class': 'current',
+              'original_icon': None,
+              'original_name': 'Maximum continuous current',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_max_continuous_current',
+              'unique_id': '<<envoyserial>>_generator_max_continuous_current',
+              'unit_of_measurement': 'A',
+            }),
+            'state': dict({
+              'attributes': dict({
+                'device_class': 'current',
+                'friendly_name': 'Generator <<envoyserial>> Maximum continuous current',
+                'unit_of_measurement': 'A',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_maximum_continuous_current',
+              'state': '60.0',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.generator_<<envoyserial>>_nameplate_rating',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Nameplate rating',
+              'options': dict({
+                'sensor': dict({
+                  'suggested_display_precision': 1,
+                }),
+              }),
+              'original_device_class': 'power',
+              'original_icon': None,
+              'original_name': 'Nameplate rating',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_nameplate_rating',
+              'unique_id': '<<envoyserial>>_generator_nameplate_rating',
+              'unit_of_measurement': 'kW',
+            }),
+            'state': dict({
+              'attributes': dict({
+                'device_class': 'power',
+                'friendly_name': 'Generator <<envoyserial>> Nameplate rating',
+                'unit_of_measurement': 'kW',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_nameplate_rating',
+              'state': '22.0',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': None,
+              'entity_id': 'sensor.generator_<<envoyserial>>_operating_state',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Operating state',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Operating state',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_oper_state',
+              'unique_id': '<<envoyserial>>_generator_oper_state',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Operating state',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_operating_state',
+              'state': 'open',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': None,
+              'entity_id': 'sensor.generator_<<envoyserial>>_requested_mode',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Requested mode',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Requested mode',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_requested_mode',
+              'unique_id': '<<envoyserial>>_generator_requested_mode',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Requested mode',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_requested_mode',
+              'state': 'on',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.generator_<<envoyserial>>_start_battery_level',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Start battery level',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Start battery level',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_start_soc',
+              'unique_id': '<<envoyserial>>_generator_start_soc',
+              'unit_of_measurement': '%',
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Start battery level',
+                'unit_of_measurement': '%',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_start_battery_level',
+              'state': '100',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.generator_<<envoyserial>>_start_method',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Start method',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Start method',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_start_method',
+              'unique_id': '<<envoyserial>>_generator_start_method',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Start method',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_start_method',
+              'state': 'auto',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.generator_<<envoyserial>>_stop_battery_level',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Stop battery level',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Stop battery level',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_stop_soc',
+              'unique_id': '<<envoyserial>>_generator_stop_soc',
+              'unit_of_measurement': '%',
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Stop battery level',
+                'unit_of_measurement': '%',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_stop_battery_level',
+              'state': '-1',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'sensor',
+              'entity_category': 'diagnostic',
+              'entity_id': 'sensor.generator_<<envoyserial>>_warm_up_time',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Warm-up time',
+              'options': dict({
+                'sensor': dict({
+                  'suggested_display_precision': 2,
+                }),
+              }),
+              'original_device_class': 'duration',
+              'original_icon': None,
+              'original_name': 'Warm-up time',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_warm_up_mins',
+              'unique_id': '<<envoyserial>>_generator_warm_up_mins',
+              'unit_of_measurement': 'min',
+            }),
+            'state': dict({
+              'attributes': dict({
+                'device_class': 'duration',
+                'friendly_name': 'Generator <<envoyserial>> Warm-up time',
+                'unit_of_measurement': 'min',
+              }),
+              'entity_id': 'sensor.generator_<<envoyserial>>_warm_up_time',
+              'state': '5',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'switch',
+              'entity_category': 'config',
+              'entity_id': 'switch.generator_<<envoyserial>>_charge_from_generator',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Charge from generator',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Charge from generator',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_charge_from_generator',
+              'unique_id': '<<envoyserial>>_generator_charge_from_generator',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Charge from generator',
+              }),
+              'entity_id': 'switch.generator_<<envoyserial>>_charge_from_generator',
+              'state': 'on',
+            }),
+          }),
+          dict({
+            'entity': dict({
+              'aliases': list([
+                None,
+              ]),
+              'area_id': None,
+              'capabilities': None,
+              'categories': dict({
+              }),
+              'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+              'config_subentry_id': None,
+              'device_class': None,
+              'disabled_by': None,
+              'domain': 'time',
+              'entity_category': 'config',
+              'entity_id': 'time.generator_<<envoyserial>>_exercise_start_time',
+              'has_entity_name': True,
+              'hidden_by': None,
+              'icon': None,
+              'labels': list([
+              ]),
+              'name': None,
+              'object_id_base': 'Exercise start time',
+              'options': dict({
+              }),
+              'original_device_class': None,
+              'original_icon': None,
+              'original_name': 'Exercise start time',
+              'platform': 'enphase_envoy',
+              'previous_unique_id': None,
+              'suggested_object_id': None,
+              'supported_features': 0,
+              'translation_key': 'generator_exercise_start_time',
+              'unique_id': '<<envoyserial>>_generator_exercise_start_time',
+              'unit_of_measurement': None,
+            }),
+            'state': dict({
+              'attributes': dict({
+                'friendly_name': 'Generator <<envoyserial>> Exercise start time',
+              }),
+              'entity_id': 'time.generator_<<envoyserial>>_exercise_start_time',
+              'state': '13:30:00',
+            }),
+          }),
+        ]),
+      }),
+      dict({
+        'device': dict({
+          'area_id': None,
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -18534,7 +19417,6 @@
           'model_id': None,
           'name': 'NC1 Fixture',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': None,
           'sw_version': '1.2.2064_release/20.34',
         }),
@@ -18542,7 +19424,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18569,7 +19451,7 @@
               'object_id_base': 'Cutoff battery level',
               'options': dict({
               }),
-              'original_device_class': 'battery',
+              'original_device_class': None,
               'original_icon': None,
               'original_name': 'Cutoff battery level',
               'platform': 'enphase_envoy',
@@ -18578,16 +19460,16 @@
               'supported_features': 0,
               'translation_key': 'cutoff_battery_level',
               'unique_id': '654321_relay_NC1_soc_low',
-              'unit_of_measurement': None,
+              'unit_of_measurement': '%',
             }),
             'state': dict({
               'attributes': dict({
-                'device_class': 'battery',
                 'friendly_name': 'NC1 Fixture Cutoff battery level',
                 'max': 100.0,
                 'min': 0.0,
                 'mode': 'auto',
                 'step': 1.0,
+                'unit_of_measurement': '%',
               }),
               'entity_id': 'number.nc1_fixture_cutoff_battery_level',
               'state': '25.0',
@@ -18596,7 +19478,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18623,7 +19505,7 @@
               'object_id_base': 'Restore battery level',
               'options': dict({
               }),
-              'original_device_class': 'battery',
+              'original_device_class': None,
               'original_icon': None,
               'original_name': 'Restore battery level',
               'platform': 'enphase_envoy',
@@ -18632,16 +19514,16 @@
               'supported_features': 0,
               'translation_key': 'restore_battery_level',
               'unique_id': '654321_relay_NC1_soc_high',
-              'unit_of_measurement': None,
+              'unit_of_measurement': '%',
             }),
             'state': dict({
               'attributes': dict({
-                'device_class': 'battery',
                 'friendly_name': 'NC1 Fixture Restore battery level',
                 'max': 100.0,
                 'min': 0.0,
                 'mode': 'auto',
                 'step': 1.0,
+                'unit_of_measurement': '%',
               }),
               'entity_id': 'number.nc1_fixture_restore_battery_level',
               'state': '70.0',
@@ -18650,7 +19532,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18707,7 +19589,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18764,7 +19646,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18821,7 +19703,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18874,7 +19756,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -18920,14 +19802,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -18947,7 +19823,6 @@
           'model_id': None,
           'name': 'NC2 Fixture',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': None,
           'sw_version': '1.2.2064_release/20.34',
         }),
@@ -18955,7 +19830,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -18982,7 +19857,7 @@
               'object_id_base': 'Cutoff battery level',
               'options': dict({
               }),
-              'original_device_class': 'battery',
+              'original_device_class': None,
               'original_icon': None,
               'original_name': 'Cutoff battery level',
               'platform': 'enphase_envoy',
@@ -18991,16 +19866,16 @@
               'supported_features': 0,
               'translation_key': 'cutoff_battery_level',
               'unique_id': '654321_relay_NC2_soc_low',
-              'unit_of_measurement': None,
+              'unit_of_measurement': '%',
             }),
             'state': dict({
               'attributes': dict({
-                'device_class': 'battery',
                 'friendly_name': 'NC2 Fixture Cutoff battery level',
                 'max': 100.0,
                 'min': 0.0,
                 'mode': 'auto',
                 'step': 1.0,
+                'unit_of_measurement': '%',
               }),
               'entity_id': 'number.nc2_fixture_cutoff_battery_level',
               'state': '30.0',
@@ -19009,7 +19884,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19036,7 +19911,7 @@
               'object_id_base': 'Restore battery level',
               'options': dict({
               }),
-              'original_device_class': 'battery',
+              'original_device_class': None,
               'original_icon': None,
               'original_name': 'Restore battery level',
               'platform': 'enphase_envoy',
@@ -19045,16 +19920,16 @@
               'supported_features': 0,
               'translation_key': 'restore_battery_level',
               'unique_id': '654321_relay_NC2_soc_high',
-              'unit_of_measurement': None,
+              'unit_of_measurement': '%',
             }),
             'state': dict({
               'attributes': dict({
-                'device_class': 'battery',
                 'friendly_name': 'NC2 Fixture Restore battery level',
                 'max': 100.0,
                 'min': 0.0,
                 'mode': 'auto',
                 'step': 1.0,
+                'unit_of_measurement': '%',
               }),
               'entity_id': 'number.nc2_fixture_restore_battery_level',
               'state': '70.0',
@@ -19063,7 +19938,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19120,7 +19995,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19177,7 +20052,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19234,7 +20109,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19287,7 +20162,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -19333,14 +20208,8 @@
       dict({
         'device': dict({
           'area_id': None,
-          'config_entries': list([
-            '45a36e55aaddb2007c5f6602e0c38e72',
-          ]),
-          'config_entries_subentries': dict({
-            '45a36e55aaddb2007c5f6602e0c38e72': list([
-              None,
-            ]),
-          }),
+          'config_entry_id': '45a36e55aaddb2007c5f6602e0c38e72',
+          'config_subentry_id': None,
           'configuration_url': None,
           'connections': list([
           ]),
@@ -19360,7 +20229,6 @@
           'model_id': None,
           'name': 'NC3 Fixture',
           'name_by_user': None,
-          'primary_config_entry': '45a36e55aaddb2007c5f6602e0c38e72',
           'serial_number': None,
           'sw_version': '1.2.2064_release/20.34',
         }),
@@ -19368,7 +20236,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19395,7 +20263,7 @@
               'object_id_base': 'Cutoff battery level',
               'options': dict({
               }),
-              'original_device_class': 'battery',
+              'original_device_class': None,
               'original_icon': None,
               'original_name': 'Cutoff battery level',
               'platform': 'enphase_envoy',
@@ -19404,16 +20272,16 @@
               'supported_features': 0,
               'translation_key': 'cutoff_battery_level',
               'unique_id': '654321_relay_NC3_soc_low',
-              'unit_of_measurement': None,
+              'unit_of_measurement': '%',
             }),
             'state': dict({
               'attributes': dict({
-                'device_class': 'battery',
                 'friendly_name': 'NC3 Fixture Cutoff battery level',
                 'max': 100.0,
                 'min': 0.0,
                 'mode': 'auto',
                 'step': 1.0,
+                'unit_of_measurement': '%',
               }),
               'entity_id': 'number.nc3_fixture_cutoff_battery_level',
               'state': '30.0',
@@ -19422,7 +20290,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19449,7 +20317,7 @@
               'object_id_base': 'Restore battery level',
               'options': dict({
               }),
-              'original_device_class': 'battery',
+              'original_device_class': None,
               'original_icon': None,
               'original_name': 'Restore battery level',
               'platform': 'enphase_envoy',
@@ -19458,16 +20326,16 @@
               'supported_features': 0,
               'translation_key': 'restore_battery_level',
               'unique_id': '654321_relay_NC3_soc_high',
-              'unit_of_measurement': None,
+              'unit_of_measurement': '%',
             }),
             'state': dict({
               'attributes': dict({
-                'device_class': 'battery',
                 'friendly_name': 'NC3 Fixture Restore battery level',
                 'max': 100.0,
                 'min': 0.0,
                 'mode': 'auto',
                 'step': 1.0,
+                'unit_of_measurement': '%',
               }),
               'entity_id': 'number.nc3_fixture_restore_battery_level',
               'state': '70.0',
@@ -19476,7 +20344,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19533,7 +20401,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19590,7 +20458,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19647,7 +20515,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': dict({
@@ -19700,7 +20568,7 @@
           dict({
             'entity': dict({
               'aliases': list([
-                0,
+                None,
               ]),
               'area_id': None,
               'capabilities': None,
@@ -19745,59 +20613,16 @@
       }),
     ]),
     'envoy_model_data': dict({
-      'ctmeter_consumption': dict({
-        '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-        'repr': "EnvoyMeterData(eid='100000020', timestamp=1708006120, energy_delivered=21234, energy_received=22345, active_power=101, power_factor=0.21, voltage=112, current=0.3, frequency=50.2, state='enabled', measurement_type='net-consumption', metering_status='normal', status_flags=[])",
+      'acb_inventory': None,
+      'acb_power': None,
+      'battery_aggregate': None,
+      'c6cc': dict({
+        '__type': "<class 'pyenphase.models.c6combiner.EnvoyC6CC'>",
+        'repr': "EnvoyC6CC(admin_state=82, admin_state_str='ENCMN_C6_CC_READY', firmware_loaded_date=1752945451, firmware_version='0.1.20-D1', installed_date=1752945451, last_report_date=1752945451, communicating=True, part_number='800-02403-r08', serial_number='482523040549', dmir_version='0.1.20-D1')",
       }),
-      'ctmeter_consumption_phases': dict({
-        'L1': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000021', timestamp=1708006121, energy_delivered=212341, energy_received=223451, active_power=21, power_factor=0.22, voltage=112, current=0.3, frequency=50.2, state='enabled', measurement_type='net-consumption', metering_status='normal', status_flags=[])",
-        }),
-        'L2': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000022', timestamp=1708006122, energy_delivered=212342, energy_received=223452, active_power=31, power_factor=0.23, voltage=112, current=0.3, frequency=50.2, state='enabled', measurement_type='net-consumption', metering_status='normal', status_flags=[])",
-        }),
-        'L3': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000023', timestamp=1708006123, energy_delivered=212343, energy_received=223453, active_power=51, power_factor=0.24, voltage=112, current=0.3, frequency=50.2, state='enabled', measurement_type='net-consumption', metering_status='normal', status_flags=[])",
-        }),
-      }),
-      'ctmeter_production': dict({
-        '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-        'repr': "EnvoyMeterData(eid='100000010', timestamp=1708006110, energy_delivered=11234, energy_received=12345, active_power=100, power_factor=0.11, voltage=111, current=0.2, frequency=50.1, state='enabled', measurement_type='production', metering_status='normal', status_flags=['production-imbalance', 'power-on-unused-phase'])",
-      }),
-      'ctmeter_production_phases': dict({
-        'L1': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000011', timestamp=1708006111, energy_delivered=112341, energy_received=123451, active_power=20, power_factor=0.12, voltage=111, current=0.2, frequency=50.1, state='enabled', measurement_type='production', metering_status='normal', status_flags=['production-imbalance'])",
-        }),
-        'L2': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000012', timestamp=1708006112, energy_delivered=112342, energy_received=123452, active_power=30, power_factor=0.13, voltage=111, current=0.2, frequency=50.1, state='enabled', measurement_type='production', metering_status='normal', status_flags=['power-on-unused-phase'])",
-        }),
-        'L3': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000013', timestamp=1708006113, energy_delivered=112343, energy_received=123453, active_power=50, power_factor=0.14, voltage=111, current=0.2, frequency=50.1, state='enabled', measurement_type='production', metering_status='normal', status_flags=[])",
-        }),
-      }),
-      'ctmeter_storage': dict({
-        '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-        'repr': "EnvoyMeterData(eid='100000030', timestamp=1708006120, energy_delivered=31234, energy_received=32345, active_power=103, power_factor=0.23, voltage=113, current=0.4, frequency=50.3, state='enabled', measurement_type='storage', metering_status='normal', status_flags=[])",
-      }),
-      'ctmeter_storage_phases': dict({
-        'L1': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000031', timestamp=1708006121, energy_delivered=312341, energy_received=323451, active_power=22, power_factor=0.32, voltage=113, current=0.4, frequency=50.3, state='enabled', measurement_type='storage', metering_status='normal', status_flags=[])",
-        }),
-        'L2': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000032', timestamp=1708006122, energy_delivered=312342, energy_received=323452, active_power=33, power_factor=0.23, voltage=112, current=0.3, frequency=50.2, state='enabled', measurement_type='storage', metering_status='normal', status_flags=[])",
-        }),
-        'L3': dict({
-          '__type': "<class 'pyenphase.models.meters.EnvoyMeterData'>",
-          'repr': "EnvoyMeterData(eid='100000033', timestamp=1708006123, energy_delivered=312343, energy_received=323453, active_power=53, power_factor=0.24, voltage=112, current=0.3, frequency=50.2, state='enabled', measurement_type='storage', metering_status='normal', status_flags=[])",
-        }),
+      'collar': dict({
+        '__type': "<class 'pyenphase.models.collar.EnvoyCollar'>",
+        'repr': "EnvoyCollar(admin_state=88, admin_state_str='ENCMN_MDE_ON_GRID', firmware_loaded_date=1752939759, firmware_version='3.0.6-D0', installed_date=1752939759, last_report_date=1752939759, communicating=True, mid_state='close', grid_state='on_grid', part_number='865-00400-r22', serial_number='482520020939', temperature=42, temperature_unit='C', control_error=0, collar_state='Installed')",
       }),
       'ctmeters': dict({
         'backfeed': dict({
@@ -19977,6 +20802,22 @@
         '__type': "<class 'pyenphase.models.enpower.EnvoyEnpower'>",
         'repr': "EnvoyEnpower(grid_mode='multimode-ongrid', admin_state=24, admin_state_str='ENPWR_STATE_OPER_CLOSED', comm_level_2_4_ghz=5, comm_level_sub_ghz=5, communicating=True, firmware_loaded_date=1695330323, firmware_version='1.2.2064_release/20.34', installed_date=1695330323, last_report_date=1695769447, mains_admin_state='closed', mains_oper_state='closed', operating=True, part_number='830-01760-r37', serial_number='654321', temperature=79, temperature_unit='F', zigbee_dongle_fw_version='1009')",
       }),
+      'generator': dict({
+        '__type': "<class 'pyenphase.models.generator.EnvoyGenerator'>",
+        'repr': "EnvoyGenerator(admin_state='open', oper_state='open', admin_mode=2, schedule=1, start_soc=100, stop_soc=-1, exc_on=0, present=True, type=1)",
+      }),
+      'generator_config': dict({
+        '__type': "<class 'pyenphase.models.generator.EnvoyGeneratorConfig'>",
+        'repr': "EnvoyGeneratorConfig(max_cont_gen_amps=60.0, min_gen_loading_perc=5, max_gen_efficiency_perc=100, name_plate_rating_wat=22.0, start_method='auto', warm_up_mins=5, cool_down_mins=5, gen_type='Standby', model='G007042-3, G007043-3 (22kW)', manufacturer='Generac', last_updated_by='ITK', generator_id='3019990001', charge_from_generator=True)",
+      }),
+      'generator_mode': dict({
+        '__type': "<class 'pyenphase.models.generator.EnvoyGeneratorMode'>",
+        'repr': "EnvoyGeneratorMode(gen_cmd='on', last_updated_by='ITK')",
+      }),
+      'generator_schedule': dict({
+        '__type': "<class 'pyenphase.models.generator.EnvoyGeneratorSchedule'>",
+        'repr': "EnvoyGeneratorSchedule(exercise_freq_in_weeks=1, exercise_start=810, exercise_duration=10, exercise_day='Thu', default_start_soc=30, default_stop_soc=70, last_updated_by='ITK', schedule={'default': [{'id': 'always_on', 'start': '1/1', 'end': '12/31', 'days': [{'id': 'all_days', 'week_days': 'Mon,Tue,Wed,Thu,Fri,Sat,Sun', 'periods': [{'id': 'normal_1', 'start': 0.0, 'duration': 1440.0, 'start_soc': 100.0, 'stop_soc': -1.0, 'setting': 'AON'}]}]}]})",
+      }),
       'inverters': dict({
         '1': dict({
           '__type': "<class 'pyenphase.models.inverter.EnvoyInverter'>",
@@ -20049,6 +20890,7 @@
       'supported_features': list([
         'INVERTERS',
         'METERING',
+        'TOTAL_CONSUMPTION',
         'NET_CONSUMPTION',
         'ENCHARGE',
         'ENPOWER',
@@ -20056,6 +20898,7 @@
         'THREEPHASE',
         'CTMETERS',
       ]),
+      'token_lifetime': 200,
     }),
     'fixtures': dict({
     }),

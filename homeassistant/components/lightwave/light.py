@@ -1,10 +1,8 @@
 """Support for LightwaveRF lights."""
 
-from __future__ import annotations
+from typing import Any, override
 
-from typing import Any
-
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -49,12 +47,13 @@ class LWRFLight(LightEntity):
         self._attr_brightness = MAX_BRIGHTNESS
         self._lwlink = lwlink
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the LightWave light on."""
         self._attr_is_on = True
 
-        if ATTR_BRIGHTNESS in kwargs:
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
 
         if self._attr_brightness != MAX_BRIGHTNESS:
             self._lwlink.turn_on_with_brightness(
@@ -65,6 +64,7 @@ class LWRFLight(LightEntity):
 
         self.async_write_ha_state()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the LightWave light off."""
         self._attr_is_on = False

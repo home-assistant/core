@@ -1,9 +1,7 @@
 """The Nibe Heat Pump climate."""
 
-from __future__ import annotations
-
 from datetime import date
-from typing import Any
+from typing import Any, override
 
 from nibe.coil import Coil
 from nibe.coil_groups import (
@@ -15,12 +13,9 @@ from nibe.coil_groups import (
 from nibe.exceptions import CoilNotFoundException
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TEMPERATURE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -64,6 +59,7 @@ class NibeClimateEntity(CoordinatorEntity[CoilCoordinator], ClimateEntity):
     """Climate entity."""
 
     _attr_entity_category = None
+    _attr_has_entity_name = True
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         | ClimateEntityFeature.TARGET_TEMPERATURE
@@ -100,9 +96,9 @@ class NibeClimateEntity(CoordinatorEntity[CoilCoordinator], ClimateEntity):
         self._attr_device_info = coordinator.device_info
         self._attr_hvac_action = HVACAction.IDLE
         self._attr_hvac_mode = HVACMode.AUTO
-        self._attr_target_temperature_high = None
-        self._attr_target_temperature_low = None
-        self._attr_target_temperature = None
+        self._attr_native_target_temperature_high = None
+        self._attr_native_target_temperature_low = None
+        self._attr_native_target_temperature = None
         self._attr_entity_registry_enabled_default = climate.active_accessory is None
 
         def _get(address: int) -> Coil:
@@ -125,10 +121,10 @@ class NibeClimateEntity(CoordinatorEntity[CoilCoordinator], ClimateEntity):
         self._coil_use_room_sensor = _get(climate.use_room_sensor)
         self._coil_cooling_with_room_sensor = _get(unit.cooling_with_room_sensor)
 
-        if self._coil_current:
-            self._attr_temperature_unit = self._coil_current.unit
+        self._attr_native_temperature_unit = self._coil_current.unit
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         def _get_value(coil: Coil) -> int | str | float | date | None:
             return self.coordinator.get_coil_value(coil)
@@ -136,7 +132,7 @@ class NibeClimateEntity(CoordinatorEntity[CoilCoordinator], ClimateEntity):
         def _get_float(coil: Coil) -> float | None:
             return self.coordinator.get_coil_float(coil)
 
-        self._attr_current_temperature = _get_float(self._coil_current)
+        self._attr_native_current_temperature = _get_float(self._coil_current)
 
         mode = HVACMode.AUTO
         if _get_value(self._coil_use_room_sensor) == "ON":
@@ -155,17 +151,17 @@ class NibeClimateEntity(CoordinatorEntity[CoilCoordinator], ClimateEntity):
         else:
             setpoint_cool = None
         if mode == HVACMode.HEAT_COOL:
-            self._attr_target_temperature = None
-            self._attr_target_temperature_low = setpoint_heat
-            self._attr_target_temperature_high = setpoint_cool
+            self._attr_native_target_temperature = None
+            self._attr_native_target_temperature_low = setpoint_heat
+            self._attr_native_target_temperature_high = setpoint_cool
         elif mode == HVACMode.HEAT:
-            self._attr_target_temperature = setpoint_heat
-            self._attr_target_temperature_low = None
-            self._attr_target_temperature_high = None
+            self._attr_native_target_temperature = setpoint_heat
+            self._attr_native_target_temperature_low = None
+            self._attr_native_target_temperature_high = None
         else:
-            self._attr_target_temperature = None
-            self._attr_target_temperature_low = None
-            self._attr_target_temperature_high = None
+            self._attr_native_target_temperature = None
+            self._attr_native_target_temperature_low = None
+            self._attr_native_target_temperature_high = None
 
         if prio := _get_value(self._coil_prio):
             if (
@@ -185,6 +181,7 @@ class NibeClimateEntity(CoordinatorEntity[CoilCoordinator], ClimateEntity):
         self.async_write_ha_state()
 
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         coordinator = self.coordinator
@@ -201,12 +198,13 @@ class NibeClimateEntity(CoordinatorEntity[CoilCoordinator], ClimateEntity):
 
         return False
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperatures."""
         coordinator = self.coordinator
-        hvac_mode = kwargs.get(ATTR_HVAC_MODE, self._attr_hvac_mode)
+        hvac_mode = kwargs.get(ClimateServiceArgument.HVAC_MODE, self._attr_hvac_mode)
 
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             if hvac_mode == HVACMode.HEAT:
                 await coordinator.async_write_coil(
                     self._coil_setpoint_heat, temperature
@@ -227,15 +225,19 @@ class NibeClimateEntity(CoordinatorEntity[CoilCoordinator], ClimateEntity):
                     " 'heat' or 'cool'"
                 )
 
-        if (temperature := kwargs.get(ATTR_TARGET_TEMP_LOW)) is not None:
+        if (
+            temperature := kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        ) is not None:
             await coordinator.async_write_coil(self._coil_setpoint_heat, temperature)
 
         if (
             self._coil_setpoint_cool
-            and (temperature := kwargs.get(ATTR_TARGET_TEMP_HIGH)) is not None
+            and (temperature := kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH))
+            is not None
         ):
             await coordinator.async_write_coil(self._coil_setpoint_cool, temperature)
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
         coordinator = self.coordinator

@@ -1,9 +1,7 @@
 """Support for Litter-Robot "Vacuum"."""
 
-from __future__ import annotations
-
 from datetime import time
-from typing import Any
+from typing import Any, override
 
 from pylitterbot import LitterRobot
 from pylitterbot.enums import LitterBoxStatus
@@ -51,8 +49,9 @@ async def async_setup_entry(
     known_robots: set[str] = set()
 
     def _check_robots() -> None:
-        all_robots = list(coordinator.litter_robots())
+        all_robots = coordinator.litter_robots()
         current_robots = {robot.serial for robot in all_robots}
+        known_robots.intersection_update(current_robots)
         new_robots = current_robots - known_robots
         if new_robots:
             known_robots.update(new_robots)
@@ -76,17 +75,20 @@ class LitterRobotCleaner(LitterRobotEntity[LitterRobot], StateVacuumEntity):
     )
 
     @property
+    @override
     def activity(self) -> VacuumActivity:
         """Return the state of the cleaner."""
         return LITTER_BOX_STATUS_STATE_MAP.get(self.robot.status, VacuumActivity.ERROR)
 
     @whisker_command
+    @override
     async def async_start(self) -> None:
         """Start a clean cycle."""
         await self.robot.set_power_status(True)
         await self.robot.start_cleaning()
 
     @whisker_command
+    @override
     async def async_stop(self, **kwargs: Any) -> None:
         """Stop the vacuum cleaner."""
         await self.robot.set_power_status(False)

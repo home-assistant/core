@@ -1,18 +1,21 @@
 """The tests for the utility_meter component."""
 
-from __future__ import annotations
-
 from datetime import timedelta
 from unittest.mock import patch
 
 from freezegun import freeze_time
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    assert_platform_setup_creates_issue,
+    mock_restore_cache,
+)
 
 from homeassistant.components import utility_meter
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.utility_meter import (
@@ -20,22 +23,26 @@ from homeassistant.components.utility_meter import (
     sensor as um_sensor,
 )
 from homeassistant.components.utility_meter.config_flow import ConfigFlowHandler
-from homeassistant.components.utility_meter.const import DOMAIN, SERVICE_RESET
+from homeassistant.components.utility_meter.const import DOMAIN
+from homeassistant.components.utility_meter.services import UtilityMeterService
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_PLATFORM,
     EVENT_HOMEASSISTANT_START,
+    EntityStateAttribute,
+    TargetKey,
     UnitOfEnergy,
 )
 from homeassistant.core import Event, HomeAssistant, State, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry, mock_restore_cache
 
 
 @pytest.fixture
@@ -118,6 +125,26 @@ def track_entity_registry_actions(hass: HomeAssistant, entity_id: str) -> list[s
     return events
 
 
+@pytest.mark.parametrize(
+    "platform_domain",
+    ["select", "sensor"],
+)
+async def test_platform_config_creates_issue(
+    hass: HomeAssistant,
+    platform_domain: str,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid platform config creates issue and logs a warning."""
+    await assert_platform_setup_creates_issue(
+        hass,
+        platform_domain,
+        DOMAIN,
+        issue_registry,
+        caplog,
+    )
+
+
 async def test_restore_state(hass: HomeAssistant) -> None:
     """Test utility sensor restore state."""
     config = {
@@ -178,7 +205,9 @@ async def test_services(hass: HomeAssistant, meter) -> None:
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     entity_id = config[DOMAIN]["energy_bill"]["source"]
     hass.states.async_set(
-        entity_id, 1, {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR}
+        entity_id,
+        1,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
     )
     await hass.async_block_till_done()
 
@@ -187,7 +216,7 @@ async def test_services(hass: HomeAssistant, meter) -> None:
         hass.states.async_set(
             entity_id,
             3,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -199,8 +228,11 @@ async def test_services(hass: HomeAssistant, meter) -> None:
     assert state.state == "0"
 
     # Change tariff
-    data = {ATTR_ENTITY_ID: "select.energy_bill", ATTR_OPTION: "offpeak"}
-    await hass.services.async_call(SELECT_DOMAIN, SERVICE_SELECT_OPTION, data)
+    data = {
+        TargetKey.ENTITY_ID: "select.energy_bill",
+        SelectServiceArgument.OPTION: "offpeak",
+    }
+    await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
     now += timedelta(seconds=10)
@@ -208,7 +240,7 @@ async def test_services(hass: HomeAssistant, meter) -> None:
         hass.states.async_set(
             entity_id,
             4,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -220,15 +252,15 @@ async def test_services(hass: HomeAssistant, meter) -> None:
     assert state.state == "1"
 
     # Change tariff
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "wrong_tariff"}
-    await hass.services.async_call(SELECT_DOMAIN, SERVICE_SELECT_OPTION, data)
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "wrong_tariff"}
+    await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
     # Inexisting tariff, ignoring
     assert hass.states.get("select.energy_bill").state != "wrong_tariff"
 
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "peak"}
-    await hass.services.async_call(SELECT_DOMAIN, SERVICE_SELECT_OPTION, data)
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "peak"}
+    await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
     now += timedelta(seconds=10)
@@ -236,7 +268,7 @@ async def test_services(hass: HomeAssistant, meter) -> None:
         hass.states.async_set(
             entity_id,
             5,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -249,7 +281,7 @@ async def test_services(hass: HomeAssistant, meter) -> None:
 
     # Reset meters
     data = {ATTR_ENTITY_ID: meter}
-    await hass.services.async_call(DOMAIN, SERVICE_RESET, data)
+    await hass.services.async_call(DOMAIN, UtilityMeterService.RESET, data)
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.energy_bill_peak")
@@ -304,7 +336,9 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     entity_id = "sensor.energy"
     hass.states.async_set(
-        entity_id, 1, {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR}
+        entity_id,
+        1,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
     )
     await hass.async_block_till_done()
 
@@ -313,7 +347,7 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             3,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -325,8 +359,8 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
     assert state.state == "0"
 
     # Change tariff
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "offpeak"}
-    await hass.services.async_call(SELECT_DOMAIN, SERVICE_SELECT_OPTION, data)
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "offpeak"}
+    await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
     now += timedelta(seconds=10)
@@ -334,7 +368,7 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             4,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -346,15 +380,15 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
     assert state.state == "1"
 
     # Change tariff
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "wrong_tariff"}
-    await hass.services.async_call(SELECT_DOMAIN, SERVICE_SELECT_OPTION, data)
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "wrong_tariff"}
+    await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
     # Inexisting tariff, ignoring
     assert hass.states.get("select.energy_bill").state != "wrong_tariff"
 
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "peak"}
-    await hass.services.async_call(SELECT_DOMAIN, SERVICE_SELECT_OPTION, data)
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "peak"}
+    await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
     now += timedelta(seconds=10)
@@ -362,7 +396,7 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             5,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -375,7 +409,7 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
 
     # Reset meters
     data = {ATTR_ENTITY_ID: "select.energy_bill"}
-    await hass.services.async_call(DOMAIN, SERVICE_RESET, data)
+    await hass.services.async_call(DOMAIN, UtilityMeterService.RESET, data)
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.energy_bill_peak")
@@ -534,13 +568,13 @@ async def test_setup_and_remove_config_entry(
 @pytest.mark.parametrize(
     ("tariffs", "expected_entities"),
     [
-        ([], {"sensor.my_utility_meter"}),
+        ([], {"sensor.mock_title_my_utility_meter"}),
         (
             ["peak", "offpeak"],
             {
                 "select.my_utility_meter",
-                "sensor.my_utility_meter_offpeak",
-                "sensor.my_utility_meter_peak",
+                "sensor.mock_title_my_utility_meter_offpeak",
+                "sensor.mock_title_my_utility_meter_peak",
             },
         ),
     ],
@@ -555,7 +589,7 @@ async def test_async_handle_source_entity_changes_source_entity_removed(
     sensor_entity_entry: er.RegistryEntry,
     expected_entities: set[str],
 ) -> None:
-    """Test the utility_meter config entry is removed when the source entity is removed."""
+    """Test config entry is removed when the source entity is removed."""
     assert await hass.config_entries.async_setup(utility_meter_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -572,17 +606,14 @@ async def test_async_handle_source_entity_changes_source_entity_removed(
     assert set(events) == expected_entities
 
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
 
-    # Remove the source sensor's config entry from the device, this removes the
-    # source sensor
+    # Remove the source device, this removes the source sensor
     with patch(
         "homeassistant.components.utility_meter.async_unload_entry",
         wraps=utility_meter.async_unload_entry,
     ) as mock_unload_entry:
-        device_registry.async_update_device(
-            sensor_device.id, remove_config_entry_id=sensor_config_entry.entry_id
-        )
+        device_registry.async_remove_device(sensor_device.id)
         await hass.async_block_till_done()
         await hass.async_block_till_done()
     mock_unload_entry.assert_not_called()
@@ -609,13 +640,13 @@ async def test_async_handle_source_entity_changes_source_entity_removed(
 @pytest.mark.parametrize(
     ("tariffs", "expected_entities"),
     [
-        ([], {"sensor.my_utility_meter"}),
+        ([], {"sensor.mock_title_my_utility_meter"}),
         (
             ["peak", "offpeak"],
             {
                 "select.my_utility_meter",
-                "sensor.my_utility_meter_offpeak",
-                "sensor.my_utility_meter_peak",
+                "sensor.mock_title_my_utility_meter_offpeak",
+                "sensor.mock_title_my_utility_meter_peak",
             },
         ),
     ],
@@ -625,19 +656,11 @@ async def test_async_handle_source_entity_changes_source_entity_removed_shared_d
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     utility_meter_config_entry: MockConfigEntry,
-    sensor_config_entry: ConfigEntry,
     sensor_device: dr.DeviceEntry,
     sensor_entity_entry: er.RegistryEntry,
     expected_entities: set[str],
 ) -> None:
-    """Test the utility_meter config entry is removed when the source entity is removed."""
-    # Add another config entry to the sensor device
-    other_config_entry = MockConfigEntry()
-    other_config_entry.add_to_hass(hass)
-    device_registry.async_update_device(
-        sensor_device.id, add_config_entry_id=other_config_entry.entry_id
-    )
-
+    """Test the source entity is removed while the source device survives."""
     assert await hass.config_entries.async_setup(utility_meter_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -654,17 +677,14 @@ async def test_async_handle_source_entity_changes_source_entity_removed_shared_d
     assert set(events) == expected_entities
 
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
 
-    # Remove the source sensor's config entry from the device, this removes the
-    # source sensor
+    # Remove the source sensor
     with patch(
         "homeassistant.components.utility_meter.async_unload_entry",
         wraps=utility_meter.async_unload_entry,
     ) as mock_unload_entry:
-        device_registry.async_update_device(
-            sensor_device.id, remove_config_entry_id=sensor_config_entry.entry_id
-        )
+        entity_registry.async_remove(sensor_entity_entry.entity_id)
         await hass.async_block_till_done()
         await hass.async_block_till_done()
     mock_unload_entry.assert_not_called()
@@ -677,9 +697,11 @@ async def test_async_handle_source_entity_changes_source_entity_removed_shared_d
     ):
         assert utility_meter_entity.device_id is None
 
-    # Check that the utility_meter config entry is not in the device
+    # Check that the source device survives and does not contain the utility_meter
+    # config entry
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device is not None
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
 
     # Check that the utility_meter config entry is not removed
     assert utility_meter_config_entry.entry_id in hass.config_entries.async_entry_ids()
@@ -692,13 +714,13 @@ async def test_async_handle_source_entity_changes_source_entity_removed_shared_d
 @pytest.mark.parametrize(
     ("tariffs", "expected_entities"),
     [
-        ([], {"sensor.my_utility_meter"}),
+        ([], {"sensor.mock_title_my_utility_meter"}),
         (
             ["peak", "offpeak"],
             {
                 "select.my_utility_meter",
-                "sensor.my_utility_meter_offpeak",
-                "sensor.my_utility_meter_peak",
+                "sensor.mock_title_my_utility_meter_offpeak",
+                "sensor.mock_title_my_utility_meter_peak",
             },
         ),
     ],
@@ -729,7 +751,7 @@ async def test_async_handle_source_entity_changes_source_entity_removed_from_dev
     assert set(events) == expected_entities
 
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
 
     # Remove the source sensor from the device
     with patch(
@@ -752,7 +774,7 @@ async def test_async_handle_source_entity_changes_source_entity_removed_from_dev
 
     # Check that the utility_meter config entry is not in the device
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
 
     # Check that the utility_meter config entry is not removed
     assert utility_meter_config_entry.entry_id in hass.config_entries.async_entry_ids()
@@ -765,13 +787,13 @@ async def test_async_handle_source_entity_changes_source_entity_removed_from_dev
 @pytest.mark.parametrize(
     ("tariffs", "expected_entities"),
     [
-        ([], {"sensor.my_utility_meter"}),
+        ([], {"sensor.mock_title_my_utility_meter"}),
         (
             ["peak", "offpeak"],
             {
                 "select.my_utility_meter",
-                "sensor.my_utility_meter_offpeak",
-                "sensor.my_utility_meter_peak",
+                "sensor.mock_title_my_utility_meter_offpeak",
+                "sensor.mock_title_my_utility_meter_peak",
             },
         ),
     ],
@@ -808,9 +830,9 @@ async def test_async_handle_source_entity_changes_source_entity_moved_other_devi
     assert set(events) == expected_entities
 
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
     sensor_device_2 = device_registry.async_get(sensor_device_2.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device_2.config_entries
+    assert sensor_device_2.config_entry_id != utility_meter_config_entry.entry_id
 
     # Move the source sensor to another device
     with patch(
@@ -833,9 +855,9 @@ async def test_async_handle_source_entity_changes_source_entity_moved_other_devi
 
     # Check that the derivative config entry is not in any of the devices
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
     sensor_device_2 = device_registry.async_get(sensor_device_2.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device_2.config_entries
+    assert sensor_device_2.config_entry_id != utility_meter_config_entry.entry_id
 
     # Check that the utility_meter config entry is not removed
     assert utility_meter_config_entry.entry_id in hass.config_entries.async_entry_ids()
@@ -848,13 +870,13 @@ async def test_async_handle_source_entity_changes_source_entity_moved_other_devi
 @pytest.mark.parametrize(
     ("tariffs", "expected_entities"),
     [
-        ([], {"sensor.my_utility_meter"}),
+        ([], {"sensor.mock_title_my_utility_meter"}),
         (
             ["peak", "offpeak"],
             {
                 "select.my_utility_meter",
-                "sensor.my_utility_meter_offpeak",
-                "sensor.my_utility_meter_peak",
+                "sensor.mock_title_my_utility_meter_offpeak",
+                "sensor.mock_title_my_utility_meter_peak",
             },
         ),
     ],
@@ -885,7 +907,7 @@ async def test_async_handle_source_entity_new_entity_id(
     assert set(events) == expected_entities
 
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
 
     # Change the source entity's entity ID
     with patch(
@@ -903,7 +925,7 @@ async def test_async_handle_source_entity_new_entity_id(
 
     # Check that the helper config is not in the device
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
 
     # Check that the utility_meter config entry is not removed
     assert utility_meter_config_entry.entry_id in hass.config_entries.async_entry_ids()
@@ -916,13 +938,13 @@ async def test_async_handle_source_entity_new_entity_id(
 @pytest.mark.parametrize(
     ("tariffs", "expected_entities"),
     [
-        ([], {"sensor.my_utility_meter"}),
+        ([], {"sensor.mock_title_my_utility_meter"}),
         (
             ["peak", "offpeak"],
             {
                 "select.my_utility_meter",
-                "sensor.my_utility_meter_offpeak",
-                "sensor.my_utility_meter_peak",
+                "sensor.mock_title_my_utility_meter_offpeak",
+                "sensor.mock_title_my_utility_meter_peak",
             },
         ),
     ],
@@ -936,7 +958,7 @@ async def test_migration_2_1(
     tariffs: list[str],
     expected_entities: set[str],
 ) -> None:
-    """Test migration from v2.1 removes utility_meter config entry from device."""
+    """Test migration from v2.1 does not add the utility_meter config entry to the device."""
 
     utility_meter_config_entry = MockConfigEntry(
         data={},
@@ -957,25 +979,15 @@ async def test_migration_2_1(
     )
     utility_meter_config_entry.add_to_hass(hass)
 
-    # Add the helper config entry to the device
-    device_registry.async_update_device(
-        sensor_device.id, add_config_entry_id=utility_meter_config_entry.entry_id
-    )
-
-    # Check preconditions
-    sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id in sensor_device.config_entries
-
     await hass.config_entries.async_setup(utility_meter_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert utility_meter_config_entry.state is ConfigEntryState.LOADED
 
-    # Check that the helper config entry is removed from the device and the helper
+    # Check that the helper config entry is not in the device and the helper
     # entities are linked to the source device
     sensor_device = device_registry.async_get(sensor_device.id)
-    assert utility_meter_config_entry.entry_id not in sensor_device.config_entries
-    # Check that the entities are linked to the other device
+    assert sensor_device.config_entry_id != utility_meter_config_entry.entry_id
     entities = set()
     for (
         utility_meter_entity
@@ -987,7 +999,47 @@ async def test_migration_2_1(
     assert entities == expected_entities
 
     assert utility_meter_config_entry.version == 2
-    assert utility_meter_config_entry.minor_version == 2
+    assert utility_meter_config_entry.minor_version == 3
+
+
+@pytest.mark.parametrize(
+    ("offset", "expected_offset"),
+    [
+        pytest.param(0, 0, id="zero"),
+        pytest.param(27, 27, id="max"),
+        pytest.param(28, 27, id="clamped"),
+    ],
+)
+async def test_migration_2_2_clamps_offset(
+    hass: HomeAssistant, offset: int, expected_offset: int
+) -> None:
+    """Test migration from v2.2 clamps an offset above 27 days."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "cycle": "monthly",
+            "delta_values": False,
+            "name": "My utility meter",
+            "net_consumption": False,
+            "offset": offset,
+            "periodically_resetting": True,
+            "source": "sensor.test",
+            "tariffs": [],
+        },
+        title="My utility meter",
+        version=2,
+        minor_version=2,
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert config_entry.version == 2
+    assert config_entry.minor_version == 3
+    assert config_entry.options["offset"] == expected_offset
 
 
 async def test_migration_from_future_version(
@@ -1016,3 +1068,34 @@ async def test_migration_from_future_version(
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
+async def test_setup_entry_unregistered_uuid(hass: HomeAssistant) -> None:
+    """Test setup fails when the source is an unknown entity registry id."""
+    fake_uuid = "a266a680b608c32770e6c45bfe6b8411"
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "cycle": "monthly",
+            "delta_values": False,
+            "name": "My utility meter",
+            "net_consumption": False,
+            "offset": 0,
+            "periodically_resetting": True,
+            "source": fake_uuid,
+            "tariffs": [],
+        },
+        title="My utility meter",
+        version=ConfigFlowHandler.VERSION,
+        minor_version=ConfigFlowHandler.MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert config_entry.reason == (
+        f"Failed to set up utility_meter for unknown entity {fake_uuid}"
+    )

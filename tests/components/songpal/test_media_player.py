@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from songpal import (
     ConnectChange,
     ContentChange,
@@ -16,10 +17,18 @@ from songpal import (
 from songpal.notification import SettingChange
 
 from homeassistant.components import media_player, songpal
-from homeassistant.components.media_player import MediaPlayerEntityFeature
+from homeassistant.components.media_player import (
+    MediaPlayerEntityFeature,
+    MediaPlayerService,
+)
 from homeassistant.components.songpal.const import ERROR_REQUEST_RETRY
-from homeassistant.components.songpal.services import SET_SOUND_SETTING
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.components.songpal.services import SongpalService
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -39,8 +48,6 @@ from . import (
     _create_mocked_device,
     _patch_media_player_device,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 SUPPORT_SONGPAL = (
     MediaPlayerEntityFeature.VOLUME_SET
@@ -147,7 +154,9 @@ async def test_state(
     assert attributes["sound_mode"] == "Sound Mode 2"
     assert attributes["supported_features"] == SUPPORT_SONGPAL
 
-    device = device_registry.async_get_device(identifiers={(songpal.DOMAIN, MAC)})
+    device = device_registry.async_get_device_by_identifier(
+        (songpal.DOMAIN, MAC), entry.entry_id
+    )
     assert device.connections == {(dr.CONNECTION_NETWORK_MAC, MAC)}
     assert device.manufacturer == "Sony Corporation"
     assert device.name == FRIENDLY_NAME
@@ -184,7 +193,9 @@ async def test_state_nosoundmode(
     assert "sound_mode" not in attributes
     assert attributes["supported_features"] == SUPPORT_SONGPAL
 
-    device = device_registry.async_get_device(identifiers={(songpal.DOMAIN, MAC)})
+    device = device_registry.async_get_device_by_identifier(
+        (songpal.DOMAIN, MAC), entry.entry_id
+    )
     assert device.connections == {(dr.CONNECTION_NETWORK_MAC, MAC)}
     assert device.manufacturer == "Sony Corporation"
     assert device.name == FRIENDLY_NAME
@@ -221,8 +232,8 @@ async def test_state_wireless(
     assert attributes["sound_mode"] == "Sound Mode 2"
     assert attributes["supported_features"] == SUPPORT_SONGPAL
 
-    device = device_registry.async_get_device(
-        identifiers={(songpal.DOMAIN, WIRELESS_MAC)}
+    device = device_registry.async_get_device_by_identifier(
+        (songpal.DOMAIN, WIRELESS_MAC), entry.entry_id
     )
     assert device.connections == {(dr.CONNECTION_NETWORK_MAC, WIRELESS_MAC)}
     assert device.manufacturer == "Sony Corporation"
@@ -260,7 +271,9 @@ async def test_state_both(
     assert attributes["sound_mode"] == "Sound Mode 2"
     assert attributes["supported_features"] == SUPPORT_SONGPAL
 
-    device = device_registry.async_get_device(identifiers={(songpal.DOMAIN, MAC)})
+    device = device_registry.async_get_device_by_identifier(
+        (songpal.DOMAIN, MAC), entry.entry_id
+    )
     assert device.connections == {
         (dr.CONNECTION_NETWORK_MAC, MAC),
         (dr.CONNECTION_NETWORK_MAC, WIRELESS_MAC),
@@ -285,29 +298,29 @@ async def test_services(hass: HomeAssistant) -> None:
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    await _call(hass, media_player.SERVICE_TURN_ON)
-    await _call(hass, media_player.SERVICE_TURN_OFF)
-    await _call(hass, media_player.SERVICE_TOGGLE)
+    await _call(hass, MediaPlayerService.TURN_ON)
+    await _call(hass, MediaPlayerService.TURN_OFF)
+    await _call(hass, MediaPlayerService.TOGGLE)
     assert mocked_device.set_power.call_count == 3
     mocked_device.set_power.assert_has_calls([call(True), call(False), call(False)])
 
-    await _call(hass, media_player.SERVICE_VOLUME_SET, volume_level=0.6)
-    await _call(hass, media_player.SERVICE_VOLUME_UP)
-    await _call(hass, media_player.SERVICE_VOLUME_DOWN)
+    await _call(hass, MediaPlayerService.VOLUME_SET, volume_level=0.6)
+    await _call(hass, MediaPlayerService.VOLUME_UP)
+    await _call(hass, MediaPlayerService.VOLUME_DOWN)
     assert mocked_device.volume1.set_volume.call_count == 3
     mocked_device.volume1.set_volume.assert_has_calls([call(60), call(51), call(49)])
 
-    await _call(hass, media_player.SERVICE_VOLUME_MUTE, is_volume_muted=True)
+    await _call(hass, MediaPlayerService.VOLUME_MUTE, is_volume_muted=True)
     mocked_device.volume1.set_mute.assert_called_once_with(True)
 
-    await _call(hass, media_player.SERVICE_SELECT_SOURCE, source="none")
+    await _call(hass, MediaPlayerService.SELECT_SOURCE, source="none")
     mocked_device.input1.activate.assert_not_called()
-    await _call(hass, media_player.SERVICE_SELECT_SOURCE, source="title1")
+    await _call(hass, MediaPlayerService.SELECT_SOURCE, source="title1")
     mocked_device.input1.activate.assert_called_once()
 
     await hass.services.async_call(
         songpal.DOMAIN,
-        SET_SOUND_SETTING,
+        SongpalService.SET_SOUND_SETTING,
         {"entity_id": ENTITY_ID, "name": "name", "value": "value"},
         blocking=True,
     )
@@ -325,7 +338,7 @@ async def test_services(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         songpal.DOMAIN,
-        SET_SOUND_SETTING,
+        SongpalService.SET_SOUND_SETTING,
         {"entity_id": "all", "name": "name", "value": "value"},
         blocking=True,
     )
@@ -345,7 +358,7 @@ async def test_services(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         songpal.DOMAIN,
-        SET_SOUND_SETTING,
+        SongpalService.SET_SOUND_SETTING,
         {"entity_id": "all", "name": "name", "value": "value"},
         blocking=True,
     )
@@ -353,7 +366,7 @@ async def test_services(hass: HomeAssistant) -> None:
     mocked_device2.set_sound_settings.assert_called_once_with("name", "value")
     mocked_device3.set_sound_settings.assert_called_once_with("name", "value")
 
-    await _call(hass, media_player.SERVICE_SELECT_SOUND_MODE, sound_mode="Sound Mode 1")
+    await _call(hass, MediaPlayerService.SELECT_SOUND_MODE, sound_mode="Sound Mode 1")
     mocked_device.set_sound_settings.assert_called_with("soundField", "sound_mode1")
 
 
@@ -404,6 +417,23 @@ async def test_websocket_events(hass: HomeAssistant) -> None:
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
+async def test_stop_listener_removed_on_unload(hass: HomeAssistant) -> None:
+    """Test the stop listener is removed when the entity is removed."""
+    mocked_device = _create_mocked_device()
+    entry = MockConfigEntry(domain=songpal.DOMAIN, data=CONF_DATA)
+    entry.add_to_hass(hass)
+
+    with _patch_media_player_device(mocked_device):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    stop_listeners = hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP]
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP] == stop_listeners - 1
+
+
 async def test_disconnected(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -436,7 +466,7 @@ async def test_disconnected(
 
 
 @pytest.mark.parametrize(
-    "service", [media_player.SERVICE_TURN_ON, media_player.SERVICE_TURN_OFF]
+    "service", [MediaPlayerService.TURN_ON, MediaPlayerService.TURN_OFF]
 )
 @pytest.mark.parametrize(
     ("error_code", "swallow"), [(ERROR_REQUEST_RETRY, True), (1234, False)]
@@ -465,3 +495,33 @@ async def test_error_swallowing(
     else:
         with pytest.raises(SongpalException):
             await _call(hass, service)
+
+
+@pytest.mark.parametrize(
+    ("max_volume", "volume", "service", "expected_volume"),
+    [
+        pytest.param(95, 28, MediaPlayerService.VOLUME_UP, 29, id="up_max_95"),
+        pytest.param(14, 4, MediaPlayerService.VOLUME_UP, 5, id="up_max_14"),
+        pytest.param(95, 30, MediaPlayerService.VOLUME_DOWN, 29, id="down_max_95"),
+    ],
+)
+async def test_volume_step(
+    hass: HomeAssistant,
+    max_volume: int,
+    volume: int,
+    service: str,
+    expected_volume: int,
+) -> None:
+    """Test a volume step moves exactly one device volume step."""
+    mocked_device = _create_mocked_device()
+    mocked_device.volume1.maxVolume = max_volume
+    mocked_device.volume1.volume = volume
+    entry = MockConfigEntry(domain=songpal.DOMAIN, data=CONF_DATA)
+    entry.add_to_hass(hass)
+
+    with _patch_media_player_device(mocked_device):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    await _call(hass, service)
+    mocked_device.volume1.set_volume.assert_called_once_with(expected_volume)

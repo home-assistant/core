@@ -7,18 +7,34 @@ from http import HTTPStatus
 from unittest.mock import Mock
 
 from freezegun import freeze_time
+import probatio
 import pytest
-import voluptuous as vol
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_capture_events,
+    mock_platform,
+)
+from pytest_homeassistant.components.recorder.common import (
+    async_recorder_block_till_done,
+    async_wait_recording_done,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant import core as ha
 from homeassistant.components import logbook, recorder
 
-# pylint: disable-next=hass-component-root-import
+# pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.alexa.smart_home import EVENT_ALEXA_SMART_HOME
 from homeassistant.components.automation import EVENT_AUTOMATION_TRIGGERED
+from homeassistant.components.logbook import DOMAIN
+from homeassistant.components.logbook.const import ATTR_MESSAGE
 from homeassistant.components.logbook.models import EventAsRow, LazyEventPartialState
 from homeassistant.components.logbook.processor import EventProcessor
 from homeassistant.components.logbook.queries.common import PSEUDO_EVENT_STATE_CHANGED
+from homeassistant.components.logbook.services import (
+    LogbookService,
+    LogbookServiceArgument,
+)
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.models import ulid_to_bytes_or_none
 from homeassistant.components.script import EVENT_SCRIPT_STARTED
@@ -26,10 +42,8 @@ from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import (
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
     ATTR_NAME,
     ATTR_SERVICE,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_DOMAINS,
     CONF_ENTITIES,
     CONF_EXCLUDE,
@@ -41,6 +55,9 @@ from homeassistant.const import (
     EVENT_LOGBOOK_ENTRY,
     STATE_OFF,
     STATE_ON,
+    STATE_UNKNOWN,
+    CommonServiceArgument,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -55,13 +72,6 @@ from .common import (
     setup_thermostat_context_test_entities,
     simulate_thermostat_context_chain,
 )
-
-from tests.common import MockConfigEntry, async_capture_events, mock_platform
-from tests.components.recorder.common import (
-    async_recorder_block_till_done,
-    async_wait_recording_done,
-)
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
 
 EMPTY_CONFIG = logbook.CONFIG_SCHEMA({logbook.DOMAIN: {}})
 
@@ -81,25 +91,25 @@ async def set_utc(hass: HomeAssistant) -> None:
 
 async def test_service_call_create_logbook_entry(hass_: HomeAssistant) -> None:
     """Test if service call create log book entry."""
-    calls = async_capture_events(hass_, logbook.EVENT_LOGBOOK_ENTRY)
+    calls = async_capture_events(hass_, EVENT_LOGBOOK_ENTRY)
 
     await hass_.services.async_call(
         logbook.DOMAIN,
-        "log",
+        LogbookService.LOG,
         {
-            logbook.ATTR_NAME: "Alarm",
-            logbook.ATTR_MESSAGE: "is triggered",
-            logbook.ATTR_DOMAIN: "switch",
-            logbook.ATTR_ENTITY_ID: "switch.test_switch",
+            LogbookServiceArgument.NAME: "Alarm",
+            LogbookServiceArgument.MESSAGE: "is triggered",
+            LogbookServiceArgument.DOMAIN: "switch",
+            CommonServiceArgument.ENTITY_ID: "switch.test_switch",
         },
         True,
     )
     await hass_.services.async_call(
         logbook.DOMAIN,
-        "log",
+        LogbookService.LOG,
         {
-            logbook.ATTR_NAME: "This entry",
-            logbook.ATTR_MESSAGE: "has no domain or entity_id",
+            LogbookServiceArgument.NAME: "This entry",
+            LogbookServiceArgument.MESSAGE: "has no domain or entity_id",
         },
         True,
     )
@@ -120,16 +130,16 @@ async def test_service_call_create_logbook_entry(hass_: HomeAssistant) -> None:
     assert len(calls) == 2
     first_call = calls[-2]
 
-    assert first_call.data.get(logbook.ATTR_NAME) == "Alarm"
-    assert first_call.data.get(logbook.ATTR_MESSAGE) == "is triggered"
-    assert first_call.data.get(logbook.ATTR_DOMAIN) == "switch"
-    assert first_call.data.get(logbook.ATTR_ENTITY_ID) == "switch.test_switch"
+    assert first_call.data.get(ATTR_NAME) == "Alarm"
+    assert first_call.data.get(ATTR_MESSAGE) == "is triggered"
+    assert first_call.data.get(ATTR_DOMAIN) == "switch"
+    assert first_call.data.get(ATTR_ENTITY_ID) == "switch.test_switch"
 
     last_call = calls[-1]
 
-    assert last_call.data.get(logbook.ATTR_NAME) == "This entry"
-    assert last_call.data.get(logbook.ATTR_MESSAGE) == "has no domain or entity_id"
-    assert last_call.data.get(logbook.ATTR_DOMAIN) == "logbook"
+    assert last_call.data.get(ATTR_NAME) == "This entry"
+    assert last_call.data.get(ATTR_MESSAGE) == "has no domain or entity_id"
+    assert last_call.data.get(ATTR_DOMAIN) == "logbook"
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -137,15 +147,15 @@ async def test_service_call_create_logbook_entry_invalid_entity_id(
     hass: HomeAssistant,
 ) -> None:
     """Test if service call create log book entry with an invalid entity id."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
     hass.bus.async_fire(
-        logbook.EVENT_LOGBOOK_ENTRY,
+        EVENT_LOGBOOK_ENTRY,
         {
-            logbook.ATTR_NAME: "Alarm",
-            logbook.ATTR_MESSAGE: "is triggered",
-            logbook.ATTR_DOMAIN: "switch",
-            logbook.ATTR_ENTITY_ID: 1234,
+            ATTR_NAME: "Alarm",
+            ATTR_MESSAGE: "is triggered",
+            ATTR_DOMAIN: "switch",
+            ATTR_ENTITY_ID: 1234,
         },
     )
     await async_wait_recording_done(hass)
@@ -157,20 +167,20 @@ async def test_service_call_create_logbook_entry_invalid_entity_id(
         )
     )
     assert len(events) == 1
-    assert events[0][logbook.ATTR_DOMAIN] == "switch"
-    assert events[0][logbook.ATTR_NAME] == "Alarm"
-    assert events[0][logbook.ATTR_ENTITY_ID] == 1234
-    assert events[0][logbook.ATTR_MESSAGE] == "is triggered"
+    assert events[0][ATTR_DOMAIN] == "switch"
+    assert events[0][ATTR_NAME] == "Alarm"
+    assert events[0][ATTR_ENTITY_ID] == 1234
+    assert events[0][ATTR_MESSAGE] == "is triggered"
 
 
 async def test_service_call_create_log_book_entry_no_message(
     hass_: HomeAssistant,
 ) -> None:
     """Test if service call create log book entry without message."""
-    calls = async_capture_events(hass_, logbook.EVENT_LOGBOOK_ENTRY)
+    calls = async_capture_events(hass_, EVENT_LOGBOOK_ENTRY)
 
-    with pytest.raises(vol.Invalid):
-        await hass_.services.async_call(logbook.DOMAIN, "log", {}, True)
+    with pytest.raises(probatio.Invalid):
+        await hass_.services.async_call(logbook.DOMAIN, LogbookService.LOG, {}, True)
 
     # Logbook entry service call results in firing an event.
     # Our service call will unblock when the event listeners have been
@@ -181,20 +191,20 @@ async def test_service_call_create_log_book_entry_no_message(
 
 
 async def test_filter_sensor(
-    hass_: HomeAssistant, hass_client: ClientSessionGenerator
+    hass_: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_client: ClientSessionGenerator,
 ) -> None:
     """Test numeric sensors are filtered."""
-
-    registry = er.async_get(hass_)
 
     # Unregistered sensor without a unit of measurement - should be in logbook
     entity_id1 = "sensor.bla"
     attributes_1 = None
     # Unregistered sensor with a unit of measurement - should be excluded from logbook
     entity_id2 = "sensor.blu"
-    attributes_2 = {ATTR_UNIT_OF_MEASUREMENT: "cats"}
+    attributes_2 = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "cats"}
     # Registered sensor with state class - should be excluded from logbook
-    entity_id3 = registry.async_get_or_create(
+    entity_id3 = entity_registry.async_get_or_create(
         "sensor",
         "test",
         "unique_3",
@@ -203,7 +213,7 @@ async def test_filter_sensor(
     ).entity_id
     attributes_3 = None
     # Registered sensor without state class or unit - should be in logbook
-    entity_id4 = registry.async_get_or_create(
+    entity_id4 = entity_registry.async_get_or_create(
         "sensor", "test", "unique_4", suggested_object_id="ble"
     ).entity_id
     attributes_4 = None
@@ -276,11 +286,11 @@ def test_process_custom_logbook_entries(hass_: HomeAssistant) -> None:
         hass_,
         (
             MockRow(
-                logbook.EVENT_LOGBOOK_ENTRY,
+                EVENT_LOGBOOK_ENTRY,
                 {
-                    logbook.ATTR_NAME: name,
-                    logbook.ATTR_MESSAGE: message,
-                    logbook.ATTR_ENTITY_ID: entity_id,
+                    ATTR_NAME: name,
+                    ATTR_MESSAGE: message,
+                    ATTR_ENTITY_ID: entity_id,
                 },
             ),
         ),
@@ -344,6 +354,7 @@ def create_state_changed_event_from_old_new(
         state=new_state and new_state.get("state"),
         entity_id=entity_id,
         icon=None,
+        attributes=None,
         context_only=False,
         data=None,
         context=None,
@@ -356,7 +367,7 @@ async def test_logbook_view(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test the logbook view."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
     client = await hass_client()
     response = await client.get(f"/api/logbook/{dt_util.utcnow().isoformat()}")
@@ -368,7 +379,7 @@ async def test_logbook_view_invalid_start_date_time(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test the logbook view with an invalid date time."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
     client = await hass_client()
     response = await client.get("/api/logbook/INVALID")
@@ -380,7 +391,7 @@ async def test_logbook_view_invalid_end_date_time(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test the logbook view."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
     client = await hass_client()
     response = await client.get(
@@ -395,7 +406,7 @@ async def test_logbook_view_period_entity(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test the logbook view with period and entity."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     entity_id_test = "switch.test"
@@ -499,7 +510,7 @@ async def test_logbook_describe_event(
         ),
     )
 
-    assert await async_setup_component(hass, "logbook", {})
+    assert await async_setup_component(hass, DOMAIN, {})
     with freeze_time(dt_util.utcnow() - timedelta(seconds=5)):
         hass.bus.async_fire("some_event")
         await async_wait_recording_done(hass)
@@ -571,15 +582,13 @@ async def test_exclude_described_event(
     with freeze_time(dt_util.utcnow() - timedelta(seconds=5)):
         hass.bus.async_fire(
             "some_automation_event",
-            {logbook.ATTR_NAME: name, logbook.ATTR_ENTITY_ID: entity_id},
+            {ATTR_NAME: name, ATTR_ENTITY_ID: entity_id},
         )
         hass.bus.async_fire(
             "some_automation_event",
-            {logbook.ATTR_NAME: name, logbook.ATTR_ENTITY_ID: entity_id2},
+            {ATTR_NAME: name, ATTR_ENTITY_ID: entity_id2},
         )
-        hass.bus.async_fire(
-            "some_event", {logbook.ATTR_NAME: name, logbook.ATTR_ENTITY_ID: entity_id3}
-        )
+        hass.bus.async_fire("some_event", {ATTR_NAME: name, ATTR_ENTITY_ID: entity_id3})
         await async_wait_recording_done(hass)
 
     client = await hass_client()
@@ -605,7 +614,7 @@ async def test_logbook_view_end_time_entity(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test the logbook view with end_time and entity."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     entity_id_test = "switch.test"
@@ -668,8 +677,8 @@ async def test_logbook_entity_filter_with_automations(
     """Test the logbook view with end_time and entity with automations and scripts."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook", "automation", "script")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook", "automation", "script")
         ]
     )
 
@@ -752,8 +761,8 @@ async def test_logbook_entity_filter_with_automations(
 async def test_logbook_entity_no_longer_in_state_machine(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
-    """Test the logbook view with an entity that hass been removed from the state machine."""
-    await async_setup_component(hass, "logbook", {})
+    """Test logbook view with entity removed from state machine."""
+    await async_setup_component(hass, DOMAIN, {})
     await async_setup_component(hass, "automation", {})
     await async_setup_component(hass, "script", {})
 
@@ -761,10 +770,14 @@ async def test_logbook_entity_no_longer_in_state_machine(
 
     entity_id_test = "alarm_control_panel.area_001"
     hass.states.async_set(
-        entity_id_test, STATE_OFF, {ATTR_FRIENDLY_NAME: "Alarm Control Panel"}
+        entity_id_test,
+        STATE_OFF,
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Control Panel"},
     )
     hass.states.async_set(
-        entity_id_test, STATE_ON, {ATTR_FRIENDLY_NAME: "Alarm Control Panel"}
+        entity_id_test,
+        STATE_ON,
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Control Panel"},
     )
 
     await async_wait_recording_done(hass)
@@ -794,7 +807,7 @@ async def test_filter_continuous_sensor_values(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test remove continuous sensor events from logbook."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     entity_id_test = "switch.test"
@@ -839,8 +852,8 @@ async def test_exclude_new_entities(
     """Test if events are excluded on first update."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
     await async_recorder_block_till_done(hass)
@@ -880,8 +893,8 @@ async def test_exclude_removed_entities(
     """Test if events are excluded on last update."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
     await async_recorder_block_till_done(hass)
@@ -928,8 +941,8 @@ async def test_exclude_attribute_changes(
     """Test if events of attribute changes are filtered."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
     await async_recorder_block_till_done(hass)
@@ -971,8 +984,8 @@ async def test_logbook_entity_context_id(
     """Test the logbook view with end_time and entity with automations and scripts."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook", "automation", "script")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook", "automation", "script")
         ]
     )
 
@@ -998,7 +1011,7 @@ async def test_logbook_entity_context_id(
     hass.states.async_set(
         automation_entity_id_test,
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Alarm Automation"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Automation"},
         context=context,
     )
 
@@ -1122,11 +1135,11 @@ async def test_logbook_entity_context_id(
 async def test_logbook_context_id_automation_script_started_manually(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
-    """Test the logbook populates context_ids for scripts and automations started manually."""
+    """Test logbook context_ids for manually started scripts/automations."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook", "automation", "script")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook", "automation", "script")
         ]
     )
 
@@ -1218,8 +1231,8 @@ async def test_logbook_entity_context_parent_id(
     """Test the logbook view links events via context parent_id."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook", "automation", "script")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook", "automation", "script")
         ]
     )
 
@@ -1251,7 +1264,7 @@ async def test_logbook_entity_context_parent_id(
     hass.states.async_set(
         automation_entity_id_test,
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Alarm Automation"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Automation"},
         context=child_context,
     )
 
@@ -1401,29 +1414,27 @@ async def test_logbook_context_from_template(
     """Test the logbook view with end_time and entity with automations and scripts."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
 
     assert await async_setup_component(
         hass,
-        "switch",
+        "template",
         {
-            "switch": {
-                "platform": "template",
-                "switches": {
-                    "test_template_switch": {
-                        "value_template": "{{ states.switch.test_state.state }}",
-                        "turn_on": {
-                            "service": "switch.turn_on",
-                            "entity_id": "switch.test_state",
-                        },
-                        "turn_off": {
-                            "service": "switch.turn_off",
-                            "entity_id": "switch.test_state",
-                        },
-                    }
+            "template": {
+                "switch": {
+                    "default_entity_id": "switch.test_template_switch",
+                    "state": "{{ states.switch.test_state.state }}",
+                    "turn_on": {
+                        "service": "switch.turn_on",
+                        "entity_id": "switch.test_state",
+                    },
+                    "turn_off": {
+                        "service": "switch.turn_off",
+                        "entity_id": "switch.test_state",
+                    },
                 },
             }
         },
@@ -1490,25 +1501,23 @@ async def test_logbook_(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test the logbook view with a single entity and ."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     assert await async_setup_component(
         hass,
-        "switch",
+        "template",
         {
-            "switch": {
-                "platform": "template",
-                "switches": {
-                    "test_template_switch": {
-                        "value_template": "{{ states.switch.test_state.state }}",
-                        "turn_on": {
-                            "service": "switch.turn_on",
-                            "entity_id": "switch.test_state",
-                        },
-                        "turn_off": {
-                            "service": "switch.turn_off",
-                            "entity_id": "switch.test_state",
-                        },
-                    }
+            "template": {
+                "switch": {
+                    "default_entity_id": "switch.test_template_switch",
+                    "state": "{{ states.switch.test_state.state }}",
+                    "turn_on": {
+                        "service": "switch.turn_on",
+                        "entity_id": "switch.test_state",
+                    },
+                    "turn_off": {
+                        "service": "switch.turn_off",
+                        "entity_id": "switch.test_state",
+                    },
                 },
             }
         },
@@ -1562,7 +1571,7 @@ async def test_logbook_many_entities_multiple_calls(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test the logbook view with a many entities called multiple times."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_setup_component(hass, "automation", {})
 
     await async_recorder_block_till_done(hass)
@@ -1635,7 +1644,7 @@ async def test_custom_log_entry_discoverable_via_(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test if a custom log entry is later discoverable via ."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     logbook.async_log_entry(
@@ -1673,25 +1682,23 @@ async def test_logbook_multiple_entities(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test the logbook view with a multiple entities."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     assert await async_setup_component(
         hass,
-        "switch",
+        "template",
         {
-            "switch": {
-                "platform": "template",
-                "switches": {
-                    "test_template_switch": {
-                        "value_template": "{{ states.switch.test_state.state }}",
-                        "turn_on": {
-                            "service": "switch.turn_on",
-                            "entity_id": "switch.test_state",
-                        },
-                        "turn_off": {
-                            "service": "switch.turn_off",
-                            "entity_id": "switch.test_state",
-                        },
-                    }
+            "template": {
+                "switch": {
+                    "default_entity_id": "switch.test_template_switch",
+                    "state": "{{ states.switch.test_state.state }}",
+                    "turn_on": {
+                        "service": "switch.turn_on",
+                        "entity_id": "switch.test_state",
+                    },
+                    "turn_off": {
+                        "service": "switch.turn_off",
+                        "entity_id": "switch.test_state",
+                    },
                 },
             }
         },
@@ -1800,7 +1807,7 @@ async def test_logbook_invalid_entity(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test the logbook view with requesting an invalid entity."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
     client = await hass_client()
 
@@ -1823,8 +1830,8 @@ async def test_icon_and_state(
     """Test to ensure state and custom icons are returned."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
 
@@ -1863,33 +1870,73 @@ async def test_icon_and_state(
 
 
 @pytest.mark.usefixtures("recorder_mock")
+async def test_state_attributes_in_logbook(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test state attributes are exposed in the logbook like the history.
+
+    The recorded subset is surfaced, so attributes the recorder excludes
+    (such as supported_features) must not appear.
+    """
+    await asyncio.gather(
+        *[
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
+        ]
+    )
+    await async_recorder_block_till_done(hass)
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+
+    hass.states.async_set("event.doorbell", STATE_UNKNOWN, {"event_type": None})
+    hass.states.async_set(
+        "event.doorbell",
+        "2024-01-01T00:00:00.000+00:00",
+        {"event_type": "ring", "supported_features": 1},
+    )
+    hass.states.async_set(
+        "event.doorbell", "2024-01-01T00:01:00.000+00:00", {"event_type": "motion"}
+    )
+
+    await async_wait_recording_done(hass)
+
+    client = await hass_client()
+    response_json = await _async_fetch_logbook(client)
+
+    entries = [e for e in response_json if e.get("entity_id") == "event.doorbell"]
+    assert len(entries) == 2
+    assert entries[0]["attributes"] == {"event_type": "ring"}
+    assert entries[1]["attributes"] == {"event_type": "motion"}
+
+
+@pytest.mark.usefixtures("recorder_mock")
 async def test_fire_logbook_entries(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test many logbook entry calls."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     for _ in range(10):
         hass.bus.async_fire(
-            logbook.EVENT_LOGBOOK_ENTRY,
+            EVENT_LOGBOOK_ENTRY,
             {
-                logbook.ATTR_NAME: "Alarm",
-                logbook.ATTR_MESSAGE: "is triggered",
-                logbook.ATTR_DOMAIN: "switch",
-                logbook.ATTR_ENTITY_ID: "sensor.xyz",
+                ATTR_NAME: "Alarm",
+                ATTR_MESSAGE: "is triggered",
+                ATTR_DOMAIN: "switch",
+                ATTR_ENTITY_ID: "sensor.xyz",
             },
         )
         hass.bus.async_fire(
-            logbook.EVENT_LOGBOOK_ENTRY,
+            EVENT_LOGBOOK_ENTRY,
             {},
         )
     hass.bus.async_fire(
-        logbook.EVENT_LOGBOOK_ENTRY,
+        EVENT_LOGBOOK_ENTRY,
         {
-            logbook.ATTR_NAME: "Alarm",
-            logbook.ATTR_MESSAGE: "is triggered",
-            logbook.ATTR_DOMAIN: "switch",
+            ATTR_NAME: "Alarm",
+            ATTR_MESSAGE: "is triggered",
+            ATTR_DOMAIN: "switch",
         },
     )
     await async_wait_recording_done(hass)
@@ -1916,7 +1963,7 @@ async def test_exclude_events_domain(
             logbook.DOMAIN: {CONF_EXCLUDE: {CONF_DOMAINS: ["switch", "alexa"]}},
         }
     )
-    await async_setup_component(hass, "logbook", config)
+    await async_setup_component(hass, DOMAIN, config)
     await async_recorder_block_till_done(hass)
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
@@ -1960,7 +2007,7 @@ async def test_exclude_events_domain_glob(
     )
     await asyncio.gather(
         async_setup_component(hass, "homeassistant", {}),
-        async_setup_component(hass, "logbook", config),
+        async_setup_component(hass, DOMAIN, config),
     )
     await async_recorder_block_till_done(hass)
 
@@ -2005,7 +2052,7 @@ async def test_include_events_entity(
     )
     await asyncio.gather(
         async_setup_component(hass, "homeassistant", {}),
-        async_setup_component(hass, "logbook", config),
+        async_setup_component(hass, DOMAIN, config),
     )
     await async_recorder_block_till_done(hass)
 
@@ -2043,7 +2090,7 @@ async def test_exclude_events_entity(
     )
     await asyncio.gather(
         async_setup_component(hass, "homeassistant", {}),
-        async_setup_component(hass, "logbook", config),
+        async_setup_component(hass, DOMAIN, config),
     )
     await async_recorder_block_till_done(hass)
 
@@ -2082,7 +2129,7 @@ async def test_include_events_domain(
     )
     await asyncio.gather(
         async_setup_component(hass, "homeassistant", {}),
-        async_setup_component(hass, "logbook", config),
+        async_setup_component(hass, DOMAIN, config),
     )
     await async_recorder_block_till_done(hass)
 
@@ -2131,16 +2178,16 @@ async def test_include_events_domain_glob(
     )
     await asyncio.gather(
         async_setup_component(hass, "homeassistant", {}),
-        async_setup_component(hass, "logbook", config),
+        async_setup_component(hass, DOMAIN, config),
     )
     await async_recorder_block_till_done(hass)
 
     hass.bus.async_fire(
-        logbook.EVENT_LOGBOOK_ENTRY,
+        EVENT_LOGBOOK_ENTRY,
         {
-            logbook.ATTR_NAME: "Alarm",
-            logbook.ATTR_MESSAGE: "is triggered",
-            logbook.ATTR_ENTITY_ID: "switch.any",
+            ATTR_NAME: "Alarm",
+            ATTR_MESSAGE: "is triggered",
+            ATTR_ENTITY_ID: "switch.any",
         },
     )
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
@@ -2196,7 +2243,7 @@ async def test_include_exclude_events_no_globs(
     )
     await asyncio.gather(
         async_setup_component(hass, "homeassistant", {}),
-        async_setup_component(hass, "logbook", config),
+        async_setup_component(hass, DOMAIN, config),
     )
     await async_recorder_block_till_done(hass)
 
@@ -2258,7 +2305,7 @@ async def test_include_exclude_events_with_glob_filters(
     )
     await asyncio.gather(
         async_setup_component(hass, "homeassistant", {}),
-        async_setup_component(hass, "logbook", config),
+        async_setup_component(hass, DOMAIN, config),
     )
     await async_recorder_block_till_done(hass)
 
@@ -2310,7 +2357,7 @@ async def test_empty_config(
     )
     await asyncio.gather(
         async_setup_component(hass, "homeassistant", {}),
-        async_setup_component(hass, "logbook", config),
+        async_setup_component(hass, DOMAIN, config),
     )
     await async_recorder_block_till_done(hass)
 
@@ -2335,7 +2382,7 @@ async def test_context_filter(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test we can filter by context."""
-    assert await async_setup_component(hass, "logbook", {})
+    assert await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     entity_id = "switch.blu"
@@ -2416,8 +2463,8 @@ async def test_get_events(
     now = dt_util.utcnow()
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
     await async_recorder_block_till_done(hass)
@@ -2534,7 +2581,7 @@ async def test_get_events_future_start_time(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
     """Test get_events with a future start time."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
     future = dt_util.utcnow() + timedelta(hours=10)
 
@@ -2560,7 +2607,7 @@ async def test_get_events_bad_start_time(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
     """Test get_events bad start time."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     client = await hass_ws_client()
@@ -2582,7 +2629,7 @@ async def test_get_events_bad_end_time(
 ) -> None:
     """Test get_events bad end time."""
     now = dt_util.utcnow()
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     client = await hass_ws_client()
@@ -2604,7 +2651,7 @@ async def test_get_events_invalid_filters(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
     """Test get_events invalid filters."""
-    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, DOMAIN, {})
     await async_recorder_block_till_done(hass)
 
     client = await hass_ws_client()
@@ -2640,8 +2687,8 @@ async def test_get_events_with_device_ids(
     now = dt_util.utcnow()
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
 
@@ -2778,8 +2825,8 @@ async def test_logbook_select_entities_context_id(
     """Test the logbook view with end_time and entity with automations and scripts."""
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook", "automation", "script")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook", "automation", "script")
         ]
     )
 
@@ -2805,7 +2852,7 @@ async def test_logbook_select_entities_context_id(
     hass.states.async_set(
         automation_entity_id_test,
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Alarm Automation"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Automation"},
         context=context,
     )
 
@@ -2915,8 +2962,8 @@ async def test_get_events_with_context_state(
     now = dt_util.utcnow()
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
     await async_recorder_block_till_done(hass)
@@ -3029,8 +3076,8 @@ async def test_logbook_user_id_from_parent_context(
     """
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
 
@@ -3073,8 +3120,8 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     """
     await asyncio.gather(
         *[
-            async_setup_component(hass, comp, {})
-            for comp in ("homeassistant", "logbook")
+            async_setup_component(hass, domain, {})
+            for domain in ("homeassistant", "logbook")
         ]
     )
 
@@ -3084,7 +3131,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     hass.states.async_set(
         "climate.living_room",
         "off",
-        {ATTR_FRIENDLY_NAME: "Living Room Thermostat"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Living Room Thermostat"},
     )
     hass.states.async_set("switch.heater", STATE_OFF)
     await hass.async_block_till_done()
@@ -3099,7 +3146,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     hass.states.async_set(
         "climate.living_room",
         "heat",
-        {ATTR_FRIENDLY_NAME: "Living Room Thermostat"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Living Room Thermostat"},
         context=parent_context,
     )
     await hass.async_block_till_done()
@@ -3114,7 +3161,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     hass.states.async_set(
         "switch.heater",
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Heater"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Heater"},
         context=child_context,
     )
     await hass.async_block_till_done()
@@ -3123,7 +3170,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     hass.states.async_set(
         "climate.living_room",
         "heat",
-        {ATTR_FRIENDLY_NAME: "Living Room Thermostat"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Living Room Thermostat"},
         context=child_context,
     )
     await hass.async_block_till_done()
@@ -3159,6 +3206,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
 
 async def test_context_user_ids_lru_eviction(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test that the parent context user-id cache is bounded by LRU eviction.
 
@@ -3188,13 +3236,12 @@ async def test_context_user_ids_lru_eviction(
         for_live_stream=True,
     )
     context_augmenter = logbook.processor.ContextAugmenter(logbook_run)
-    ent_reg = er.async_get(hass)
 
     processor = logbook.processor.EventProcessor.__new__(
         logbook.processor.EventProcessor
     )
     processor.hass = hass
-    processor.ent_reg = ent_reg
+    processor.ent_reg = entity_registry
     processor.logbook_run = logbook_run
     processor.context_augmenter = context_augmenter
 
@@ -3266,6 +3313,7 @@ async def test_context_user_ids_lru_eviction(
 
 async def test_parent_user_attribution_does_not_use_origin_event_fallback(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test that parent context lookup doesn't fall back to origin_event.
 
@@ -3316,13 +3364,11 @@ async def test_parent_user_attribution_does_not_use_origin_event_fallback(
         memoize_new_contexts=False,
     )
     context_augmenter = logbook.processor.ContextAugmenter(logbook_run)
-    ent_reg = er.async_get(hass)
-
     processor = logbook.processor.EventProcessor.__new__(
         logbook.processor.EventProcessor
     )
     processor.hass = hass
-    processor.ent_reg = ent_reg
+    processor.ent_reg = entity_registry
     processor.logbook_run = logbook_run
     processor.context_augmenter = context_augmenter
 
@@ -3340,6 +3386,7 @@ async def test_parent_user_attribution_does_not_use_origin_event_fallback(
         state=STATE_ON,
         entity_id="switch.heater",
         icon=None,
+        attributes=None,
         context_only=False,
         data={},
         context=child_context,

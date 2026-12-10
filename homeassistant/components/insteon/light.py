@@ -1,11 +1,11 @@
 """Support for Insteon lights via PowerLinc Modem."""
 
-from typing import Any
+from typing import Any, override
 
 from pyinsteon.config import ON_LEVEL
 from pyinsteon.device_types.device_base import Device as InsteonDevice
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -61,20 +61,23 @@ class InsteonDimmerEntity(InsteonEntity, LightEntity):
             self._attr_supported_color_modes = {ColorMode.ONOFF}
 
     @property
+    @override
     def brightness(self) -> int:
         """Return the brightness of this light between 0..255."""
         return self._insteon_device_group.value
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return the boolean response if the node is on."""
         return bool(self.brightness)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn light on."""
         brightness: int | None = None
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = int(kwargs[ATTR_BRIGHTNESS])
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = int(kwargs[LightServiceArgument.BRIGHTNESS])
         elif self._insteon_device_group.group == 1:
             brightness = self.get_device_property(ON_LEVEL)
         if brightness:
@@ -84,6 +87,7 @@ class InsteonDimmerEntity(InsteonEntity, LightEntity):
         else:
             await self._insteon_device.async_on(group=self._insteon_device_group.group)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn light off."""
         await self._insteon_device.async_off(self._insteon_device_group.group)

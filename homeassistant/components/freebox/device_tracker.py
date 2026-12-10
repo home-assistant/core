@@ -1,12 +1,11 @@
 """Support for Freebox devices (Freebox v6 and Freebox mini 4K)."""
 
-from __future__ import annotations
-
 from datetime import datetime
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.device_tracker import ScannerEntity
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -57,16 +56,21 @@ def add_entities(
 class FreeboxDevice(ScannerEntity):
     """Representation of a Freebox device."""
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
 
     def __init__(self, router: FreeboxRouter, device: dict[str, Any]) -> None:
         """Initialize a Freebox device."""
         self._router = router
-        self._name = device["primary_name"].strip() or DEFAULT_DEVICE_NAME
         self._mac = device["l2ident"]["id"]
         self._manufacturer = device["vendor_name"]
+        self._attr_device_info = DeviceInfo(
+            connections={(CONNECTION_NETWORK_MAC, self._mac)},
+            name=device["primary_name"].strip() or DEFAULT_DEVICE_NAME,
+        )
         self._attr_icon = icon_for_freebox_device(device)
         self._active = False
+        self._attr_ip_address: str | None = None
         self._attr_extra_state_attributes: dict[str, Any] = {}
 
     @callback
@@ -75,6 +79,7 @@ class FreeboxDevice(ScannerEntity):
         device = self._router.devices[self._mac]
         self._active = device["active"]
         if device.get("attrs") is None:
+            self._attr_ip_address = ipv4_for_freebox_device(device)
             # device
             self._attr_extra_state_attributes = {
                 "last_time_reachable": datetime.fromtimestamp(
@@ -87,16 +92,19 @@ class FreeboxDevice(ScannerEntity):
             self._attr_extra_state_attributes = device["attrs"]
 
     @property
+    @override
+    def available(self) -> bool:
+        """Return True if the last update of the Freebox succeeded."""
+        return self._router.available and super().available
+
+    @property
+    @override
     def mac_address(self) -> str:
         """Return a unique ID."""
         return self._mac
 
     @property
-    def name(self) -> str:
-        """Return the name."""
-        return self._name
-
-    @property
+    @override
     def is_connected(self) -> bool:
         """Return true if the device is connected to the network."""
         return self._active
@@ -107,6 +115,7 @@ class FreeboxDevice(ScannerEntity):
         self.async_update_state()
         self.async_write_ha_state()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Register state update callback."""
         self.async_update_state()
@@ -122,3 +131,22 @@ class FreeboxDevice(ScannerEntity):
 def icon_for_freebox_device(device: dict[str, Any]) -> str:
     """Return a device icon from its type."""
     return DEVICE_ICONS.get(device["host_type"], "mdi:help-network")
+
+
+def ipv4_for_freebox_device(device: dict[str, Any]) -> str | None:
+    """Return the most relevant IPv4 address for a Freebox device."""
+    connectivities = [
+        connectivity
+        for connectivity in device.get("l3connectivities", [])
+        if connectivity.get("af") == "ipv4" and connectivity.get("addr")
+    ]
+    if not connectivities:
+        return None
+
+    return max(
+        connectivities,
+        key=lambda connectivity: (
+            connectivity.get("active", False),
+            connectivity.get("last_time_reachable", 0),
+        ),
+    )["addr"]

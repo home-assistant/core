@@ -1,11 +1,10 @@
 """Config flow for Picnic integration."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import Any, override
 
+import probatio
 from python_picnic_api2 import PicnicAPI
 from python_picnic_api2.session import (
     Picnic2FAError,
@@ -13,7 +12,6 @@ from python_picnic_api2.session import (
     PicnicAuthError,
 )
 import requests
-import voluptuous as vol
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
@@ -28,26 +26,26 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import COUNTRY_CODES, DOMAIN, TWO_FA_CHANNELS
+from .const import CONF_PICNIC_DEVICE_ID, COUNTRY_CODES, DOMAIN, TWO_FA_CHANNELS
 
 _LOGGER = logging.getLogger(__name__)
 
 CONF_2FA_CODE = "two_fa_code"
 CONF_2FA_CHANNEL = "two_fa_channel"
 
-STEP_USER_DATA_SCHEMA = vol.Schema(
+STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_USERNAME): str,
-        vol.Required(CONF_PASSWORD): str,
-        vol.Required(CONF_COUNTRY_CODE, default=COUNTRY_CODES[0]): vol.In(
+        probatio.Required(CONF_USERNAME): str,
+        probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
+        probatio.Required(CONF_COUNTRY_CODE, default=COUNTRY_CODES[0]): probatio.In(
             COUNTRY_CODES
         ),
     }
 )
 
-STEP_2FA_CHANNEL_SCHEMA = vol.Schema(
+STEP_2FA_CHANNEL_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_2FA_CHANNEL, default=TWO_FA_CHANNELS[0]): SelectSelector(
+        probatio.Required(CONF_2FA_CHANNEL, default=TWO_FA_CHANNELS[0]): SelectSelector(
             SelectSelectorConfig(
                 options=TWO_FA_CHANNELS,
                 mode=SelectSelectorMode.LIST,
@@ -57,9 +55,9 @@ STEP_2FA_CHANNEL_SCHEMA = vol.Schema(
     }
 )
 
-STEP_2FA_SCHEMA = vol.Schema(
+STEP_2FA_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_2FA_CODE): str,
+        probatio.Required(CONF_2FA_CODE): str,
     }
 )
 
@@ -68,18 +66,22 @@ class PicnicConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Picnic."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the config flow."""
         self._picnic: PicnicAPI | None = None
+        self._device_id: str | None = None
         self._user_input: dict[str, Any] = {}
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """Perform the re-auth step upon an API authentication error."""
+        self._device_id = entry_data[CONF_PICNIC_DEVICE_ID]
         return await self.async_step_user()
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -116,7 +118,9 @@ class PicnicConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     def _start_login(self, username: str, password: str, country_code: str) -> None:
-        self._picnic = PicnicAPI(country_code=country_code)
+        self._picnic = PicnicAPI(country_code=country_code, device_id=self._device_id)
+        # Keep the same device ID when the user retries the login
+        self._device_id = self._picnic.device_id
         self._picnic.login(username, password)
 
     async def async_step_2fa_channel(
@@ -192,15 +196,18 @@ class PicnicConfigFlow(ConfigFlow, domain=DOMAIN):
         data = {
             CONF_ACCESS_TOKEN: auth_token,
             CONF_COUNTRY_CODE: user_input[CONF_COUNTRY_CODE],
+            CONF_PICNIC_DEVICE_ID: self._picnic.device_id,
         }
-        existing_entry = await self.async_set_unique_id(user_data["user_id"])
+        existing_entry = await self.async_set_unique_id(user_data.user_id)
 
-        # Abort if we're adding a new config and the unique id is already in use, else create the entry
+        # Abort if we're adding a new config and the unique id
+        # is already in use, else create the entry
         if self.source != SOURCE_REAUTH:
             self._abort_if_unique_id_configured()
             return self.async_create_entry(title="Picnic", data=data)
 
-        # In case of re-auth, only continue if an exiting account exists with the same unique id
+        # In case of re-auth, only continue if an exiting
+        # account exists with the same unique id
         if existing_entry:
             self.hass.config_entries.async_update_entry(existing_entry, data=data)
             await self.hass.config_entries.async_reload(existing_entry.entry_id)

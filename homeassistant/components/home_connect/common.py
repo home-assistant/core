@@ -8,7 +8,7 @@ from typing import cast
 from aiohomeconnect.model import EventKey
 
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -108,27 +108,31 @@ def _handle_paired_or_connected_appliance(
                 )
                 if entity.unique_id not in known_entity_unique_ids
             )
-            for event_key in (
-                EventKey.BSH_COMMON_ROOT_ACTIVE_PROGRAM,
-                EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM,
+            if not (
+                callbacks_for_appliance := changed_options_listener_remove_callbacks[
+                    appliance_ha_id
+                ]
             ):
-                changed_options_listener_remove_callback = (
-                    appliance_coordinator.async_add_listener(
-                        partial(
-                            _create_option_entities,
-                            entity_registry,
-                            appliance_coordinator,
-                            known_entity_unique_ids,
-                            get_option_entities_for_appliance,
-                            async_add_entities,
-                        ),
-                        event_key,
+                for event_key in (
+                    EventKey.BSH_COMMON_ROOT_ACTIVE_PROGRAM,
+                    EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM,
+                ):
+                    changed_options_listener_remove_callback = (
+                        appliance_coordinator.async_add_listener(
+                            partial(
+                                _create_option_entities,
+                                entity_registry,
+                                appliance_coordinator,
+                                known_entity_unique_ids,
+                                get_option_entities_for_appliance,
+                                async_add_entities,
+                            ),
+                            event_key,
+                        )
                     )
-                )
-                entry.async_on_unload(changed_options_listener_remove_callback)
-                changed_options_listener_remove_callbacks[appliance_ha_id].append(
-                    changed_options_listener_remove_callback
-                )
+                    callbacks_for_appliance.append(
+                        changed_options_listener_remove_callback
+                    )
         known_entity_unique_ids.update(
             {cast(str, entity.unique_id): appliance_ha_id for entity in entities_to_add}
         )
@@ -170,6 +174,15 @@ def setup_home_connect_entry(
     changed_options_listener_remove_callbacks: dict[str, list[Callable[[], None]]] = (
         defaultdict(list)
     )
+
+    @callback
+    def _remove_changed_options_listeners() -> None:
+        """Remove the option listeners of appliances that are still paired."""
+        for listeners in changed_options_listener_remove_callbacks.values():
+            for listener in listeners:
+                listener()
+
+    entry.async_on_unload(_remove_changed_options_listeners)
 
     entry.async_on_unload(
         entry.runtime_data.async_add_global_listener(

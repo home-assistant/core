@@ -1,5 +1,7 @@
 """Update entity for VeSync.."""
 
+from typing import override
+
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.device_container import DeviceContainer
 
@@ -8,7 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import VS_DEVICES, VS_DISCOVERY
+from .const import VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
 
@@ -29,7 +31,9 @@ async def async_setup_entry(
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
@@ -54,17 +58,19 @@ def _setup_entities(
     )
 
 
-class VeSyncDeviceUpdate(VeSyncBaseEntity, UpdateEntity):
+class VeSyncDeviceUpdate(VeSyncBaseEntity[VeSyncBaseDevice], UpdateEntity):
     """Representation of a VeSync device update entity."""
 
     _attr_device_class = UpdateDeviceClass.FIRMWARE
 
     @property
+    @override
     def installed_version(self) -> str | None:
         """Return installed_version."""
         return self.device.current_firm_version
 
     @property
+    @override
     def latest_version(self) -> str | None:
         """Return latest_version."""
         return self.device.latest_firm_version

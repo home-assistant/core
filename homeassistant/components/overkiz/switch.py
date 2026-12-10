@@ -1,10 +1,8 @@
 """Support for Overkiz switches."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
 from pyoverkiz.enums.ui import UIClass, UIWidget
@@ -20,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OverkizDataConfigEntry
-from .entity import OverkizDescriptiveEntity
+from .entity import OverkizExecutableEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -109,11 +107,24 @@ SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
             select_state(OverkizState.CORE_ON_OFF) == OverkizCommandParam.ON
         ),
     ),
+    # Oven/DynamicOven
+    OverkizSwitchDescription(
+        key=UIClass.OVEN,
+        turn_on=OverkizCommand.START,
+        turn_off=OverkizCommand.STOP,
+        is_on=lambda select_state: (
+            select_state(OverkizState.CORE_STARTED_STOPPED)
+            == OverkizCommandParam.STARTED
+        ),
+    ),
 ]
 
 SUPPORTED_DEVICES = {
     description.key: description for description in SWITCH_DESCRIPTIONS
 }
+
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -138,19 +149,21 @@ async def async_setup_entry(
     )
 
 
-class OverkizSwitch(OverkizDescriptiveEntity, SwitchEntity):
+class OverkizSwitch(OverkizExecutableEntity, SwitchEntity):
     """Representation of an Overkiz Switch."""
 
     entity_description: OverkizSwitchDescription
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return True if entity is on."""
         if self.entity_description.is_on:
-            return self.entity_description.is_on(self.executor.select_state)
+            return self.entity_description.is_on(self.device.states.get_value)
 
         return None
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
         await self.executor.async_execute_command(
@@ -158,6 +171,7 @@ class OverkizSwitch(OverkizDescriptiveEntity, SwitchEntity):
             self.entity_description.turn_on_args,
         )
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         await self.executor.async_execute_command(

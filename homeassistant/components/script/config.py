@@ -1,21 +1,23 @@
 """Config validation helper for the script integration."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from contextlib import suppress
 from enum import StrEnum
+import os
 from typing import Any
 
-import voluptuous as vol
-from voluptuous.humanize import humanize_error
+import probatio
 
 from homeassistant.components.blueprint import (
     BlueprintException,
     is_blueprint_instance_config,
 )
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
-from homeassistant.config import config_per_platform, config_without_domain
+from homeassistant.config import (
+    config_per_platform,
+    config_without_domain,
+    find_annotation,
+)
 from homeassistant.const import (
     CONF_ALIAS,
     CONF_DEFAULT,
@@ -25,10 +27,6 @@ from homeassistant.const import (
     CONF_SELECTOR,
     CONF_SEQUENCE,
     CONF_VARIABLES,
-    SERVICE_RELOAD,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -36,10 +34,19 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import (
     SCRIPT_MODE_SINGLE,
     async_validate_actions_config,
+    async_validate_block_collect_errors,
     make_script_schema,
 )
 from homeassistant.helpers.selector import validate_selector
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.validation_errors import (
+    ValidationErrorInfo,
+    ValidationErrorLocation,
+    ValidationErrors,
+    humanize_validation_errors,
+    iter_validation_errors,
+    unexpected_validation_error,
+)
 from homeassistant.util.yaml.input import UndefinedSubstitution
 
 from .const import (
@@ -50,29 +57,30 @@ from .const import (
     CONF_TRACE,
     DOMAIN,
     LOGGER,
+    ScriptService,
 )
 from .helpers import async_get_blueprints
 
 PACKAGE_MERGE_HINT = "dict"
 
-_MINIMAL_SCRIPT_ENTITY_SCHEMA = vol.Schema(
+_MINIMAL_SCRIPT_ENTITY_SCHEMA = probatio.Schema(
     {
         CONF_ALIAS: cv.string,
-        vol.Optional(CONF_DESCRIPTION): cv.string,
+        probatio.Optional(CONF_DESCRIPTION): cv.string,
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 _INVALID_OBJECT_IDS = {
-    SERVICE_RELOAD,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_TOGGLE,
+    ScriptService.RELOAD,
+    ScriptService.TURN_OFF,
+    ScriptService.TURN_ON,
+    ScriptService.TOGGLE,
 }
 
-_SCRIPT_OBJECT_ID_SCHEMA = vol.All(
+_SCRIPT_OBJECT_ID_SCHEMA = probatio.All(
     cv.slug,
-    vol.NotIn(
+    probatio.NotIn(
         _INVALID_OBJECT_IDS,
         (
             "A script's object_id must not be one of "
@@ -83,21 +91,21 @@ _SCRIPT_OBJECT_ID_SCHEMA = vol.All(
 
 SCRIPT_ENTITY_SCHEMA = make_script_schema(
     {
-        vol.Optional(CONF_ALIAS): cv.string,
-        vol.Optional(CONF_TRACE, default={}): TRACE_CONFIG_SCHEMA,
-        vol.Optional(CONF_ICON): cv.icon,
-        vol.Required(CONF_SEQUENCE): cv.SCRIPT_SCHEMA,
-        vol.Optional(CONF_DESCRIPTION, default=""): cv.string,
-        vol.Optional(CONF_VARIABLES): cv.SCRIPT_VARIABLES_SCHEMA,
-        vol.Optional(CONF_FIELDS, default={}): {
+        probatio.Optional(CONF_ALIAS): cv.string,
+        probatio.Optional(CONF_TRACE, default={}): TRACE_CONFIG_SCHEMA,
+        probatio.Optional(CONF_ICON): cv.icon,
+        probatio.Required(CONF_SEQUENCE): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_DESCRIPTION, default=""): cv.string,
+        probatio.Optional(CONF_VARIABLES): cv.SCRIPT_VARIABLES_SCHEMA,
+        probatio.Optional(CONF_FIELDS, default={}): {
             cv.string: {
-                vol.Optional(CONF_ADVANCED, default=False): cv.boolean,
-                vol.Optional(CONF_DEFAULT): cv.match_all,
-                vol.Optional(CONF_DESCRIPTION): cv.string,
-                vol.Optional(CONF_EXAMPLE): cv.string,
-                vol.Optional(CONF_NAME): cv.string,
-                vol.Optional(CONF_REQUIRED, default=False): cv.boolean,
-                vol.Optional(CONF_SELECTOR): validate_selector,
+                probatio.Optional(CONF_ADVANCED, default=False): cv.boolean,
+                probatio.Optional(CONF_DEFAULT): cv.match_all,
+                probatio.Optional(CONF_DESCRIPTION): cv.string,
+                probatio.Optional(CONF_EXAMPLE): cv.string,
+                probatio.Optional(CONF_NAME): cv.string,
+                probatio.Optional(CONF_REQUIRED, default=False): cv.boolean,
+                probatio.Optional(CONF_SELECTOR): validate_selector,
             }
         },
     },
@@ -105,7 +113,7 @@ SCRIPT_ENTITY_SCHEMA = make_script_schema(
 )
 
 
-async def _async_validate_config_item(
+async def _async_validate_config_item(  # noqa: C901
     hass: HomeAssistant,
     object_id: str,
     config: ConfigType,
@@ -119,14 +127,34 @@ async def _async_validate_config_item(
     with suppress(ValueError):  # Invalid config
         raw_config = dict(config)
 
-    def _humanize(err: Exception, data: Any) -> str:
-        """Humanize vol.Invalid, stringify other exceptions."""
-        if isinstance(err, vol.Invalid):
-            return humanize_error(data, err)
-        return str(err)
+    def _humanize(data: Any, err: probatio.Invalid | HomeAssistantError) -> str:
+        """Return the errors in err, with the values they are about in data."""
+
+        def _locate(path: tuple[Any, ...]) -> ValidationErrorLocation | None:
+            """Return the file and the line the item at path is written at."""
+            annotation = None
+            if (
+                uses_blueprint
+                and (instance_path := blueprint_inputs.async_instance_path(path))
+                is not None
+            ):
+                # The value of an input is written in the blueprint instance
+                annotation = find_annotation(
+                    blueprint_inputs.config_with_inputs, list(instance_path)
+                )
+            if annotation is None:
+                annotation = find_annotation(data, list(path))
+            if annotation is None:
+                return None
+            return ValidationErrorLocation(
+                os.path.relpath(annotation[0], hass.config.config_dir),
+                annotation[1],
+            )
+
+        return humanize_validation_errors(data, err, locate=_locate)
 
     def _log_invalid_script(
-        err: Exception,
+        err: probatio.Invalid | HomeAssistantError,
         script_name: str,
         problem: str,
         data: Any,
@@ -140,7 +168,7 @@ async def _async_validate_config_item(
                 "Blueprint '%s' generated invalid script with inputs %s: %s",
                 blueprint_inputs.blueprint.name,
                 blueprint_inputs.inputs,
-                _humanize(err, data),
+                _humanize(data, err),
             )
             return
 
@@ -148,35 +176,55 @@ async def _async_validate_config_item(
             "%s %s and has been disabled: %s",
             script_name,
             problem,
-            _humanize(err, data),
+            _humanize(data, err),
         )
         return
 
     def _set_validation_status(
         script_config: ScriptConfig,
         validation_status: ValidationStatus,
-        validation_error: Exception,
-        config: ConfigType,
+        validation_error: str,
     ) -> None:
         """Set validation status."""
         if uses_blueprint:
             validation_status = ValidationStatus.FAILED_BLUEPRINT
         script_config.validation_status = validation_status
-        script_config.validation_error = _humanize(validation_error, config)
+        script_config.validation_error = validation_error
 
     def _minimal_config(
         validation_status: ValidationStatus,
-        validation_error: Exception,
-        config: ConfigType,
+        validation_error: str,
     ) -> ScriptConfig:
         """Try validating id, alias and description."""
         minimal_config = _MINIMAL_SCRIPT_ENTITY_SCHEMA(config)
         script_config = ScriptConfig(minimal_config)
         script_config.raw_blueprint_inputs = raw_blueprint_inputs
         script_config.raw_config = raw_config
-        _set_validation_status(
-            script_config, validation_status, validation_error, config
+        _set_validation_status(script_config, validation_status, validation_error)
+        return script_config
+
+    async def _async_invalid(
+        validation_status: ValidationStatus,
+        problem: str,
+        fail_fast_error: probatio.Invalid | HomeAssistantError,
+        script_config: ScriptConfig | None = None,
+    ) -> ScriptConfig:
+        """Log all errors of the invalid script and set its validation status.
+
+        Must not be awaited in an except block: each error would be chained to
+        the one which is handled.
+        """
+        # Done first: it clears the traceback, which holds this frame
+        fail_fast_errors = list(iter_validation_errors(fail_fast_error))
+        # Keep the error if validating again does not give any
+        errors = ValidationErrors(
+            await _async_collect_errors(hass, config) or fail_fast_errors
         )
+        _log_invalid_script(errors, script_name, problem, config)
+        error = _humanize(config, errors)
+        if script_config is None:
+            return _minimal_config(validation_status, error)
+        _set_validation_status(script_config, validation_status, error)
         return script_config
 
     if is_blueprint_instance_config(config):
@@ -192,7 +240,7 @@ async def _async_validate_config_item(
                 )
             if raise_on_errors:
                 raise
-            return _minimal_config(ValidationStatus.FAILED_BLUEPRINT, err, config)
+            return _minimal_config(ValidationStatus.FAILED_BLUEPRINT, str(err))
 
         raw_blueprint_inputs = blueprint_inputs.config_with_inputs
 
@@ -209,7 +257,7 @@ async def _async_validate_config_item(
                 )
             if raise_on_errors:
                 raise HomeAssistantError(err) from err
-            return _minimal_config(ValidationStatus.FAILED_BLUEPRINT, err, config)
+            return _minimal_config(ValidationStatus.FAILED_BLUEPRINT, str(err))
 
     script_name = f"Script with object id '{object_id}'"
     if isinstance(config, Mapping):
@@ -218,16 +266,22 @@ async def _async_validate_config_item(
 
     try:
         _SCRIPT_OBJECT_ID_SCHEMA(object_id)
-    except vol.Invalid as err:
+    except probatio.Invalid as err:
         _log_invalid_script(err, script_name, "has invalid object id", object_id)
         raise
+
+    fail_fast_error: probatio.Invalid | HomeAssistantError | None = None
     try:
         validated_config = SCRIPT_ENTITY_SCHEMA(config)
-    except vol.Invalid as err:
-        _log_invalid_script(err, script_name, "could not be validated", config)
+    except probatio.Invalid as err:
         if raise_on_errors:
+            _log_invalid_script(err, script_name, "could not be validated", config)
             raise
-        return _minimal_config(ValidationStatus.FAILED_SCHEMA, err, config)
+        fail_fast_error = err
+    if fail_fast_error is not None:
+        return await _async_invalid(
+            ValidationStatus.FAILED_SCHEMA, "could not be validated", fail_fast_error
+        )
 
     script_config = ScriptConfig(validated_config)
     script_config.raw_blueprint_inputs = raw_blueprint_inputs
@@ -238,18 +292,28 @@ async def _async_validate_config_item(
             hass, validated_config[CONF_SEQUENCE]
         )
     except (
-        vol.Invalid,
+        probatio.Invalid,
         HomeAssistantError,
     ) as err:
-        _log_invalid_script(
-            err, script_name, "failed to setup sequence", validated_config
-        )
+        if isinstance(err, probatio.Invalid):
+            err.prepend([CONF_SEQUENCE])
         if raise_on_errors:
+            _log_invalid_script(err, script_name, "failed to setup sequence", config)
             raise
-        _set_validation_status(
-            script_config, ValidationStatus.FAILED_SEQUENCE, err, validated_config
+        fail_fast_error = err
+    except Exception as err:
+        # A bug in the validator of an integration, logged when the errors are
+        # collected
+        fail_fast_error = unexpected_validation_error(err)
+        if raise_on_errors:
+            raise fail_fast_error from err
+    if fail_fast_error is not None:
+        return await _async_invalid(
+            ValidationStatus.FAILED_SEQUENCE,
+            "failed to setup sequence",
+            fail_fast_error,
+            script_config,
         )
-        return script_config
 
     return script_config
 
@@ -280,8 +344,40 @@ async def _try_async_validate_config_item(
     """Validate config item."""
     try:
         return await _async_validate_config_item(hass, object_id, config, False, True)
-    except vol.Invalid, HomeAssistantError:
+    except probatio.Invalid, HomeAssistantError:
         return None
+
+
+async def _async_collect_errors(
+    hass: HomeAssistant, config: Any
+) -> list[ValidationErrorInfo]:
+    """Return all errors of a config item, located in the validated config.
+
+    The errors of the schema come first. They are followed by the errors of
+    the sequence which are not among them, also when the schema failed.
+    """
+    try:
+        SCRIPT_ENTITY_SCHEMA(config)
+    except probatio.Invalid as err:
+        errors = list(iter_validation_errors(err))
+    else:
+        errors = []
+
+    if not isinstance(config, dict) or CONF_SEQUENCE not in config:
+        return errors
+
+    reported = {(info.path, info.message) for info in errors}
+    try:
+        await async_validate_block_collect_errors(
+            hass, "actions", config[CONF_SEQUENCE]
+        )
+    except ValidationErrors as err:
+        errors.extend(
+            info
+            for info in iter_validation_errors(err, [CONF_SEQUENCE])
+            if (info.path, info.message) not in reported
+        )
+    return errors
 
 
 async def async_validate_config_item(
@@ -289,8 +385,46 @@ async def async_validate_config_item(
     object_id: str,
     config: dict[str, Any],
 ) -> ScriptConfig | None:
-    """Validate config item, called by EditScriptConfigView."""
-    return await _async_validate_config_item(hass, object_id, config, True, False)
+    """Validate config item, called by EditScriptConfigView.
+
+    Raises ValidationErrors if the config is not valid, with all errors which
+    were found. The path of each error is its path in config as it was passed.
+    The errors of a blueprint script which are not about a key of config are
+    located at the input they are in, such as use_blueprint, input and the
+    name of the input, or else at use_blueprint. Errors of a blueprint script
+    which are identical are raised once.
+    """
+    try:
+        return await _async_validate_config_item(hass, object_id, config, True, False)
+    except (probatio.Invalid, HomeAssistantError) as err:
+        fail_fast_errors = list(iter_validation_errors(err))
+
+    # Not done in the except block: each error would be chained to the one above
+    submitted_keys = set(config) if isinstance(config, dict) else set()
+    uses_blueprint = is_blueprint_instance_config(config)
+    if uses_blueprint:
+        try:
+            blueprint_inputs = await async_get_blueprints(
+                hass
+            ).async_inputs_from_config(config)
+            config = blueprint_inputs.async_substitute()
+        except BlueprintException, UndefinedSubstitution:
+            # No config was generated, the error says why
+            raise ValidationErrors(fail_fast_errors) from None
+
+    try:
+        _SCRIPT_OBJECT_ID_SCHEMA(object_id)
+    except probatio.Invalid as err:
+        # Not about the config, so not located at use_blueprint
+        raise ValidationErrors(iter_validation_errors(err)) from None
+
+    # Keep the error if validating again does not give any
+    errors = await _async_collect_errors(hass, config) or fail_fast_errors
+    if not uses_blueprint:
+        raise ValidationErrors(errors)
+    raise ValidationErrors(
+        blueprint_inputs.async_instance_errors(errors, submitted_keys)
+    )
 
 
 async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> ConfigType:

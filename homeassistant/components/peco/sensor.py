@@ -1,10 +1,8 @@
 """Sensor component for PECO outage counter."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, override
 
 from homeassistant.components.sensor import (
     SensorEntity,
@@ -25,8 +23,9 @@ from .coordinator import PecoConfigEntry, PECOCoordinatorData, PecoOutageCoordin
 class PECOSensorEntityDescription(SensorEntityDescription):
     """Description for PECO sensor."""
 
-    value_fn: Callable[[PECOCoordinatorData], int | str]
+    value_fn: Callable[[PECOCoordinatorData], int | str | None]
     attribute_fn: Callable[[PECOCoordinatorData], dict[str, str]]
+    available_fn: Callable[[PECOCoordinatorData], bool] = lambda data: True
 
 
 PARALLEL_UPDATES: Final = 0
@@ -63,8 +62,11 @@ SENSOR_LIST: tuple[PECOSensorEntityDescription, ...] = (
     PECOSensorEntityDescription(
         key="map_alert",
         translation_key="map_alert",
-        value_fn=lambda data: str(data.alerts.alert_title),
-        attribute_fn=lambda data: {ATTR_CONTENT: data.alerts.alert_content},
+        value_fn=lambda data: data.alerts.alert_title if data.alerts else None,
+        attribute_fn=lambda data: (
+            {ATTR_CONTENT: data.alerts.alert_content} if data.alerts else {}
+        ),
+        available_fn=lambda data: data.alerts is not None,
     ),
 )
 
@@ -105,11 +107,21 @@ class PecoSensor(CoordinatorEntity[PecoOutageCoordinator], SensorEntity):
         self.entity_description = description
 
     @property
-    def native_value(self) -> int | str:
+    @override
+    def available(self) -> bool:
+        """Return if the sensor is available."""
+        return super().available and self.entity_description.available_fn(
+            self.coordinator.data
+        )
+
+    @property
+    @override
+    def native_value(self) -> int | str | None:
         """Return the value of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data)
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, str]:
         """Return state attributes for the sensor."""
         return self.entity_description.attribute_fn(self.coordinator.data)

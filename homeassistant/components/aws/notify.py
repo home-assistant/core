@@ -1,21 +1,17 @@
 """AWS platform for notify component."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json
 import logging
-from typing import Any
+from typing import Any, override
 
 from aiobotocore.session import AioSession
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
     CONF_NAME,
@@ -143,9 +139,10 @@ class AWSLambda(AWSNotify):
         super().__init__(session, aws_config)
         self.context = context
 
+    @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send notification to specified LAMBDA ARN."""
-        if not kwargs.get(ATTR_TARGET):
+        if not kwargs.get(NotifyServiceArgument.TARGET):
             _LOGGER.error("At least one target is required")
             return
 
@@ -163,7 +160,7 @@ class AWSLambda(AWSNotify):
                     Payload=json_payload,
                     ClientContext=self.context,
                 )
-                for target in kwargs.get(ATTR_TARGET, [])
+                for target in kwargs.get(NotifyServiceArgument.TARGET, [])
             ]
 
             if tasks:
@@ -175,20 +172,21 @@ class AWSSNS(AWSNotify):
 
     service = "sns"
 
+    @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send notification to specified SNS ARN."""
-        if not kwargs.get(ATTR_TARGET):
+        if not kwargs.get(NotifyServiceArgument.TARGET):
             _LOGGER.error("At least one target is required")
             return
 
         message_attributes = {}
-        if data := kwargs.get(ATTR_DATA):
+        if data := kwargs.get(NotifyServiceArgument.DATA):
             message_attributes = {
                 k: {"StringValue": v, "DataType": "String"}
                 for k, v in data.items()
                 if v is not None
             }
-        subject = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        subject = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
 
         async with self.session.create_client(
             self.service, **self.aws_config
@@ -200,7 +198,7 @@ class AWSSNS(AWSNotify):
                     Subject=subject,
                     MessageAttributes=message_attributes,
                 )
-                for target in kwargs.get(ATTR_TARGET, [])
+                for target in kwargs.get(NotifyServiceArgument.TARGET, [])
             ]
 
             if tasks:
@@ -212,9 +210,10 @@ class AWSSQS(AWSNotify):
 
     service = "sqs"
 
+    @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send notification to specified SQS ARN."""
-        if not kwargs.get(ATTR_TARGET):
+        if not kwargs.get(NotifyServiceArgument.TARGET):
             _LOGGER.error("At least one target is required")
             return
 
@@ -238,7 +237,7 @@ class AWSSQS(AWSNotify):
                     MessageBody=json_body,
                     MessageAttributes=message_attributes,
                 )
-                for target in kwargs.get(ATTR_TARGET, [])
+                for target in kwargs.get(NotifyServiceArgument.TARGET, [])
             ]
 
             if tasks:
@@ -250,11 +249,12 @@ class AWSEventBridge(AWSNotify):
 
     service = "events"
 
+    @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send notification to specified EventBus."""
 
         cleaned_kwargs = {k: v for k, v in kwargs.items() if v is not None}
-        data = cleaned_kwargs.get(ATTR_DATA, {})
+        data = cleaned_kwargs.get(NotifyServiceArgument.DATA, {})
         detail = (
             json.dumps(data["detail"])
             if "detail" in data
@@ -265,7 +265,7 @@ class AWSEventBridge(AWSNotify):
             self.service, **self.aws_config
         ) as client:
             entries = []
-            for target in kwargs.get(ATTR_TARGET, [None]):
+            for target in kwargs.get(NotifyServiceArgument.TARGET, [None]):
                 entry = {
                     "Source": data.get("source", "homeassistant"),
                     "Resources": data.get("resources", []),

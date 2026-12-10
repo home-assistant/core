@@ -1,22 +1,16 @@
 """Support for Broadlink lights."""
 
 import logging
-from typing import Any
+from typing import Any, override
 
-from broadlink.exceptions import BroadlinkException
+from broadlink_async.exceptions import BroadlinkException
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import BROADLINK_DATA
 from .entity import BroadlinkEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,7 +26,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Broadlink light."""
-    device = hass.data[DOMAIN].devices[config_entry.entry_id]
+    device = hass.data[BROADLINK_DATA].devices[config_entry.entry_id]
     lights = []
 
     if device.api.type in {"LB1", "LB2"}:
@@ -66,6 +60,7 @@ class BroadlinkLight(BroadlinkEntity, LightEntity):
 
         self._update_state(data)
 
+    @override
     def _update_state(self, data):
         """Update the state of the entity."""
         if "pwr" in data:
@@ -93,30 +88,32 @@ class BroadlinkLight(BroadlinkEntity, LightEntity):
                 # Scenes are not yet supported.
                 self._attr_color_mode = ColorMode.UNKNOWN
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
         state = {"pwr": 1}
 
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             state["brightness"] = round(brightness / 2.55)
 
         if self.supported_color_modes == {ColorMode.BRIGHTNESS}:
             state["bulb_colormode"] = BROADLINK_COLOR_MODE_WHITE
 
-        elif ATTR_HS_COLOR in kwargs:
-            hs_color = kwargs[ATTR_HS_COLOR]
+        elif LightServiceArgument.HS_COLOR in kwargs:
+            hs_color = kwargs[LightServiceArgument.HS_COLOR]
             state["hue"] = int(hs_color[0])
             state["saturation"] = int(hs_color[1])
             state["bulb_colormode"] = BROADLINK_COLOR_MODE_RGB
 
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
-            color_temp = kwargs[ATTR_COLOR_TEMP_KELVIN]
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            color_temp = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             state["colortemp"] = color_temp
             state["bulb_colormode"] = BROADLINK_COLOR_MODE_WHITE
 
         await self._async_set_state(state)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
         await self._async_set_state({"pwr": 0})

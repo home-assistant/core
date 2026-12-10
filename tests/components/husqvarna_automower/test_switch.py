@@ -1,5 +1,6 @@
 """Tests for switch platform."""
 
+from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 import zoneinfo
@@ -9,6 +10,12 @@ from aioautomower.model import MowerAttributes, MowerModes, Zone
 from aioautomower.utils import mower_list_to_dictionary_dataclass
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    load_json_value_fixture,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.husqvarna_automower.const import (
@@ -16,27 +23,14 @@ from homeassistant.components.husqvarna_automower.const import (
     EXECUTION_TIME_DELAY,
 )
 from homeassistant.components.husqvarna_automower.coordinator import SCAN_INTERVAL
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 from .const import TEST_MOWER_ID
-
-from tests.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    load_json_value_fixture,
-    snapshot_platform,
-)
 
 TEST_AREA_ID = 0
 TEST_VARIABLE_ZONE_ID = "203F6359-AB56-4D57-A6DC-703095BB695D"
@@ -62,16 +56,51 @@ async def test_switch_states(
         freezer.tick(SCAN_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-        state = hass.states.get("switch.test_mower_1_enable_schedule")
+        state = hass.states.get("switch.garden_test_mower_1_enable_schedule")
         assert state.state == expected_state
+
+
+async def test_work_area_and_stay_out_zone_entities_unavailable_without_data(
+    hass: HomeAssistant,
+    mock_automower_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    values: dict[str, MowerAttributes],
+) -> None:
+    """Test entities become unavailable when capability data disappears."""
+    await setup_integration(hass, mock_config_entry)
+    original_values = deepcopy(values)
+    values[TEST_MOWER_ID].work_areas = None
+    values[TEST_MOWER_ID].stay_out_zones = None
+    mock_automower_client.get_status.return_value = values
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for entity_id in (
+        "switch.garden_test_mower_1_my_lawn",
+        "switch.garden_test_mower_1_avoid_danger_zone",
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+
+    original_values[TEST_MOWER_ID].stay_out_zones.zones = None
+    mock_automower_client.get_status.return_value = original_values
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get("switch.garden_test_mower_1_avoid_danger_zone")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
 
 
 @pytest.mark.parametrize(
     ("service", "aioautomower_command"),
     [
-        (SERVICE_TURN_OFF, "park_until_further_notice"),
-        (SERVICE_TURN_ON, "resume_schedule"),
-        (SERVICE_TOGGLE, "park_until_further_notice"),
+        (SwitchService.TURN_OFF, "park_until_further_notice"),
+        (SwitchService.TURN_ON, "resume_schedule"),
+        (SwitchService.TOGGLE, "park_until_further_notice"),
     ],
 )
 async def test_switch_commands(
@@ -86,7 +115,9 @@ async def test_switch_commands(
     await hass.services.async_call(
         domain=SWITCH_DOMAIN,
         service=service,
-        service_data={ATTR_ENTITY_ID: "switch.test_mower_1_enable_schedule"},
+        service_data={
+            TargetKey.ENTITY_ID: "switch.garden_test_mower_1_enable_schedule"
+        },
         blocking=True,
     )
     mocked_method = getattr(mock_automower_client.commands, aioautomower_command)
@@ -100,7 +131,9 @@ async def test_switch_commands(
         await hass.services.async_call(
             domain=SWITCH_DOMAIN,
             service=service,
-            service_data={ATTR_ENTITY_ID: "switch.test_mower_1_enable_schedule"},
+            service_data={
+                TargetKey.ENTITY_ID: "switch.garden_test_mower_1_enable_schedule"
+            },
             blocking=True,
         )
     assert len(mocked_method.mock_calls) == 2
@@ -109,9 +142,9 @@ async def test_switch_commands(
 @pytest.mark.parametrize(
     ("service", "boolean", "excepted_state"),
     [
-        (SERVICE_TURN_OFF, False, "off"),
-        (SERVICE_TURN_ON, True, "on"),
-        (SERVICE_TOGGLE, True, "on"),
+        (SwitchService.TURN_OFF, False, "off"),
+        (SwitchService.TURN_ON, True, "on"),
+        (SwitchService.TOGGLE, True, "on"),
     ],
 )
 async def test_stay_out_zone_switch_commands(
@@ -125,7 +158,7 @@ async def test_stay_out_zone_switch_commands(
     mower_time_zone: zoneinfo.ZoneInfo,
 ) -> None:
     """Test switch commands."""
-    entity_id = "switch.test_mower_1_avoid_danger_zone"
+    entity_id = "switch.garden_test_mower_1_avoid_danger_zone"
     await setup_integration(hass, mock_config_entry)
     values = mower_list_to_dictionary_dataclass(
         load_json_value_fixture("mower.json", DOMAIN),
@@ -137,7 +170,7 @@ async def test_stay_out_zone_switch_commands(
     await hass.services.async_call(
         domain=SWITCH_DOMAIN,
         service=service,
-        service_data={ATTR_ENTITY_ID: entity_id},
+        service_data={TargetKey.ENTITY_ID: entity_id},
         blocking=False,
     )
     freezer.tick(timedelta(seconds=EXECUTION_TIME_DELAY))
@@ -156,7 +189,7 @@ async def test_stay_out_zone_switch_commands(
         await hass.services.async_call(
             domain=SWITCH_DOMAIN,
             service=service,
-            service_data={ATTR_ENTITY_ID: entity_id},
+            service_data={TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
     assert len(mocked_method.mock_calls) == 2
@@ -165,9 +198,9 @@ async def test_stay_out_zone_switch_commands(
 @pytest.mark.parametrize(
     ("service", "boolean", "excepted_state"),
     [
-        (SERVICE_TURN_OFF, False, "off"),
-        (SERVICE_TURN_ON, True, "on"),
-        (SERVICE_TOGGLE, True, "on"),
+        (SwitchService.TURN_OFF, False, "off"),
+        (SwitchService.TURN_ON, True, "on"),
+        (SwitchService.TOGGLE, True, "on"),
     ],
 )
 async def test_work_area_switch_commands(
@@ -182,7 +215,7 @@ async def test_work_area_switch_commands(
     values: dict[str, MowerAttributes],
 ) -> None:
     """Test switch commands."""
-    entity_id = "switch.test_mower_1_my_lawn"
+    entity_id = "switch.garden_test_mower_1_my_lawn"
     await setup_integration(hass, mock_config_entry)
     values = mower_list_to_dictionary_dataclass(
         load_json_value_fixture("mower.json", DOMAIN),
@@ -195,7 +228,7 @@ async def test_work_area_switch_commands(
     await hass.services.async_call(
         domain=SWITCH_DOMAIN,
         service=service,
-        service_data={ATTR_ENTITY_ID: entity_id},
+        service_data={TargetKey.ENTITY_ID: entity_id},
         blocking=False,
     )
     freezer.tick(timedelta(seconds=EXECUTION_TIME_DELAY))
@@ -214,7 +247,7 @@ async def test_work_area_switch_commands(
         await hass.services.async_call(
             domain=SWITCH_DOMAIN,
             service=service,
-            service_data={ATTR_ENTITY_ID: entity_id},
+            service_data={TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
     assert len(mocked_method.mock_calls) == 2

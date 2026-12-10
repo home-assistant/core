@@ -1,8 +1,6 @@
 """Support for Tasmota lights."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from hatasmota import light as tasmota_light
 from hatasmota.entity import TasmotaEntity as HATasmotaEntity, TasmotaEntityConfig
@@ -17,24 +15,19 @@ from hatasmota.models import DiscoveryHashType
 
 from homeassistant.components import light
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
-    ATTR_WHITE,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     brightness_supported,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
 from .const import DATA_REMOVE_DISCOVER_COMPONENT
+from .coordinator import TasmotaConfigEntry
 from .discovery import TASMOTA_DISCOVERY_ENTITY_NEW
 from .entity import TasmotaAvailability, TasmotaDiscoveryUpdate, TasmotaOnOffEntity
 
@@ -44,7 +37,7 @@ TASMOTA_BRIGHTNESS_MAX = 100
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tasmota light dynamically through discovery."""
@@ -104,6 +97,7 @@ class TasmotaLight(
 
         self._setup_from_entity()
 
+    @override
     async def discovery_update(
         self, update: TasmotaEntityConfig, write_state: bool = True
     ) -> None:
@@ -149,6 +143,7 @@ class TasmotaLight(
         self._attr_supported_features = supported_features
 
     @callback
+    @override
     def state_updated(self, state: bool, **kwargs: Any) -> None:
         """Handle state updates."""
         self._on_off_state = state
@@ -183,6 +178,7 @@ class TasmotaLight(
         self.async_write_ha_state()
 
     @property
+    @override
     def color_temp_kelvin(self) -> int | None:
         """Return the color temperature value in Kelvin."""
         return (
@@ -192,6 +188,7 @@ class TasmotaLight(
         )
 
     @property
+    @override
     def max_color_temp_kelvin(self) -> int:
         """Return the coldest color_temp_kelvin that this light supports."""
         return color_util.color_temperature_mired_to_kelvin(
@@ -199,6 +196,7 @@ class TasmotaLight(
         )
 
     @property
+    @override
     def min_color_temp_kelvin(self) -> int:
         """Return the warmest color_temp_kelvin that this light supports."""
         return color_util.color_temperature_mired_to_kelvin(
@@ -206,47 +204,62 @@ class TasmotaLight(
         )
 
     @property
+    @override
     def effect_list(self) -> list[str] | None:
         """Return the list of supported effects."""
         return self._tasmota_entity.effect_list
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
         supported_color_modes = self._attr_supported_color_modes
 
         attributes: dict[str, Any] = {}
 
-        if ATTR_HS_COLOR in kwargs and ColorMode.HS in supported_color_modes:  # type: ignore[operator]
-            hs_color = kwargs[ATTR_HS_COLOR]
+        if (
+            LightServiceArgument.HS_COLOR in kwargs
+            and ColorMode.HS in supported_color_modes  # type: ignore[operator]
+        ):
+            hs_color = kwargs[LightServiceArgument.HS_COLOR]
             attributes["color_hs"] = [hs_color[0], hs_color[1]]
 
-        if ATTR_WHITE in kwargs and ColorMode.WHITE in supported_color_modes:  # type: ignore[operator]
-            attributes["white_value"] = scale_brightness(kwargs[ATTR_WHITE])
+        if (
+            LightServiceArgument.WHITE in kwargs
+            and ColorMode.WHITE in supported_color_modes  # type: ignore[operator]
+        ):
+            attributes["white_value"] = scale_brightness(
+                kwargs[LightServiceArgument.WHITE]
+            )
 
-        if ATTR_TRANSITION in kwargs:
-            attributes["transition"] = kwargs[ATTR_TRANSITION]
+        if LightServiceArgument.TRANSITION in kwargs:
+            attributes["transition"] = kwargs[LightServiceArgument.TRANSITION]
 
-        if ATTR_BRIGHTNESS in kwargs and brightness_supported(supported_color_modes):
-            attributes["brightness"] = scale_brightness(kwargs[ATTR_BRIGHTNESS])
+        if LightServiceArgument.BRIGHTNESS in kwargs and brightness_supported(
+            supported_color_modes
+        ):
+            attributes["brightness"] = scale_brightness(
+                kwargs[LightServiceArgument.BRIGHTNESS]
+            )
 
         if (
-            ATTR_COLOR_TEMP_KELVIN in kwargs
+            LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
             and ColorMode.COLOR_TEMP in supported_color_modes  # type: ignore[operator]
         ):
             attributes["color_temp"] = color_util.color_temperature_kelvin_to_mired(
-                kwargs[ATTR_COLOR_TEMP_KELVIN]
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             )
 
-        if ATTR_EFFECT in kwargs:
-            attributes["effect"] = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            attributes["effect"] = kwargs[LightServiceArgument.EFFECT]
 
         await self._tasmota_entity.set_state(True, attributes)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         attributes = {"state": "OFF"}
 
-        if ATTR_TRANSITION in kwargs:
-            attributes["transition"] = kwargs[ATTR_TRANSITION]
+        if LightServiceArgument.TRANSITION in kwargs:
+            attributes["transition"] = kwargs[LightServiceArgument.TRANSITION]
 
         await self._tasmota_entity.set_state(False, attributes)

@@ -3,13 +3,13 @@
 import asyncio
 from unittest.mock import patch
 
+from pytest_homeassistant.common import MockConfigEntry
+
 from homeassistant.components import mill
+from homeassistant.components.mill.coordinator import MillDataUpdateCoordinator
 from homeassistant.components.recorder import Recorder
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
 
 
 async def test_setup_with_cloud_config(
@@ -29,7 +29,7 @@ async def test_setup_with_cloud_config(
         patch("mill.Mill.fetch_heater_and_sensor_data", return_value={}) as mock_fetch,
         patch("mill.Mill.connect", return_value=True) as mock_connect,
     ):
-        assert await async_setup_component(hass, "mill", {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
     assert len(mock_fetch.mock_calls) == 1
     assert len(mock_connect.mock_calls) == 1
 
@@ -48,7 +48,7 @@ async def test_setup_with_cloud_config_fails(
     )
     entry.add_to_hass(hass)
     with patch("mill.Mill.connect", return_value=False):
-        assert await async_setup_component(hass, "mill", {})
+        await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
@@ -86,7 +86,7 @@ async def test_setup_with_old_cloud_config(
         patch("mill.Mill.fetch_heater_and_sensor_data", return_value={}),
         patch("mill.Mill.connect", return_value=True) as mock_connect,
     ):
-        assert await async_setup_component(hass, "mill", {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
 
     assert len(mock_connect.mock_calls) == 1
 
@@ -124,7 +124,7 @@ async def test_setup_with_local_config(
             },
         ) as mock_connect,
     ):
-        assert await async_setup_component(hass, "mill", {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
 
     assert len(mock_fetch.mock_calls) == 1
     assert len(mock_connect.mock_calls) == 1
@@ -154,9 +154,10 @@ async def test_unload_entry(recorder_mock: Recorder, hass: HomeAssistant) -> Non
             return_value=True,
         ),
     ):
-        assert await async_setup_component(hass, "mill", {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+        assert isinstance(entry.runtime_data, MillDataUpdateCoordinator)
 
         assert await hass.config_entries.async_unload(entry.entry_id)
 
         assert unload_entry.call_count == 3
-        assert entry.entry_id not in hass.data[mill.DOMAIN]

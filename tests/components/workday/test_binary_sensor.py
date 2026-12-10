@@ -5,9 +5,9 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.workday.binary_sensor import SERVICE_CHECK_DATE
 from homeassistant.components.workday.const import (
     DEFAULT_EXCLUDES,
     DEFAULT_NAME,
@@ -15,10 +15,11 @@ from homeassistant.components.workday.const import (
     DEFAULT_WORKDAYS,
     DOMAIN,
 )
+from homeassistant.components.workday.services import WorkdayService
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.dt import UTC
 
 from . import (
@@ -52,8 +53,6 @@ from . import (
     init_integration,
 )
 
-from tests.common import async_fire_time_changed
-
 
 @pytest.mark.parametrize(
     ("config", "expected_state", "expected_state_weekend"),
@@ -69,6 +68,7 @@ from tests.common import async_fire_time_changed
         (TEST_CONFIG_DAY_AFTER_TOMORROW, "off", "off"),
         (TEST_CONFIG_YESTERDAY, "on", "off"),  # Friday was good Friday
         (TEST_CONFIG_NO_LANGUAGE_CONFIGURED, "off", "off"),
+        (TEST_CONFIG_NO_COUNTRY_ADD_HOLIDAY, "off", "off"),
     ],
 )
 async def test_setup(
@@ -84,11 +84,18 @@ async def test_setup(
     freezer.move_to(datetime(2022, 4, 15, 0, tzinfo=timezone(timedelta(hours=1))))
     await init_integration(hass, config)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    name = "Workday Sensor"
+    if config.get("country"):
+        name += f" {config['country']}"
+    if province := config.get("country_settings", {}).get("province"):
+        name += f" {province}"
+    slug_name = slugify(name)
+
+    state = hass.states.get(f"binary_sensor.{slug_name}")
     assert state is not None
     assert state.state == expected_state
     assert state.attributes == {
-        "friendly_name": "Workday Sensor",
+        "friendly_name": name,
         "workdays": config["workdays"],
         "excludes": config["excludes"],
         "days_offset": config["days_offset"],
@@ -97,7 +104,7 @@ async def test_setup(
     freezer.tick(timedelta(days=1))  # Saturday
     async_fire_time_changed(hass)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get(f"binary_sensor.{slug_name}")
     assert state is not None
     assert state.state == expected_state_weekend
 
@@ -129,28 +136,54 @@ async def test_setup_with_working_holiday(
     freezer.move_to(datetime(2017, 1, 6, 12, tzinfo=UTC))  # Friday
     await init_integration(hass, TEST_CONFIG_INCLUDE_HOLIDAY)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_de_bw")
     assert state is not None
     assert state.state == "on"
 
 
 @pytest.mark.parametrize(
-    "config",
+    ("country", "include_sundays", "expected_state"),
     [
-        TEST_CONFIG_EXAMPLE_2,
-        TEST_CONFIG_NO_COUNTRY_ADD_HOLIDAY,
+        pytest.param("SE", True, "off", id="sundays_included"),
+        pytest.param("SE", False, "on", id="sundays_not_included"),
+        pytest.param("DE", True, "on", id="option_not_supported_by_country"),
     ],
 )
+async def test_setup_country_options(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    country: str,
+    include_sundays: bool,
+    expected_state: str,
+) -> None:
+    """Test country specific options are only used when the country supports them."""
+    freezer.move_to(datetime(2024, 11, 17, 12, tzinfo=UTC))  # Sunday
+    await init_integration(
+        hass,
+        {
+            "country": country,
+            "excludes": ["holiday"],
+            "days_offset": DEFAULT_OFFSET,
+            "workdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "custom_holidays": {"add_holidays": [], "remove_holidays": []},
+            "country_settings": {"include_sundays": include_sundays},
+        },
+    )
+
+    state = hass.states.get(f"binary_sensor.workday_sensor_{country.lower()}")
+    assert state is not None
+    assert state.state == expected_state
+
+
 async def test_setup_add_holiday(
     hass: HomeAssistant,
-    config: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test setup from various configs."""
     freezer.move_to(datetime(2020, 2, 24, 12, tzinfo=UTC))  # Monday
     await init_integration(hass, TEST_CONFIG_EXAMPLE_2)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_de_bw")
     assert state is not None
     assert state.state == "off"
 
@@ -217,7 +250,7 @@ async def test_setup_remove_holiday(
     freezer.move_to(datetime(2020, 12, 25, 12, tzinfo=UTC))  # Friday
     await init_integration(hass, TEST_CONFIG_REMOVE_HOLIDAY)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_us")
     assert state is not None
     assert state.state == "on"
 
@@ -230,7 +263,7 @@ async def test_setup_remove_holiday_named(
     freezer.move_to(datetime(2020, 12, 25, 12, tzinfo=UTC))  # Friday
     await init_integration(hass, TEST_CONFIG_REMOVE_NAMED)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_us")
     assert state is not None
     assert state.state == "on"
 
@@ -243,7 +276,7 @@ async def test_setup_day_after_tomorrow(
     freezer.move_to(datetime(2022, 5, 27, 12, tzinfo=UTC))  # Friday
     await init_integration(hass, TEST_CONFIG_DAY_AFTER_TOMORROW)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_de")
     assert state is not None
     assert state.state == "off"
 
@@ -342,8 +375,43 @@ async def test_setup_date_range(
     )  # Boxing Day should be working day
     await init_integration(hass, TEST_CONFIG_ADD_REMOVE_DATE_RANGE)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_de_bw")
     assert state.state == "on"
+
+
+@pytest.mark.parametrize(
+    "check_date",
+    [
+        pytest.param(date(2026, 1, 1), id="this_year"),
+        pytest.param(date(2027, 1, 1), id="next_year"),
+    ],
+)
+async def test_remove_named_holiday_without_language(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    check_date: date,
+) -> None:
+    """Test a holiday removed by name stays removed next year without a language."""
+    freezer.move_to(datetime(2026, 6, 1, 12, tzinfo=UTC))
+    await init_integration(
+        hass,
+        {
+            "country": "DE",
+            "excludes": DEFAULT_EXCLUDES,
+            "days_offset": DEFAULT_OFFSET,
+            "workdays": DEFAULT_WORKDAYS,
+            "custom_holidays": {"add_holidays": [], "remove_holidays": ["Neujahr"]},
+        },
+    )
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        WorkdayService.CHECK_DATE,
+        {"entity_id": "binary_sensor.workday_sensor_de", "check_date": check_date},
+        blocking=True,
+        return_response=True,
+    )
+    assert response == {"binary_sensor.workday_sensor_de": {"workday": True}}
 
 
 async def test_check_date_service(
@@ -355,43 +423,43 @@ async def test_check_date_service(
     freezer.move_to(datetime(2017, 1, 6, 12, tzinfo=UTC))  # Friday
     await init_integration(hass, TEST_CONFIG_WITH_PROVINCE)
 
-    hass.states.get("binary_sensor.workday_sensor")
+    hass.states.get("binary_sensor.workday_sensor_de_bw")
 
     response = await hass.services.async_call(
         DOMAIN,
-        SERVICE_CHECK_DATE,
+        WorkdayService.CHECK_DATE,
         {
-            "entity_id": "binary_sensor.workday_sensor",
+            "entity_id": "binary_sensor.workday_sensor_de_bw",
             "check_date": date(2022, 12, 25),  # Christmas Day
         },
         blocking=True,
         return_response=True,
     )
-    assert response == {"binary_sensor.workday_sensor": {"workday": False}}
+    assert response == {"binary_sensor.workday_sensor_de_bw": {"workday": False}}
 
     response = await hass.services.async_call(
         DOMAIN,
-        SERVICE_CHECK_DATE,
+        WorkdayService.CHECK_DATE,
         {
-            "entity_id": "binary_sensor.workday_sensor",
+            "entity_id": "binary_sensor.workday_sensor_de_bw",
             "check_date": date(2022, 12, 23),  # Normal Friday
         },
         blocking=True,
         return_response=True,
     )
-    assert response == {"binary_sensor.workday_sensor": {"workday": True}}
+    assert response == {"binary_sensor.workday_sensor_de_bw": {"workday": True}}
 
     response = await hass.services.async_call(
         DOMAIN,
-        SERVICE_CHECK_DATE,
+        WorkdayService.CHECK_DATE,
         {
-            "entity_id": "binary_sensor.workday_sensor",
+            "entity_id": "binary_sensor.workday_sensor_de_bw",
             "check_date": date(2022, 12, 17),  # Saturday (no workday)
         },
         blocking=True,
         return_response=True,
     )
-    assert response == {"binary_sensor.workday_sensor": {"workday": False}}
+    assert response == {"binary_sensor.workday_sensor_de_bw": {"workday": False}}
 
 
 async def test_language_difference_english_language(
@@ -427,7 +495,7 @@ async def test_optional_category(
     freezer.move_to(datetime(2024, 1, 2, 12, tzinfo=UTC))  # Tuesday
     await init_integration(hass, config)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_ch_fr")
     assert state is not None
     assert state.state == end_state
 
@@ -449,18 +517,26 @@ async def test_only_repairs_for_current_next_year(
     config = {
         "name": DEFAULT_NAME,
         "country": "DE",
-        "province": "BW",
+        "country_settings": {
+            "province": "BW",
+            "language": "de",
+        },
         "excludes": DEFAULT_EXCLUDES,
         "days_offset": DEFAULT_OFFSET,
         "workdays": DEFAULT_WORKDAYS,
-        "add_holidays": [],
-        "remove_holidays": remove_dates,
-        "language": "de",
+        "custom_holidays": {
+            "add_holidays": [],
+            "remove_holidays": remove_dates,
+        },
     }
-    await init_integration(hass, config)
+    entry = await init_integration(hass, config)
 
     assert len(issue_registry.issues) == 2
     assert issue_registry.issues == snapshot
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(issue_registry.issues) == 0
 
 
 async def test_missing_language(
@@ -469,17 +545,21 @@ async def test_missing_language(
 ) -> None:
     """Test when language exist but is empty."""
     config = {
-        "add_holidays": [],
+        "custom_holidays": {
+            "add_holidays": [],
+            "remove_holidays": [
+                "Labour Day",
+            ],
+        },
         "country": "AU",
         "days_offset": 0,
         "excludes": ["sat", "sun", "holiday"],
-        "language": None,
+        "country_settings": {
+            "language": None,
+            "province": "QLD",
+        },
         "name": "Workday Sensor",
         "platform": "workday",
-        "province": "QLD",
-        "remove_holidays": [
-            "Labour Day",
-        ],
         "workdays": ["mon", "tue", "wed", "thu", "fri"],
     }
     await init_integration(hass, config)
@@ -492,17 +572,21 @@ async def test_incorrect_english_variant(
 ) -> None:
     """Test when language exist but is empty."""
     config = {
-        "add_holidays": [],
+        "custom_holidays": {
+            "add_holidays": [],
+            "remove_holidays": [
+                "Labour Day",
+            ],
+        },
         "country": "AU",
         "days_offset": 0,
         "excludes": ["sat", "sun", "holiday"],
-        "language": "en_UK",  # Incorrect variant
+        "country_settings": {
+            "language": "en_UK",
+            "province": "QLD",
+        },
         "name": "Workday Sensor",
         "platform": "workday",
-        "province": "QLD",
-        "remove_holidays": [
-            "Labour Day",
-        ],
         "workdays": ["mon", "tue", "wed", "thu", "fri"],
     }
     await init_integration(hass, config)

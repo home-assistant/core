@@ -1,10 +1,8 @@
 """Support for Xiaomi Yeelight WiFi color bulb."""
 
-from __future__ import annotations
-
 import logging
 
-import voluptuous as vol
+import probatio
 from yeelight import BulbException
 from yeelight.aio import AsyncBulb
 
@@ -20,15 +18,10 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.typing import ConfigType, VolDictType
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ACTION_OFF,
-    ACTION_RECOVER,
-    ACTION_STAY,
-    ATTR_ACTION,
-    ATTR_COUNT,
-    ATTR_TRANSITIONS,
     CONF_CUSTOM_EFFECTS,
     CONF_DETECTED_MODEL,
     CONF_FLOW_PARAMS,
@@ -37,89 +30,65 @@ from .const import (
     CONF_NIGHTLIGHT_SWITCH_TYPE,
     CONF_SAVE_ON_CHANGE,
     CONF_TRANSITION,
-    DATA_CONFIG_ENTRIES,
-    DATA_CUSTOM_EFFECTS,
-    DATA_DEVICE,
+    DATA_CUSTOM_EFFECTS_KEY,
     DEFAULT_MODE_MUSIC,
     DEFAULT_NAME,
     DEFAULT_NIGHTLIGHT_SWITCH,
     DEFAULT_SAVE_ON_CHANGE,
     DEFAULT_TRANSITION,
+    DEVICE_ANNOUNCED,
     DOMAIN,
     NIGHTLIGHT_SWITCH_TYPE_LIGHT,
     PLATFORMS,
-    YEELIGHT_HSV_TRANSACTION,
-    YEELIGHT_RGB_TRANSITION,
-    YEELIGHT_SLEEP_TRANSACTION,
-    YEELIGHT_TEMPERATURE_TRANSACTION,
+    YEELIGHT_FLOW_TRANSITION_SCHEMA,
 )
 from .device import YeelightDevice, async_format_id
 from .scanner import YeelightScanner
+from .services import async_setup_services
+
+type YeelightConfigEntry = ConfigEntry[YeelightDevice]
 
 _LOGGER = logging.getLogger(__name__)
 
 
-YEELIGHT_FLOW_TRANSITION_SCHEMA: VolDictType = {
-    vol.Optional(ATTR_COUNT, default=0): cv.positive_int,
-    vol.Optional(ATTR_ACTION, default=ACTION_RECOVER): vol.Any(
-        ACTION_RECOVER, ACTION_OFF, ACTION_STAY
-    ),
-    vol.Required(ATTR_TRANSITIONS): [
-        {
-            vol.Exclusive(YEELIGHT_RGB_TRANSITION, CONF_TRANSITION): vol.All(
-                cv.ensure_list, [cv.positive_int]
-            ),
-            vol.Exclusive(YEELIGHT_HSV_TRANSACTION, CONF_TRANSITION): vol.All(
-                cv.ensure_list, [cv.positive_int]
-            ),
-            vol.Exclusive(YEELIGHT_TEMPERATURE_TRANSACTION, CONF_TRANSITION): vol.All(
-                cv.ensure_list, [cv.positive_int]
-            ),
-            vol.Exclusive(YEELIGHT_SLEEP_TRANSACTION, CONF_TRANSITION): vol.All(
-                cv.ensure_list, [cv.positive_int]
-            ),
-        }
-    ],
-}
-
-DEVICE_SCHEMA = vol.Schema(
+DEVICE_SCHEMA = probatio.Schema(
     {
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_TRANSITION, default=DEFAULT_TRANSITION): cv.positive_int,
-        vol.Optional(CONF_MODE_MUSIC, default=False): cv.boolean,
-        vol.Optional(CONF_SAVE_ON_CHANGE, default=False): cv.boolean,
-        vol.Optional(CONF_NIGHTLIGHT_SWITCH_TYPE): vol.Any(
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Optional(CONF_TRANSITION, default=DEFAULT_TRANSITION): cv.positive_int,
+        probatio.Optional(CONF_MODE_MUSIC, default=False): cv.boolean,
+        probatio.Optional(CONF_SAVE_ON_CHANGE, default=False): cv.boolean,
+        probatio.Optional(CONF_NIGHTLIGHT_SWITCH_TYPE): probatio.Any(
             NIGHTLIGHT_SWITCH_TYPE_LIGHT
         ),
-        vol.Optional(CONF_MODEL): cv.string,
+        probatio.Optional(CONF_MODEL): cv.string,
     }
 )
 
-CONFIG_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: vol.Schema(
+        DOMAIN: probatio.Schema(
             {
-                vol.Optional(CONF_DEVICES, default={}): {cv.string: DEVICE_SCHEMA},
-                vol.Optional(CONF_CUSTOM_EFFECTS): [
+                probatio.Optional(CONF_DEVICES, default={}): {cv.string: DEVICE_SCHEMA},
+                probatio.Optional(CONF_CUSTOM_EFFECTS): [
                     {
-                        vol.Required(CONF_NAME): cv.string,
-                        vol.Required(CONF_FLOW_PARAMS): YEELIGHT_FLOW_TRANSITION_SCHEMA,
+                        probatio.Required(CONF_NAME): cv.string,
+                        probatio.Required(
+                            CONF_FLOW_PARAMS
+                        ): YEELIGHT_FLOW_TRANSITION_SCHEMA,
                     }
                 ],
             }
         )
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Yeelight bulbs."""
     conf = config.get(DOMAIN, {})
-    hass.data[DOMAIN] = {
-        DATA_CUSTOM_EFFECTS: conf.get(CONF_CUSTOM_EFFECTS, {}),
-        DATA_CONFIG_ENTRIES: {},
-    }
+    hass.data[DATA_CUSTOM_EFFECTS_KEY] = conf.get(CONF_CUSTOM_EFFECTS, [])
+    async_setup_services(hass)
     # Make sure the scanner is always started in case we are
     # going to retry via ConfigEntryNotReady and the bulb has changed
     # ip
@@ -141,13 +110,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def _async_initialize(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: YeelightConfigEntry,
     device: YeelightDevice,
 ) -> None:
     """Initialize a Yeelight device."""
-    entry_data = hass.data[DOMAIN][DATA_CONFIG_ENTRIES][entry.entry_id] = {}
     await device.async_setup()
-    entry_data[DATA_DEVICE] = device
+    entry.runtime_data = device
 
     if (
         device.capabilities
@@ -160,7 +128,9 @@ async def _async_initialize(
 
 
 @callback
-def _async_normalize_config_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def _async_normalize_config_entry(
+    hass: HomeAssistant, entry: YeelightConfigEntry
+) -> None:
     """Move options from data for imported entries.
 
     Initialize options with default values for other entries.
@@ -203,7 +173,7 @@ def _async_normalize_config_entry(hass: HomeAssistant, entry: ConfigEntry) -> No
         )
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: YeelightConfigEntry) -> None:
     """Set up Yeelight from a config entry."""
     _async_normalize_config_entry(hass, entry)
 
@@ -230,20 +200,56 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             f"expected {expected_unique_id}, found {found_unique_id}"
         )
 
+    _async_reconnect_on_announcement(hass, entry, device)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
+
+@callback
+def _async_reconnect_on_announcement(
+    hass: HomeAssistant, entry: YeelightConfigEntry, device: YeelightDevice
+) -> None:
+    """Reconnect the bulb when it announces itself, e.g. after a power cut."""
+    if not (unique_id := entry.unique_id or device.unique_id):
+        # Announcements carry the bulb id, so without one they cannot be matched
+        _LOGGER.debug(
+            "No id known for %s, not reconnecting on announcements", device.host
+        )
+        return
+
+    async def _async_reconnect() -> None:
+        try:
+            await device.async_reconnect()
+        except (TimeoutError, OSError, BulbException) as ex:
+            _LOGGER.debug("Failed to reconnect to %s: %s", device.host, ex)
+        except Exception:
+            _LOGGER.exception("Unexpected error reconnecting to %s", device.host)
+        else:
+            return
+        # The library stopped retrying when the connection was dropped
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    @callback
+    def _async_announced(announced_host: str) -> None:
+        # An address change is left to the discovery flow, which reloads the entry
+        if announced_host == device.host and not hass.is_stopping:
+            entry.async_create_background_task(
+                hass, _async_reconnect(), f"yeelight {device.host} reconnect"
+            )
+
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, DEVICE_ANNOUNCED.format(unique_id), _async_announced
+        )
+    )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: YeelightConfigEntry) -> None:
     """Unload a config entry."""
-    data_config_entries = hass.data[DOMAIN][DATA_CONFIG_ENTRIES]
-    data_config_entries.pop(entry.entry_id)
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 async def _async_get_device(
-    hass: HomeAssistant, host: str, entry: ConfigEntry
+    hass: HomeAssistant, host: str, entry: YeelightConfigEntry
 ) -> YeelightDevice:
     # Get model from config and capabilities
     model = entry.options.get(CONF_MODEL) or entry.data.get(CONF_DETECTED_MODEL)

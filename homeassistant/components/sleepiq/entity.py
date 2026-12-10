@@ -1,6 +1,7 @@
 """Entity for the SleepIQ integration."""
 
 from abc import abstractmethod
+from typing import override
 
 from asyncsleepiq import SleepIQBed, SleepIQSleeper
 
@@ -56,7 +57,7 @@ class SleepIQBedEntity[_SleepIQCoordinatorT: _DataCoordinatorType](
 ):
     """Implementation of a SleepIQ sensor."""
 
-    _attr_icon = ICON_OCCUPIED
+    _attr_icon: str | None = ICON_OCCUPIED
 
     def __init__(
         self,
@@ -70,6 +71,7 @@ class SleepIQBedEntity[_SleepIQCoordinatorT: _DataCoordinatorType](
         self._async_update_attrs()
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         self._async_update_attrs()
@@ -86,7 +88,7 @@ class SleepIQSleeperEntity[_SleepIQCoordinatorT: _DataCoordinatorType](
 ):
     """Implementation of a SleepIQ sensor."""
 
-    _attr_icon = ICON_OCCUPIED
+    _attr_icon: str | None = ICON_OCCUPIED
 
     def __init__(
         self,

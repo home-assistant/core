@@ -1,13 +1,11 @@
 """Support for interfacing with the XBMC/Kodi JSON-RPC API."""
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import timedelta
 from functools import wraps
 import logging
 import re
-from typing import Any, Concatenate
+from typing import Any, Concatenate, override
 
 from jsonrpc_base.jsonrpc import ProtocolError, TransportError
 from pykodi import CannotConnectError
@@ -149,6 +147,7 @@ class KodiEntity(MediaPlayerEntity):
         self._kodi = kodi
         self._attr_unique_id = uid
         self._device_id = None
+        self._state_generation = 0
         self._players = None
         self._properties = {}
         self._item = {}
@@ -164,6 +163,7 @@ class KodiEntity(MediaPlayerEntity):
         )
 
     def _reset_state(self, players=None):
+        self._state_generation += 1
         self._players = players
         self._properties = {}
         self._item = {}
@@ -235,6 +235,7 @@ class KodiEntity(MediaPlayerEntity):
             await self._connection.close()
 
     @property
+    @override
     def state(self) -> MediaPlayerState:
         """Return the state of the device."""
         if self._kodi_is_off:
@@ -243,11 +244,12 @@ class KodiEntity(MediaPlayerEntity):
         if self._no_active_players:
             return MediaPlayerState.IDLE
 
-        if self._properties["speed"] == 0:
+        if self._properties.get("speed") == 0:
             return MediaPlayerState.PAUSED
 
         return MediaPlayerState.PLAYING
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Connect the websocket if needed."""
         if not self._connection.can_subscribe:
@@ -281,10 +283,11 @@ class KodiEntity(MediaPlayerEntity):
 
         version = (await self._kodi.get_application_properties(["version"]))["version"]
         sw_version = f"{version['major']}.{version['minor']}"
-        dev_reg = dr.async_get(self.hass)
-        device = dev_reg.async_get_device(identifiers={(DOMAIN, self.unique_id)})
-        dev_reg.async_update_device(device.id, sw_version=sw_version)
-        self._device_id = device.id
+        if self.device_entry:
+            dr.async_get(self.hass).async_update_device(
+                self.device_entry.id, sw_version=sw_version
+            )
+            self._device_id = self.device_entry.id
 
         self.async_schedule_update_ha_state(True)
 
@@ -344,57 +347,74 @@ class KodiEntity(MediaPlayerEntity):
             self._reset_state()
             return
 
+        # A notification or the watchdog can reset the state while a request
+        # is pending.
+        # The replies of a refresh that started before the reset are dropped.
+        generation = self._state_generation
+
         try:
-            self._players = await self._kodi.get_players()
+            players = await self._kodi.get_players()
         except TransportError, ProtocolError:
             if not self._connection.can_subscribe:
                 self._reset_state()
                 return
             raise
 
-        if self._kodi_is_off:
-            self._reset_state()
+        if generation != self._state_generation:
             return
 
-        if self._players:
-            self._app_properties = await self._kodi.get_application_properties(
-                ["volume", "muted"]
-            )
+        if not players:
+            self._reset_state(players)
+            return
 
-            self._properties = await self._kodi.get_player_properties(
-                self._players[0], ["time", "totaltime", "speed", "live"]
-            )
+        self._players = players
 
-            position = self._properties["time"]
-            if self._media_position != position:
-                self._media_position_updated_at = dt_util.utcnow()
-                self._media_position = position
+        app_properties = await self._kodi.get_application_properties(
+            ["volume", "muted"]
+        )
+        if generation != self._state_generation:
+            return
+        self._app_properties = app_properties
 
-            self._item = await self._kodi.get_playing_item_properties(
-                self._players[0],
-                [
-                    "title",
-                    "file",
-                    "uniqueid",
-                    "thumbnail",
-                    "artist",
-                    "albumartist",
-                    "showtitle",
-                    "album",
-                    "season",
-                    "episode",
-                    "streamdetails",
-                ],
-            )
-        else:
-            self._reset_state([])
+        properties = await self._kodi.get_player_properties(
+            players[0], ["time", "totaltime", "speed", "live"]
+        )
+        if generation != self._state_generation:
+            return
+        self._properties = properties
+
+        position = properties["time"]
+        if self._media_position != position:
+            self._media_position_updated_at = dt_util.utcnow()
+            self._media_position = position
+
+        item = await self._kodi.get_playing_item_properties(
+            players[0],
+            [
+                "title",
+                "file",
+                "uniqueid",
+                "thumbnail",
+                "artist",
+                "albumartist",
+                "showtitle",
+                "album",
+                "season",
+                "episode",
+                "streamdetails",
+            ],
+        )
+        if generation == self._state_generation:
+            self._item = item
 
     @property
+    @override
     def should_poll(self) -> bool:
         """Return True if entity has to be polled for state."""
         return not self._connection.can_subscribe
 
     @property
+    @override
     def volume_level(self) -> float | None:
         """Volume level of the media player (0..1)."""
         if "volume" in self._app_properties:
@@ -402,16 +422,19 @@ class KodiEntity(MediaPlayerEntity):
         return None
 
     @property
+    @override
     def is_volume_muted(self):
         """Boolean if volume is currently muted."""
         return self._app_properties.get("muted")
 
     @property
+    @override
     def media_content_id(self):
         """Content ID of current playing media."""
         return self._item.get("uniqueid", None)
 
     @property
+    @override
     def media_content_type(self):
         """Content type of current playing media.
 
@@ -423,6 +446,7 @@ class KodiEntity(MediaPlayerEntity):
         return item_type
 
     @property
+    @override
     def media_duration(self):
         """Duration of current playing media in seconds."""
         if self._properties.get("live"):
@@ -438,6 +462,7 @@ class KodiEntity(MediaPlayerEntity):
         )
 
     @property
+    @override
     def media_position(self):
         """Position of current playing media in seconds."""
         if (time := self._properties.get("time")) is None:
@@ -446,11 +471,13 @@ class KodiEntity(MediaPlayerEntity):
         return time["hours"] * 3600 + time["minutes"] * 60 + time["seconds"]
 
     @property
+    @override
     def media_position_updated_at(self):
         """Last valid time of media position."""
         return self._media_position_updated_at
 
     @property
+    @override
     def media_image_url(self):
         """Image url of current playing media."""
         if (thumbnail := self._item.get("thumbnail")) is None:
@@ -459,6 +486,7 @@ class KodiEntity(MediaPlayerEntity):
         return self._kodi.thumbnail_url(thumbnail)
 
     @property
+    @override
     def media_title(self):
         """Title of current playing media."""
         # find a string we can use as a title
@@ -466,26 +494,39 @@ class KodiEntity(MediaPlayerEntity):
         return item.get("title") or item.get("label") or item.get("file")
 
     @property
+    @override
     def media_series_title(self):
         """Title of series of current playing media, TV show only."""
-        return self._item.get("showtitle")
+        # Kodi reports an empty string when the item has none
+        return self._item.get("showtitle") or None
 
     @property
+    @override
     def media_season(self):
         """Season of current playing media, TV show only."""
-        return self._item.get("season")
+        # Kodi reports a negative number (-1) when the item has none
+        if (season := self._item.get("season", -1)) < 0:
+            return None
+        return season
 
     @property
+    @override
     def media_episode(self):
         """Episode of current playing media, TV show only."""
-        return self._item.get("episode")
+        # Kodi reports a negative number (-1) when the item has none
+        if (episode := self._item.get("episode", -1)) < 0:
+            return None
+        return episode
 
     @property
+    @override
     def media_album_name(self):
         """Album name of current playing media, music track only."""
-        return self._item.get("album")
+        # Kodi reports an empty string when the item has none
+        return self._item.get("album") or None
 
     @property
+    @override
     def media_artist(self):
         """Artist of current playing media, music track only."""
         if artists := self._item.get("artist"):
@@ -494,6 +535,7 @@ class KodiEntity(MediaPlayerEntity):
         return None
 
     @property
+    @override
     def media_album_artist(self):
         """Album artist of current playing media, music track only."""
         if artists := self._item.get("albumartist"):
@@ -502,6 +544,7 @@ class KodiEntity(MediaPlayerEntity):
         return None
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, str | None]:
         """Return the state attributes."""
         state_attr: dict[str, str | None] = {}
@@ -516,72 +559,86 @@ class KodiEntity(MediaPlayerEntity):
 
         return state_attr
 
+    @override
     async def async_turn_on(self) -> None:
         """Turn the media player on."""
         _LOGGER.debug("Firing event to turn on device")
         self.hass.bus.async_fire(EVENT_TURN_ON, {ATTR_ENTITY_ID: self.entity_id})
 
+    @override
     async def async_turn_off(self) -> None:
         """Turn the media player off."""
         _LOGGER.debug("Firing event to turn off device")
         self.hass.bus.async_fire(EVENT_TURN_OFF, {ATTR_ENTITY_ID: self.entity_id})
 
     @cmd
+    @override
     async def async_volume_up(self) -> None:
         """Volume up the media player."""
         await self._kodi.volume_up()
 
     @cmd
+    @override
     async def async_volume_down(self) -> None:
         """Volume down the media player."""
         await self._kodi.volume_down()
 
     @cmd
+    @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level, range 0..1."""
         await self._kodi.set_volume_level(int(volume * 100))
 
     @cmd
+    @override
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute (true) or unmute (false) media player."""
         await self._kodi.mute(mute)
 
     @cmd
+    @override
     async def async_media_play_pause(self) -> None:
         """Pause media on media player."""
         await self._kodi.play_pause()
 
     @cmd
+    @override
     async def async_media_play(self) -> None:
         """Play media."""
         await self._kodi.play()
 
     @cmd
+    @override
     async def async_media_pause(self) -> None:
         """Pause the media player."""
         await self._kodi.pause()
 
     @cmd
+    @override
     async def async_media_stop(self) -> None:
         """Stop the media player."""
         await self._kodi.stop()
 
     @cmd
+    @override
     async def async_media_next_track(self) -> None:
         """Send next track command."""
         await self._kodi.next_track()
 
     @cmd
+    @override
     async def async_media_previous_track(self) -> None:
         """Send next track command."""
         await self._kodi.previous_track()
 
     @cmd
+    @override
     async def async_media_seek(self, position: float) -> None:
         """Send seek command."""
         await self._kodi.media_seek(position)
 
     @cmd
+    @override
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
@@ -626,6 +683,7 @@ class KodiEntity(MediaPlayerEntity):
             await self._kodi.play_file(media_id)
 
     @cmd
+    @override
     async def async_set_shuffle(self, shuffle: bool) -> None:
         """Set shuffle mode, for the first player."""
         if self._no_active_players:
@@ -670,6 +728,7 @@ class KodiEntity(MediaPlayerEntity):
             )
         return result
 
+    @override
     async def async_clear_playlist(self) -> None:
         """Clear default playlist (i.e. playlistid=0)."""
         await self._kodi.clear_playlist()
@@ -782,6 +841,7 @@ class KodiEntity(MediaPlayerEntity):
 
         return sorted(out, key=lambda out: out[1], reverse=True)
 
+    @override
     async def async_browse_media(
         self,
         media_content_type: MediaType | str | None = None,
@@ -825,6 +885,7 @@ class KodiEntity(MediaPlayerEntity):
             )
         return response
 
+    @override
     async def async_get_browse_image(
         self,
         media_content_type: MediaType | str,

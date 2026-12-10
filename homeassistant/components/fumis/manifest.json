@@ -1,8 +1,10 @@
 {
   "domain": "fumis",
   "name": "Fumis",
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@frenck"],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "dhcp": [
     {
       "macaddress": "0016D0*"
@@ -12,6 +14,6 @@
   "integration_type": "device",
   "iot_class": "cloud_polling",
   "loggers": ["fumis"],
-  "quality_scale": "bronze",
-  "requirements": ["fumis==0.2.1"]
+  "quality_scale": "platinum",
+  "requirements": ["fumis==0.4.2"]
 }

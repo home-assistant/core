@@ -1,12 +1,10 @@
 """Support led_brightness for Mi Air Humidifier."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 import logging
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast, override
 
-from miio import Device as MiioDevice
+from miio import Device as MiioDevice, MiotDevice
 from miio.fan_common import LedBrightness as FanLedBrightness
 from miio.integrations.airpurifier.dmaker.airfresh_t2017 import (
     DisplayOrientation as AirfreshT2017DisplayOrientation,
@@ -30,7 +28,7 @@ from miio.integrations.humidifier.zhimi.airhumidifier_miot import (
 )
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
-from homeassistant.const import CONF_DEVICE, CONF_MODEL, EntityCategory
+from homeassistant.const import ATTR_MODE, CONF_DEVICE, CONF_MODEL, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -67,7 +65,12 @@ from .typing import XiaomiMiioConfigEntry
 ATTR_DISPLAY_ORIENTATION = "display_orientation"
 ATTR_LED_BRIGHTNESS = "led_brightness"
 ATTR_PTC_LEVEL = "ptc_level"
-ATTR_MODE = "mode"
+
+# python-miio 0.5.12 skips the value reversal for LedBrightness.Bright on these
+# models and sends 0, which turns the display off. Fixed upstream in
+# rytilahti/python-miio#1477, but not released yet.
+MODELS_REVERSED_LED_BRIGHTNESS = {MODEL_AIRPURIFIER_4, MODEL_AIRPURIFIER_4_PRO}
+REVERSED_LED_BRIGHTNESS_BRIGHT = 2
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -152,7 +155,6 @@ SELECTOR_TYPES = (
     XiaomiMiioSelectDescription(
         key=ATTR_DISPLAY_ORIENTATION,
         attr_name=ATTR_DISPLAY_ORIENTATION,
-        name="Display Orientation",
         options_map={
             "Portrait": "Forward",
             "LandscapeLeft": "Left",
@@ -168,7 +170,6 @@ SELECTOR_TYPES = (
     XiaomiMiioSelectDescription(
         key=ATTR_MODE,
         attr_name=ATTR_MODE,
-        name="Mode",
         set_method="set_mode",
         set_method_error_message="Setting the mode of the fan failed.",
         icon="mdi:fan",
@@ -179,7 +180,6 @@ SELECTOR_TYPES = (
     XiaomiMiioSelectDescription(
         key=ATTR_LED_BRIGHTNESS,
         attr_name=ATTR_LED_BRIGHTNESS,
-        name="Led Brightness",
         set_method="set_led_brightness",
         set_method_error_message="Setting the led brightness failed.",
         icon="mdi:brightness-6",
@@ -190,7 +190,6 @@ SELECTOR_TYPES = (
     XiaomiMiioSelectDescription(
         key=ATTR_PTC_LEVEL,
         attr_name=ATTR_PTC_LEVEL,
-        name="Auxiliary Heat Level",
         set_method="set_ptc_level",
         set_method_error_message="Setting the ptc level failed.",
         icon="mdi:fire-circle",
@@ -284,6 +283,7 @@ class XiaomiGenericSelector(XiaomiSelector):
         self._enum_class = enum_class
 
     @callback
+    @override
     def _handle_coordinator_update(self):
         """Fetch state from the device."""
         try:
@@ -302,6 +302,7 @@ class XiaomiGenericSelector(XiaomiSelector):
             self.async_write_ha_state()
 
     @property
+    @override
     def current_option(self) -> str | None:
         """Return the current option."""
         option = self._reverse_map.get(self._current_attr)
@@ -309,6 +310,7 @@ class XiaomiGenericSelector(XiaomiSelector):
             return option.lower()
         return None
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Set an option of the miio device."""
         await self.async_set_attr(option.title())
@@ -316,10 +318,17 @@ class XiaomiGenericSelector(XiaomiSelector):
     async def async_set_attr(self, attr_value: str):
         """Set attr."""
         method = getattr(self._device, self.entity_description.set_method)
+        args: tuple[Any, ...] = (self._enum_class(self._options_map[attr_value]),)
+        if (
+            self._model in MODELS_REVERSED_LED_BRIGHTNESS
+            and args[0] is AirpurifierMiotLedBrightness.Bright
+        ):
+            method = cast(MiotDevice, self._device).set_property
+            args = (ATTR_LED_BRIGHTNESS, REVERSED_LED_BRIGHTNESS_BRIGHT)
         if await self._try_command(
             self.entity_description.set_method_error_message,
             method,
-            self._enum_class(self._options_map[attr_value]),
+            *args,
         ):
             self._current_attr = self._options_map[attr_value]
             self.async_write_ha_state()

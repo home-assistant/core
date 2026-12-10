@@ -1,30 +1,30 @@
 """The GeoNet NZ Volcano integration."""
 
-from __future__ import annotations
-
-from datetime import datetime, timedelta
+from datetime import datetime
 import logging
 
 from aio_geojson_geonetnz_volcano import GeonetnzVolcanoFeedManager
-import voluptuous as vol
+import probatio
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import (
     CONF_LATITUDE,
+    CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_SCAN_INTERVAL,
     CONF_UNIT_SYSTEM,
     UnitOfLength,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.helpers import aiohttp_client, config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.unit_conversion import DistanceConverter
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
-from .config_flow import configured_instances
 from .const import (
     DEFAULT_RADIUS,
     DEFAULT_SCAN_INTERVAL,
@@ -35,20 +35,20 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-CONFIG_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: vol.Schema(
+        DOMAIN: probatio.Schema(
             {
-                vol.Optional(CONF_LATITUDE): cv.latitude,
-                vol.Optional(CONF_LONGITUDE): cv.longitude,
-                vol.Optional(CONF_RADIUS, default=DEFAULT_RADIUS): vol.Coerce(float),
-                vol.Optional(
+                probatio.Optional(CONF_LATITUDE): cv.latitude,
+                probatio.Optional(CONF_LONGITUDE): cv.longitude,
+                probatio.Optional(CONF_RADIUS, default=50): probatio.Coerce(float),
+                probatio.Optional(
                     CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL
                 ): cv.time_period,
             }
         )
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 type GeonetnzVolcanoConfigEntry = ConfigEntry[GeonetnzVolcanoFeedEntityManager]
@@ -58,26 +58,38 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the GeoNet NZ Volcano component."""
     if DOMAIN not in config:
         return True
-
+    async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version="2027.6.0",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": "GeoNet NZ Volcano",
+        },
+    )
     conf = config[DOMAIN]
-
-    latitude = conf.get(CONF_LATITUDE, hass.config.latitude)
-    longitude = conf.get(CONF_LONGITUDE, hass.config.longitude)
-    scan_interval = conf[CONF_SCAN_INTERVAL]
-
-    identifier = f"{latitude}, {longitude}"
-    if identifier in configured_instances(hass):
-        return True
 
     hass.async_create_task(
         hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_IMPORT},
             data={
-                CONF_LATITUDE: latitude,
-                CONF_LONGITUDE: longitude,
-                CONF_RADIUS: conf[CONF_RADIUS],
-                CONF_SCAN_INTERVAL: scan_interval,
+                CONF_LOCATION: {
+                    CONF_LATITUDE: conf.get(CONF_LATITUDE, hass.config.latitude),
+                    CONF_LONGITUDE: conf.get(CONF_LONGITUDE, hass.config.longitude),
+                    CONF_RADIUS: DistanceConverter.convert(
+                        conf[CONF_RADIUS],
+                        UnitOfLength.MILES
+                        if hass.config.units is US_CUSTOMARY_SYSTEM
+                        else UnitOfLength.KILOMETERS,
+                        UnitOfLength.METERS,
+                    ),
+                }
             },
         )
     )
@@ -87,40 +99,33 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: GeonetnzVolcanoConfigEntry
-) -> bool:
+) -> None:
     """Set up the GeoNet NZ Volcano component as config entry."""
-    radius = config_entry.data[CONF_RADIUS]
-    unit_system = config_entry.data[CONF_UNIT_SYSTEM]
-    if unit_system == IMPERIAL_UNITS:
-        radius = DistanceConverter.convert(
-            radius, UnitOfLength.MILES, UnitOfLength.KILOMETERS
-        )
     # Create feed entity manager for all platforms.
-    manager = GeonetnzVolcanoFeedEntityManager(hass, config_entry, radius, unit_system)
+    manager = GeonetnzVolcanoFeedEntityManager(hass, config_entry)
     config_entry.runtime_data = manager
     _LOGGER.debug("Feed entity manager added for %s", config_entry.entry_id)
     await manager.async_init()
-    return True
 
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: GeonetnzVolcanoConfigEntry
-) -> bool:
+) -> None:
     """Unload an GeoNet NZ Volcano component config entry."""
     await entry.runtime_data.async_stop()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 class GeonetnzVolcanoFeedEntityManager:
     """Feed Entity Manager for GeoNet NZ Volcano feed."""
 
-    def __init__(self, hass, config_entry, radius_in_km, unit_system):
+    def __init__(self, hass, config_entry):
         """Initialize the Feed Entity Manager."""
         self._hass = hass
         self._config_entry = config_entry
         coordinates = (
-            config_entry.data[CONF_LATITUDE],
-            config_entry.data[CONF_LONGITUDE],
+            config_entry.data[CONF_LOCATION][CONF_LATITUDE],
+            config_entry.data[CONF_LOCATION][CONF_LONGITUDE],
         )
         websession = aiohttp_client.async_get_clientsession(hass)
         self._feed_manager = GeonetnzVolcanoFeedManager(
@@ -129,11 +134,10 @@ class GeonetnzVolcanoFeedEntityManager:
             self._update_entity,
             self._remove_entity,
             coordinates,
-            filter_radius=radius_in_km,
+            filter_radius=config_entry.data[CONF_LOCATION][CONF_RADIUS] / 1000,
         )
         self._config_entry_id = config_entry.entry_id
-        self._scan_interval = timedelta(seconds=config_entry.data[CONF_SCAN_INTERVAL])
-        self._unit_system = unit_system
+        self._unit_system = config_entry.data[CONF_UNIT_SYSTEM]
         self._track_time_remove_callback = None
         self.listeners = []
 
@@ -150,7 +154,7 @@ class GeonetnzVolcanoFeedEntityManager:
 
         # Trigger updates at regular intervals.
         self._track_time_remove_callback = async_track_time_interval(
-            self._hass, update, self._scan_interval
+            self._hass, update, DEFAULT_SCAN_INTERVAL
         )
 
         _LOGGER.debug("Feed entity manager initialized")
@@ -202,3 +206,35 @@ class GeonetnzVolcanoFeedEntityManager:
 
     async def _remove_entity(self, external_id):
         """Ignore removing entity."""
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: GeonetnzVolcanoConfigEntry
+) -> None:
+    """Migrate entry."""
+
+    if entry.version < 2:
+        data = dict(entry.data)
+        radius = (
+            DistanceConverter.convert(
+                data.pop(CONF_RADIUS),
+                UnitOfLength.MILES
+                if data[CONF_UNIT_SYSTEM] == IMPERIAL_UNITS
+                else UnitOfLength.KILOMETERS,
+                UnitOfLength.METERS,
+            )
+            if CONF_RADIUS in data
+            else DEFAULT_RADIUS
+        )
+
+        lon = data.pop(CONF_LONGITUDE)
+        lat = data.pop(CONF_LATITUDE)
+
+        data[CONF_LOCATION] = {
+            CONF_LONGITUDE: lon,
+            CONF_LATITUDE: lat,
+            CONF_RADIUS: radius,
+        }
+        hass.config_entries.async_update_entry(
+            entry, data=data, unique_id=f"{lat}, {lon}", version=2
+        )

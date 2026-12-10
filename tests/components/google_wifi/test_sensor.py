@@ -1,237 +1,412 @@
-"""The tests for the Google Wifi platform."""
+"""The tests for the Google Wifi sensor platform."""
 
-from datetime import datetime, timedelta
-from http import HTTPStatus
+from datetime import timedelta
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-import requests_mock
+import aiohttp
+from googlewifiapi.exception import GoogleWifiException, GoogleWifiResponseError
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.google_wifi import sensor as google_wifi
-from homeassistant.core import HomeAssistant
+from homeassistant.components.google_wifi import const
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import (
+    CONF_ENTITY_NAMESPACE,
+    CONF_HOST,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from tests.common import (
-    MockEntityPlatform,
-    assert_setup_component,
-    async_fire_time_changed,
+from .const import (
+    DEFAULT_RESPONSE,
+    LEAF_RESPONSE,
+    RESOURCE_URL,
+    SPEAKER_RESPONSE,
+    UPDATED_RESPONSE,
 )
 
-NAME = "foo"
-
-MOCK_DATA = (
-    '{"software": {"softwareVersion":"initial",'
-    '"updateNewVersion":"initial"},'
-    '"system": {"uptime":86400},'
-    '"wan": {"localIpAddress":"initial", "online":true,'
-    '"ipAddress":true}}'
-)
-
-MOCK_DATA_NEXT = (
-    '{"software": {"softwareVersion":"next",'
-    '"updateNewVersion":"0.0.0.0"},'
-    '"system": {"uptime":172800},'
-    '"wan": {"localIpAddress":"next", "online":false,'
-    '"ipAddress":false}}'
-)
-
-MOCK_DATA_MISSING = '{"software": {},"system": {},"wan": {}}'
+SENSOR_COUNT = 6
 
 
-async def test_setup_minimum(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker
+async def setup_sensor_platform(
+    hass: HomeAssistant,
+    *,
+    name: str | None = None,
+    entity_namespace: str | None = None,
+    monitored_conditions: list[str] | None = None,
 ) -> None:
-    """Test setup with minimum configuration."""
-    resource = f"http://{google_wifi.DEFAULT_HOST}{google_wifi.ENDPOINT}"
-    requests_mock.get(resource, status_code=HTTPStatus.OK)
-    assert await async_setup_component(
-        hass,
-        "sensor",
-        {"sensor": {"platform": "google_wifi", "monitored_conditions": ["uptime"]}},
-    )
+    """Set up the Google Wifi sensor platform with mocked data."""
+    sensor_config: dict[str, Any] = {"platform": "google_wifi"}
+    if name is not None:
+        sensor_config["name"] = name
+    if entity_namespace is not None:
+        sensor_config["entity_namespace"] = entity_namespace
+    if monitored_conditions is not None:
+        sensor_config["monitored_conditions"] = monitored_conditions
+
+    assert await async_setup_component(hass, "sensor", {"sensor": sensor_config})
     await hass.async_block_till_done()
-    assert_setup_component(1, "sensor")
 
 
-async def test_setup_get(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker
+async def fire_polling_update(hass: HomeAssistant, seconds: int) -> None:
+    """Advance time far enough to trigger the coordinator update."""
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_success")
+async def test_setup_minimum(hass: HomeAssistant) -> None:
+    """Test setup with the minimum configuration."""
+    await setup_sensor_platform(hass)
+
+    state = hass.states.get("sensor.google_wifi_uptime")
+    assert state is not None
+    assert state.state == "1.0"
+    assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
+
+
+@pytest.mark.freeze_time("2026-01-02 00:00:00+00:00")
+@pytest.mark.usefixtures("mock_success")
+async def test_all_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
+    """Test the sensors created for a config entry."""
+    mock_config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_invalid_host_on_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a host the HTTP client rejects fails setup without retrying."""
+    aioclient_mock.get(RESOURCE_URL, exc=aiohttp.InvalidURL(RESOURCE_URL))
+    mock_config_entry.add_to_hass(hass)
+
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_config_entries_keep_separate_unique_ids(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test each config entry gets its own entity unique IDs."""
+    second_host = "192.168.86.2"
+    aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
+    aioclient_mock.get(f"http://{second_host}/api/v1/status", json=DEFAULT_RESPONSE)
+    entries = [
+        MockConfigEntry(
+            domain=const.DOMAIN,
+            title="Google Wifi",
+            data={CONF_HOST: host},
+        )
+        for host in ("192.168.86.1", second_host)
+    ]
+
+    for entry in entries:
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_entries = [
+        er.async_entries_for_config_entry(entity_registry, entry.entry_id)[0]
+        for entry in entries
+    ]
+    assert entity_entries[0].unique_id != entity_entries[1].unique_id
+    assert entity_entries[0].device_id is None
+    assert entity_entries[1].device_id is None
+
+
+@pytest.mark.usefixtures("mock_success")
+async def test_yaml_import_keeps_entity_namespace(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test entity_namespace stays on the migrated entity ids."""
+    await setup_sensor_platform(hass, entity_namespace="lab")
+
+    assert hass.states.get("sensor.lab_google_wifi_uptime") is not None
+    assert hass.states.get("sensor.google_wifi_uptime") is None
+    entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+    entity = entity_registry.async_get("sensor.lab_google_wifi_uptime")
+    assert entity is not None
+    assert entity.unique_id == f"{entry.entry_id}_uptime"
+    assert entity.config_entry_id == entry.entry_id
+
+
+@pytest.mark.usefixtures("mock_success")
+async def test_setup_get(hass: HomeAssistant) -> None:
     """Test setup with full configuration."""
-    resource = f"http://localhost{google_wifi.ENDPOINT}"
-    requests_mock.get(resource, status_code=HTTPStatus.OK)
+    await setup_sensor_platform(
+        hass,
+        name="Test Wifi",
+    )
+
+    assert hass.states.get("sensor.test_wifi_current_version") is not None
+
+
+async def test_unreachable_yaml_import_recovers(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an unreachable YAML import retries, then loads the legacy entity ids."""
+    aioclient_mock.get(
+        RESOURCE_URL, exc=aiohttp.ClientConnectionError("connection refused")
+    )
     assert await async_setup_component(
         hass,
         "sensor",
         {
             "sensor": {
                 "platform": "google_wifi",
-                "host": "localhost",
-                "name": "Test Wifi",
-                "monitored_conditions": [
-                    "current_version",
-                    "new_version",
-                    "uptime",
-                    "last_restart",
-                    "local_ip",
-                    "status",
-                ],
+                "entity_namespace": "lab",
             }
         },
     )
     await hass.async_block_till_done()
-    assert_setup_component(6, "sensor")
 
+    entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.data[CONF_ENTITY_NAMESPACE] == "lab"
+    assert hass.states.get("sensor.lab_google_wifi_uptime") is None
 
-def setup_api(
-    hass: HomeAssistant | None, data: str | None, requests_mock: requests_mock.Mocker
-) -> tuple[google_wifi.GoogleWifiAPI, dict[str, Any]]:
-    """Set up API with fake data."""
-    resource = f"http://localhost{google_wifi.ENDPOINT}"
-    now = datetime(1970, month=1, day=1)
-    sensor_dict = {}
-    with patch("homeassistant.util.dt.now", return_value=now):
-        requests_mock.get(resource, text=data, status_code=HTTPStatus.OK)
-        conditions = google_wifi.SENSOR_KEYS
-        api = google_wifi.GoogleWifiAPI("localhost", conditions)
-    for desc in google_wifi.SENSOR_TYPES:
-        sensor_dict[desc.key] = {
-            "sensor": google_wifi.GoogleWifiSensor(api, NAME, desc),
-            "name": f"{NAME}_{desc.key}",
-            "units": desc.native_unit_of_measurement,
-            "icon": desc.icon,
-        }
-    for value in sensor_dict.values():
-        sensor = value["sensor"]
-        sensor.hass = hass
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
 
-    return api, sensor_dict
-
-
-def fake_delay(hass: HomeAssistant, ha_delay: int) -> None:
-    """Fake delay to prevent update throttle."""
-    hass_now = dt_util.utcnow()
-    shifted_time = hass_now + timedelta(seconds=ha_delay)
-    async_fire_time_changed(hass, shifted_time)
-
-
-def test_name(hass: HomeAssistant, requests_mock: requests_mock.Mocker) -> None:
-    """Test the name."""
-    _api, sensor_dict = setup_api(None, MOCK_DATA, requests_mock)
-    for value in sensor_dict.values():
-        sensor = value["sensor"]
-        sensor.platform = MockEntityPlatform(hass)
-        test_name = value["name"]
-        assert test_name == sensor.name
-
-
-def test_unit_of_measurement(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker
-) -> None:
-    """Test the unit of measurement."""
-    _api, sensor_dict = setup_api(hass, MOCK_DATA, requests_mock)
-    for value in sensor_dict.values():
-        sensor = value["sensor"]
-        assert value["units"] == sensor.unit_of_measurement
-
-
-def test_icon(requests_mock: requests_mock.Mocker) -> None:
-    """Test the icon."""
-    _api, sensor_dict = setup_api(None, MOCK_DATA, requests_mock)
-    for value in sensor_dict.values():
-        sensor = value["sensor"]
-        assert value["icon"] == sensor.icon
-
-
-def test_state(hass: HomeAssistant, requests_mock: requests_mock.Mocker) -> None:
-    """Test the initial state."""
-    _api, sensor_dict = setup_api(hass, MOCK_DATA, requests_mock)
-    now = datetime(1970, month=1, day=1)
-    with patch("homeassistant.util.dt.now", return_value=now):
-        for name, value in sensor_dict.items():
-            sensor = value["sensor"]
-            fake_delay(hass, 2)
-            sensor.update()
-            if name == google_wifi.ATTR_LAST_RESTART:
-                assert sensor.state == "1969-12-31 00:00:00"
-            elif name == google_wifi.ATTR_UPTIME:
-                assert sensor.state == 1
-            elif name == google_wifi.ATTR_STATUS:
-                assert sensor.state == "Online"
-            else:
-                assert sensor.state == "initial"
-
-
-def test_update_when_value_is_none(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker
-) -> None:
-    """Test state gets updated to unknown when sensor returns no data."""
-    _api, sensor_dict = setup_api(hass, None, requests_mock)
-    for value in sensor_dict.values():
-        sensor = value["sensor"]
-        fake_delay(hass, 2)
-        sensor.update()
-        assert sensor.state is None
-
-
-def test_update_when_value_changed(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker
-) -> None:
-    """Test state gets updated when sensor returns a new status."""
-    _api, sensor_dict = setup_api(hass, MOCK_DATA_NEXT, requests_mock)
-    now = datetime(1970, month=1, day=1)
-    with patch("homeassistant.util.dt.now", return_value=now):
-        for name, value in sensor_dict.items():
-            sensor = value["sensor"]
-            fake_delay(hass, 2)
-            sensor.update()
-            if name == google_wifi.ATTR_LAST_RESTART:
-                assert sensor.state == "1969-12-30 00:00:00"
-            elif name == google_wifi.ATTR_UPTIME:
-                assert sensor.state == 2
-            elif name == google_wifi.ATTR_STATUS:
-                assert sensor.state == "Offline"
-            elif name == google_wifi.ATTR_NEW_VERSION:
-                assert sensor.state == "Latest"
-            elif name == google_wifi.ATTR_LOCAL_IP:
-                assert sensor.state is None
-            else:
-                assert sensor.state == "next"
-
-
-def test_when_api_data_missing(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker
-) -> None:
-    """Test state logs an error when data is missing."""
-    _api, sensor_dict = setup_api(hass, MOCK_DATA_MISSING, requests_mock)
-    now = datetime(1970, month=1, day=1)
-    with patch("homeassistant.util.dt.now", return_value=now):
-        for value in sensor_dict.values():
-            sensor = value["sensor"]
-            fake_delay(hass, 2)
-            sensor.update()
-            assert sensor.state is None
-
-
-def test_update_when_unavailable(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker
-) -> None:
-    """Test state updates when Google Wifi unavailable."""
-    api, sensor_dict = setup_api(hass, None, requests_mock)
-    api.update = Mock(
-        "google_wifi.GoogleWifiAPI.update",
-        side_effect=update_side_effect(hass, requests_mock),
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.lab_google_wifi_uptime") is not None
+    assert hass.states.get("sensor.google_wifi_uptime") is None
+    entity = entity_registry.async_get("sensor.lab_google_wifi_uptime")
+    assert entity is not None
+    assert entity.unique_id == f"{entry.entry_id}_uptime"
+    assert (
+        len(er.async_entries_for_config_entry(entity_registry, entry.entry_id))
+        == SENSOR_COUNT
     )
-    for value in sensor_dict.values():
-        sensor = value["sensor"]
-        sensor.update()
-        assert sensor.state is None
 
 
-def update_side_effect(
-    hass: HomeAssistant, requests_mock: requests_mock.Mocker
+@pytest.mark.usefixtures("mock_success")
+async def test_unload_reload_keeps_entity_ids(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
-    """Mock representation of update function."""
-    api, _sensor_dict = setup_api(hass, MOCK_DATA, requests_mock)
-    api.data = None
-    api.available = False
+    """Test unload clears runtime data and reload restores the same entity ids."""
+    await setup_sensor_platform(hass, entity_namespace="lab")
+
+    entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+    assert entry.state is ConfigEntryState.LOADED
+    original_ids = {
+        entity.entity_id: entity.unique_id
+        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    }
+    assert "sensor.lab_google_wifi_uptime" in original_ids
+    assert len(original_ids) == SENSOR_COUNT
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert not hasattr(entry, "runtime_data")
+    unloaded = hass.states.get("sensor.lab_google_wifi_uptime")
+    assert unloaded is not None
+    assert unloaded.state == STATE_UNAVAILABLE
+    assert unloaded.attributes["restored"] is True
+    await fire_polling_update(hass, 31)
+    unloaded = hass.states.get("sensor.lab_google_wifi_uptime")
+    assert unloaded is not None
+    assert unloaded.state == STATE_UNAVAILABLE
+    assert unloaded.attributes["restored"] is True
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    restored_ids = {
+        entity.entity_id: entity.unique_id
+        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    }
+    assert restored_ids == original_ids
+    restored = hass.states.get("sensor.lab_google_wifi_uptime")
+    assert restored is not None
+    assert restored.state == "1.0"
+    assert "restored" not in restored.attributes
+
+
+@pytest.mark.parametrize(
+    ("device_response", "expected_status", "expected_local_ip"),
+    [
+        pytest.param(LEAF_RESPONSE, "Online", "192.168.86.21", id="mesh-point"),
+        pytest.param(SPEAKER_RESPONSE, "Offline", STATE_UNKNOWN, id="speaker"),
+    ],
+    indirect=["device_response"],
+)
+@pytest.mark.usefixtures("mock_device_response")
+async def test_sensor_states_for_limited_device_data(
+    hass: HomeAssistant,
+    expected_status: str,
+    expected_local_ip: str,
+) -> None:
+    """Test sensor states with leaf and speaker responses."""
+    await setup_sensor_platform(hass, name="Test Wifi")
+
+    status = hass.states.get("sensor.test_wifi_status")
+    local_ip = hass.states.get("sensor.test_wifi_local_ip")
+    assert status is not None
+    assert status.state == expected_status
+    assert local_ip is not None
+    assert local_ip.state == expected_local_ip
+
+
+@pytest.mark.usefixtures("mock_success")
+async def test_monitored_conditions_are_ignored(hass: HomeAssistant) -> None:
+    """Test a legacy monitored_conditions list still creates every sensor."""
+    await setup_sensor_platform(
+        hass,
+        name="Test Wifi",
+        monitored_conditions=[const.ATTR_UPTIME],
+    )
+
+    assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
+
+
+async def test_local_ip_sensor_is_created_when_router_is_offline(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test the local IP sensor appears after connectivity returns."""
+    aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
+    await setup_sensor_platform(hass)
+
+    local_ip = hass.states.get("sensor.google_wifi_local_ip")
+    assert local_ip is not None
+    assert local_ip.state == STATE_UNKNOWN
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
+    await fire_polling_update(hass, 31)
+
+    local_ip = hass.states.get("sensor.google_wifi_local_ip")
+    assert local_ip is not None
+    assert local_ip.state == "10.0.0.10"
+
+
+@pytest.mark.usefixtures("mock_success")
+async def test_sensor_updates_after_failure_and_recovery(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test the sensors become unavailable on failure and recover on the next poll."""
+    await setup_sensor_platform(
+        hass,
+        name="Test Wifi",
+    )
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        RESOURCE_URL,
+        exc=aiohttp.ClientConnectionError("connection refused"),
+    )
+    await fire_polling_update(hass, 31)
+    assert hass.states.get("sensor.test_wifi_uptime").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.test_wifi_status").state == STATE_UNAVAILABLE
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
+    await fire_polling_update(hass, 62)
+
+    assert hass.states.get("sensor.test_wifi_current_version").state == "newVersion"
+    assert hass.states.get("sensor.test_wifi_new_version").state == "1.2.3.4"
+    assert hass.states.get("sensor.test_wifi_uptime").state == "2.0"
+    assert hass.states.get("sensor.test_wifi_local_ip").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.test_wifi_status").state == "Offline"
+
+
+@pytest.mark.usefixtures("mock_success")
+async def test_yaml_import_already_configured_creates_deprecation_issue(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an existing config entry does not hide the YAML deprecation issue."""
+    mock_config_entry.add_to_hass(hass)
+    await setup_sensor_platform(hass)
+
+    assert (
+        issue_registry.async_get_issue(
+            HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{const.DOMAIN}"
+        )
+        is not None
+    )
+
+
+@pytest.mark.parametrize(
+    ("host", "side_effect", "reason"),
+    [
+        pytest.param("not a host", None, "invalid_host", id="invalid_host"),
+        pytest.param(
+            "192.168.86.1",
+            GoogleWifiResponseError(),
+            "invalid_response",
+            id="invalid_response",
+        ),
+        pytest.param(
+            "192.168.86.1",
+            GoogleWifiException(
+                "Something went wrong while reading the router status."
+            ),
+            "unknown",
+            id="unknown",
+        ),
+    ],
+)
+async def test_yaml_import_failure_creates_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    host: str,
+    side_effect: Exception | None,
+    reason: str,
+) -> None:
+    """Test a failed YAML import creates a repair instead of failing silently."""
+    with patch(
+        "homeassistant.components.google_wifi.config_flow.GoogleWifiAPI.async_update",
+        side_effect=side_effect,
+    ):
+        assert await async_setup_component(
+            hass,
+            "sensor",
+            {"sensor": {"platform": "google_wifi", "host": host}},
+        )
+        await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(
+        const.DOMAIN, f"deprecated_yaml_import_issue_{reason}"
+    )
+    assert issue is not None
+    assert issue.translation_key == f"deprecated_yaml_import_issue_{reason}"
+    assert (
+        issue_registry.async_get_issue(
+            HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{const.DOMAIN}"
+        )
+        is None
+    )

@@ -1,12 +1,10 @@
 """Data template classes for discovery used to generate additional data for setup."""
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 import logging
-from typing import Any, cast
+from typing import Any, cast, override
 
 from zwave_js_server.const import CommandClass
 from zwave_js_server.const.command_class.energy_production import (
@@ -104,13 +102,11 @@ from zwave_js_server.util.command_class.multilevel_sensor import (
 )
 
 from homeassistant.const import (
-    CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
-    CONCENTRATION_PARTS_PER_MILLION,
     DEGREE,
     LIGHT_LUX,
-    PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     UV_INDEX,
+    UnitOfDensity,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -120,6 +116,7 @@ from homeassistant.const import (
     UnitOfMass,
     UnitOfPower,
     UnitOfPressure,
+    UnitOfRatio,
     UnitOfSoundPressure,
     UnitOfSpeed,
     UnitOfTemperature,
@@ -130,9 +127,6 @@ from homeassistant.const import (
 )
 
 from .const import (
-    ENTITY_DESC_KEY_BATTERY_LIST_STATE,
-    ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-    ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
     ENTITY_DESC_KEY_CO,
     ENTITY_DESC_KEY_CO2,
     ENTITY_DESC_KEY_CURRENT,
@@ -219,7 +213,7 @@ MULTILEVEL_SENSOR_UNIT_MAP: dict[str, list[MultilevelSensorScaleType]] = {
     UnitOfSoundPressure.DECIBEL: UNIT_DECIBEL,
     UnitOfSoundPressure.WEIGHTED_DECIBEL_A: UNIT_A_WEIGHTED_DECIBELS,
     DEGREE: UNIT_DEGREES,
-    CONCENTRATION_MICROGRAMS_PER_CUBIC_METER: [
+    UnitOfDensity.MICROGRAMS_PER_CUBIC_METER: [
         *UNIT_DENSITY,
         *UNIT_MICROGRAM_PER_CUBIC_METER,
     ],
@@ -240,8 +234,8 @@ MULTILEVEL_SENSOR_UNIT_MAP: dict[str, list[MultilevelSensorScaleType]] = {
     UnitOfElectricPotential.MILLIVOLT: UNIT_MILLIVOLT,
     UnitOfSpeed.MILES_PER_HOUR: UNIT_MPH,
     UnitOfSpeed.METERS_PER_SECOND: UNIT_M_S,
-    CONCENTRATION_PARTS_PER_MILLION: UNIT_PARTS_MILLION,
-    PERCENTAGE: [*UNIT_PERCENTAGE_VALUE, *UNIT_RSSI],
+    UnitOfRatio.PARTS_PER_MILLION: UNIT_PARTS_MILLION,
+    UnitOfRatio.PERCENTAGE: [*UNIT_PERCENTAGE_VALUE, *UNIT_RSSI],
     UnitOfMass.POUNDS: UNIT_POUNDS,
     UnitOfPressure.PSI: UNIT_POUND_PER_SQUARE_INCH,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT: UNIT_POWER_LEVEL,
@@ -263,6 +257,7 @@ class DynamicCurrentTempClimateDataTemplate(BaseDiscoverySchemaDataTemplate):
     lookup_table: dict[str | int, ZwaveValueID] = field(default_factory=dict)
     dependent_value: ZwaveValueID | None = None
 
+    @override
     def resolve_data(self, value: ZwaveValue) -> dict[str, Any]:
         """Resolve helper class data for a discovered value."""
         if not self.lookup_table or not self.dependent_value:
@@ -278,6 +273,7 @@ class DynamicCurrentTempClimateDataTemplate(BaseDiscoverySchemaDataTemplate):
 
         return data
 
+    @override
     def values_to_watch(
         self, resolved_data: dict[str, Any]
     ) -> Iterable[ZwaveValue | None]:
@@ -329,30 +325,9 @@ class NumericSensorDataTemplate(BaseDiscoverySchemaDataTemplate):
                     return key
         return None
 
+    @override
     def resolve_data(self, value: ZwaveValue) -> NumericSensorDataTemplateData:
         """Resolve helper class data for a discovered value."""
-
-        if value.command_class == CommandClass.BATTERY and value.property_ in (
-            "chargingStatus",
-            "rechargeOrReplace",
-        ):
-            return NumericSensorDataTemplateData(
-                ENTITY_DESC_KEY_BATTERY_LIST_STATE, None
-            )
-        if (
-            value.command_class == CommandClass.BATTERY
-            and value.property_ == "maximumCapacity"
-        ):
-            return NumericSensorDataTemplateData(
-                ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY, PERCENTAGE
-            )
-        if (
-            value.command_class == CommandClass.BATTERY
-            and value.property_ == "temperature"
-        ):
-            return NumericSensorDataTemplateData(
-                ENTITY_DESC_KEY_BATTERY_TEMPERATURE, UnitOfTemperature.CELSIUS
-            )
 
         if value.command_class == CommandClass.METER:
             try:
@@ -429,6 +404,7 @@ class TiltValueMix:
 class CoverTiltDataTemplate(BaseDiscoverySchemaDataTemplate, TiltValueMix):
     """Tilt data template class for Z-Wave Cover entities."""
 
+    @override
     def resolve_data(self, value: ZwaveValue) -> dict[str, ZwaveValue]:
         """Resolve helper class data for a discovered value."""
         current_tilt_value = self._get_value_from_id(
@@ -444,6 +420,7 @@ class CoverTiltDataTemplate(BaseDiscoverySchemaDataTemplate, TiltValueMix):
             "target_tilt_value": target_tilt_value,
         }
 
+    @override
     def values_to_watch(
         self, resolved_data: dict[str, Any]
     ) -> Iterable[ZwaveValue | None]:
@@ -493,7 +470,7 @@ class FanValueMappingDataTemplate:
 
 @dataclass
 class ConfigurableFanValueMappingValueMix:
-    """Mixin data class for defining fan properties that change based on a device configuration option."""
+    """Mixin for fan properties that change based on device config."""
 
     configuration_option: ZwaveValueID
     configuration_value_to_fan_value_mapping: dict[int, FanValueMapping]
@@ -530,6 +507,7 @@ class ConfigurableFanValueMappingDataTemplate(
 
     """
 
+    @override
     def resolve_data(
         self, value: ZwaveValue
     ) -> dict[str, ZwaveConfigurationValue | None]:
@@ -540,6 +518,7 @@ class ConfigurableFanValueMappingDataTemplate(
         )
         return {"configuration_value": zwave_value}
 
+    @override
     def values_to_watch(
         self, resolved_data: dict[str, ZwaveConfigurationValue | None]
     ) -> Iterable[ZwaveConfigurationValue | None]:
@@ -548,6 +527,7 @@ class ConfigurableFanValueMappingDataTemplate(
             resolved_data["configuration_value"],
         ]
 
+    @override
     def get_fan_value_mapping(
         self, resolved_data: dict[str, ZwaveConfigurationValue | None]
     ) -> FanValueMapping | None:
@@ -601,6 +581,7 @@ class FixedFanValueMappingDataTemplate(
 
     """
 
+    @override
     def get_fan_value_mapping(
         self, resolved_data: dict[str, ZwaveConfigurationValue]
     ) -> FanValueMapping:

@@ -2,16 +2,22 @@
 
 from unittest.mock import MagicMock
 
+from PySrDaliGateway.exceptions import DaliGatewayError
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    SnapshotAssertion,
+    snapshot_platform,
+)
 
-from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SERVICE_TURN_ON
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
+from homeassistant.components.sunricher_dali.const import DOMAIN
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import trigger_availability_callback
-
-from tests.common import MockConfigEntry, SnapshotAssertion, snapshot_platform
 
 TEST_SCENE_1_ENTITY_ID = "scene.test_gateway_living_room_evening"
 TEST_SCENE_2_ENTITY_ID = "scene.test_gateway_kitchen_bright"
@@ -37,8 +43,8 @@ async def test_entities(
     """Test the scene entities and their attributes."""
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
-    device_entry = device_registry.async_get_device(
-        identifiers={("sunricher_dali", "6A242121110E")}
+    device_entry = device_registry.async_get_device_by_identifier(
+        ("sunricher_dali", "6A242121110E"), mock_config_entry.entry_id
     )
     assert device_entry
 
@@ -60,20 +66,49 @@ async def test_activate_scenes(
     """Test activating single and multiple scenes."""
     await hass.services.async_call(
         SCENE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_SCENE_1_ENTITY_ID},
+        SceneService.TURN_ON,
+        {TargetKey.ENTITY_ID: TEST_SCENE_1_ENTITY_ID},
         blocking=True,
     )
     mock_scenes[0].activate.assert_called_once()
 
     await hass.services.async_call(
         SCENE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [TEST_SCENE_1_ENTITY_ID, TEST_SCENE_2_ENTITY_ID]},
+        SceneService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: [
+                TEST_SCENE_1_ENTITY_ID,
+                TEST_SCENE_2_ENTITY_ID,
+            ]
+        },
         blocking=True,
     )
     assert mock_scenes[0].activate.call_count == 2
     mock_scenes[1].activate.assert_called_once()
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_activate_scene_error(
+    hass: HomeAssistant,
+    mock_scenes: list[MagicMock],
+) -> None:
+    """Test activating a scene raises HomeAssistantError on gateway failure."""
+    mock_scenes[0].activate.side_effect = DaliGatewayError("Gateway error")
+
+    with pytest.raises(
+        HomeAssistantError, match="Failed to send command to the DALI gateway"
+    ) as exc_info:
+        await hass.services.async_call(
+            SCENE_DOMAIN,
+            SceneService.TURN_ON,
+            {TargetKey.ENTITY_ID: TEST_SCENE_1_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "command_failed"
+    assert isinstance(exc_info.value.__cause__, DaliGatewayError)
+    mock_scenes[0].activate.assert_called_once()
 
 
 async def test_scene_availability(

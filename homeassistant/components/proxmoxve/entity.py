@@ -1,31 +1,24 @@
 """Proxmox parent entity class."""
 
-from __future__ import annotations
+from typing import override
 
-from typing import Any
+from aioproxmox.model.pve import ContainerResource, NodeStorageResource, QemuResource
 
-from yarl import URL
-
-from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import ProxmoxCoordinator, ProxmoxNodeData
+from .coordinator import (
+    ProxmoxNodeData,
+    ProxmoxStatusCoordinator,
+    node_device_info,
+    proxmox_base_url,
+)
 
 
-def _proxmox_base_url(coordinator: ProxmoxCoordinator) -> URL:
-    """Return the base URL for the Proxmox VE."""
-    data = coordinator.config_entry.data
-    return URL.build(
-        scheme="https",
-        host=data[CONF_HOST],
-        port=data[CONF_PORT],
-    )
-
-
-class ProxmoxCoordinatorEntity(CoordinatorEntity[ProxmoxCoordinator]):
+class ProxmoxCoordinatorEntity(CoordinatorEntity[ProxmoxStatusCoordinator]):
     """Base class for Proxmox entities."""
 
     _attr_has_entity_name = True
@@ -36,30 +29,26 @@ class ProxmoxNodeEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         node_data: ProxmoxNodeData,
     ) -> None:
         """Initialize the Proxmox node entity."""
         super().__init__(coordinator)
         self._node_data = node_data
-        self.device_id = node_data.node["id"]
-        self.device_name = node_data.node["node"]
+        self.device_id = node_data.node.id
+        self.device_name = node_data.node.node
         self.entity_description = entity_description
-        self._attr_device_info = DeviceInfo(
-            identifiers={
-                (DOMAIN, f"{coordinator.config_entry.entry_id}_node_{self.device_id}")
-            },
-            name=node_data.node.get("node", str(self.device_id)),
-            model="Node",
-            configuration_url=_proxmox_base_url(coordinator).with_fragment(
-                f"v1:0:=node/{node_data.node['node']}"
-            ),
+        self._attr_device_info = node_device_info(coordinator, node_data)
+
+        self._attr_unique_id = (
+            f"{coordinator.config_entry.entry_id}"
+            f"_{node_data.node.id}"
+            f"_{entity_description.key}"
         )
 
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{node_data.node['id']}_{entity_description.key}"
-
     @property
+    @override
     def available(self) -> bool:
         """Return if the device is available."""
         return super().available and self.device_name in self.coordinator.data
@@ -70,18 +59,18 @@ class ProxmoxStorageEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
-        storage_data: dict[str, Any],
+        storage_data: NodeStorageResource,
         node_data: ProxmoxNodeData,
     ) -> None:
         """Initialize the Proxmox Storage entity."""
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._storage_data = storage_data
-        self._node_name = node_data.node["node"]
-        self.device_id = storage_data["storage"]
-        self.device_name = storage_data["storage"]
+        self._node_name = node_data.node.node
+        self.device_id = storage_data.storage
+        self.device_name = storage_data.storage
 
         self._attr_device_info = DeviceInfo(
             identifiers={
@@ -92,28 +81,39 @@ class ProxmoxStorageEntity(ProxmoxCoordinatorEntity):
             },
             name=f"Storage ({self.device_name})",
             model="Storage",
-            configuration_url=_proxmox_base_url(coordinator).with_fragment(
-                f"v1:0:=storage/{self._node_name}/{storage_data['storage']}"
+            configuration_url=proxmox_base_url(coordinator).with_fragment(
+                f"v1:0:=storage/{self._node_name}/{storage_data.storage}"
             ),
-            via_device=(
-                DOMAIN,
-                f"{coordinator.config_entry.entry_id}_node_{node_data.node['id']}",
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (
+                    DOMAIN,
+                    f"{coordinator.config_entry.entry_id}_node_{node_data.node.id}",
+                ),
+                config_entry_id=coordinator.config_entry.entry_id,
             ),
+            entry_type=DeviceEntryType.SERVICE,
         )
 
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{self._node_name}_{self.device_id}_{entity_description.key}"
+        self._attr_unique_id = (
+            f"{coordinator.config_entry.entry_id}"
+            f"_{self._node_name}_{self.device_id}"
+            f"_{entity_description.key}"
+        )
 
     @property
+    @override
     def available(self) -> bool:
         """Return if the device is available."""
         return (
             super().available
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].storages
         )
 
     @property
-    def storage_data(self) -> dict[str, Any]:
+    def storage_data(self) -> NodeStorageResource:
         """Return the Storage data."""
         return self.coordinator.data[self._node_name].storages[self.device_id]
 
@@ -123,18 +123,18 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
-        vm_data: dict[str, Any],
+        vm_data: QemuResource,
         node_data: ProxmoxNodeData,
     ) -> None:
         """Initialize the Proxmox VM entity."""
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._vm_data = vm_data
-        self._node_name = node_data.node["node"]
-        self.device_id = vm_data["vmid"]
-        self.device_name = vm_data["name"]
+        self._node_name = node_data.node.node
+        self.device_id = vm_data.vmid
+        self.device_name = vm_data.name
 
         self._attr_device_info = DeviceInfo(
             identifiers={
@@ -142,28 +142,38 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
             },
             name=self.device_name,
             model="VM",
-            configuration_url=_proxmox_base_url(coordinator).with_fragment(
-                f"v1:0:=qemu/{vm_data['vmid']}"
+            configuration_url=proxmox_base_url(coordinator).with_fragment(
+                f"v1:0:=qemu/{vm_data.vmid}"
             ),
-            via_device=(
-                DOMAIN,
-                f"{coordinator.config_entry.entry_id}_node_{node_data.node['id']}",
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (
+                    DOMAIN,
+                    f"{coordinator.config_entry.entry_id}_node_{node_data.node.id}",
+                ),
+                config_entry_id=coordinator.config_entry.entry_id,
             ),
+            entry_type=DeviceEntryType.SERVICE,
         )
 
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{self.device_id}_{entity_description.key}"
+        self._attr_unique_id = (
+            f"{coordinator.config_entry.entry_id}"
+            f"_{self.device_id}_{entity_description.key}"
+        )
 
     @property
+    @override
     def available(self) -> bool:
         """Return if the device is available."""
         return (
             super().available
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].vms
         )
 
     @property
-    def vm_data(self) -> dict[str, Any]:
+    def vm_data(self) -> QemuResource:
         """Return the VM data."""
         return self.coordinator.data[self._node_name].vms[self.device_id]
 
@@ -173,18 +183,18 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
-        container_data: dict[str, Any],
+        container_data: ContainerResource,
         node_data: ProxmoxNodeData,
     ) -> None:
         """Initialize the Proxmox Container entity."""
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._container_data = container_data
-        self._node_name = node_data.node["node"]
-        self.device_id = container_data["vmid"]
-        self.device_name = container_data["name"]
+        self._node_name = node_data.node.node
+        self.device_id = container_data.vmid
+        self.device_name = container_data.name
 
         self._attr_device_info = DeviceInfo(
             identifiers={
@@ -195,27 +205,37 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
             },
             name=self.device_name,
             model="Container",
-            configuration_url=_proxmox_base_url(coordinator).with_fragment(
-                f"v1:0:=lxc/{container_data['vmid']}"
+            configuration_url=proxmox_base_url(coordinator).with_fragment(
+                f"v1:0:=lxc/{container_data.vmid}"
             ),
-            via_device=(
-                DOMAIN,
-                f"{coordinator.config_entry.entry_id}_node_{node_data.node['id']}",
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (
+                    DOMAIN,
+                    f"{coordinator.config_entry.entry_id}_node_{node_data.node.id}",
+                ),
+                config_entry_id=coordinator.config_entry.entry_id,
             ),
+            entry_type=DeviceEntryType.SERVICE,
         )
 
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{self.device_id}_{entity_description.key}"
+        self._attr_unique_id = (
+            f"{coordinator.config_entry.entry_id}"
+            f"_{self.device_id}_{entity_description.key}"
+        )
 
     @property
+    @override
     def available(self) -> bool:
         """Return if the device is available."""
         return (
             super().available
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].containers
         )
 
     @property
-    def container_data(self) -> dict[str, Any]:
+    def container_data(self) -> ContainerResource:
         """Return the Container data."""
         return self.coordinator.data[self._node_name].containers[self.device_id]

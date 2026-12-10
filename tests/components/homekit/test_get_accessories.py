@@ -4,20 +4,32 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from homeassistant.components.climate import ClimateEntityFeature
+from homeassistant.components.climate import (
+    ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+)
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.homekit import TYPE_AIR_PURIFIER
-from homeassistant.components.homekit.accessories import TYPES, get_accessory
+from homeassistant.components.homekit.accessories import (
+    TYPES,
+    climate_supports_heater_cooler,
+    get_accessory,
+)
 from homeassistant.components.homekit.const import (
     ATTR_INTEGRATION,
     CONF_FEATURE_LIST,
     FEATURE_ON_OFF,
     TYPE_FAN,
     TYPE_FAUCET,
+    TYPE_HEATER_COOLER,
     TYPE_OUTLET,
+    TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
     TYPE_SPRINKLER,
+    TYPE_STREAMING_STICK,
     TYPE_SWITCH,
+    TYPE_TELEVISION,
+    TYPE_THERMOSTAT,
     TYPE_VALVE,
 )
 from homeassistant.components.homekit.type_sensors import (
@@ -36,14 +48,12 @@ from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.const import (
     ATTR_CODE,
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
     CONF_TYPE,
     LIGHT_LUX,
     PERCENTAGE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import State
@@ -70,6 +80,14 @@ def test_not_supported(caplog: pytest.LogCaptureFixture) -> None:
 
     # invalid aid
     assert get_accessory(None, None, State("light.demo", "on"), None, None) is None
+
+    # Vacuums can only be switched on when they support starting
+    entity_state = State(
+        "vacuum.demo",
+        "docked",
+        {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME},
+    )
+    assert get_accessory(None, None, entity_state, 2, {}) is None
     assert caplog.records[0].levelname == "WARNING"
     assert "invalid aid" in caplog.records[0].msg
 
@@ -124,7 +142,9 @@ def test_customize_options(config, name) -> None:
             "Thermostat",
             "climate.test",
             "auto",
-            {ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE},
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+            },
             {},
         ),
         ("HumidifierDehumidifier", "humidifier.test", "auto", {}, {}),
@@ -151,8 +171,8 @@ def test_types(type_name, entity_id, state, attrs, config) -> None:
             "cover.garage_door",
             "open",
             {
-                ATTR_DEVICE_CLASS: "garage",
-                ATTR_SUPPORTED_FEATURES: CoverEntityFeature.OPEN
+                EntityStateAttribute.DEVICE_CLASS: "garage",
+                EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.OPEN
                 | CoverEntityFeature.CLOSE,
             },
         ),
@@ -161,28 +181,30 @@ def test_types(type_name, entity_id, state, attrs, config) -> None:
             "cover.set_position",
             "open",
             {
-                ATTR_DEVICE_CLASS: "window",
-                ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+                EntityStateAttribute.DEVICE_CLASS: "window",
+                EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
             },
         ),
         (
             "WindowCovering",
             "cover.set_position",
             "open",
-            {ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION},
+            {EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION},
         ),
         (
             "WindowCovering",
             "cover.tilt",
             "open",
-            {ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_TILT_POSITION},
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_TILT_POSITION
+            },
         ),
         (
             "WindowCoveringBasic",
             "cover.open_window",
             "open",
             {
-                ATTR_SUPPORTED_FEATURES: (
+                EntityStateAttribute.SUPPORTED_FEATURES: (
                     CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
                 )
             },
@@ -192,7 +214,7 @@ def test_types(type_name, entity_id, state, attrs, config) -> None:
             "cover.open_window",
             "open",
             {
-                ATTR_SUPPORTED_FEATURES: (
+                EntityStateAttribute.SUPPORTED_FEATURES: (
                     CoverEntityFeature.OPEN
                     | CoverEntityFeature.CLOSE
                     | CoverEntityFeature.SET_TILT_POSITION
@@ -204,8 +226,8 @@ def test_types(type_name, entity_id, state, attrs, config) -> None:
             "cover.door",
             "open",
             {
-                ATTR_DEVICE_CLASS: "door",
-                ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+                EntityStateAttribute.DEVICE_CLASS: "door",
+                EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
             },
         ),
     ],
@@ -227,7 +249,7 @@ def test_type_covers(type_name, entity_id, state, attrs) -> None:
             "media_player.test",
             "on",
             {
-                ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.TURN_ON
+                EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.TURN_ON
                 | MediaPlayerEntityFeature.TURN_OFF
             },
             {CONF_FEATURE_LIST: {FEATURE_ON_OFF: None}},
@@ -236,15 +258,67 @@ def test_type_covers(type_name, entity_id, state, attrs) -> None:
             "TelevisionMediaPlayer",
             "media_player.tv",
             "on",
-            {ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV},
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV},
             {},
         ),
         (
             "ReceiverMediaPlayer",
             "media_player.receiver",
             "on",
-            {ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.RECEIVER},
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.RECEIVER},
             {},
+        ),
+        (
+            "TelevisionMediaPlayer",
+            "media_player.projector",
+            "on",
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.PROJECTOR},
+            {},
+        ),
+        (
+            "TelevisionMediaPlayer",
+            "media_player.tv",
+            "on",
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV},
+            {CONF_TYPE: TYPE_TELEVISION},
+        ),
+        (
+            "SetTopBoxMediaPlayer",
+            "media_player.set_top_box",
+            "on",
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV},
+            {CONF_TYPE: TYPE_SET_TOP_BOX},
+        ),
+        (
+            "SetTopBoxMediaPlayer",
+            "media_player.projector",
+            "on",
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.PROJECTOR},
+            {CONF_TYPE: TYPE_SET_TOP_BOX},
+        ),
+        (
+            "StreamingStickMediaPlayer",
+            "media_player.streaming_stick",
+            "on",
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV},
+            {CONF_TYPE: TYPE_STREAMING_STICK},
+        ),
+        (
+            "ReceiverMediaPlayer",
+            "media_player.receiver",
+            "on",
+            {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.RECEIVER},
+            {CONF_TYPE: TYPE_SET_TOP_BOX},
+        ),
+        (
+            "MediaPlayer",
+            "media_player.test",
+            "on",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.TURN_ON
+                | MediaPlayerEntityFeature.TURN_OFF
+            },
+            {CONF_FEATURE_LIST: {FEATURE_ON_OFF: None}, CONF_TYPE: TYPE_SET_TOP_BOX},
         ),
     ],
 )
@@ -263,7 +337,12 @@ def test_type_media_player(type_name, entity_id, state, attrs, config) -> None:
 @pytest.mark.parametrize(
     ("type_name", "entity_id", "state", "attrs"),
     [
-        ("BinarySensor", "binary_sensor.opening", "on", {ATTR_DEVICE_CLASS: "opening"}),
+        (
+            "BinarySensor",
+            "binary_sensor.opening",
+            "on",
+            {EntityStateAttribute.DEVICE_CLASS: "opening"},
+        ),
         ("BinarySensor", "device_tracker.someone", "not_home", {}),
         ("BinarySensor", "person.someone", "home", {}),
         ("PM10Sensor", "sensor.air_quality_pm10", "30", {}),
@@ -271,65 +350,92 @@ def test_type_media_player(type_name, entity_id, state, attrs, config) -> None:
             "PM10Sensor",
             "sensor.air_quality",
             "30",
-            {ATTR_DEVICE_CLASS: "pm10"},
+            {EntityStateAttribute.DEVICE_CLASS: "pm10"},
         ),
         ("PM25Sensor", "sensor.air_quality_pm25", "40", {}),
         (
             "PM25Sensor",
             "sensor.air_quality",
             "40",
-            {ATTR_DEVICE_CLASS: "pm25"},
+            {EntityStateAttribute.DEVICE_CLASS: "pm25"},
         ),
         (
             "NitrogenDioxideSensor",
             "sensor.air_quality_nitrogen_dioxide",
             "50",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.NITROGEN_DIOXIDE},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.NITROGEN_DIOXIDE},
         ),
         (
             "VolatileOrganicCompoundsSensor",
             "sensor.air_quality_volatile_organic_compounds",
             "55",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS},
+            {
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS
+            },
+        ),
+        (
+            "OzoneSensor",
+            "sensor.air_quality_ozone",
+            "40",
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.OZONE},
+        ),
+        (
+            "SulphurDioxideSensor",
+            "sensor.air_quality_sulphur_dioxide",
+            "20",
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.SULPHUR_DIOXIDE},
         ),
         (
             "CarbonMonoxideSensor",
             "sensor.co",
             "2",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.CO},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.CO},
         ),
         ("CarbonDioxideSensor", "sensor.airmeter_co2", "500", {}),
         (
             "CarbonDioxideSensor",
             "sensor.co2",
             "500",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.CO2},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.CO2},
         ),
         (
             "HumiditySensor",
             "sensor.humidity",
             "20",
-            {ATTR_DEVICE_CLASS: "humidity", ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE},
+            {
+                EntityStateAttribute.DEVICE_CLASS: "humidity",
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE,
+            },
         ),
-        ("LightSensor", "sensor.light", "900", {ATTR_DEVICE_CLASS: "illuminance"}),
-        ("LightSensor", "sensor.light", "900", {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX}),
+        (
+            "LightSensor",
+            "sensor.light",
+            "900",
+            {EntityStateAttribute.DEVICE_CLASS: "illuminance"},
+        ),
+        (
+            "LightSensor",
+            "sensor.light",
+            "900",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX},
+        ),
         (
             "TemperatureSensor",
             "sensor.temperature",
             "23",
-            {ATTR_DEVICE_CLASS: "temperature"},
+            {EntityStateAttribute.DEVICE_CLASS: "temperature"},
         ),
         (
             "TemperatureSensor",
             "sensor.temperature",
             "23",
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         ),
         (
             "TemperatureSensor",
             "sensor.temperature",
             "74",
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
         ),
     ],
 )
@@ -350,7 +456,7 @@ def test_type_sensors(type_name, entity_id, state, attrs) -> None:
             "Outlet",
             "switch.test",
             "on",
-            {ATTR_DEVICE_CLASS: SwitchDeviceClass.OUTLET},
+            {EntityStateAttribute.DEVICE_CLASS: SwitchDeviceClass.OUTLET},
             {},
         ),
         ("Switch", "automation.test", "on", {}, {}),
@@ -419,11 +525,16 @@ def test_type_valve(type_name, entity_id, state, attrs) -> None:
             "vacuum.dock_vacuum",
             "docked",
             {
-                ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.START
+                EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.START
                 | VacuumEntityFeature.RETURN_HOME
             },
         ),
-        ("Vacuum", "vacuum.basic_vacuum", "off", {}),
+        (
+            "Vacuum",
+            "vacuum.basic_vacuum",
+            "docked",
+            {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.START},
+        ),
     ],
 )
 def test_type_vacuum(type_name, entity_id, state, attrs) -> None:
@@ -449,32 +560,270 @@ def test_type_camera(type_name, entity_id, state, attrs) -> None:
 
 
 @pytest.mark.parametrize(
+    ("type_name", "entity_id", "state", "attrs"),
+    [
+        # Basic climate without fan/swing support -> Thermostat
+        ("Thermostat", "climate.basic", "heat", {}),
+        # Climate with only FAN_MODE feature but no fan_modes -> Thermostat
+        (
+            "Thermostat",
+            "climate.fan_feature_only",
+            "heat",
+            {EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE},
+        ),
+        # Climate with only SWING_MODE feature but no swing_modes -> Thermostat
+        (
+            "Thermostat",
+            "climate.swing_feature_only",
+            "heat",
+            {EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.SWING_MODE},
+        ),
+        # Climate with FAN_MODE feature and fan_modes list -> HeaterCooler
+        (
+            "HeaterCooler",
+            "climate.with_fan",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+                "fan_modes": ["low", "medium", "high"],
+            },
+        ),
+        # Timing fan modes (auto/on/off/circulate) are not predefined speeds, so
+        # an entity exposing only those has zero speeds -> Thermostat
+        (
+            "Thermostat",
+            "climate.timing_fan_modes_only",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+                "fan_modes": ["off", "auto", "on", "circulate"],
+            },
+        ),
+        # Those timing modes plus a single predefined speed still count as one
+        # speed, which cannot drive the slider -> Thermostat
+        (
+            "Thermostat",
+            "climate.single_fan_speed",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+                "fan_modes": ["off", "auto", "on", "circulate", "high"],
+            },
+        ),
+        # Timing modes are ignored, but two real speeds among them qualify
+        (
+            "HeaterCooler",
+            "climate.two_speeds_with_timing_modes",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+                "fan_modes": ["off", "auto", "on", "circulate", "low", "high"],
+            },
+        ),
+        # A single predefined fan speed plus a swing mode -> HeaterCooler
+        (
+            "HeaterCooler",
+            "climate.single_fan_speed_with_swing",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE
+                | ClimateEntityFeature.SWING_MODE,
+                "fan_modes": ["auto", "high"],
+                "swing_modes": ["on", "off"],
+            },
+        ),
+        # Climate with SWING_MODE feature and swing_modes list -> HeaterCooler
+        (
+            "HeaterCooler",
+            "climate.with_swing",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.SWING_MODE,
+                "swing_modes": ["on", "off"],
+            },
+        ),
+        # Climate with both FAN_MODE and SWING_MODE features and modes -> HeaterCooler
+        (
+            "HeaterCooler",
+            "climate.with_fan_and_swing",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE
+                | ClimateEntityFeature.SWING_MODE,
+                "fan_modes": ["low", "high"],
+                "swing_modes": ["on", "off"],
+            },
+        ),
+        # Climate with FAN_MODE feature and empty fan_modes list -> Thermostat
+        (
+            "Thermostat",
+            "climate.empty_fan_modes",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+                "fan_modes": [],
+            },
+        ),
+        # Climate with SWING_MODE feature and empty swing_modes list -> Thermostat
+        (
+            "Thermostat",
+            "climate.empty_swing_modes",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.SWING_MODE,
+                "swing_modes": [],
+            },
+        ),
+        # Climate with only custom (non-predefined) fan modes -> Thermostat
+        (
+            "Thermostat",
+            "climate.custom_fan_modes",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+                "fan_modes": ["quiet", "turbo"],
+            },
+        ),
+        # Climate with only custom (non-predefined) swing modes -> Thermostat
+        (
+            "Thermostat",
+            "climate.custom_swing_modes",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.SWING_MODE,
+                "swing_modes": ["off", "custom"],
+            },
+        ),
+        # Swing without an advertised off mode -> Thermostat (off writes
+        # would be rejected by the entity)
+        (
+            "Thermostat",
+            "climate.swing_without_off",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.SWING_MODE,
+                "swing_modes": ["vertical"],
+            },
+        ),
+        # Climate with other features but no fan/swing -> Thermostat
+        (
+            "Thermostat",
+            "climate.other_features",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: (
+                    ClimateEntityFeature.TARGET_TEMPERATURE
+                    | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+                )
+            },
+        ),
+        # Fan speeds with a humidity setpoint -> Thermostat (controls humidity)
+        (
+            "Thermostat",
+            "climate.fan_and_target_humidity",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE
+                | ClimateEntityFeature.TARGET_HUMIDITY,
+                "fan_modes": ["low", "high"],
+            },
+        ),
+        # Fan speeds with display-only humidity -> HeaterCooler (kept via sensor)
+        (
+            "HeaterCooler",
+            "climate.fan_and_current_humidity",
+            "heat",
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+                "fan_modes": ["low", "high"],
+                ClimateEntityStateAttribute.CURRENT_HUMIDITY: 45,
+            },
+        ),
+    ],
+)
+def test_climate_supports_heater_cooler(
+    type_name: str, entity_id: str, state: str, attrs: dict[str, object]
+) -> None:
+    """Test the capability predicate behind automatic HeaterCooler routing."""
+    entity_state = State(entity_id, state, attrs)
+    assert climate_supports_heater_cooler(entity_state) is (type_name == "HeaterCooler")
+
+
+def test_climate_without_configured_type_is_thermostat() -> None:
+    """Test a climate entity without a configured type gets the Thermostat."""
+    attrs = {
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+        "fan_modes": ["low", "high"],
+    }
+    mock_type = Mock()
+    with patch.dict(TYPES, {"Thermostat": mock_type}):
+        entity_state = State("climate.test", "heat", attrs)
+        get_accessory(None, None, entity_state, 2, {})
+    assert mock_type.called
+
+
+@pytest.mark.parametrize(
+    ("config_type", "attrs", "type_name"),
+    [
+        # Would auto-route to Thermostat, but the config forces HeaterCooler
+        (
+            TYPE_HEATER_COOLER,
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+            },
+            "HeaterCooler",
+        ),
+        # Would auto-route to HeaterCooler, but the config forces Thermostat
+        (
+            TYPE_THERMOSTAT,
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE
+                | ClimateEntityFeature.SWING_MODE,
+                "fan_modes": ["low", "high"],
+                "swing_modes": ["on", "off"],
+            },
+            "Thermostat",
+        ),
+    ],
+)
+def test_climate_accessory_type_override(
+    config_type: str, attrs: dict[str, object], type_name: str
+) -> None:
+    """Test a configured type overrides the capability based routing."""
+    mock_type = Mock()
+    with patch.dict(TYPES, {type_name: mock_type}):
+        entity_state = State("climate.test", "heat", attrs)
+        get_accessory(None, None, entity_state, 2, {CONF_TYPE: config_type})
+    assert mock_type.called
+
+
+@pytest.mark.parametrize(
     ("expected_type", "entity_id", "attrs"),
     [
         (
             PM10Sensor,
             "sensor.air_quality_pm25",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.PM10},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.PM10},
         ),
         (
             PM25Sensor,
             "sensor.air_quality_pm10",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.PM25},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.PM25},
         ),
         (
             AirQualitySensor,
             "sensor.co2_sensor",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.GAS},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.GAS},
         ),
         (
             CarbonDioxideSensor,
             "sensor.air_quality_gas",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.CO2},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.CO2},
         ),
         (
             TemperatureSensor,
             "sensor.random_sensor",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE},
         ),
     ],
 )

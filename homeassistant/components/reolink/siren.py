@@ -1,16 +1,13 @@
 """Component providing support for Reolink siren entities."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.siren import (
-    ATTR_DURATION,
-    ATTR_VOLUME_LEVEL,
     SirenEntity,
     SirenEntityDescription,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -102,19 +99,22 @@ class ReolinkSirenEntity(ReolinkChannelCoordinatorEntity, SirenEntity):
         super().__init__(reolink_data, channel)
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """State of the siren."""
         return self._host.api.baichuan.siren_state(self._channel)
 
     @raise_translated_error
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the siren."""
-        if (volume := kwargs.get(ATTR_VOLUME_LEVEL)) is not None:
+        if (volume := kwargs.get(SirenServiceArgument.VOLUME_LEVEL)) is not None:
             await self._host.api.set_volume(self._channel, int(volume * 100))
-        duration = kwargs.get(ATTR_DURATION)
+        duration = kwargs.get(SirenServiceArgument.DURATION)
         await self._host.api.set_siren(self._channel, True, duration)
 
     @raise_translated_error
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the siren."""
         await self._host.api.set_siren(self._channel, False, None)
@@ -138,9 +138,10 @@ class ReolinkHostSirenEntity(ReolinkHostCoordinatorEntity, SirenEntity):
         super().__init__(reolink_data)
 
     @raise_translated_error
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the siren."""
-        if (volume := kwargs.get(ATTR_VOLUME_LEVEL)) is not None:
+        if (volume := kwargs.get(SirenServiceArgument.VOLUME_LEVEL)) is not None:
             await self._host.api.set_hub_audio(alarm_volume=int(volume * 100))
         else:
             await self._host.api.set_siren()

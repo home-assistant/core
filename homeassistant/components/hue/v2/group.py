@@ -1,9 +1,7 @@
 """Support for Hue groups (room/zone)."""
 
-from __future__ import annotations
-
 import asyncio
-from typing import Any
+from typing import Any, override
 
 from aiohue.v2 import HueBridgeV2
 from aiohue.v2.controllers.events import EventType
@@ -12,16 +10,12 @@ from aiohue.v2.models.feature import DynamicStatus
 from aiohue.v2.models.resource import ResourceTypes
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_FLASH,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     FLASH_SHORT,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -37,6 +31,7 @@ from .helpers import (
     normalize_hue_colortemp,
     normalize_hue_transition,
 )
+from .light import FALLBACK_MAX_MIREDS, FALLBACK_MIN_MIREDS
 
 
 async def async_setup_entry(
@@ -81,13 +76,13 @@ async def async_setup_entry(
     )
 
 
-# pylint: disable-next=hass-enforce-class-module
+# pylint: disable-next=home-assistant-enforce-class-module
 class GroupedHueLight(HueBaseEntity, LightEntity):
     """Representation of a Grouped Hue light."""
 
     entity_description = LightEntityDescription(
         key="hue_grouped_light",
-        icon="mdi:lightbulb-group",
+        translation_key="hue_grouped_light",
         has_entity_name=True,
         name=None,
     )
@@ -114,6 +109,7 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
         self._dynamic_mode_active = False
         self._update_values()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added."""
         await super().async_added_to_hass()
@@ -133,11 +129,13 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
             )
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if light is on."""
         return self.resource.on.on
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return the optional state attributes."""
         scenes = {
@@ -158,17 +156,22 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
             "dynamics": self._dynamic_mode_active,
         }
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the grouped_light on."""
-        transition = normalize_hue_transition(kwargs.get(ATTR_TRANSITION))
-        xy_color = kwargs.get(ATTR_XY_COLOR)
+        transition = normalize_hue_transition(
+            kwargs.get(LightServiceArgument.TRANSITION)
+        )
+        xy_color = kwargs.get(LightServiceArgument.XY_COLOR)
         color_temp = normalize_hue_colortemp(
-            kwargs.get(ATTR_COLOR_TEMP_KELVIN),
+            kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN),
             color_util.color_temperature_kelvin_to_mired(self.max_color_temp_kelvin),
             color_util.color_temperature_kelvin_to_mired(self.min_color_temp_kelvin),
         )
-        brightness = normalize_hue_brightness(kwargs.get(ATTR_BRIGHTNESS))
-        flash = kwargs.get(ATTR_FLASH)
+        brightness = normalize_hue_brightness(
+            kwargs.get(LightServiceArgument.BRIGHTNESS)
+        )
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
         if self._restore_brightness and brightness is None:
             # The Hue bridge sets the brightness to 1% when turning on a bulb
@@ -196,12 +199,15 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
             transition_time=transition,
         )
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        transition = normalize_hue_transition(kwargs.get(ATTR_TRANSITION))
+        transition = normalize_hue_transition(
+            kwargs.get(LightServiceArgument.TRANSITION)
+        )
         if transition is not None:
             self._restore_brightness = self._brightness_pct
-        flash = kwargs.get(ATTR_FLASH)
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
         if flash is not None:
             await self.async_set_flash(flash)
@@ -224,6 +230,7 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
         )
 
     @callback
+    @override
     def on_update(self) -> None:
         """Call on update event."""
         self._update_values()
@@ -260,22 +267,19 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
                     if color_temp.mirek
                     else None
                 )
+                # lights may report a zeroed schema, fall back to the Hue defaults
                 self._attr_min_color_temp_kelvin = (
                     color_util.color_temperature_mired_to_kelvin(
-                        color_temp.mirek_schema.mirek_maximum
+                        color_temp.mirek_schema.mirek_maximum or FALLBACK_MAX_MIREDS
                     )
                 )
                 self._attr_max_color_temp_kelvin = (
                     color_util.color_temperature_mired_to_kelvin(
-                        color_temp.mirek_schema.mirek_minimum
+                        color_temp.mirek_schema.mirek_minimum or FALLBACK_MIN_MIREDS
                     )
                 )
                 # counters for color mode vote and average temp
-                if (
-                    light.on.on
-                    and color_temp.mirek is not None
-                    and color_temp.mirek_valid
-                ):
+                if light.on.on and color_temp.mirek and color_temp.mirek_valid:
                     lights_in_colortemp_mode += 1
                     light_in_colortemp_mode = True
                     temp_total += color_util.color_temperature_mired_to_kelvin(

@@ -1,14 +1,16 @@
 """Support for WaterHeater entities of the Evohome integration."""
 
-from __future__ import annotations
-
 from datetime import timedelta
 import logging
-from typing import Any
+from typing import Any, override
 
 import evohomeasync2 as evo
-from evohomeasync2.const import SZ_STATE_STATUS, SZ_TEMPERATURE_STATUS
-from evohomeasync2.schemas.const import DhwState as EvoDhwState, ZoneMode as EvoZoneMode
+from evohomeasync2.const import (
+    SZ_STATE_STATUS,
+    SZ_TEMPERATURE_STATUS,
+    DhwState as EvoDhwState,
+    ZoneMode as EvoZoneMode,
+)
 
 from homeassistant.components.water_heater import (
     WaterHeaterEntity,
@@ -26,8 +28,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
-from .const import EVOHOME_DATA
-from .coordinator import EvoDataUpdateCoordinator
+from .const import EVOHOME_DATA, NEXT_SP_FROM
+from .coordinator import EvoLocationCoordinator
 from .entity import EvoChild
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,22 +51,22 @@ async def async_setup_platform(
     if discovery_info is None:
         return
 
-    coordinator = hass.data[EVOHOME_DATA].coordinator
-    tcs = hass.data[EVOHOME_DATA].tcs
+    entities: list[EvoDHW] = []
 
-    assert tcs.hotwater is not None  # mypy check
+    for coordinator in hass.data[EVOHOME_DATA].locations:
+        if (dhw := coordinator.tcs.hotwater) is None:
+            continue
 
-    _LOGGER.debug(
-        "Adding: DhwController (%s), id=%s",
-        tcs.hotwater.type,
-        tcs.hotwater.id,
-    )
+        _LOGGER.debug(
+            "Adding: %s, id=%s, name=%s, location_id=%s",
+            dhw.type,
+            dhw.id,
+            f"{coordinator.loc.name} DHW",
+            coordinator.loc.id,
+        )
+        entities.append(EvoDHW(coordinator, dhw))
 
-    entity = EvoDHW(coordinator, tcs.hotwater)
-
-    async_add_entities([entity])
-
-    await entity.update_attrs()
+    async_add_entities(entities)
 
 
 class EvoDHW(EvoChild, WaterHeaterEntity):
@@ -76,14 +78,14 @@ class EvoDHW(EvoChild, WaterHeaterEntity):
         | WaterHeaterEntityFeature.ON_OFF
         | WaterHeaterEntityFeature.OPERATION_MODE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     _evo_device: evo.HotWater
     _evo_id_attr = "dhw_id"
     _evo_state_attr_names = (SZ_STATE_STATUS, SZ_TEMPERATURE_STATUS)
 
     def __init__(
-        self, coordinator: EvoDataUpdateCoordinator, evo_device: evo.HotWater
+        self, coordinator: EvoLocationCoordinator, evo_device: evo.HotWater
     ) -> None:
         """Initialize an evohome-compatible DHW controller."""
 
@@ -93,23 +95,21 @@ class EvoDHW(EvoChild, WaterHeaterEntity):
         self._attr_name = evo_device.name  # is static
 
         self._attr_precision = (
-            PRECISION_TENTHS if coordinator.client_v1 else PRECISION_WHOLE
+            PRECISION_TENTHS if coordinator.account.client_v1 else PRECISION_WHOLE
         )
 
     async def async_set_dhw_override(
         self, state: bool, duration: timedelta | None = None
     ) -> None:
-        """Override the DHW zone's on/off state, either permanently or for a duration."""
+        """Override the DHW zone's on/off state permanently or for a duration."""
 
         if duration is None:
             until = None  # indefinitely, aka permanent override
         elif duration.total_seconds() == 0:
-            await self._update_schedule()
-            until = self.setpoints.get("next_sp_from")
+            await self.coordinator.async_ensure_schedule(self._evo_device)
+            until = self.setpoints.get(NEXT_SP_FROM)
         else:
-            until = dt_util.now() + duration
-
-        until = dt_util.as_utc(until) if until else None
+            until = dt_util.utcnow() + duration
 
         if state:
             await self.coordinator.call_client_api(self._evo_device.set_on(until=until))
@@ -119,6 +119,7 @@ class EvoDHW(EvoChild, WaterHeaterEntity):
             )
 
     @property
+    @override
     def current_operation(self) -> str | None:
         """Return the current operating mode (Auto, On, or Off)."""
         if self._evo_device.mode == EvoZoneMode.FOLLOW_SCHEDULE:
@@ -126,12 +127,14 @@ class EvoDHW(EvoChild, WaterHeaterEntity):
         return EVO_STATE_TO_HA[self._evo_device.state]
 
     @property
+    @override
     def is_away_mode_on(self) -> bool | None:
         """Return True if away mode is on."""
         is_off = EVO_STATE_TO_HA[self._evo_device.state] == STATE_OFF
         is_permanent = self._evo_device.mode == EvoZoneMode.PERMANENT_OVERRIDE
         return is_off and is_permanent
 
+    @override
     async def async_set_operation_mode(self, operation_mode: str) -> None:
         """Set new operation mode for a DHW controller.
 
@@ -140,9 +143,8 @@ class EvoDHW(EvoChild, WaterHeaterEntity):
         if operation_mode == STATE_AUTO:
             await self.coordinator.call_client_api(self._evo_device.reset())
         else:
-            await self._update_schedule()
-            until = self.setpoints.get("next_sp_from")
-            until = dt_util.as_utc(until) if until else None
+            await self.coordinator.async_ensure_schedule(self._evo_device)
+            until = self.setpoints.get(NEXT_SP_FROM)
 
             if operation_mode == STATE_ON:
                 await self.coordinator.call_client_api(
@@ -153,18 +155,22 @@ class EvoDHW(EvoChild, WaterHeaterEntity):
                     self._evo_device.set_off(until=until)
                 )
 
+    @override
     async def async_turn_away_mode_on(self) -> None:
         """Turn away mode on."""
         await self.coordinator.call_client_api(self._evo_device.set_off())
 
+    @override
     async def async_turn_away_mode_off(self) -> None:
         """Turn away mode off."""
         await self.coordinator.call_client_api(self._evo_device.reset())
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on."""
         await self.coordinator.call_client_api(self._evo_device.set_on())
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off."""
         await self.coordinator.call_client_api(self._evo_device.set_off())

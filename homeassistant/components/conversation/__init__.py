@@ -1,42 +1,28 @@
 """Support for functionality to have conversations with Home Assistant."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 import logging
-from typing import Any, Literal
+from typing import Literal
 
 from hassil.recognize import RecognizeResult
-import voluptuous as vol
+import probatio
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL
-from homeassistant.core import (
-    HomeAssistant,
-    ServiceCall,
-    ServiceResponse,
-    SupportsResponse,
-    callback,
-)
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, intent
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import config_validation as cv, frame, intent
 from homeassistant.helpers.entity_component import EntityComponent
-from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.typing import ConfigType
 
-from .agent_manager import (
-    AgentInfo,
-    agent_id_validator,
-    async_converse,
-    async_get_agent,
-    get_agent_manager,
-)
+from .agent_manager import async_converse, async_get_agent, get_agent_manager
 from .chat_log import (
     AssistantContent,
     AssistantContentDeltaDict,
     Attachment,
     ChatLog,
     Content,
+    ConversationBusyError,
     ConverseError,
     SystemContent,
     ToolResultContent,
@@ -45,38 +31,47 @@ from .chat_log import (
     async_get_chat_log,
 )
 from .const import (
-    ATTR_AGENT_ID,
-    ATTR_CONVERSATION_ID,
-    ATTR_LANGUAGE,
-    ATTR_TEXT,
     DATA_COMPONENT,
     DOMAIN,
     HOME_ASSISTANT_AGENT,
-    METADATA_CUSTOM_FILE,
-    METADATA_CUSTOM_SENTENCE,
-    SERVICE_PROCESS,
-    SERVICE_RELOAD,
     ConversationEntityFeature,
+    ConversationService,
+    ConversationServiceArgument,
 )
 from .default_agent import async_setup_default_agent
 from .entity import ConversationEntity
 from .http import async_setup as async_setup_conversation_http
-from .models import AbstractConversationAgent, ConversationInput, ConversationResult
+from .models import (
+    AbstractConversationAgent,
+    AgentInfo,
+    ConversationAudioInput,
+    ConversationAudioOutput,
+    ConversationInput,
+    ConversationResult,
+)
+from .services import async_setup_services
 from .trace import ConversationTraceEventType, async_conversation_trace_append
-from .util import async_get_result_from_chat_log
+from .util import async_get_result_from_chat_log, get_config_intents
 
 __all__ = [
     "DOMAIN",
     "HOME_ASSISTANT_AGENT",
+    "AbstractConversationAgent",
+    "AgentInfo",
     "AssistantContent",
     "AssistantContentDeltaDict",
     "Attachment",
     "ChatLog",
     "Content",
+    "ConversationAudioInput",
+    "ConversationAudioOutput",
+    "ConversationBusyError",
     "ConversationEntity",
     "ConversationEntityFeature",
     "ConversationInput",
     "ConversationResult",
+    "ConversationService",
+    "ConversationServiceArgument",
     "ConversationTraceEventType",
     "ConverseError",
     "SystemContent",
@@ -85,6 +80,7 @@ __all__ = [
     "UserContent",
     "async_conversation_trace_append",
     "async_converse",
+    "async_get_agent",
     "async_get_agent_info",
     "async_get_chat_log",
     "async_get_result_from_chat_log",
@@ -94,34 +90,18 @@ __all__ = [
 
 _LOGGER = logging.getLogger(__name__)
 
-SERVICE_PROCESS_SCHEMA = vol.Schema(
-    {
-        vol.Required(ATTR_TEXT): cv.string,
-        vol.Optional(ATTR_LANGUAGE): cv.string,
-        vol.Optional(ATTR_AGENT_ID): agent_id_validator,
-        vol.Optional(ATTR_CONVERSATION_ID): cv.string,
-    }
-)
 
-
-SERVICE_RELOAD_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Optional(ATTR_LANGUAGE): cv.string,
-        vol.Optional(ATTR_AGENT_ID): agent_id_validator,
-    }
-)
-
-CONFIG_SCHEMA = vol.Schema(
-    {
-        vol.Optional(DOMAIN): vol.Schema(
+        probatio.Optional(DOMAIN): probatio.Schema(
             {
-                vol.Optional("intents"): vol.Schema(
-                    {cv.string: vol.All(cv.ensure_list, [cv.string])}
+                probatio.Optional("intents"): probatio.Schema(
+                    {cv.string: probatio.All(probatio.EnsureList(), [cv.string])}
                 )
             }
         ),
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
@@ -132,6 +112,15 @@ def async_set_agent(
     agent: AbstractConversationAgent,
 ) -> None:
     """Set the agent to handle the conversations."""
+    if not isinstance(agent, ConversationEntity):
+        frame.report_usage(
+            "sets a conversation agent that is not a conversation entity. Convert "
+            "the conversation platform to use ConversationEntity",
+            breaks_in_ha_version="2027.6.0",
+            # Test agents use config entries of domains that are not loaded
+            core_behavior=frame.ReportBehavior.LOG,
+            integration_domain=config_entry.domain,
+        )
     get_agent_manager(hass).async_set_agent(config_entry.entry_id, agent)
 
 
@@ -205,10 +194,13 @@ def async_get_agent_info(
         name = agent.name
         if not isinstance(name, str):
             name = agent.entity_id
+        features = ConversationEntityFeature(agent.supported_features or 0)
         return AgentInfo(
             id=agent.entity_id,
             name=name,
             supports_streaming=agent.supports_streaming,
+            supports_audio_input=ConversationEntityFeature.AUDIO_INPUT in features,
+            supports_audio_output=ConversationEntityFeature.AUDIO_OUTPUT in features,
         )
 
     manager = get_agent_manager(hass)
@@ -230,6 +222,14 @@ async def async_prepare_agent(
         raise ValueError("Invalid agent specified")
 
     await agent.async_prepare(language)
+
+
+async def async_prepare_intents(hass: HomeAssistant, language: str) -> None:
+    """Prepare sentence triggers and strict intent matching in a language."""
+    agent = get_agent_manager(hass).default_agent
+    assert agent is not None
+
+    await agent.async_prepare(language, strict_intents_only=True)
 
 
 async def async_handle_sentence_triggers(
@@ -273,85 +273,27 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     manager = get_agent_manager(hass)
 
-    hass_config_path = hass.config.path()
-    config_intents = _get_config_intents(config, hass_config_path)
+    config_intents = get_config_intents(config, hass.config.path())
     manager.update_config_intents(config_intents)
 
     await async_setup_default_agent(hass, entity_component)
 
-    async def handle_process(service: ServiceCall) -> ServiceResponse:
-        """Parse text into commands."""
-        text = service.data[ATTR_TEXT]
-        _LOGGER.debug("Processing: <%s>", text)
-        try:
-            result = await async_converse(
-                hass=hass,
-                text=text,
-                conversation_id=service.data.get(ATTR_CONVERSATION_ID),
-                context=service.context,
-                language=service.data.get(ATTR_LANGUAGE),
-                agent_id=service.data.get(ATTR_AGENT_ID),
-            )
-        except intent.IntentHandleError as err:
-            raise HomeAssistantError(f"Error processing {text}: {err}") from err
-
-        if service.return_response:
-            return result.as_dict()
-
-        return None
-
-    async def handle_reload(service: ServiceCall) -> None:
-        """Reload intents."""
-        language = service.data.get(ATTR_LANGUAGE)
-        if language is None:
-            conf = await async_integration_yaml_config(hass, DOMAIN)
-            if conf is not None:
-                config_intents = _get_config_intents(conf, hass_config_path)
-                manager.update_config_intents(config_intents)
-
-        agent = manager.default_agent
-        if agent is not None:
-            await agent.async_reload(language=language)
-
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_PROCESS,
-        handle_process,
-        schema=SERVICE_PROCESS_SCHEMA,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-    hass.services.async_register(
-        DOMAIN, SERVICE_RELOAD, handle_reload, schema=SERVICE_RELOAD_SCHEMA
-    )
+    async_setup_services(hass)
     async_setup_conversation_http(hass)
 
     return True
 
 
-def _get_config_intents(config: ConfigType, hass_config_path: str) -> dict[str, Any]:
-    """Return config intents."""
-    intents = config.get(DOMAIN, {}).get("intents", {})
-    return {
-        intent_name: {
-            "data": [
-                {
-                    "sentences": sentences,
-                    "metadata": {
-                        METADATA_CUSTOM_SENTENCE: True,
-                        METADATA_CUSTOM_FILE: hass_config_path,
-                    },
-                }
-            ]
-        }
-        for intent_name, sentences in intents.items()
-    }
-
-
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
-    return await hass.data[DATA_COMPONENT].async_setup_entry(entry)
+    if not await hass.data[DATA_COMPONENT].async_setup_entry(entry):
+        raise ConfigEntryError(
+            translation_domain=HOMEASSISTANT_DOMAIN,
+            translation_key="platform_setup_failed",
+            translation_placeholders={"platform": entry.domain, "domain": DOMAIN},
+        )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)

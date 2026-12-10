@@ -7,9 +7,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -39,7 +39,7 @@
 # name: test_switch[amax_3000-None][switch.main_door_locked-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Locked',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Locked',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_locked',
@@ -57,9 +57,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -89,7 +89,7 @@
 # name: test_switch[amax_3000-None][switch.main_door_momentarily_unlocked-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Momentarily unlocked',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Momentarily unlocked',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_momentarily_unlocked',
@@ -107,9 +107,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -139,7 +139,7 @@
 # name: test_switch[amax_3000-None][switch.main_door_secured-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Secured',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Secured',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_secured',
@@ -157,9 +157,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_output_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -189,10 +189,60 @@
 # name: test_switch[amax_3000-None][switch.output_a-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Output A',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Output A',
     }),
     'context': <ANY>,
     'entity_id': 'switch.output_a',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_switch[amax_3000-None][switch.window_bypassed-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_point_0')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.window_bypassed',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Bypassed',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Bypassed',
+    'platform': 'bosch_alarm',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'bypassed',
+    'unique_id': '01JQ917ACKQ33HHM7YCFXYZX51_point_0_bypassed',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switch[amax_3000-None][switch.window_bypassed-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Window Bypassed',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.window_bypassed',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -207,9 +257,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '1234567890_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -239,7 +289,7 @@
 # name: test_switch[b5512-None][switch.main_door_locked-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Locked',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Locked',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_locked',
@@ -257,9 +307,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '1234567890_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -289,7 +339,7 @@
 # name: test_switch[b5512-None][switch.main_door_momentarily_unlocked-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Momentarily unlocked',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Momentarily unlocked',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_momentarily_unlocked',
@@ -307,9 +357,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '1234567890_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -339,7 +389,7 @@
 # name: test_switch[b5512-None][switch.main_door_secured-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Secured',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Secured',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_secured',
@@ -357,9 +407,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '1234567890_output_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -389,10 +439,60 @@
 # name: test_switch[b5512-None][switch.output_a-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Output A',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Output A',
     }),
     'context': <ANY>,
     'entity_id': 'switch.output_a',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_switch[b5512-None][switch.window_bypassed-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '1234567890_point_0')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.window_bypassed',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Bypassed',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Bypassed',
+    'platform': 'bosch_alarm',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'bypassed',
+    'unique_id': '1234567890_point_0_bypassed',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switch[b5512-None][switch.window_bypassed-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Window Bypassed',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.window_bypassed',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -407,9 +507,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -439,7 +539,7 @@
 # name: test_switch[solution_3000-None][switch.main_door_locked-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Locked',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Locked',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_locked',
@@ -457,9 +557,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -489,7 +589,7 @@
 # name: test_switch[solution_3000-None][switch.main_door_momentarily_unlocked-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Momentarily unlocked',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Momentarily unlocked',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_momentarily_unlocked',
@@ -507,9 +607,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_door_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -539,7 +639,7 @@
 # name: test_switch[solution_3000-None][switch.main_door_secured-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Main Door Secured',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Door Secured',
     }),
     'context': <ANY>,
     'entity_id': 'switch.main_door_secured',
@@ -557,9 +657,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_output_1')]>,
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
@@ -589,10 +689,60 @@
 # name: test_switch[solution_3000-None][switch.output_a-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Output A',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Output A',
     }),
     'context': <ANY>,
     'entity_id': 'switch.output_a',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_switch[solution_3000-None][switch.window_bypassed-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bosch_alarm', '01JQ917ACKQ33HHM7YCFXYZX51_point_0')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.window_bypassed',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Bypassed',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Bypassed',
+    'platform': 'bosch_alarm',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'bypassed',
+    'unique_id': '01JQ917ACKQ33HHM7YCFXYZX51_point_0_bypassed',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switch[solution_3000-None][switch.window_bypassed-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Window Bypassed',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.window_bypassed',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

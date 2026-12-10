@@ -1,11 +1,12 @@
 """Support to interface with the Emby API."""
 
-from __future__ import annotations
-
+from collections.abc import Awaitable, Callable, Coroutine
+from functools import wraps
 import logging
+from typing import Any, Concatenate, override
 
-from pyemby import EmbyServer
-import voluptuous as vol
+import probatio
+from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 
 from homeassistant.components.media_player import (
     PLATFORM_SCHEMA as MEDIA_PLAYER_PLATFORM_SCHEMA,
@@ -19,17 +20,19 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PORT,
     CONF_SSL,
-    DEVICE_DEFAULT_NAME,
     EVENT_HOMEASSISTANT_START,
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
+
+DOMAIN = "emby"
 
 MEDIA_TYPE_TRAILER = "trailer"
 
@@ -49,10 +52,10 @@ SUPPORT_EMBY = (
 
 PLATFORM_SCHEMA = MEDIA_PLAYER_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_API_KEY): cv.string,
-        vol.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
-        vol.Optional(CONF_PORT): cv.port,
-        vol.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
+        probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string,
+        probatio.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
+        probatio.Optional(CONF_PORT): probatio.Port(),
+        probatio.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
     }
 )
 
@@ -130,6 +133,31 @@ async def async_setup_platform(
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_emby)
 
 
+def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
+    func: Callable[Concatenate[_EmbyDeviceT, _P], Awaitable[None]],
+) -> Callable[Concatenate[_EmbyDeviceT, _P], Coroutine[Any, Any, None]]:
+    """Raise HomeAssistantError when an Emby command fails."""
+
+    @wraps(func)
+    async def wrapper(self: _EmbyDeviceT, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        try:
+            await func(self, *args, **kwargs)
+        except EmbyAuthError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from err
+        except EmbyConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from err
+        except EmbyError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="command_failed"
+            ) from err
+
+    return wrapper
+
+
 class EmbyDevice(MediaPlayerEntity):
     """Representation of an Emby device."""
 
@@ -147,6 +175,7 @@ class EmbyDevice(MediaPlayerEntity):
 
         self._attr_unique_id = device_id
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Register callback."""
         self.emby.add_update_callback(self.async_update_callback, self.device_id)
@@ -176,11 +205,13 @@ class EmbyDevice(MediaPlayerEntity):
         return self.device.supports_remote_control
 
     @property
+    @override
     def name(self):
         """Return the name of the device."""
-        return f"Emby {self.device.name}" or DEVICE_DEFAULT_NAME
+        return f"Emby {self.device.name}"
 
     @property
+    @override
     def state(self) -> MediaPlayerState | None:
         """Return the state of the device."""
         state = self.device.state
@@ -195,17 +226,20 @@ class EmbyDevice(MediaPlayerEntity):
         return None
 
     @property
+    @override
     def app_name(self):
         """Return current user as app_name."""
         # Ideally the media_player object would have a user property.
         return self.device.username
 
     @property
+    @override
     def media_content_id(self):
         """Content ID of current playing media."""
         return self.device.media_id
 
     @property
+    @override
     def media_content_type(self) -> MediaType | str | None:
         """Content type of current playing media."""
         media_type = self.device.media_type
@@ -226,16 +260,19 @@ class EmbyDevice(MediaPlayerEntity):
         return None
 
     @property
+    @override
     def media_duration(self):
         """Return the duration of current playing media in seconds."""
         return self.device.media_runtime
 
     @property
+    @override
     def media_position(self):
         """Return the position of current playing media in seconds."""
         return self.media_status_last_position
 
     @property
+    @override
     def media_position_updated_at(self):
         """When was the position of the current playing media valid.
 
@@ -244,72 +281,93 @@ class EmbyDevice(MediaPlayerEntity):
         return self.media_status_received
 
     @property
+    @override
     def media_image_url(self):
         """Return the image URL of current playing media."""
         return self.device.media_image_url
 
     @property
+    @override
     def media_title(self):
         """Return the title of current playing media."""
         return self.device.media_title
 
     @property
+    @override
     def media_season(self):
         """Season of current playing media (TV Show only)."""
         return self.device.media_season
 
     @property
+    @override
     def media_series_title(self):
         """Return the title of the series of current playing media (TV)."""
         return self.device.media_series_title
 
     @property
+    @override
     def media_episode(self):
         """Return the episode of current playing media (TV only)."""
         return self.device.media_episode
 
     @property
+    @override
     def media_album_name(self):
         """Return the album name of current playing media (Music only)."""
         return self.device.media_album_name
 
     @property
+    @override
     def media_artist(self):
         """Return the artist of current playing media (Music track only)."""
         return self.device.media_artist
 
     @property
+    @override
     def media_album_artist(self):
         """Return the album artist of current playing media (Music only)."""
         return self.device.media_album_artist
 
     @property
+    @override
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Flag media player features that are supported."""
         if self.supports_remote_control:
             return SUPPORT_EMBY
         return MediaPlayerEntityFeature(0)
 
+    @override
+    @emby_command
     async def async_media_play(self) -> None:
         """Play media."""
         await self.device.media_play()
 
+    @override
+    @emby_command
     async def async_media_pause(self) -> None:
         """Pause the media player."""
         await self.device.media_pause()
 
+    @override
+    @emby_command
     async def async_media_stop(self) -> None:
         """Stop the media player."""
         await self.device.media_stop()
 
+    @override
+    @emby_command
     async def async_media_next_track(self) -> None:
         """Send next track command."""
         await self.device.media_next()
 
+    @override
+    @emby_command
     async def async_media_previous_track(self) -> None:
         """Send next track command."""
         await self.device.media_previous()
 
+    @override
+    @emby_command
     async def async_media_seek(self, position: float) -> None:
         """Send seek command."""
         await self.device.media_seek(position)

@@ -7,7 +7,6 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
-      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "unique_id_mismatch": "Please ensure you reconfigure the same device."
     },
     "error": {
@@ -162,6 +161,20 @@
       "screensaver": {
         "name": "Screensaver"
       }
+    }
+  },
+  "exceptions": {
+    "communication_error": {
+      "message": "An error occurred while communicating with the Fully Kiosk Browser device."
+    },
+    "device_error": {
+      "message": "The Fully Kiosk Browser device returned an error."
+    },
+    "unsupported_media_type": {
+      "message": "Unsupported media type: {media_type}."
+    },
+    "update_failed": {
+      "message": "An error occurred while retrieving data from the Fully Kiosk Browser device."
     }
   },
   "services": {

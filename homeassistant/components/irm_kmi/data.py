@@ -2,16 +2,26 @@
 
 from dataclasses import dataclass, field
 
-from irm_kmi_api import CurrentWeatherData, ExtendedForecast
+from irm_kmi_api import (
+    CurrentWeatherData,
+    ExtendedForecast,
+    RadarAnimationData,
+    RadarForecast,
+    WarningData,
+)
 
 from homeassistant.components.weather import Forecast
 
 
 @dataclass
 class ProcessedCoordinatorData:
-    """Dataclass that will be exposed to the entities consuming data from an IrmKmiCoordinator."""
+    """Data exposed to entities consuming IrmKmiCoordinator data."""
 
     current_weather: CurrentWeatherData
-    country: str
+    country: str | None
+    animation: RadarAnimationData | None
+    warnings: list[WarningData]
+    # In mm/h
+    radar_forecast: list[RadarForecast]
     hourly_forecast: list[Forecast] = field(default_factory=list)
     daily_forecast: list[ExtendedForecast] = field(default_factory=list)

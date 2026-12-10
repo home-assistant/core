@@ -1,19 +1,20 @@
 """Support for LG webOS TV notification service."""
 
-from __future__ import annotations
+from typing import Any, override
 
-from typing import Any
+from aiowebostv import WebOsClient, WebOsTvCommandError
 
-from aiowebostv import WebOsClient
-
-from homeassistant.components.notify import ATTR_DATA, BaseNotificationService
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID, ATTR_ICON
+from homeassistant.components.notify import (
+    BaseNotificationService,
+    NotifyServiceArgument,
+)
+from homeassistant.const import ATTR_CONFIG_ENTRY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import WebOsTvConfigEntry
-from .const import DOMAIN, WEBOSTV_EXCEPTIONS
+from .const import ATTR_ICON, DOMAIN
+from .coordinator import WebOsTvConfigEntry
 
 PARALLEL_UPDATES = 0
 
@@ -43,20 +44,18 @@ class LgWebOSNotificationService(BaseNotificationService):
         """Initialize the service."""
         self._entry = entry
 
+    @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to the tv."""
-        client: WebOsClient = self._entry.runtime_data
-        data = kwargs[ATTR_DATA]
+        client: WebOsClient = self._entry.runtime_data.client
+        data = kwargs[NotifyServiceArgument.DATA]
         icon_path = data.get(ATTR_ICON) if data else None
 
         if not client.tv_state.is_on:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="notify_device_off",
-                translation_placeholders={
-                    "name": str(self._entry.title),
-                    "func": __name__,
-                },
+                translation_placeholders={"name": str(self._entry.title)},
             )
         try:
             await client.send_message(message, icon_path=icon_path)
@@ -69,7 +68,7 @@ class LgWebOSNotificationService(BaseNotificationService):
                     "icon_path": str(icon_path),
                 },
             ) from error
-        except WEBOSTV_EXCEPTIONS as error:
+        except WebOsTvCommandError as error:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="notify_communication_error",

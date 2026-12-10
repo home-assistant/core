@@ -1,12 +1,12 @@
 """Tests for the UniFi Access image platform."""
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable, Generator
 from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from unifi_access_api import ApiNotFoundError
 from unifi_access_api.models.websocket import (
@@ -21,9 +21,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, snapshot_platform
-from tests.typing import ClientSessionGenerator
 
 FRONT_DOOR_IMAGE = "image.front_door_thumbnail"
 BACK_DOOR_IMAGE = "image.back_door_thumbnail"
@@ -40,7 +37,7 @@ def _get_ws_handlers(
 def mock_getrandbits() -> Generator[None]:
     """Mock image access token which normally is randomized."""
     with patch(
-        "homeassistant.components.image.SystemRandom.getrandbits",
+        "homeassistant.components.image.entity.SystemRandom.getrandbits",
         return_value=1,
     ):
         yield
@@ -157,9 +154,8 @@ async def test_async_image_get_thumbnail_api_error_returns_none(
     init_integration: MockConfigEntry,
     mock_client: MagicMock,
     hass_client: ClientSessionGenerator,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test async_image returns None (500) when get_thumbnail raises an API error."""
+    """Test async_image returns 500 when get_thumbnail raises an API error."""
     mock_client.get_thumbnail.side_effect = ApiNotFoundError(
         "Thumbnail fetch failed (404)"
     )
@@ -169,5 +165,3 @@ async def test_async_image_get_thumbnail_api_error_returns_none(
 
     assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR
     mock_client.get_thumbnail.assert_awaited_once_with("/preview/front_door.png")
-    assert "Failed to fetch thumbnail for door" in caplog.text
-    assert "Thumbnail fetch failed (404)" in caplog.text

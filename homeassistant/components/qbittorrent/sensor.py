@@ -1,11 +1,9 @@
 """Support for monitoring the qBittorrent API."""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import logging
-from typing import Any, cast
+from typing import Any, cast, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -35,6 +33,7 @@ SENSOR_TYPE_ALLTIME_DOWNLOAD = "alltime_download"
 SENSOR_TYPE_ALLTIME_UPLOAD = "alltime_upload"
 SENSOR_TYPE_GLOBAL_RATIO = "global_ratio"
 SENSOR_TYPE_ALL_TORRENTS = "all_torrents"
+SENSOR_TYPE_COMPLETED_TORRENTS = "completed_torrents"
 SENSOR_TYPE_PAUSED_TORRENTS = "paused_torrents"
 SENSOR_TYPE_ACTIVE_TORRENTS = "active_torrents"
 SENSOR_TYPE_INACTIVE_TORRENTS = "inactive_torrents"
@@ -185,9 +184,9 @@ SENSOR_TYPES: tuple[QBittorrentSensorEntityDescription, ...] = (
         translation_key="alltime_upload",
         state_class=SensorStateClass.TOTAL_INCREASING,
         device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement="B",
+        native_unit_of_measurement=UnitOfInformation.BYTES,
         suggested_display_precision=2,
-        suggested_unit_of_measurement="TiB",
+        suggested_unit_of_measurement=UnitOfInformation.TEBIBYTES,
         value_fn=get_alltime_upload,
     ),
     QBittorrentSensorEntityDescription(
@@ -201,6 +200,22 @@ SENSOR_TYPES: tuple[QBittorrentSensorEntityDescription, ...] = (
         key=SENSOR_TYPE_ALL_TORRENTS,
         translation_key="all_torrents",
         value_fn=lambda coordinator: count_torrents_in_states(coordinator, []),
+    ),
+    QBittorrentSensorEntityDescription(
+        key=SENSOR_TYPE_COMPLETED_TORRENTS,
+        translation_key="completed_torrents",
+        value_fn=lambda coordinator: count_torrents_in_states(
+            coordinator,
+            [
+                "uploading",
+                "stalledUP",
+                "checkingUP",
+                "stoppedUP",
+                "queuedUP",
+                "forcedUP",
+                "pausedUP",  # qBittorrent versions before 5.0 use pausedUP.
+            ],
+        ),
     ),
     QBittorrentSensorEntityDescription(
         key=SENSOR_TYPE_ACTIVE_TORRENTS,
@@ -271,6 +286,7 @@ class QBittorrentSensor(CoordinatorEntity[QBittorrentDataCoordinator], SensorEnt
         )
 
     @property
+    @override
     def native_value(self) -> StateType:
         """Return the value of the sensor."""
         return self.entity_description.value_fn(self.coordinator)

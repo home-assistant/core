@@ -2,13 +2,13 @@
 
 from collections.abc import AsyncGenerator
 from datetime import timedelta
-import logging
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from laundrify_aio import LaundrifyDevice
 from laundrify_aio.exceptions import LaundrifyDeviceException
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.laundrify.const import (
     DEFAULT_POLL_INTERVAL,
@@ -17,17 +17,14 @@ from homeassistant.components.laundrify.const import (
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfPower,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.util import slugify
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 @pytest.fixture(autouse=True)
@@ -47,10 +44,14 @@ async def test_laundrify_sensor_init(
     device_slug = slugify(mock_device.name, separator="_")
 
     state = hass.states.get(f"sensor.{device_slug}_power")
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
     assert state.state == STATE_UNKNOWN
 
-    device = device_registry.async_get_device({(DOMAIN, mock_device.id)})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_device.id), laundrify_config_entry.entry_id
+    )
     assert device is not None
     assert device.name == mock_device.name
     assert device.identifiers == {(DOMAIN, mock_device.id)}
@@ -77,7 +78,10 @@ async def test_laundrify_sensor_update(
         await hass.async_block_till_done()
 
         state = hass.states.get(f"sensor.{device_slug}_power")
-        assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+        assert (
+            state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+            == UnitOfPower.WATT
+        )
         assert state.state == "95"
 
 
@@ -89,7 +93,6 @@ async def test_laundrify_sensor_update_failure(
     laundrify_config_entry: MockConfigEntry,
 ) -> None:
     """Test that update failures are logged."""
-    caplog.set_level(logging.DEBUG)
 
     # test get_power() to raise a LaundrifyDeviceException
     with patch(

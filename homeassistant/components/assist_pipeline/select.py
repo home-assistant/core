@@ -1,9 +1,8 @@
 """Select entities for a pipeline."""
 
-from __future__ import annotations
-
 from collections.abc import Iterable
 from dataclasses import replace
+from typing import override
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory, Platform
@@ -11,8 +10,26 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import collection, entity_registry as er, restore_state
 
 from .const import OPTION_PREFERRED
-from .pipeline import KEY_ASSIST_PIPELINE, AssistDevice
+from .runtime import KEY_ASSIST_PIPELINE, AssistDevice
 from .vad import VadSensitivity
+
+
+def indexed_select_key(key: str, index: int) -> str:
+    """Return the entity description key of the index-th select named key."""
+    return key if index == 0 else f"{key}_{index + 1}"
+
+
+@callback
+def _pipeline_id_by_name(hass: HomeAssistant, name: str) -> str | None:
+    """Return the ID of the pipeline with this name."""
+    if name == OPTION_PREFERRED:
+        # The option wins over a pipeline with the same name
+        return None
+    pipeline_store = hass.data[KEY_ASSIST_PIPELINE].pipeline_store
+    return next(
+        (item.id for item in pipeline_store.async_items() if item.name == name),
+        None,
+    )
 
 
 @callback
@@ -27,34 +44,20 @@ def get_chosen_pipeline(
     if pipeline_entity_id is None:
         return None
 
-    state = hass.states.get(pipeline_entity_id)
-    if state is None or state.state == OPTION_PREFERRED:
-        return None
-
-    pipeline_store = hass.data[KEY_ASSIST_PIPELINE].pipeline_store
-    return next(
-        (item.id for item in pipeline_store.async_items() if item.name == state.state),
-        None,
-    )
+    return async_get_selected_pipeline_id(hass, pipeline_entity_id)
 
 
 @callback
-def get_vad_sensitivity(
-    hass: HomeAssistant, domain: str, unique_id_prefix: str
-) -> VadSensitivity:
-    """Get the chosen vad sensitivity for a domain."""
-    ent_reg = er.async_get(hass)
-    sensitivity_entity_id = ent_reg.async_get_entity_id(
-        Platform.SELECT, domain, f"{unique_id_prefix}-vad_sensitivity"
-    )
-    if sensitivity_entity_id is None:
-        return VadSensitivity.DEFAULT
+def async_get_selected_pipeline_id(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the ID of the pipeline that a pipeline select entity selects.
 
-    state = hass.states.get(sensitivity_entity_id)
-    if state is None:
-        return VadSensitivity.DEFAULT
+    Return None for the preferred pipeline and for a select without state.
+    """
+    # A disabled select entity has no state
+    if (state := hass.states.get(entity_id)) is None:
+        return None
 
-    return VadSensitivity(state.state)
+    return _pipeline_id_by_name(hass, state.state)
 
 
 class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
@@ -69,6 +72,8 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
     _attr_should_poll = False
     _attr_current_option = OPTION_PREFERRED
     _attr_options = [OPTION_PREFERRED]
+    _pipeline_id: str | None = None
+    """ID of the chosen pipeline. None selects the preferred pipeline."""
 
     def __init__(
         self,
@@ -81,7 +86,7 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
         if index >= 1:
             self.entity_description = replace(
                 self.entity_description,
-                key=f"pipeline_{index + 1}",
+                key=indexed_select_key("pipeline", index),
                 translation_key="pipeline_n",
                 translation_placeholders={"index": str(index + 1)},
             )
@@ -92,6 +97,13 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
         self.hass = hass
         self._update_options()
 
+    @property
+    @override
+    def extra_restore_state_data(self) -> restore_state.ExtraStoredData:
+        """Return the chosen pipeline by ID, which a rename does not change."""
+        return restore_state.RestoredExtraData({"pipeline_id": self._pipeline_id})
+
+    @override
     async def async_added_to_hass(self) -> None:
         """When entity is added to Home Assistant."""
         await super().async_added_to_hass()
@@ -102,9 +114,12 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
             pipeline_store.async_add_change_set_listener(self._pipelines_updated)
         )
 
-        state = await self.async_get_last_state()
-        if (state is not None) and (state.state in self.options):
-            self._attr_current_option = state.state
+        if (extra_data := await self.async_get_last_extra_data()) is not None:
+            self._pipeline_id = extra_data.as_dict().get("pipeline_id")
+        elif (state := await self.async_get_last_state()) is not None:
+            # A state stored without the ID names the pipeline
+            self._pipeline_id = _pipeline_id_by_name(self.hass, state.state)
+        self._update_options()
 
         if self.registry_entry and (device_id := self.registry_entry.device_id):
             pipeline_data.pipeline_devices[device_id] = AssistDevice(
@@ -117,8 +132,10 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
 
             self.async_on_remove(cleanup)
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Select an option."""
+        self._pipeline_id = _pipeline_id_by_name(self.hass, option)
         self._attr_current_option = option
         self.async_write_ha_state()
 
@@ -137,7 +154,12 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
         options.extend(sorted(item.name for item in pipeline_store.async_items()))
         self._attr_options = options
 
-        if self._attr_current_option not in options:
+        if self._pipeline_id is not None and (
+            pipeline := pipeline_store.data.get(self._pipeline_id)
+        ):
+            self._attr_current_option = pipeline.name
+        else:
+            self._pipeline_id = None
             self._attr_current_option = OPTION_PREFERRED
 
 
@@ -158,6 +180,7 @@ class VadSensitivitySelect(SelectEntity, restore_state.RestoreEntity):
         self._attr_unique_id = f"{unique_id_prefix}-vad_sensitivity"
         self.hass = hass
 
+    @override
     async def async_added_to_hass(self) -> None:
         """When entity is added to Home Assistant."""
         await super().async_added_to_hass()
@@ -166,6 +189,7 @@ class VadSensitivitySelect(SelectEntity, restore_state.RestoreEntity):
         if state is not None and state.state in self.options:
             self._attr_current_option = state.state
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Select an option."""
         self._attr_current_option = option

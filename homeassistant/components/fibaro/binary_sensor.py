@@ -1,14 +1,11 @@
 """Support for Fibaro binary sensors."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any, cast, override
 
 from pyfibaro.fibaro_device import DeviceModel
 
 from homeassistant.components.binary_sensor import (
-    ENTITY_ID_FORMAT,
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
@@ -16,7 +13,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import FibaroConfigEntry
+from . import FibaroConfigEntry, FibaroController
 from .entity import FibaroEntity
 
 SENSOR_TYPES = {
@@ -48,20 +45,20 @@ async def async_setup_entry(
     controller = entry.runtime_data
     async_add_entities(
         [
-            FibaroBinarySensor(device)
+            FibaroBinarySensor(device, controller)
             for device in controller.fibaro_devices[Platform.BINARY_SENSOR]
-        ],
-        True,
+        ]
     )
 
 
 class FibaroBinarySensor(FibaroEntity, BinarySensorEntity):
     """Representation of a Fibaro Binary Sensor."""
 
-    def __init__(self, fibaro_device: DeviceModel) -> None:
+    def __init__(
+        self, fibaro_device: DeviceModel, controller: FibaroController
+    ) -> None:
         """Initialize the binary_sensor."""
-        super().__init__(fibaro_device)
-        self.entity_id = ENTITY_ID_FORMAT.format(self.ha_id)
+        super().__init__(fibaro_device, controller)
         self._own_extra_state_attributes: Mapping[str, Any] = {}
         self._fibaro_sensor_type = None
         if fibaro_device.type in SENSOR_TYPES:
@@ -74,14 +71,23 @@ class FibaroBinarySensor(FibaroEntity, BinarySensorEntity):
             )
             self._attr_icon = SENSOR_TYPES[self._fibaro_sensor_type][1]
 
+        # If we cannot evaluate the device class, use name from fibaro as no meaningful
+        # entity name can be generated.
+        # If the device class is motion, we also use the name from fibaro as there can
+        # be different meanings (Motion, Tamper, etc.).
+        if not self.device_class or self.device_class == BinarySensorDeviceClass.MOTION:
+            self._attr_name = fibaro_device.name
+
     @property
+    @override
     def extra_state_attributes(self) -> Mapping[str, Any]:
         """Return the extra state attributes of the device."""
         return {**super().extra_state_attributes, **self._own_extra_state_attributes}
 
-    def update(self) -> None:
+    @override
+    def _async_update_data(self) -> None:
         """Get the latest data and update the state."""
-        super().update()
+        super()._async_update_data()
         if self._fibaro_sensor_type == "com.fibaro.accelerometer":
             # Accelerator sensors have values for the three axis x, y and z
             moving_values = self._get_moving_values()

@@ -1,30 +1,25 @@
 """Test Tuya light platform."""
 
-from __future__ import annotations
-
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
+from tuya_device_handlers.device_wrapper.light import ColorTempWrapper
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_WHITE,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightEntityCapabilityAttribute,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import initialize_entry
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +29,7 @@ def platform_autouse():
         yield
 
 
+@pytest.mark.usefixtures("no_quirk")
 async def test_platform_setup_and_discovery(
     hass: HomeAssistant,
     mock_manager: Manager,
@@ -48,15 +44,31 @@ async def test_platform_setup_and_discovery(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
+@pytest.mark.parametrize("mock_device_code", ["jg_z3srxdwcicg3bla4"])
+async def test_wine_cooler_light(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the light of a wine cooler re-categorized as kt by a quirk."""
+    # The kt category is only provided by a quirk
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
 @pytest.mark.parametrize(
     ("mock_device_code", "entity_id", "service", "service_data", "expected_commands"),
     [
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_WHITE: True,
+                LightServiceArgument.WHITE: True,
             },
             [
                 {"code": "switch_led", "value": True},
@@ -67,9 +79,9 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_BRIGHTNESS: 150,
+                LightServiceArgument.BRIGHTNESS: 150,
             },
             [
                 {"code": "switch_led", "value": True},
@@ -79,23 +91,10 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_WHITE: True,
-                ATTR_BRIGHTNESS: 150,
-            },
-            [
-                {"code": "switch_led", "value": True},
-                {"code": "work_mode", "value": "white"},
-                {"code": "bright_value_v2", "value": 592},
-            ],
-        ),
-        (
-            "dj_mki13ie507rlry4r",
-            "light.garage_light",
-            SERVICE_TURN_ON,
-            {
-                ATTR_WHITE: 150,
+                LightServiceArgument.WHITE: True,
+                LightServiceArgument.BRIGHTNESS: 150,
             },
             [
                 {"code": "switch_led", "value": True},
@@ -106,10 +105,23 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_BRIGHTNESS: 255,
-                ATTR_HS_COLOR: (10.1, 20.2),
+                LightServiceArgument.WHITE: 150,
+            },
+            [
+                {"code": "switch_led", "value": True},
+                {"code": "work_mode", "value": "white"},
+                {"code": "bright_value_v2", "value": 592},
+            ],
+        ),
+        (
+            "dj_mki13ie507rlry4r",
+            "light.garage_light",
+            LightService.TURN_ON,
+            {
+                LightServiceArgument.BRIGHTNESS: 255,
+                LightServiceArgument.HS_COLOR: (10.1, 20.2),
             },
             [
                 {"code": "switch_led", "value": True},
@@ -120,17 +132,31 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
-            SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
+            {},
+            [{"code": "switch_led", "value": False}],
+        ),
+        (
+            "jg_z3srxdwcicg3bla4",
+            "light.evol_beer_wine_jc_115_light",
+            LightService.TURN_ON,
+            {},
+            [{"code": "switch_led", "value": True}],
+        ),
+        (
+            "jg_z3srxdwcicg3bla4",
+            "light.evol_beer_wine_jc_115_light",
+            LightService.TURN_OFF,
             {},
             [{"code": "switch_led", "value": False}],
         ),
         (
             "dj_ilddqqih3tucdk68",
             "light.ieskas",
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_TEMP_KELVIN: 5000,
+                LightServiceArgument.BRIGHTNESS: 255,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 5000,
             },
             [
                 {"code": "switch_led", "value": True},
@@ -159,7 +185,7 @@ async def test_action(
         LIGHT_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             **service_data,
         },
         blocking=True,
@@ -167,4 +193,28 @@ async def test_action(
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id,
         expected_commands,
+    )
+
+
+@pytest.mark.parametrize("mock_device_code", ["dj_ilddqqih3tucdk68"])
+async def test_color_temp_range_override(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test the entity reports the Kelvin range exposed by the wrapper."""
+    with (
+        patch.object(ColorTempWrapper, "min_kelvin", 1600),
+        patch.object(ColorTempWrapper, "max_kelvin", 4000),
+    ):
+        await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get("light.ieskas")
+    assert state is not None
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 1600
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 4000
     )

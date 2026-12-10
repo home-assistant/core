@@ -1,18 +1,10 @@
 """Support for EufyHome lights."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 import lakeside
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -75,11 +67,13 @@ class EufyHomeLight(LightEntity):
         self._attr_is_on = self._bulb.power
 
     @property
+    @override
     def brightness(self) -> int:
         """Return the brightness of this light between 0..255."""
         return int(self._brightness * 255 / 100)
 
     @property
+    @override
     def color_temp_kelvin(self) -> int:
         """Return the color temperature value in Kelvin."""
         return int(
@@ -88,11 +82,13 @@ class EufyHomeLight(LightEntity):
         )
 
     @property
+    @override
     def hs_color(self) -> tuple[float, float] | None:
         """Return the color of this light."""
         return self._hs
 
     @property
+    @override
     def color_mode(self) -> ColorMode:
         """Return the color mode of the light."""
         if self._type == "T1011":
@@ -104,11 +100,12 @@ class EufyHomeLight(LightEntity):
             return ColorMode.COLOR_TEMP
         return ColorMode.HS
 
+    @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the specified light on."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        hs = kwargs.get(ATTR_HS_COLOR)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        hs = kwargs.get(LightServiceArgument.HS_COLOR)
 
         if brightness is not None:
             brightness = int(brightness * 100 / 255)
@@ -138,18 +135,19 @@ class EufyHomeLight(LightEntity):
 
         try:
             self._bulb.set_state(
-                power=True, brightness=brightness, temperature=temp, colors=rgb
+                power=1, brightness=brightness, temperature=temp, colors=rgb
             )
         except BrokenPipeError:
             self._bulb.connect()
             self._bulb.set_state(
-                power=True, brightness=brightness, temperature=temp, colors=rgb
+                power=1, brightness=brightness, temperature=temp, colors=rgb
             )
 
+    @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the specified light off."""
         try:
-            self._bulb.set_state(power=False)
+            self._bulb.set_state(power=0)
         except BrokenPipeError:
             self._bulb.connect()
-            self._bulb.set_state(power=False)
+            self._bulb.set_state(power=0)

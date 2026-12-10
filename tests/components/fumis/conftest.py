@@ -1,19 +1,17 @@
 """Fixtures for the Fumis integration tests."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 from fumis import FumisInfo
+import orjson
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
 
 from homeassistant.components.fumis.const import DOMAIN
 from homeassistant.const import CONF_MAC, CONF_PIN
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry, load_fixture
 
 
 @pytest.fixture
@@ -39,7 +37,7 @@ def mock_config_entry() -> MockConfigEntry:
 @pytest.fixture
 def mock_setup_entry() -> Generator[None]:
     """Mock setting up a config entry."""
-    with patch("homeassistant.components.fumis.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.fumis.async_setup_entry", return_value=None):
         yield
 
 
@@ -57,9 +55,9 @@ def mock_fumis(device_fixture: str) -> Generator[MagicMock]:
         ),
     ):
         fumis = fumis_mock.return_value
-        fumis.update_info.return_value = FumisInfo.from_json(
-            load_fixture(f"{device_fixture}.json", DOMAIN)
-        )
+        fixture = load_fixture(f"{device_fixture}.json", DOMAIN)
+        fumis.update_info.return_value = FumisInfo.from_json(fixture)
+        fumis.raw_status.return_value = orjson.loads(fixture)
         yield fumis
 
 

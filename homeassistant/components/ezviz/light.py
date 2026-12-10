@@ -1,13 +1,11 @@
 """Support for EZVIZ light entity."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from pyezvizapi.constants import DeviceCatagories, DeviceSwitchType, SupportExt
 from pyezvizapi.exceptions import HTTPError, PyEzvizError
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -67,12 +65,13 @@ class EzvizLight(EzvizEntity, LightEntity):
             )
         )
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on light."""
         try:
-            if ATTR_BRIGHTNESS in kwargs:
+            if LightServiceArgument.BRIGHTNESS in kwargs:
                 data = ranged_value_to_percentage(
-                    BRIGHTNESS_RANGE, kwargs[ATTR_BRIGHTNESS]
+                    BRIGHTNESS_RANGE, kwargs[LightServiceArgument.BRIGHTNESS]
                 )
 
                 if await self.hass.async_add_executor_job(
@@ -80,7 +79,7 @@ class EzvizLight(EzvizEntity, LightEntity):
                     self._serial,
                     data,
                 ):
-                    self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+                    self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
 
             if await self.hass.async_add_executor_job(
                 self.coordinator.ezviz_client.switch_status,
@@ -96,6 +95,7 @@ class EzvizLight(EzvizEntity, LightEntity):
                 f"Failed to turn on light {self._attr_name}"
             ) from err
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off light."""
         try:
@@ -114,6 +114,7 @@ class EzvizLight(EzvizEntity, LightEntity):
             ) from err
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         self._attr_is_on = self.data["switches"].get(DeviceSwitchType.ALARM_LIGHT.value)

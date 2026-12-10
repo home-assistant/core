@@ -1,7 +1,5 @@
 """Plugwise platform for Home Assistant Core."""
 
-from __future__ import annotations
-
 from typing import Any
 
 from homeassistant.const import Platform
@@ -12,13 +10,13 @@ from .const import DEV_CLASS, DOMAIN, LOGGER, PLATFORMS
 from .coordinator import PlugwiseConfigEntry, PlugwiseDataUpdateCoordinator
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: PlugwiseConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: PlugwiseConfigEntry) -> None:
     """Set up Plugwise components from a config entry."""
     await er.async_migrate_entries(hass, entry.entry_id, async_migrate_entity_entry)
 
     coordinator = PlugwiseDataUpdateCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
-    migrate_sensor_entities(hass, coordinator)
+    migrate_entities(hass, coordinator)
 
     entry.runtime_data = coordinator
 
@@ -35,19 +33,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: PlugwiseConfigEntry) -> 
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: PlugwiseConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: PlugwiseConfigEntry) -> None:
     """Unload the Plugwise components."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 @callback
 def async_migrate_entity_entry(entry: er.RegistryEntry) -> dict[str, Any] | None:
     """Migrate Plugwise entity entries.
 
-    Migrates old unique ID's from old binary_sensors and switches to the new unique ID's.
+    Migrates old unique ID's from old binary_sensors and
+    switches to the new unique ID's.
     """
     if entry.domain == Platform.BINARY_SENSOR and entry.unique_id.endswith(
         "-slave_boiler_state"
@@ -70,16 +67,20 @@ def async_migrate_entity_entry(entry: er.RegistryEntry) -> dict[str, Any] | None
     return None
 
 
-def migrate_sensor_entities(
+def migrate_entities(
     hass: HomeAssistant,
     coordinator: PlugwiseDataUpdateCoordinator,
 ) -> None:
-    """Migrate Sensors if needed."""
+    """Migrate entities if needed."""
     ent_reg = er.async_get(hass)
+    is_adam = coordinator.api.smile.name == "Adam"
 
     # Migrating opentherm_outdoor_temperature
     # to opentherm_outdoor_air_temperature sensor
     for device_id, device in coordinator.data.items():
+        if is_adam and device["dev_class"] == "climate":
+            _remove_adam_thermozone_temperature_sensor(ent_reg, device_id)
+
         if device[DEV_CLASS] != "heater_central":
             continue
 
@@ -95,3 +96,13 @@ def migrate_sensor_entities(
                 new_unique_id,
             )
             ent_reg.async_update_entity(entity_id, new_unique_id=new_unique_id)
+
+
+def _remove_adam_thermozone_temperature_sensor(
+    ent_reg: er.EntityRegistry, device_id: str
+) -> None:
+    """Remove the obsolete Adam ThermoZone temperature sensor."""
+    unique_id = f"{device_id}-temperature"
+    if entity_id := ent_reg.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id):
+        ent_reg.async_remove(entity_id)
+        LOGGER.debug("Removed obsolete entity %s", unique_id)

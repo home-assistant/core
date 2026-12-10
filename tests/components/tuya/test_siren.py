@@ -1,27 +1,20 @@
 """Test Tuya siren platform."""
 
-from __future__ import annotations
-
 from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 from tuya_sharing import CustomerDevice, Manager
 
-from homeassistant.components.siren import (
-    DOMAIN as SIREN_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.siren import DOMAIN as SIREN_DOMAIN, SirenService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import MockDeviceListener, check_selective_state_update, initialize_entry
-
-from tests.common import MockConfigEntry, snapshot_platform
+from . import TuyaNotificationHelper, check_selective_state_update, initialize_entry
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +24,7 @@ def platform_autouse():
         yield
 
 
+@pytest.mark.usefixtures("no_quirk")
 async def test_platform_setup_and_discovery(
     hass: HomeAssistant,
     mock_manager: Manager,
@@ -71,7 +65,7 @@ async def test_selective_state_update(
     mock_manager: Manager,
     mock_config_entry: MockConfigEntry,
     mock_device: CustomerDevice,
-    mock_listener: MockDeviceListener,
+    notification_helper: TuyaNotificationHelper,
     freezer: FrozenDateTimeFactory,
     updates: dict[str, Any],
     expected_state: str,
@@ -82,9 +76,9 @@ async def test_selective_state_update(
     await check_selective_state_update(
         hass,
         mock_device,
-        mock_listener,
+        notification_helper,
         freezer,
-        entity_id="siren.c9",
+        entity_id="siren.c9_siren",
         dpcode="siren_switch",
         initial_state="off",
         updates=updates,
@@ -101,11 +95,11 @@ async def test_selective_state_update(
     ("service", "expected_commands"),
     [
         (
-            SERVICE_TURN_ON,
+            SirenService.TURN_ON,
             [{"code": "siren_switch", "value": True}],
         ),
         (
-            SERVICE_TURN_OFF,
+            SirenService.TURN_OFF,
             [{"code": "siren_switch", "value": False}],
         ),
     ],
@@ -119,7 +113,7 @@ async def test_action(
     expected_commands: list[dict[str, Any]],
 ) -> None:
     """Test siren action."""
-    entity_id = "siren.c9"
+    entity_id = "siren.c9_siren"
     await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
 
     state = hass.states.get(entity_id)
@@ -128,7 +122,7 @@ async def test_action(
         SIREN_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )

@@ -1,20 +1,22 @@
 """Support for the NextDNS service."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientError
 from aiohttp.client_exceptions import ClientConnectorError
 from nextdns import ApiError, InvalidApiKeyError, Settings
 
+from homeassistant.components.automation import automations_with_entity
+from homeassistant.components.script import scripts_with_entity
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EntityCategory, Platform
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.start import async_at_started
 
 from . import NextDnsConfigEntry
 from .const import DOMAIN
@@ -87,10 +89,22 @@ SWITCHES = (
         state=lambda data: data.block_disguised_trackers,
     ),
     NextDnsSwitchEntityDescription(
+        key="block_rotating_ad_domains",
+        translation_key="block_rotating_ad_domains",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_rotating_ad_domains,
+    ),
+    NextDnsSwitchEntityDescription(
         key="ai_threat_detection",
         translation_key="ai_threat_detection",
         entity_category=EntityCategory.CONFIG,
         state=lambda data: data.ai_threat_detection,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_algorithmically_generated_domains",
+        translation_key="block_algorithmically_generated_domains",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_algorithmically_generated_domains,
     ),
     NextDnsSwitchEntityDescription(
         key="block_csam",
@@ -117,16 +131,76 @@ SWITCHES = (
         state=lambda data: data.block_parked_domains,
     ),
     NextDnsSwitchEntityDescription(
+        key="block_data_drop_services",
+        translation_key="block_data_drop_services",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_data_drop_services,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_decentralized_web_gateways",
+        translation_key="block_decentralized_web_gateways",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_decentralized_web_gateways,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_fast_flux_networks",
+        translation_key="block_fast_flux_networks",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_fast_flux_networks,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_free_hosting_domains",
+        translation_key="block_free_hosting_domains",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_free_hosting_domains,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_high_risk_tlds",
+        translation_key="block_high_risk_tlds",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_high_risk_tlds,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_newly_active_domains",
+        translation_key="block_newly_active_domains",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_newly_active_domains,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_residential_hosting",
+        translation_key="block_residential_hosting",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_residential_hosting,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_tunneling_endpoints",
+        translation_key="block_tunneling_endpoints",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_tunneling_endpoints,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="block_untrusted_certificates",
+        translation_key="block_untrusted_certificates",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.block_untrusted_certificates,
+    ),
+    NextDnsSwitchEntityDescription(
         key="cryptojacking_protection",
         translation_key="cryptojacking_protection",
         entity_category=EntityCategory.CONFIG,
         state=lambda data: data.cryptojacking_protection,
     ),
     NextDnsSwitchEntityDescription(
-        key="dga_protection",
-        translation_key="dga_protection",
+        key="dns_data_exfiltration_protection",
+        translation_key="dns_data_exfiltration_protection",
         entity_category=EntityCategory.CONFIG,
-        state=lambda data: data.dga_protection,
+        state=lambda data: data.dns_data_exfiltration_protection,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="dns_payload_delivery_protection",
+        translation_key="dns_payload_delivery_protection",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.dns_payload_delivery_protection,
     ),
     NextDnsSwitchEntityDescription(
         key="dns_rebinding_protection",
@@ -141,22 +215,10 @@ SWITCHES = (
         state=lambda data: data.google_safe_browsing,
     ),
     NextDnsSwitchEntityDescription(
-        key="idn_homograph_attacks_protection",
-        translation_key="idn_homograph_attacks_protection",
-        entity_category=EntityCategory.CONFIG,
-        state=lambda data: data.idn_homograph_attacks_protection,
-    ),
-    NextDnsSwitchEntityDescription(
         key="threat_intelligence_feeds",
         translation_key="threat_intelligence_feeds",
         entity_category=EntityCategory.CONFIG,
         state=lambda data: data.threat_intelligence_feeds,
-    ),
-    NextDnsSwitchEntityDescription(
-        key="typosquatting_protection",
-        translation_key="typosquatting_protection",
-        entity_category=EntityCategory.CONFIG,
-        state=lambda data: data.typosquatting_protection,
     ),
     NextDnsSwitchEntityDescription(
         key="block_bypass_methods",
@@ -269,7 +331,7 @@ SWITCHES = (
     ),
     NextDnsSwitchEntityDescription(
         key="block_hulu",
-        name="Block Hulu",
+        translation_key="block_hulu",
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         state=lambda data: data.block_hulu,
@@ -529,17 +591,126 @@ SWITCHES = (
 )
 
 
+DEPRECATED_SWITCHES = (
+    NextDnsSwitchEntityDescription(
+        key="dga_protection",
+        translation_key="dga_protection",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.dga_protection,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="idn_homograph_attacks_protection",
+        translation_key="idn_homograph_attacks_protection",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.idn_homograph_attacks_protection,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="typosquatting_protection",
+        translation_key="typosquatting_protection",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.typosquatting_protection,
+    ),
+)
+
+
+@callback
+def _async_check_deprecated_switch(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    profile_id: str,
+    description: NextDnsSwitchEntityDescription,
+) -> bool:
+    """Return whether the deprecated switch should still be created."""
+    unique_id = f"{profile_id}_{description.key}"
+    issue_id = f"deprecated_entity_{unique_id}"
+    entity_id = entity_registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
+    if entity_id is None:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return False
+
+    items = [
+        f"- `{item}`"
+        for item in (
+            *automations_with_entity(hass, entity_id),
+            *scripts_with_entity(hass, entity_id),
+        )
+    ]
+    entity_entry = entity_registry.async_get(entity_id)
+
+    if TYPE_CHECKING:
+        assert entity_entry is not None
+
+    if entity_entry.disabled_by is er.RegistryEntryDisabler.USER and not items:
+        entity_registry.async_remove(entity_id)
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return False
+
+    placeholders = {"entity_id": entity_id}
+    if items:
+        placeholders["items"] = "\n".join(items)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        breaks_in_ha_version="2027.7.0",
+        config_entry_id=entity_entry.config_entry_id,
+        config_subentry_id=entity_entry.config_subentry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_entity_used" if items else "deprecated_entity",
+        translation_placeholders=placeholders,
+    )
+    return True
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: NextDnsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add NextDNS entities from a config_entry."""
-    coordinator = entry.runtime_data.settings
+    entity_registry = er.async_get(hass)
+    starting = hass.state is not CoreState.running
+    deferred: list[tuple[str, NextDnsSwitchEntityDescription]] = []
 
-    async_add_entities(
-        NextDnsSwitch(coordinator, description) for description in SWITCHES
-    )
+    for subentry_id, profile_data in entry.runtime_data.profiles.items():
+        coordinator = profile_data.settings
+        profile_id = coordinator.profile_id
+        if starting:
+            deprecated = [
+                description
+                for description in DEPRECATED_SWITCHES
+                if entity_registry.async_get_entity_id(
+                    Platform.SWITCH, DOMAIN, f"{profile_id}_{description.key}"
+                )
+            ]
+            deferred.extend((profile_id, description) for description in deprecated)
+        else:
+            deprecated = [
+                description
+                for description in DEPRECATED_SWITCHES
+                if _async_check_deprecated_switch(
+                    hass, entity_registry, profile_id, description
+                )
+            ]
+        async_add_entities(
+            (
+                NextDnsSwitch(coordinator, description)
+                for description in (*SWITCHES, *deprecated)
+            ),
+            config_subentry_id=subentry_id,
+        )
+
+    if deferred:
+        # Automations and scripts are only reliably known once Home Assistant has started.
+        @callback
+        def _async_check_deferred(_: HomeAssistant) -> None:
+            for profile_id, description in deferred:
+                _async_check_deprecated_switch(
+                    hass, entity_registry, profile_id, description
+                )
+
+        entry.async_on_unload(async_at_started(hass, _async_check_deferred))
 
 
 class NextDnsSwitch(NextDnsEntity, SwitchEntity):
@@ -557,15 +728,18 @@ class NextDnsSwitch(NextDnsEntity, SwitchEntity):
         self._attr_is_on = description.state(coordinator.data)
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         self._attr_is_on = self.entity_description.state(self.coordinator.data)
         self.async_write_ha_state()
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on switch."""
         await self.async_set_setting(True)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off switch."""
         await self.async_set_setting(False)
@@ -590,10 +764,22 @@ class NextDnsSwitch(NextDnsEntity, SwitchEntity):
                     "error": repr(err),
                 },
             ) from err
-        except InvalidApiKeyError:
+        except InvalidApiKeyError as err:
             self.coordinator.config_entry.async_start_reauth(self.hass)
-            return
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="auth_error",
+                translation_placeholders={
+                    "entry": self.coordinator.config_entry.title,
+                },
+            ) from err
 
-        if result:
-            self._attr_is_on = new_state
-            self.async_write_ha_state()
+        if not result:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="set_setting_error",
+                translation_placeholders={"entity": self.entity_id},
+            )
+
+        self._attr_is_on = new_state
+        self.async_write_ha_state()

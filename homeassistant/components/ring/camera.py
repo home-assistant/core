@@ -1,24 +1,23 @@
 """Component providing support to the Ring Door Bell camera."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
-from typing import TYPE_CHECKING, Any, Generic
+from typing import TYPE_CHECKING, Any, Generic, override
 
 from aiohttp import web
 from haffmpeg.camera import CameraMjpeg
-from ring_doorbell import RingDoorBell
+from ring_doorbell import AuthenticationError, RingDoorBell, RingError, RingOther
 from ring_doorbell.webrtcstream import RingWebRtcMessage
+from webrtc_models import RTCIceCandidateInit
 
 from homeassistant.components import ffmpeg
 from homeassistant.components.camera import (
     Camera,
+    CameraEntityCapabilities,
     CameraEntityDescription,
     CameraEntityFeature,
-    RTCIceCandidateInit,
     WebRTCAnswer,
     WebRTCCandidate,
     WebRTCError,
@@ -30,9 +29,8 @@ from homeassistant.helpers.aiohttp_client import async_aiohttp_proxy_stream
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import RingConfigEntry
 from .const import DOMAIN
-from .coordinator import RingDataCoordinator
+from .coordinator import RingConfigEntry, RingDataCoordinator
 from .entity import RingDeviceT, RingEntity, exception_wrap
 
 # Coordinator is used to centralize the data updates
@@ -46,10 +44,10 @@ _LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, kw_only=True)
-class RingCameraEntityDescription(CameraEntityDescription, Generic[RingDeviceT]):
+class RingCameraEntityDescription(CameraEntityDescription, Generic[RingDeviceT]):  # noqa: UP046
     """Base class for event entity description."""
 
-    exists_fn: Callable[[RingDoorBell], bool]
+    exists_fn: Callable[[RingDoorBell | RingOther], bool]
     live_stream: bool
     motion_detection: bool
 
@@ -66,7 +64,9 @@ CAMERA_DESCRIPTIONS: tuple[RingCameraEntityDescription, ...] = (
         key="last_recording",
         translation_key="last_recording",
         entity_registry_enabled_default=False,
-        exists_fn=lambda camera: camera.has_subscription,
+        exists_fn=lambda camera: (
+            isinstance(camera, RingDoorBell) and camera.has_subscription
+        ),
         live_stream=False,
         motion_detection=True,
     ),
@@ -86,19 +86,21 @@ async def async_setup_entry(
     cams = [
         RingCam(camera, devices_coordinator, description, ffmpeg_manager=ffmpeg_manager)
         for description in CAMERA_DESCRIPTIONS
-        for camera in ring_data.devices.video_devices
+        for camera in ring_data.devices.live_view_devices
         if description.exists_fn(camera)
     ]
 
     async_add_entities(cams)
 
 
-class RingCam(RingEntity[RingDoorBell], Camera):
+class RingCam(RingEntity[RingDoorBell | RingOther], Camera):
     """An implementation of a Ring Door Bell camera."""
+
+    entity_description: RingCameraEntityDescription
 
     def __init__(
         self,
-        device: RingDoorBell,
+        device: RingDoorBell | RingOther,
         coordinator: RingDataCoordinator,
         description: RingCameraEntityDescription,
         *,
@@ -115,22 +117,34 @@ class RingCam(RingEntity[RingDoorBell], Camera):
         self._images: dict[tuple[int | None, int | None], bytes] = {}
         self._expires_at = dt_util.utcnow() - FORCE_REFRESH_INTERVAL
         self._attr_unique_id = f"{device.id}-{description.key}"
-        if description.motion_detection and device.has_capability(
-            MOTION_DETECTION_CAPABILITY
+        if (
+            description.motion_detection
+            and isinstance(device, RingDoorBell)
+            and device.has_capability(MOTION_DETECTION_CAPABILITY)
         ):
             self._attr_motion_detection_enabled = device.motion_detection
         if description.live_stream:
             self._attr_supported_features |= CameraEntityFeature.STREAM
+            # Ring live view sessions are full duplex: the camera plays the
+            # audio track the client sends on the WebRTC connection.
+            self._attr_camera_entity_capabilities = CameraEntityCapabilities(
+                two_way_audio=True
+            )
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Call update method."""
-        self._device = self._get_coordinator_data().get_video_device(
+        self._device = self._get_coordinator_data().get_live_view_device(
             self._device.device_api_id
         )
 
         history_data = self._device.last_history
-        if history_data and self._device.has_subscription:
+        if (
+            isinstance(self._device, RingDoorBell)
+            and history_data
+            and self._device.has_subscription
+        ):
             self._last_event = history_data[0]
             # will call async_update to update the attributes and get the
             # video url from the api
@@ -144,17 +158,35 @@ class RingCam(RingEntity[RingDoorBell], Camera):
             self.async_write_ha_state()
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes."""
+        if isinstance(self._device, RingOther):
+            return {}
         return {
             "video_url": self._video_url,
             "last_video_id": self._last_video_id,
         }
 
+    @override
+    @exception_wrap
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image response from the camera."""
+        if self.entity_description.live_stream:
+            try:
+                # Leave time to extract a recording frame if Ring has no snapshot.
+                snapshot = await self._device.async_take_snapshot(max_wait=3)
+            except AuthenticationError:
+                raise
+            except RingError, TimeoutError:
+                if not self._video_url:
+                    raise
+            else:
+                if snapshot or not self._video_url:
+                    return snapshot
+
         if self._video_url is None:
             if not self._device.has_subscription:
                 raise HomeAssistantError(
@@ -177,6 +209,7 @@ class RingCam(RingEntity[RingDoorBell], Camera):
 
         return image
 
+    @override
     async def handle_async_mjpeg_stream(
         self, request: web.Request
     ) -> web.StreamResponse | None:
@@ -198,6 +231,7 @@ class RingCam(RingEntity[RingDoorBell], Camera):
         finally:
             await stream.close()
 
+    @override
     async def async_handle_async_webrtc_offer(
         self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
     ) -> None:
@@ -223,6 +257,7 @@ class RingCam(RingEntity[RingDoorBell], Camera):
             offer_sdp, session_id, message_wrapper, keep_alive_timeout=None
         )
 
+    @override
     async def async_on_webrtc_candidate(
         self, session_id: str, candidate: RTCIceCandidateInit
     ) -> None:
@@ -240,12 +275,16 @@ class RingCam(RingEntity[RingDoorBell], Camera):
         )
 
     @callback
+    @override
     def close_webrtc_session(self, session_id: str) -> None:
         """Close a WebRTC session."""
         self._device.sync_close_webrtc_stream(session_id)
 
+    @override
     async def async_update(self) -> None:
         """Update camera entity and refresh attributes."""
+        if not isinstance(self._device, RingDoorBell):
+            return
         if (
             self._device.has_capability(MOTION_DETECTION_CAPABILITY)
             and self._attr_motion_detection_enabled != self._device.motion_detection
@@ -267,23 +306,25 @@ class RingCam(RingEntity[RingDoorBell], Camera):
         if self._last_video_id != self._last_event["id"]:
             self._images = {}
 
-        self._video_url = await self._async_get_video()
+        self._video_url = await self._async_get_video(self._device)
 
         self._last_video_id = self._last_event["id"]
         self._expires_at = FORCE_REFRESH_INTERVAL + utcnow
 
     @exception_wrap
-    async def _async_get_video(self) -> str | None:
+    async def _async_get_video(self, device: RingDoorBell) -> str | None:
         if TYPE_CHECKING:
             # _last_event is set before calling update so will never be None
             assert self._last_event
         event_id = self._last_event.get("id")
         assert event_id and isinstance(event_id, int)
-        return await self._device.async_recording_url(event_id)
+        return await device.async_recording_url(event_id)
 
     @exception_wrap
     async def _async_set_motion_detection_enabled(self, new_state: bool) -> None:
-        if not self._device.has_capability(MOTION_DETECTION_CAPABILITY):
+        if not isinstance(
+            self._device, RingDoorBell
+        ) or not self._device.has_capability(MOTION_DETECTION_CAPABILITY):
             _LOGGER.error(
                 "Entity %s does not have motion detection capability", self.entity_id
             )
@@ -293,10 +334,12 @@ class RingCam(RingEntity[RingDoorBell], Camera):
         self._attr_motion_detection_enabled = new_state
         self.async_write_ha_state()
 
+    @override
     async def async_enable_motion_detection(self) -> None:
         """Enable motion detection in the camera."""
         await self._async_set_motion_detection_enabled(True)
 
+    @override
     async def async_disable_motion_detection(self) -> None:
         """Disable motion detection in camera."""
         await self._async_set_motion_detection_enabled(False)

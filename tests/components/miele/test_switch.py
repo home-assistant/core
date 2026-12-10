@@ -4,18 +4,16 @@ from unittest.mock import MagicMock, Mock
 
 from aiohttp import ClientResponseError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from tests.common import MockConfigEntry, snapshot_platform
-
-TEST_PLATFORM = SWITCH_DOMAIN
-pytestmark = pytest.mark.parametrize("platforms", [(TEST_PLATFORM,)])
+pytestmark = pytest.mark.parametrize("platforms", [(Platform.SWITCH,)])
 
 ENTITY_ID = "switch.freezer_superfreezing"
 
@@ -57,8 +55,8 @@ async def test_switch_states_api_push(
 @pytest.mark.parametrize(
     ("service"),
     [
-        (SERVICE_TURN_ON),
-        (SERVICE_TURN_OFF),
+        (SwitchService.TURN_ON),
+        (SwitchService.TURN_OFF),
     ],
 )
 async def test_switching(
@@ -71,7 +69,7 @@ async def test_switching(
     """Test the switch can be turned on/off."""
 
     await hass.services.async_call(
-        TEST_PLATFORM, service, {ATTR_ENTITY_ID: entity}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity}, blocking=True
     )
     mock_miele_client.send_action.assert_called_once()
 
@@ -87,8 +85,8 @@ async def test_switching(
 @pytest.mark.parametrize(
     ("service"),
     [
-        (SERVICE_TURN_ON),
-        (SERVICE_TURN_OFF),
+        (SwitchService.TURN_ON),
+        (SwitchService.TURN_OFF),
     ],
 )
 async def test_api_failure(
@@ -103,6 +101,6 @@ async def test_api_failure(
 
     with pytest.raises(HomeAssistantError, match=f"Failed to set state for {entity}"):
         await hass.services.async_call(
-            TEST_PLATFORM, service, {ATTR_ENTITY_ID: entity}, blocking=True
+            SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity}, blocking=True
         )
     mock_miele_client.send_action.assert_called_once()

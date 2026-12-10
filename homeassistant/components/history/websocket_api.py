@@ -1,7 +1,5 @@
 """Websocket API for the history integration."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -9,8 +7,10 @@ from datetime import datetime as dt, timedelta
 import logging
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 
+from homeassistant.auth.permissions import filter_entity_ids_by_permission
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.components.recorder import get_instance, history
 from homeassistant.components.websocket_api import ActiveConnection, messages
@@ -26,6 +26,7 @@ from homeassistant.core import (
     EventStateChangedData,
     HomeAssistant,
     State,
+    async_noop,
     callback,
     is_callback,
     valid_entity_id,
@@ -95,14 +96,14 @@ def _ws_get_significant_states(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "history/history_during_period",
-        vol.Required("start_time"): str,
-        vol.Optional("end_time"): str,
-        vol.Required("entity_ids"): [str],
-        vol.Optional("include_start_time_state", default=True): bool,
-        vol.Optional("significant_changes_only", default=True): bool,
-        vol.Optional("minimal_response", default=False): bool,
-        vol.Optional("no_attributes", default=False): bool,
+        probatio.Required("type"): "history/history_during_period",
+        probatio.Required("start_time"): str,
+        probatio.Optional("end_time"): str,
+        probatio.Required("entity_ids"): [str],
+        probatio.Optional("include_start_time_state", default=True): bool,
+        probatio.Optional("significant_changes_only", default=True): bool,
+        probatio.Optional("minimal_response", default=False): bool,
+        probatio.Optional("no_attributes", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -137,6 +138,13 @@ async def ws_get_history_during_period(
         if not hass.states.get(entity_id) and not valid_entity_id(entity_id):
             connection.send_error(msg["id"], "invalid_entity_ids", "Invalid entity_ids")
             return
+
+    entity_ids = filter_entity_ids_by_permission(
+        connection.user, entity_ids, POLICY_READ
+    )
+    if not entity_ids:
+        connection.send_result(msg["id"], {})
+        return
 
     include_start_time_state = msg["include_start_time_state"]
     no_attributes = msg["no_attributes"]
@@ -220,37 +228,41 @@ def _generate_historical_response(
     msg_id: int,
     start_time: dt,
     end_time: dt,
-    entity_ids: list[str] | None,
+    entity_ids: list[str],
     include_start_time_state: bool,
     significant_changes_only: bool,
     minimal_response: bool,
     no_attributes: bool,
     send_empty: bool,
 ) -> tuple[float, dt | None, bytes | None]:
-    """Generate a historical response."""
-    states = cast(
-        dict[str, list[dict[str, Any]]],
-        history.get_significant_states(
-            hass,
-            start_time,
-            end_time,
-            entity_ids,
-            None,
-            include_start_time_state,
-            significant_changes_only,
-            minimal_response,
-            no_attributes,
-            True,
-        ),
+    """Generate a historical response.
+
+    Each entity's states are serialized as soon as they are complete, so the
+    states of all entities are never kept as Python objects at the same time.
+    """
+
+    def _serialize(
+        entity_id: str, state_list: list[dict[str, Any]]
+    ) -> tuple[float, bytes]:
+        return (
+            cast(float, state_list[-1][COMPRESSED_STATE_LAST_UPDATED]),
+            b"%b:%b" % (json_bytes(entity_id), json_bytes(state_list)),
+        )
+
+    serialized_states = history.get_significant_states_serialized(
+        hass,
+        start_time,
+        end_time,
+        entity_ids,
+        include_start_time_state,
+        significant_changes_only,
+        minimal_response,
+        no_attributes,
+        _serialize,
     )
-    last_time_ts = 0.0
-    for state_list in states.values():
-        if (
-            state_list
-            and (state_last_time := state_list[-1][COMPRESSED_STATE_LAST_UPDATED])
-            > last_time_ts
-        ):
-            last_time_ts = cast(float, state_last_time)
+    last_time_ts = max(
+        (state_last_time for state_last_time, _ in serialized_states), default=0.0
+    )
 
     if last_time_ts == 0:
         # If we did not send any states ever, we need to send an empty response
@@ -265,7 +277,15 @@ def _generate_historical_response(
     return (
         last_time_ts,
         last_time_dt,
-        _generate_websocket_response(msg_id, start_time, last_time_dt, states),
+        messages.construct_event_message(
+            msg_id,
+            b'{"states":{%b},"start_time":%b,"end_time":%b}'
+            % (
+                b",".join(states for _, states in serialized_states),
+                json_bytes(start_time.timestamp()),
+                json_bytes(last_time_dt.timestamp()),
+            ),
+        ),
     )
 
 
@@ -275,7 +295,7 @@ async def _async_send_historical_states(
     msg_id: int,
     start_time: dt,
     end_time: dt,
-    entity_ids: list[str] | None,
+    entity_ids: list[str],
     include_start_time_state: bool,
     significant_changes_only: bool,
     minimal_response: bool,
@@ -401,14 +421,14 @@ def _async_subscribe_events(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "history/stream",
-        vol.Required("start_time"): str,
-        vol.Optional("end_time"): str,
-        vol.Required("entity_ids"): [str],
-        vol.Optional("include_start_time_state", default=True): bool,
-        vol.Optional("significant_changes_only", default=True): bool,
-        vol.Optional("minimal_response", default=False): bool,
-        vol.Optional("no_attributes", default=False): bool,
+        probatio.Required("type"): "history/stream",
+        probatio.Required("start_time"): str,
+        probatio.Optional("end_time"): str,
+        probatio.Required("entity_ids"): [str],
+        probatio.Optional("include_start_time_state", default=True): bool,
+        probatio.Optional("significant_changes_only", default=True): bool,
+        probatio.Optional("minimal_response", default=False): bool,
+        probatio.Optional("no_attributes", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -444,6 +464,13 @@ async def ws_stream(
             connection.send_error(msg["id"], "invalid_entity_ids", "Invalid entity_ids")
             return
 
+    entity_ids = filter_entity_ids_by_permission(
+        connection.user, entity_ids, POLICY_READ
+    )
+    if not entity_ids:
+        _async_send_empty_response(connection, msg_id, start_time, end_time)
+        return
+
     include_start_time_state = msg["include_start_time_state"]
     significant_changes_only = msg["significant_changes_only"]
     no_attributes = msg["no_attributes"]
@@ -460,7 +487,7 @@ async def ws_stream(
             _async_send_empty_response(connection, msg_id, start_time, end_time)
             return
 
-        connection.subscriptions[msg_id] = callback(lambda: None)
+        connection.subscriptions[msg_id] = async_noop
         connection.send_result(msg_id)
         await _async_send_historical_states(
             hass,

@@ -5,19 +5,14 @@ from unittest.mock import AsyncMock
 from aiohttp import ClientError
 from nice_go import ApiError, AuthFailedError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry
 
 
 async def test_turn_on(
@@ -27,8 +22,8 @@ async def test_turn_on(
     await setup_integration(hass, mock_config_entry, [Platform.SWITCH])
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.test_garage_1_vacation_mode"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
         blocking=True,
     )
     mock_nice_go.vacation_mode_on.assert_called_once_with("1")
@@ -41,8 +36,8 @@ async def test_turn_off(
     await setup_integration(hass, mock_config_entry, [Platform.SWITCH])
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.test_garage_2_vacation_mode"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
         blocking=True,
     )
     mock_nice_go.vacation_mode_off.assert_called_once_with("2")
@@ -52,13 +47,13 @@ async def test_turn_off(
     ("action", "error", "entity_id", "expected_error"),
     [
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             ApiError,
             "switch.test_garage_1_vacation_mode",
             "Error while turning off the switch",
         ),
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             ClientError,
             "switch.test_garage_2_vacation_mode",
             "Error while turning on the switch",
@@ -85,7 +80,7 @@ async def test_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             action,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -95,7 +90,7 @@ async def test_auth_failed_error(
     mock_nice_go: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that if an auth failed error occurs, the integration attempts a token refresh and a retry before throwing an error."""
+    """Test auth failure triggers token refresh and retry."""
 
     await setup_integration(hass, mock_config_entry, [Platform.SWITCH])
 
@@ -119,8 +114,8 @@ async def test_auth_failed_error(
     with pytest.raises(HomeAssistantError, match="Error while turning on the switch"):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.test_garage_1_vacation_mode"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
             blocking=True,
         )
 
@@ -130,8 +125,8 @@ async def test_auth_failed_error(
     with pytest.raises(HomeAssistantError, match="Error while turning off the switch"):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.test_garage_2_vacation_mode"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
             blocking=True,
         )
 
@@ -142,8 +137,8 @@ async def test_auth_failed_error(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.test_garage_1_vacation_mode"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
         blocking=True,
     )
 
@@ -155,16 +150,16 @@ async def test_auth_failed_error(
     with pytest.raises(HomeAssistantError, match="Error while turning on the switch"):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.test_garage_1_vacation_mode"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.test_garage_1_vacation_mode"},
             blocking=True,
         )
 
     with pytest.raises(HomeAssistantError, match="Error while turning off the switch"):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.test_garage_2_vacation_mode"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.test_garage_2_vacation_mode"},
             blocking=True,
         )
 

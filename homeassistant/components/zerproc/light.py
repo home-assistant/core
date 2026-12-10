@@ -1,19 +1,13 @@
 """Zerproc light platform."""
-
-from __future__ import annotations
+# pylint: disable=home-assistant-use-runtime-data  # Uses legacy hass.data[DOMAIN] pattern
 
 from datetime import timedelta
 import logging
-from typing import Any
+from typing import Any, override
 
 import pyzerproc
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
@@ -96,6 +90,7 @@ class ZerprocLight(LightEntity):
             name=light.name,
         )
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Run when entity about to be added to hass."""
         self.async_on_remove(
@@ -106,6 +101,7 @@ class ZerprocLight(LightEntity):
         """Run on EVENT_HOMEASSISTANT_STOP."""
         await self.async_will_remove_from_hass()
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Run when entity will be removed from hass."""
         try:
@@ -115,14 +111,18 @@ class ZerprocLight(LightEntity):
                 "Exception disconnecting from %s", self._light.address, exc_info=True
             )
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
-        if ATTR_BRIGHTNESS in kwargs or ATTR_HS_COLOR in kwargs:
+        if (
+            LightServiceArgument.BRIGHTNESS in kwargs
+            or LightServiceArgument.HS_COLOR in kwargs
+        ):
             default_hs = (0, 0) if self.hs_color is None else self.hs_color
-            hue_sat = kwargs.get(ATTR_HS_COLOR, default_hs)
+            hue_sat = kwargs.get(LightServiceArgument.HS_COLOR, default_hs)
 
             default_brightness = 255 if self.brightness is None else self.brightness
-            brightness = kwargs.get(ATTR_BRIGHTNESS, default_brightness)
+            brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, default_brightness)
 
             rgb = color_util.color_hsv_to_RGB(
                 hue_sat[0], hue_sat[1], brightness / 255 * 100
@@ -131,6 +131,7 @@ class ZerprocLight(LightEntity):
         else:
             await self._light.turn_on()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the light to turn off."""
         await self._light.turn_off()
@@ -152,4 +153,4 @@ class ZerprocLight(LightEntity):
         self._attr_is_on = state.is_on
         hsv = color_util.color_RGB_to_hsv(*state.color)
         self._attr_hs_color = hsv[:2]
-        self._attr_brightness = int(round((hsv[2] / 100) * 255))
+        self._attr_brightness = round((hsv[2] / 100) * 255)

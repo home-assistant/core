@@ -3,59 +3,30 @@
 from http import HTTPStatus
 from unittest.mock import patch
 
+import probatio
 import pytest
-import voluptuous as vol
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_EPISODE,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_TRACK,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
-    SERVICE_JOIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_UNJOIN,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     RepeatMode,
     is_on,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PLAY_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_OFF,
     STATE_PAUSED,
     STATE_PLAYING,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import DATA_CLIENTSESSION, _make_key
 from homeassistant.setup import async_setup_component
-
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
 
 TEST_ENTITY_ID = "media_player.walkman"
 
@@ -89,27 +60,27 @@ async def test_source_select(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "dvd"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) == "dvd"
 
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_INPUT_SOURCE: None},
+            MediaPlayerService.SELECT_SOURCE,
+            {TargetKey.ENTITY_ID: entity_id, MediaPlayerServiceArgument.SOURCE: None},
             blocking=True,
         )
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "dvd"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) == "dvd"
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_INPUT_SOURCE: "xbox"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: entity_id, MediaPlayerServiceArgument.SOURCE: "xbox"},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "xbox"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) == "xbox"
 
 
 async def test_repeat_set(hass: HomeAssistant) -> None:
@@ -121,17 +92,26 @@ async def test_repeat_set(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_MEDIA_REPEAT) == RepeatMode.OFF
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_REPEAT)
+        == RepeatMode.OFF
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: entity_id, ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+        MediaPlayerService.REPEAT_SET,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_MEDIA_REPEAT) == RepeatMode.ALL
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_REPEAT)
+        == RepeatMode.ALL
+    )
 
 
 async def test_clear_playlist(hass: HomeAssistant) -> None:
@@ -146,8 +126,8 @@ async def test_clear_playlist(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_CLEAR_PLAYLIST,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.CLEAR_PLAYLIST,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -163,72 +143,102 @@ async def test_volume_services(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == 1.0
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) == 1.0
+    )
 
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_VOLUME_SET,
-            {ATTR_ENTITY_ID: TEST_ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: None},
+            MediaPlayerService.VOLUME_SET,
+            {
+                TargetKey.ENTITY_ID: TEST_ENTITY_ID,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: None,
+            },
             blocking=True,
         )
 
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == 1.0
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) == 1.0
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {
+            TargetKey.ENTITY_ID: TEST_ENTITY_ID,
+            MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == 0.5
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) == 0.5
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_DOWN,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.VOLUME_DOWN,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == 0.4
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) == 0.4
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_UP,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.VOLUME_UP,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == 0.5
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) == 0.5
+    )
 
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_MUTED) is False
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED)
+        is False
+    )
 
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_VOLUME_MUTE,
-            {ATTR_ENTITY_ID: TEST_ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: None},
+            MediaPlayerService.VOLUME_MUTE,
+            {
+                TargetKey.ENTITY_ID: TEST_ENTITY_ID,
+                MediaPlayerServiceArgument.IS_VOLUME_MUTED: None,
+            },
             blocking=True,
         )
 
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_MUTED) is False
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED)
+        is False
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: TEST_ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
 
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_MUTED) is True
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED) is True
+    )
 
 
 async def test_turning_off_and_on(hass: HomeAssistant) -> None:
@@ -243,8 +253,8 @@ async def test_turning_off_and_on(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -254,8 +264,8 @@ async def test_turning_off_and_on(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -265,8 +275,8 @@ async def test_turning_off_and_on(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_TOGGLE,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.TOGGLE,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -287,8 +297,8 @@ async def test_playing_pausing(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_PAUSE,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.MEDIA_PAUSE,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -297,8 +307,8 @@ async def test_playing_pausing(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_PLAY_PAUSE,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY_PAUSE,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -307,8 +317,8 @@ async def test_playing_pausing(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_PLAY_PAUSE,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY_PAUSE,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -317,8 +327,8 @@ async def test_playing_pausing(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -334,37 +344,37 @@ async def test_prev_next_track(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_TRACK) == 1
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TRACK) == 1
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_NEXT_TRACK,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.MEDIA_NEXT_TRACK,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_TRACK) == 2
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TRACK) == 2
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_NEXT_TRACK,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.MEDIA_NEXT_TRACK,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_TRACK) == 3
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TRACK) == 3
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_PREVIOUS_TRACK,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(TEST_ENTITY_ID)
-    assert state.attributes.get(ATTR_MEDIA_TRACK) == 2
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TRACK) == 2
 
     assert await async_setup_component(
         hass, MP_DOMAIN, {"media_player": {"platform": "demo"}}
@@ -373,27 +383,27 @@ async def test_prev_next_track(hass: HomeAssistant) -> None:
 
     ent_id = "media_player.lounge_room"
     state = hass.states.get(ent_id)
-    assert state.attributes.get(ATTR_MEDIA_EPISODE) == "1"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_EPISODE) == "1"
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_NEXT_TRACK,
-        {ATTR_ENTITY_ID: ent_id},
+        MediaPlayerService.MEDIA_NEXT_TRACK,
+        {TargetKey.ENTITY_ID: ent_id},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(ent_id)
-    assert state.attributes.get(ATTR_MEDIA_EPISODE) == "2"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_EPISODE) == "2"
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_PREVIOUS_TRACK,
-        {ATTR_ENTITY_ID: ent_id},
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+        {TargetKey.ENTITY_ID: ent_id},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(ent_id)
-    assert state.attributes.get(ATTR_MEDIA_EPISODE) == "1"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_EPISODE) == "1"
 
 
 async def test_play_media(hass: HomeAssistant) -> None:
@@ -407,33 +417,42 @@ async def test_play_media(hass: HomeAssistant) -> None:
     state = hass.states.get(ent_id)
     assert (
         MediaPlayerEntityFeature.PLAY_MEDIA
-        & state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        & state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         > 0
     )
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) is not None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
+        is not None
+    )
 
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_PLAY_MEDIA,
-            {ATTR_ENTITY_ID: ent_id, ATTR_MEDIA_CONTENT_ID: "some_id"},
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                TargetKey.ENTITY_ID: ent_id,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "some_id",
+            },
             blocking=True,
         )
     state = hass.states.get(ent_id)
     assert (
         MediaPlayerEntityFeature.PLAY_MEDIA
-        & state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        & state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         > 0
     )
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) != "some_id"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
+        != "some_id"
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ent_id,
-            ATTR_MEDIA_CONTENT_TYPE: "youtube",
-            ATTR_MEDIA_CONTENT_ID: "some_id",
+            TargetKey.ENTITY_ID: ent_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "youtube",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "some_id",
         },
         blocking=True,
     )
@@ -441,10 +460,13 @@ async def test_play_media(hass: HomeAssistant) -> None:
     state = hass.states.get(ent_id)
     assert (
         MediaPlayerEntityFeature.PLAY_MEDIA
-        & state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        & state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         > 0
     )
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) == "some_id"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
+        == "some_id"
+    )
 
 
 async def test_seek(hass: HomeAssistant, mock_media_seek) -> None:
@@ -456,16 +478,19 @@ async def test_seek(hass: HomeAssistant, mock_media_seek) -> None:
 
     ent_id = "media_player.living_room"
     state = hass.states.get(ent_id)
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & MediaPlayerEntityFeature.SEEK
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.SEEK
+    )
     assert not mock_media_seek.called
 
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_MEDIA_SEEK,
+            MediaPlayerService.MEDIA_SEEK,
             {
-                ATTR_ENTITY_ID: ent_id,
-                ATTR_MEDIA_SEEK_POSITION: None,
+                TargetKey.ENTITY_ID: ent_id,
+                MediaPlayerServiceArgument.SEEK_POSITION: None,
             },
             blocking=True,
         )
@@ -473,10 +498,10 @@ async def test_seek(hass: HomeAssistant, mock_media_seek) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_SEEK,
+        MediaPlayerService.MEDIA_SEEK,
         {
-            ATTR_ENTITY_ID: ent_id,
-            ATTR_MEDIA_SEEK_POSITION: 100,
+            TargetKey.ENTITY_ID: ent_id,
+            MediaPlayerServiceArgument.SEEK_POSITION: 100,
         },
         blocking=True,
     )
@@ -495,8 +520,8 @@ async def test_stop(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_STOP,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        MediaPlayerService.MEDIA_STOP,
+        {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -516,7 +541,7 @@ async def test_media_image_proxy(
     fake_picture_data = "test.test"
 
     class MockResponse:
-        """Test response."""
+        """Test response, usable as an async context manager."""
 
         def __init__(self) -> None:
             """Test response init."""
@@ -530,10 +555,18 @@ async def test_media_image_proxy(
         async def release(self):
             """Test response release."""
 
+        async def __aenter__(self):
+            """Enter the response context."""
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            """Release the response on exit."""
+            await self.release()
+
     class MockWebsession:
         """Test websession."""
 
-        async def get(self, url, **kwargs):
+        def get(self, url, **kwargs):
             """Test websession get."""
             return MockResponse()
 
@@ -545,7 +578,7 @@ async def test_media_image_proxy(
     state = hass.states.get(TEST_ENTITY_ID)
     assert state.state == STATE_PLAYING
     client = await hass_client()
-    req = await client.get(state.attributes.get(ATTR_ENTITY_PICTURE))
+    req = await client.get(state.attributes.get(EntityStateAttribute.ENTITY_PICTURE))
     assert req.status == HTTPStatus.OK
     assert await req.text() == fake_picture_data
 
@@ -560,14 +593,14 @@ async def test_grouping(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get(walkman)
-    assert state.attributes.get(ATTR_GROUP_MEMBERS) == []
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.GROUP_MEMBERS) == []
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_JOIN,
+        MediaPlayerService.JOIN,
         {
-            ATTR_ENTITY_ID: walkman,
-            ATTR_GROUP_MEMBERS: [
+            TargetKey.ENTITY_ID: walkman,
+            MediaPlayerServiceArgument.GROUP_MEMBERS: [
                 kitchen,
             ],
         },
@@ -575,17 +608,20 @@ async def test_grouping(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
     state = hass.states.get(walkman)
-    assert state.attributes.get(ATTR_GROUP_MEMBERS) == [walkman, kitchen]
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.GROUP_MEMBERS) == [
+        walkman,
+        kitchen,
+    ]
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_UNJOIN,
-        {ATTR_ENTITY_ID: walkman},
+        MediaPlayerService.UNJOIN,
+        {TargetKey.ENTITY_ID: walkman},
         blocking=True,
     )
     await hass.async_block_till_done()
     state = hass.states.get(walkman)
-    assert state.attributes.get(ATTR_GROUP_MEMBERS) == []
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.GROUP_MEMBERS) == []
 
 
 async def test_browse(
@@ -615,3 +651,31 @@ async def test_browse(
     assert msg["result"]["title"] == "media"
     assert msg["result"]["media_class"] == "directory"
     assert len(msg["result"]["children"])
+
+
+async def test_search(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test the media player search delegates to media source."""
+    entity = "media_player.browse"
+
+    await async_setup_component(hass, "media_source", {"media_source": {}})
+    assert await async_setup_component(
+        hass, MP_DOMAIN, {"media_player": {"platform": "demo"}}
+    )
+    await hass.async_block_till_done()
+
+    websocket_client = await hass_ws_client(hass)
+    await websocket_client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/search_media",
+            "entity_id": entity,
+            "search_query": "test",
+        }
+    )
+
+    msg = await websocket_client.receive_json()
+    assert msg["success"]
+    assert [item["title"] for item in msg["result"]["result"]] == ["test.mp3"]

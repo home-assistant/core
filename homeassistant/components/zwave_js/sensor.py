@@ -1,19 +1,19 @@
 """Representation of Z-Wave sensors."""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any, cast
+from typing import Any, cast, override
 
-import voluptuous as vol
-from zwave_js_server.const import CommandClass, RssiError
+from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass, RssiError
 from zwave_js_server.const.command_class.energy_production import (
     CC_SPECIFIC_PARAMETER,
     CC_SPECIFIC_SCALE as ENERGY_PRODUCTION_CC_SPECIFIC_SCALE,
     EnergyProductionParameter,
     PowerScale,
+    TodaysProductionScale,
+    TotalProductionScale,
+    TotalTimeScale,
 )
 from zwave_js_server.const.command_class.meter import (
     CC_SPECIFIC_METER_TYPE,
@@ -22,13 +22,32 @@ from zwave_js_server.const.command_class.meter import (
     RESET_METER_OPTION_TYPE,
     VALUE_PROPERTY,
     ElectricScale,
+    GasScale,
     MeterType,
+    WaterScale,
 )
 from zwave_js_server.const.command_class.multilevel_sensor import (
     CC_SPECIFIC_SCALE as MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
     CC_SPECIFIC_SENSOR_TYPE,
+    HUMIDITY_SENSORS,
+    ILLUMINANCE_SENSORS,
+    SIGNAL_STRENGTH_SENSORS,
     TEMPERATURE_SENSORS,
+    AirPressureScale,
+    BloodPressureScale,
+    CarbonDioxideLevelScale,
+    CarbonMonoxideLevelScale,
+    CurrentScale,
+    HumidityScale,
+    IlluminanceScale,
+    MultilevelSensorType,
+    PowerScale as MultilevelSensorPowerScale,
+    PressureScale,
+    RfSignalStrengthScale,
     TemperatureScale,
+    UltravioletScale,
+    VoltageScale,
+    WaterOxidationReductionPotentialScale,
 )
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
@@ -59,11 +78,8 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    CONCENTRATION_PARTS_PER_MILLION,
     LIGHT_LUX,
-    PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     UV_INDEX,
     EntityCategory,
@@ -73,53 +89,38 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfPower,
     UnitOfPressure,
+    UnitOfRatio,
     UnitOfTemperature,
     UnitOfTime,
+    UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_platform
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import UNDEFINED, StateType
+from homeassistant.helpers.typing import StateType, Undefined
 
 from .binary_sensor import is_valid_notification_binary_sensor
 from .const import (
     ATTR_METER_TYPE,
     ATTR_METER_TYPE_NAME,
     ATTR_VALUE,
+    BASIC_TARGET_VALUE_SCHEMA,
     DOMAIN,
-    ENTITY_DESC_KEY_BATTERY_LIST_STATE,
-    ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-    ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
     ENTITY_DESC_KEY_CO,
-    ENTITY_DESC_KEY_CO2,
-    ENTITY_DESC_KEY_CURRENT,
     ENTITY_DESC_KEY_ENERGY_MEASUREMENT,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-    ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
-    ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING,
     ENTITY_DESC_KEY_HUMIDITY,
     ENTITY_DESC_KEY_ILLUMINANCE,
     ENTITY_DESC_KEY_MEASUREMENT,
-    ENTITY_DESC_KEY_POWER,
-    ENTITY_DESC_KEY_POWER_FACTOR,
-    ENTITY_DESC_KEY_PRESSURE,
     ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-    ENTITY_DESC_KEY_TARGET_TEMPERATURE,
     ENTITY_DESC_KEY_TOTAL_INCREASING,
-    ENTITY_DESC_KEY_UV_INDEX,
-    ENTITY_DESC_KEY_VOLTAGE,
     LOGGER,
-    SERVICE_RESET_METER,
 )
 from .discovery_data_template import (
     NumericSensorDataTemplate,
     NumericSensorDataTemplateData,
 )
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
-from .helpers import get_device_info, get_valueless_base_unique_id
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity, ZWaveNodeBaseEntity
 from .migrate import async_migrate_statistics_sensors
 from .models import (
     NewZWaveDiscoverySchema,
@@ -132,187 +133,8 @@ from .models import (
 PARALLEL_UPDATES = 0
 
 
-# These descriptions should have a non None unit of measurement.
-ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] = {
-    (ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY, PERCENTAGE): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-        entity_registry_enabled_default=False,
-    ),
-    (
-        ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
-        UnitOfTemperature.CELSIUS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        entity_registry_enabled_default=False,
-    ),
-    (ENTITY_DESC_KEY_CURRENT, UnitOfElectricCurrent.AMPERE): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_CURRENT,
-        device_class=SensorDeviceClass.CURRENT,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
-    ),
-    (ENTITY_DESC_KEY_VOLTAGE, UnitOfElectricPotential.VOLT): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_VOLTAGE,
-        device_class=SensorDeviceClass.VOLTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
-    ),
-    (
-        ENTITY_DESC_KEY_VOLTAGE,
-        UnitOfElectricPotential.MILLIVOLT,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_VOLTAGE,
-        device_class=SensorDeviceClass.VOLTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING,
-        UnitOfEnergy.KILO_WATT_HOUR,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING,
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-    ),
-    (ENTITY_DESC_KEY_POWER, UnitOfPower.WATT): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_POWER,
-        device_class=SensorDeviceClass.POWER,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPower.WATT,
-    ),
-    (ENTITY_DESC_KEY_POWER_FACTOR, PERCENTAGE): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_POWER_FACTOR,
-        device_class=SensorDeviceClass.POWER_FACTOR,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-    ),
-    (ENTITY_DESC_KEY_CO, CONCENTRATION_PARTS_PER_MILLION): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_CO,
-        device_class=SensorDeviceClass.CO,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
-    ),
-    (ENTITY_DESC_KEY_CO2, CONCENTRATION_PARTS_PER_MILLION): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_CO2,
-        device_class=SensorDeviceClass.CO2,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
-    ),
-    (ENTITY_DESC_KEY_HUMIDITY, PERCENTAGE): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_HUMIDITY,
-        device_class=SensorDeviceClass.HUMIDITY,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-    ),
-    (ENTITY_DESC_KEY_ILLUMINANCE, LIGHT_LUX): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ILLUMINANCE,
-        device_class=SensorDeviceClass.ILLUMINANCE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=LIGHT_LUX,
-    ),
-    (ENTITY_DESC_KEY_PRESSURE, UnitOfPressure.KPA): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_PRESSURE,
-        device_class=SensorDeviceClass.PRESSURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPressure.KPA,
-    ),
-    (ENTITY_DESC_KEY_PRESSURE, UnitOfPressure.PSI): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_PRESSURE,
-        device_class=SensorDeviceClass.PRESSURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPressure.PSI,
-    ),
-    (ENTITY_DESC_KEY_PRESSURE, UnitOfPressure.INHG): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_PRESSURE,
-        device_class=SensorDeviceClass.PRESSURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPressure.INHG,
-    ),
-    (ENTITY_DESC_KEY_PRESSURE, UnitOfPressure.MMHG): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_PRESSURE,
-        device_class=SensorDeviceClass.PRESSURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPressure.MMHG,
-    ),
-    (
-        ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-        SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-    ),
-    (
-        ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        UnitOfTemperature.CELSIUS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-    ),
-    (
-        ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        UnitOfTemperature.FAHRENHEIT,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        UnitOfTime.SECONDS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        name="Energy production time",
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
-    ),
-    (ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME, UnitOfTime.HOURS): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.HOURS,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-        UnitOfEnergy.WATT_HOUR,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
-        name="Energy production today",
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
-    ),
-    (
-        ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
-        UnitOfEnergy.WATT_HOUR,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL,
-        name="Energy production total",
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
-    ),
-}
-
 # These descriptions are without unit of measurement.
 ENTITY_DESCRIPTION_KEY_MAP = {
-    ENTITY_DESC_KEY_BATTERY_LIST_STATE: SensorEntityDescription(
-        key=ENTITY_DESC_KEY_BATTERY_LIST_STATE,
-        device_class=SensorDeviceClass.ENUM,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
     ENTITY_DESC_KEY_CO: SensorEntityDescription(
         key=ENTITY_DESC_KEY_CO,
         state_class=SensorStateClass.MEASUREMENT,
@@ -329,10 +151,6 @@ ENTITY_DESCRIPTION_KEY_MAP = {
         key=ENTITY_DESC_KEY_ILLUMINANCE,
         state_class=SensorStateClass.MEASUREMENT,
     ),
-    ENTITY_DESC_KEY_POWER_FACTOR: SensorEntityDescription(
-        key=ENTITY_DESC_KEY_POWER_FACTOR,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
     ENTITY_DESC_KEY_SIGNAL_STRENGTH: SensorEntityDescription(
         key=ENTITY_DESC_KEY_SIGNAL_STRENGTH,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -346,11 +164,6 @@ ENTITY_DESCRIPTION_KEY_MAP = {
     ENTITY_DESC_KEY_TOTAL_INCREASING: SensorEntityDescription(
         key=ENTITY_DESC_KEY_TOTAL_INCREASING,
         state_class=SensorStateClass.TOTAL_INCREASING,
-    ),
-    ENTITY_DESC_KEY_UV_INDEX: SensorEntityDescription(
-        key=ENTITY_DESC_KEY_UV_INDEX,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UV_INDEX,
     ),
 }
 
@@ -552,7 +365,6 @@ ENTITY_DESCRIPTION_NODE_STATISTICS_LIST = [
     ),
     ZWaveJSStatisticsSensorEntityDescription(
         key="rssi",
-        translation_key="signal_strength",
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         state_class=SensorStateClass.MEASUREMENT,
@@ -561,7 +373,6 @@ ENTITY_DESCRIPTION_NODE_STATISTICS_LIST = [
         key="last_seen",
         translation_key="last_seen",
         device_class=SensorDeviceClass.TIMESTAMP,
-        entity_registry_enabled_default=False,
     ),
 ]
 
@@ -581,15 +392,10 @@ def get_entity_description(
     data: NumericSensorDataTemplateData,
 ) -> SensorEntityDescription:
     """Return the entity description for the given data."""
-    data_description_key = data.entity_description_key or ""
-    data_unit = data.unit_of_measurement or ""
-    return ENTITY_DESCRIPTION_KEY_UNIT_MAP.get(
-        (data_description_key, data_unit),
-        ENTITY_DESCRIPTION_KEY_MAP.get(
-            data_description_key,
-            SensorEntityDescription(
-                key="base_sensor", native_unit_of_measurement=data.unit_of_measurement
-            ),
+    return ENTITY_DESCRIPTION_KEY_MAP.get(
+        data.entity_description_key or "",
+        SensorEntityDescription(
+            key="base_sensor", native_unit_of_measurement=data.unit_of_measurement
         ),
     )
 
@@ -607,6 +413,10 @@ async def async_setup_entry(
     @callback
     def async_add_sensor(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Sensor."""
+        if isinstance(info, NewZwaveDiscoveryInfo):
+            async_add_entities([info.entity_class(config_entry, driver, info)])
+            return
+
         entities: list[ZWaveBaseEntity] = []
 
         if info.platform_data:
@@ -616,13 +426,7 @@ async def async_setup_entry(
 
         entity_description = get_entity_description(data)
 
-        if isinstance(info, NewZwaveDiscoveryInfo) and (
-            entity_class := info.entity_class
-        ) in (NewZWaveNumericSensor, NewZWaveMeterSensor):
-            entities.append(entity_class(config_entry, driver, info))
-        elif isinstance(info, NewZwaveDiscoveryInfo):
-            pass  # other entity classes are not migrated yet
-        elif info.platform_hint == "numeric_sensor":
+        if info.platform_hint == "numeric_sensor":
             entities.append(
                 ZWaveNumericSensor(
                     config_entry,
@@ -633,13 +437,10 @@ async def async_setup_entry(
                 )
             )
         elif info.platform_hint == "notification":
-            # prevent duplicate entities for values that are already represented as binary sensors
+            # prevent duplicate entities for values that are
+            # already represented as binary sensors
             if is_valid_notification_binary_sensor(info):
                 return
-            entities.append(
-                ZWaveListSensor(config_entry, driver, info, entity_description)
-            )
-        elif info.platform_hint == "list":
             entities.append(
                 ZWaveListSensor(config_entry, driver, info, entity_description)
             )
@@ -648,10 +449,6 @@ async def async_setup_entry(
                 ZWaveConfigParameterSensor(
                     config_entry, driver, info, entity_description
                 )
-            )
-        elif info.platform_hint == "meter":
-            entities.append(
-                ZWaveMeterSensor(config_entry, driver, info, entity_description)
             )
         else:
             entities.append(ZwaveSensor(config_entry, driver, info, entity_description))
@@ -727,16 +524,6 @@ async def async_setup_entry(
         )
     )
 
-    platform = entity_platform.async_get_current_platform()
-    platform.async_register_entity_service(
-        SERVICE_RESET_METER,
-        {
-            vol.Optional(ATTR_METER_TYPE): vol.Coerce(int),
-            vol.Optional(ATTR_VALUE): vol.Coerce(int),
-        },
-        "async_reset_meter",
-    )
-
 
 class ZwaveSensor(ZWaveBaseEntity, SensorEntity):
     """Basic Representation of a Z-Wave sensor."""
@@ -756,10 +543,11 @@ class ZwaveSensor(ZWaveBaseEntity, SensorEntity):
 
         # Entity class attributes
         self._attr_force_update = True
-        if not entity_description.name or entity_description.name is UNDEFINED:
+        if not entity_description.name or entity_description.name is Undefined:
             self._attr_name = self.generate_name(include_value_name=True)
 
     @property
+    @override
     def native_value(self) -> StateType:
         """Return state of the sensor."""
         key = str(self.info.primary_value.value)
@@ -768,6 +556,7 @@ class ZwaveSensor(ZWaveBaseEntity, SensorEntity):
         return str(self.info.primary_value.metadata.states[key])
 
     @property
+    @override
     def native_unit_of_measurement(self) -> str | None:
         """Return unit of measurement the value is expressed in."""
         if (unit := super().native_unit_of_measurement) is not None:
@@ -780,24 +569,8 @@ class ZwaveSensor(ZWaveBaseEntity, SensorEntity):
 class ZWaveNumericSensor(ZwaveSensor):
     """Representation of a Z-Wave Numeric sensor."""
 
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-        entity_description: SensorEntityDescription,
-        unit_of_measurement: str | None = None,
-    ) -> None:
-        """Initialize a ZWaveBasicSensor entity."""
-        super().__init__(
-            config_entry, driver, info, entity_description, unit_of_measurement
-        )
-        if self.info.primary_value.command_class == CommandClass.BASIC:
-            self._attr_name = self.generate_name(
-                include_value_name=True, alternate_value_name="Basic"
-            )
-
     @callback
+    @override
     def on_value_update(self) -> None:
         """Handle scale changes for this value on value updated event."""
         data = NumericSensorDataTemplate().resolve_data(self.info.primary_value)
@@ -805,6 +578,7 @@ class ZWaveNumericSensor(ZwaveSensor):
         self._attr_native_unit_of_measurement = data.unit_of_measurement
 
     @property
+    @override
     def native_value(self) -> float | None:
         """Return state of the sensor."""
         if self.info.primary_value.value is None:
@@ -819,14 +593,14 @@ class NewZWaveNumericSensor(ZWaveBaseEntity, SensorEntity):
 
     def __init__(
         self,
-        config_entry: ConfigEntry,
+        config_entry: ZwaveJSConfigEntry,
         driver: Driver,
         info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
         entity_description = info.entity_description
-        if not entity_description.name or entity_description.name is UNDEFINED:
+        if not entity_description.name or entity_description.name is Undefined:
             self._attr_name = self.generate_name(include_value_name=True)
         self._scale_type = self._get_scale_type()
 
@@ -853,14 +627,24 @@ class NewZWaveNumericSensor(ZWaveBaseEntity, SensorEntity):
         return scale_type
 
     @callback
+    @override
     def on_value_update(self) -> None:
-        """Handle scale changes for this value on value updated event."""
-        # TODO: Try to limit this to metadata updated event.  # pylint: disable=fixme
-        scale_type = self._get_scale_type()
-        if scale_type is not self._scale_type:
-            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+        """Rediscover the entity when the scale has changed."""
+        # Wait for the value update that follows the scale's metadata update,
+        # so the rediscovered entity doesn't report the old value in the new scale.
+        # The eagerly started task removes this entity before its state is written.
+        if self._get_scale_type() is not self._scale_type:
+            LOGGER.debug(
+                "[%s] Scale changed for %s, removing for rediscovery",
+                self.entity_id,
+                self.info.primary_value.value_id,
+            )
+            self.config_entry.async_create_task(
+                self.hass, self._async_remove_and_rediscover(self.info.primary_value)
+            )
 
     @property
+    @override
     def native_value(self) -> float | None:
         """Return state of the sensor."""
         if self.info.primary_value.value is None:
@@ -868,50 +652,11 @@ class NewZWaveNumericSensor(ZWaveBaseEntity, SensorEntity):
         return float(self.info.primary_value.value)
 
 
-class ZWaveMeterSensor(ZWaveNumericSensor):
-    """Representation of a Z-Wave Meter CC sensor."""
-
-    @property
-    def extra_state_attributes(self) -> Mapping[str, int | str] | None:
-        """Return extra state attributes."""
-        meter_type = get_meter_type(self.info.primary_value)
-        return {
-            ATTR_METER_TYPE: meter_type.value,
-            ATTR_METER_TYPE_NAME: meter_type.name,
-        }
-
-    async def async_reset_meter(
-        self, meter_type: int | None = None, value: int | None = None
-    ) -> None:
-        """Reset meter(s) on device."""
-        node = self.info.node
-        endpoint = self.info.primary_value.endpoint or 0
-        options = {}
-        if meter_type is not None:
-            options[RESET_METER_OPTION_TYPE] = meter_type
-        if value is not None:
-            options[RESET_METER_OPTION_TARGET_VALUE] = value
-        args = [options] if options else []
-        try:
-            await node.endpoints[endpoint].async_invoke_cc_api(
-                CommandClass.METER, "reset", *args, wait_for_result=False
-            )
-        except BaseZwaveJSServerError as err:
-            raise HomeAssistantError(
-                f"Failed to reset meters on node {node} endpoint {endpoint}: {err}"
-            ) from err
-        LOGGER.debug(
-            "Meters on node %s endpoint %s reset with the following options: %s",
-            node,
-            endpoint,
-            options,
-        )
-
-
 class NewZWaveMeterSensor(NewZWaveNumericSensor):
     """Representation of a Z-Wave Meter CC sensor."""
 
     @property
+    @override
     def extra_state_attributes(self) -> Mapping[str, int | str] | None:
         """Return extra state attributes."""
         meter_type = get_meter_type(self.info.primary_value)
@@ -976,24 +721,91 @@ class ZWaveListSensor(ZwaveSensor):
                     or info.primary_value.property_name
                 )
             )
-        else:
-            self._attr_name = self.generate_name(
-                alternate_value_name=info.primary_value.property_name,
-                additional_info=[info.primary_value.property_key_name],
-            )
         if self.info.primary_value.metadata.states:
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = list(info.primary_value.metadata.states.values())
 
     @callback
+    @override
     def should_rediscover_on_metadata_update(self) -> bool:
-        """Check if metadata states have changed."""
+        """Check if metadata states have changed.
+
+        Whether the sensor is an enum sensor is decided when it is created.
+        A config update can add or remove states at runtime, so the entity is
+        then removed and added again as an enum or a plain sensor.
+        """
         return list(self.info.primary_value.metadata.states.values()) != (
-            self._attr_options or []
+            self.options or []
         )
 
     @property
+    @override
+    def native_value(self) -> StateType:
+        """Return state of the sensor."""
+        value = super().native_value
+        if (options := self.options) is not None and value not in options:
+            # An enum sensor can't show a value the metadata has no state for.
+            # The raw value is still in the 'value' attribute.
+            return None
+        return value
+
+    @property
+    @override
     def extra_state_attributes(self) -> dict[str, str] | None:
+        """Return the device specific state attributes."""
+        if (value := self.info.primary_value.value) is None:
+            return None
+        # add the value's int value as property for multi-value (list) items
+        return {ATTR_VALUE: value}
+
+
+class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
+    """Representation of a Z-Wave enum sensor with options from metadata states."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_force_update = True
+    _attr_options: list[str]
+
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(config_entry, driver, info)
+        entity_description = info.entity_description
+        if not entity_description.name or entity_description.name is Undefined:
+            self._attr_name = self.generate_name(
+                alternate_value_name=info.primary_value.property_name,
+                additional_info=[info.primary_value.property_key_name],
+            )
+        self._attr_options = list(info.primary_value.metadata.states.values())
+
+    @callback
+    @override
+    def should_rediscover_on_metadata_update(self) -> bool:
+        """Check if metadata states have changed."""
+        return (
+            list(self.info.primary_value.metadata.states.values()) != self._attr_options
+        )
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return state of the sensor."""
+        if (value := self.info.primary_value.value) is None:
+            return None
+        state = self.info.primary_value.metadata.states.get(str(value))
+        if state is None or state not in self._attr_options:
+            # The sensor can't show a value its options have no state for.
+            # The raw value is still in the 'value' attribute.
+            return None
+        return str(state)
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return the device specific state attributes."""
         if (value := self.info.primary_value.value) is None:
             return None
@@ -1027,6 +839,7 @@ class ZWaveConfigParameterSensor(ZWaveListSensor):
         )
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, str] | None:
         """Return the device specific state attributes."""
         if (value := self.info.primary_value.value) is None:
@@ -1035,36 +848,19 @@ class ZWaveConfigParameterSensor(ZWaveListSensor):
         return {ATTR_VALUE: value}
 
 
-class ZWaveNodeStatusSensor(SensorEntity):
+class ZWaveNodeStatusSensor(ZWaveNodeBaseEntity, SensorEntity):
     """Representation of a node status sensor."""
 
-    _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_has_entity_name = True
     _attr_translation_key = "node_status"
 
     def __init__(
         self, config_entry: ZwaveJSConfigEntry, driver: Driver, node: ZwaveNode
     ) -> None:
         """Initialize a generic Z-Wave device entity."""
+        super().__init__(driver, node)
         self.config_entry = config_entry
-        self.node = node
-
-        # Entity class attributes
-        self._base_unique_id = get_valueless_base_unique_id(driver, node)
         self._attr_unique_id = f"{self._base_unique_id}.node_status"
-        # device may not be precreated in main handler yet
-        self._attr_device_info = get_device_info(driver, node)
-
-    async def async_poll_value(self, _: bool) -> None:
-        """Poll a value."""
-        # We log an error instead of raising an exception because this service call occurs
-        # in a separate task since it is called via the dispatcher and we don't want to
-        # raise the exception in that separate task because it is confusing to the user.
-        LOGGER.error(
-            "There is no value to refresh for this entity so the zwave_js.refresh_value"
-            " service won't work for it"
-        )
 
     @callback
     def _status_changed(self, _: dict) -> None:
@@ -1072,62 +868,30 @@ class ZWaveNodeStatusSensor(SensorEntity):
         self._attr_native_value = self.node.status.name.lower()
         self.async_write_ha_state()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added."""
-        # Add value_changed callbacks.
+        await super().async_added_to_hass()
         for evt in ("wake up", "sleep", "dead", "alive"):
             self.async_on_remove(self.node.on(evt, self._status_changed))
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{DOMAIN}_{self.unique_id}_poll_value",
-                self.async_poll_value,
-            )
-        )
-        # we don't listen for `remove_entity_on_ready_node` signal because this entity
-        # is created when the node is added which occurs before ready. It only needs to
-        # be removed if the node is removed from the network.
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{DOMAIN}_{self._base_unique_id}_remove_entity",
-                self.async_remove,
-            )
-        )
         self._attr_native_value: str = self.node.status.name.lower()
         self.async_write_ha_state()
 
 
-class ZWaveControllerStatusSensor(SensorEntity):
+class ZWaveControllerStatusSensor(ZWaveNodeBaseEntity, SensorEntity):
     """Representation of a controller status sensor."""
 
-    _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_has_entity_name = True
     _attr_translation_key = "controller_status"
 
     def __init__(self, config_entry: ZwaveJSConfigEntry, driver: Driver) -> None:
         """Initialize a generic Z-Wave device entity."""
-        self.config_entry = config_entry
         self.controller = driver.controller
         node = self.controller.own_node
         assert node
-
-        # Entity class attributes
-        self._base_unique_id = get_valueless_base_unique_id(driver, node)
+        super().__init__(driver, node)
+        self.config_entry = config_entry
         self._attr_unique_id = f"{self._base_unique_id}.controller_status"
-        # device may not be precreated in main handler yet
-        self._attr_device_info = get_device_info(driver, node)
-
-    async def async_poll_value(self, _: bool) -> None:
-        """Poll a value."""
-        # We log an error instead of raising an exception because this service call occurs
-        # in a separate task since it is called via the dispatcher and we don't want to
-        # raise the exception in that separate task because it is confusing to the user.
-        LOGGER.error(
-            "There is no value to refresh for this entity so the zwave_js.refresh_value"
-            " service won't work for it"
-        )
 
     @callback
     def _status_changed(self, _: dict) -> None:
@@ -1135,36 +899,19 @@ class ZWaveControllerStatusSensor(SensorEntity):
         self._attr_native_value = self.controller.status.name.lower()
         self.async_write_ha_state()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added."""
-        # Add value_changed callbacks.
+        await super().async_added_to_hass()
         self.async_on_remove(self.controller.on("status changed", self._status_changed))
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{DOMAIN}_{self.unique_id}_poll_value",
-                self.async_poll_value,
-            )
-        )
-        # we don't listen for `remove_entity_on_ready_node` signal because this is not
-        # a regular node
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{DOMAIN}_{self._base_unique_id}_remove_entity",
-                self.async_remove,
-            )
-        )
         self._attr_native_value: str = self.controller.status.name.lower()
 
 
-class ZWaveStatisticsSensor(SensorEntity):
+class ZWaveStatisticsSensor(ZWaveNodeBaseEntity, SensorEntity):
     """Representation of a node/controller statistics sensor."""
 
     entity_description: ZWaveJSStatisticsSensorEntityDescription
-    _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_has_entity_name = True
 
     def __init__(
         self,
@@ -1174,8 +921,6 @@ class ZWaveStatisticsSensor(SensorEntity):
         description: ZWaveJSStatisticsSensorEntityDescription,
     ) -> None:
         """Initialize a Z-Wave statistics entity."""
-        self.entity_description = description
-        self.config_entry = config_entry
         self.statistics_src = statistics_src
         node = (
             statistics_src.own_node
@@ -1183,22 +928,10 @@ class ZWaveStatisticsSensor(SensorEntity):
             else statistics_src
         )
         assert node
-
-        # Entity class attributes
-        self._base_unique_id = get_valueless_base_unique_id(driver, node)
+        super().__init__(driver, node)
+        self.entity_description = description
+        self.config_entry = config_entry
         self._attr_unique_id = f"{self._base_unique_id}.statistics_{description.key}"
-        # device may not be precreated in main handler yet
-        self._attr_device_info = get_device_info(driver, node)
-
-    async def async_poll_value(self, _: bool) -> None:
-        """Poll a value."""
-        # We log an error instead of raising an exception because this service call occurs
-        # in a separate task since it is called via the dispatcher and we don't want to
-        # raise the exception in that separate task because it is confusing to the user.
-        LOGGER.error(
-            "There is no value to refresh for this entity so the zwave_js.refresh_value"
-            " service won't work for it"
-        )
 
     @callback
     def _statistics_updated(self, event_data: dict) -> None:
@@ -1226,22 +959,10 @@ class ZWaveStatisticsSensor(SensorEntity):
         # Reset available state.
         self._attr_available = True
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added."""
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{DOMAIN}_{self.unique_id}_poll_value",
-                self.async_poll_value,
-            )
-        )
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{DOMAIN}_{self._base_unique_id}_remove_entity",
-                self.async_remove,
-            )
-        )
+        await super().async_added_to_hass()
         self.async_on_remove(
             self.statistics_src.on("statistics updated", self._statistics_updated)
         )
@@ -1256,6 +977,20 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             type={ValueType.NUMBER},
+            property={"chargingStatus", "rechargeOrReplace"},
+        ),
+        entity_class=NewZWaveListSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_list_state",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
             property={"level"},
         ),
         entity_class=NewZWaveNumericSensor,
@@ -1264,7 +999,40 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             device_class=SensorDeviceClass.BATTERY,
             entity_category=EntityCategory.DIAGNOSTIC,
             state_class=SensorStateClass.MEASUREMENT,
-            native_unit_of_measurement=PERCENTAGE,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
+            property={"maximumCapacity"},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_maximum_capacity",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            type={ValueType.NUMBER},
+            property={"temperature"},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="battery_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            entity_registry_enabled_default=False,
         ),
     ),
     NewZWaveDiscoverySchema(
@@ -1312,6 +1080,320 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     NewZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, HumidityScale.PERCENTAGE_VALUE),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, sensor_type)
+                for sensor_type in HUMIDITY_SENSORS
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="humidity_percentage",
+            device_class=SensorDeviceClass.HUMIDITY,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, IlluminanceScale.LUX),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, sensor_type)
+                for sensor_type in ILLUMINANCE_SENSORS
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="illuminance_lux",
+            device_class=SensorDeviceClass.ILLUMINANCE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=LIGHT_LUX,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.ULTRAVIOLET),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, UltravioletScale.UV_INDEX),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="uv_index",
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UV_INDEX,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.CARBON_MONOXIDE_LEVEL),
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    CarbonMonoxideLevelScale.PARTS_MILLION,
+                ),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="co_ppm",
+            device_class=SensorDeviceClass.CO,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.CARBON_DIOXIDE_LEVEL),
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    CarbonDioxideLevelScale.PARTS_MILLION,
+                ),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="co2_ppm",
+            device_class=SensorDeviceClass.CO2,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                # The air and water pressure kPa scales have the same value.
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, PressureScale.KILOPASCAL),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.WATER_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.SUCTION_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.DISCHARGE_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.BAROMETRIC_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.ATMOSPHERIC_PRESSURE),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="pressure_kpa",
+            device_class=SensorDeviceClass.PRESSURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPressure.KPA,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    PressureScale.POUND_PER_SQUARE_INCH,
+                ),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.SUCTION_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.DISCHARGE_PRESSURE),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="pressure_psi",
+            device_class=SensorDeviceClass.PRESSURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPressure.PSI,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    AirPressureScale.INCHES_OF_MERCURY,
+                ),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.BAROMETRIC_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.ATMOSPHERIC_PRESSURE),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="pressure_inhg",
+            device_class=SensorDeviceClass.PRESSURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPressure.INHG,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.BLOOD_PRESSURE),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, BloodPressureScale.SYSTOLIC),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="pressure_mmhg",
+            device_class=SensorDeviceClass.PRESSURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPressure.MMHG,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.CURRENT),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, CurrentScale.AMPERE),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="current_ampere",
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.VOLTAGE),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, VoltageScale.VOLT),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="voltage_volt",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.VOLTAGE),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, VoltageScale.MILLIVOLT),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="voltage_millivolt",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    CC_SPECIFIC_SENSOR_TYPE,
+                    MultilevelSensorType.WATER_OXIDATION_REDUCTION_POTENTIAL,
+                ),
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    WaterOxidationReductionPotentialScale.MILLIVOLT,
+                ),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="water_oxidation_reduction_potential_millivolt",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.POWER),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, MultilevelSensorPowerScale.WATT),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="power_watt",
+            device_class=SensorDeviceClass.POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPower.WATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    RfSignalStrengthScale.POWER_LEVEL,
+                ),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, sensor_type)
+                for sensor_type in SIGNAL_STRENGTH_SENSORS
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="signal_strength_dbm",
+            device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
             type={ValueType.NUMBER},
             property={VALUE_PROPERTY},
@@ -1331,6 +1413,233 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     NewZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOWATT_HOUR),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (CC_SPECIFIC_METER_TYPE, MeterType.HEATING),
+                (CC_SPECIFIC_METER_TYPE, MeterType.COOLING),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.WATT),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_power",
+            device_class=SensorDeviceClass.POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPower.WATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.VOLT),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_voltage",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.POWER_FACTOR),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_power_factor",
+            device_class=SensorDeviceClass.POWER_FACTOR,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_HOUR),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_kvah",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement="kVAh",
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_REACTIVE),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_kvar",
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement="kVar",
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_REACTIVE_HOUR),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_kvarh",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement="kVarh",
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                # Gas and water pulse count scales share this value.
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.PULSE_COUNT),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (CC_SPECIFIC_METER_TYPE, MeterType.GAS),
+                (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_pulse_count",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                # The water cubic meter scale shares this value.
+                (METER_CC_SPECIFIC_SCALE, GasScale.CUBIC_METER),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.GAS),
+                (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_volume_cubic_meters",
+            native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                # The water cubic feet scale shares this value.
+                (METER_CC_SPECIFIC_SCALE, GasScale.CUBIC_FEET),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.GAS),
+                (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_volume_cubic_feet",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfVolume.CUBIC_FEET,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
+                (METER_CC_SPECIFIC_SCALE, WaterScale.US_GALLON),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_volume_gallons",
+            native_unit_of_measurement=UnitOfVolume.GALLONS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter",
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.ENERGY_PRODUCTION},
             type={ValueType.NUMBER},
             all_available_cc_specific={
@@ -1345,6 +1654,107 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             device_class=SensorDeviceClass.POWER,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfPower.WATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_PRODUCTION),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalProductionScale.WATT_HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_total",
+            name="Energy production total",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TODAYS_PRODUCTION),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TodaysProductionScale.WATT_HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_today",
+            name="Energy production today",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_TIME),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalTimeScale.SECONDS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_time_seconds",
+            name="Energy production time",
+            device_class=SensorDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.ENERGY_PRODUCTION},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_PARAMETER, EnergyProductionParameter.TOTAL_TIME),
+                (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalTimeScale.HOURS),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="energy_production_time_hours",
+            device_class=SensorDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.HOURS,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.INDICATOR},
+            type={ValueType.NUMBER},
+            readable=True,
+            writeable=False,
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="indicator",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BASIC},
+            type={ValueType.NUMBER},
+            property={CURRENT_VALUE_PROPERTY},
+        ),
+        absent_values=[BASIC_TARGET_VALUE_SCHEMA],
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="basic_current_value", name="Basic"
         ),
     ),
 ]

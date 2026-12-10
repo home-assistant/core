@@ -10,7 +10,9 @@ from unittest.mock import AsyncMock, Mock, patch
 import aiohue.v1 as aiohue_v1
 import aiohue.v2 as aiohue_v2
 from aiohue.v2.controllers.events import EventType
+from aiohue.v2.scene_activity import SceneActivityTracker
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_array_fixture
 
 from homeassistant.components import hue
 from homeassistant.components.hue.v1 import sensor_base as hue_sensor_base
@@ -18,12 +20,19 @@ from homeassistant.components.hue.v2.device import async_setup_devices
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonArrayType
 
 from .const import FAKE_BRIDGE, FAKE_BRIDGE_DEVICE
 
-from tests.common import MockConfigEntry, load_json_array_fixture
+
+@pytest.fixture
+def mock_create_app_key() -> Generator[AsyncMock]:
+    """Mock creating an app key on the Hue bridge."""
+    with patch(
+        "homeassistant.components.hue.config_flow.create_app_key",
+        return_value="123456789",
+    ) as mock_create_app_key:
+        yield mock_create_app_key
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +71,8 @@ def create_mock_bridge(hass: HomeAssistant, api_version: int = 1) -> Mock:
             bridge.config_entry.runtime_data = bridge
         if bridge.api_version == 2:
             await async_setup_devices(bridge)
+            bridge.scene_activity_tracker = SceneActivityTracker(bridge.api.scenes)
+            bridge.scene_activity_tracker.start()
         return True
 
     bridge.async_initialize_bridge = async_initialize_bridge
@@ -128,6 +139,8 @@ def create_mock_api_v1() -> Mock:
         software_version="1935144040",
     )
     api.config.name = "Home"
+    # aiohue exposes the bridge id as both `bridge_id` and `bridgeid`
+    api.config.bridgeid = api.config.bridge_id
 
     api.lights = aiohue_v1.Lights(logger, {}, mock_request)
     api.groups = aiohue_v1.Groups(logger, {}, mock_request)
@@ -140,6 +153,16 @@ def create_mock_api_v1() -> Mock:
 def v2_resources_test_data() -> JsonArrayType:
     """Load V2 resources mock data."""
     return load_json_array_fixture("hue/v2_resources.json")
+
+
+def replace_resources(
+    data: JsonArrayType, resources: list[dict[str, Any]]
+) -> JsonArrayType:
+    """Return the test data with each resource of the same id replaced."""
+    replacements = {resource["id"]: resource for resource in resources}
+    missing = replacements.keys() - {resource["id"] for resource in data}
+    assert not missing, f"resource id(s) not present in the test data: {missing}"
+    return [replacements.get(resource["id"], resource) for resource in data]
 
 
 def create_mock_api_v2() -> Mock:
@@ -226,20 +249,8 @@ def create_config_entry(
         domain=hue.DOMAIN,
         title=f"Mock bridge {api_version}",
         data={"host": host, "api_version": api_version, "api_key": ""},
+        minor_version=2,
     )
-
-
-async def setup_component(hass: HomeAssistant) -> None:
-    """Mock setup Hue component."""
-    with patch.object(hue, "async_setup_entry", return_value=True):
-        assert (
-            await async_setup_component(
-                hass,
-                hue.DOMAIN,
-                {},
-            )
-            is True
-        )
 
 
 async def setup_bridge(
@@ -268,7 +279,6 @@ async def setup_platform(
         platforms = [platforms]
     if hostname is None:
         hostname = "mock-host"
-    hass.config.components.add(hue.DOMAIN)
     config_entry = create_config_entry(
         api_version=mock_bridge.api_version, host=hostname
     )
@@ -277,7 +287,6 @@ async def setup_platform(
 
     # simulate a full setup by manually adding the bridge config entry
     await setup_bridge(hass, mock_bridge, config_entry)
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
     await hass.async_block_till_done()
 
     config_entry.mock_state(hass, ConfigEntryState.LOADED)

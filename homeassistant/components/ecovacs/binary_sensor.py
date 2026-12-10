@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import override
 
 from deebot_client.capabilities import CapabilityEvent
 from deebot_client.events import Event
@@ -17,10 +18,11 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import EcovacsConfigEntry
+from .controller import EcovacsConfigEntry
 from .entity import (
     EcovacsCapabilityEntityDescription,
     EcovacsDescriptionEntity,
+    EcovacsEntity,
     EcovacsLegacyEntity,
 )
 from .util import get_supported_entities
@@ -55,20 +57,16 @@ async def async_setup_entry(
     """Add entities for passed config_entry in HA."""
     controller = config_entry.runtime_data
 
-    async_add_entities(
-        get_supported_entities(
-            config_entry.runtime_data, EcovacsBinarySensor, ENTITY_DESCRIPTIONS
-        )
-    )
+    entities: list[EcovacsEntity | EcovacsLegacyEntity] = [
+        *get_supported_entities(controller, EcovacsBinarySensor, ENTITY_DESCRIPTIONS)
+    ]
 
-    legacy_entities = []
     for device in controller.legacy_devices:
         if not controller.legacy_entity_is_added(device, "battery_charging"):
             controller.add_legacy_entity(device, "battery_charging")
-            legacy_entities.append(EcovacsLegacyBatteryChargingSensor(device))
+            entities.append(EcovacsLegacyBatteryChargingSensor(device))
 
-    if legacy_entities:
-        async_add_entities(legacy_entities)
+    async_add_entities(entities)
 
 
 class EcovacsBinarySensor[EventT: Event](
@@ -79,6 +77,7 @@ class EcovacsBinarySensor[EventT: Event](
 
     entity_description: EcovacsBinarySensorEntityDescription
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Set up the event listeners now that hass is ready."""
         await super().async_added_to_hass()
@@ -104,6 +103,7 @@ class EcovacsLegacyBatteryChargingSensor(EcovacsLegacyEntity, BinarySensorEntity
         super().__init__(device)
         self._attr_unique_id = f"{device.vacuum['did']}_battery_charging"
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Set up the event listeners now that hass is ready."""
         self._event_listeners.append(
@@ -113,6 +113,7 @@ class EcovacsLegacyBatteryChargingSensor(EcovacsLegacyEntity, BinarySensorEntity
         )
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         if self.device.charge_status is None:

@@ -1,17 +1,16 @@
 """Support for Velbus thermostat."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from velbusaio.channels import Temperature as VelbusTemp
 
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -19,6 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import VelbusConfigEntry
 from .const import DOMAIN, PRESET_MODES
 from .entity import VelbusEntity, api_call
+from .entity_discovery import async_setup_platform_discovery, discover_climate_entities
 
 PARALLEL_UPDATES = 0
 
@@ -28,11 +28,9 @@ async def async_setup_entry(
     entry: VelbusConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Velbus switch based on config_entry."""
-    await entry.runtime_data.scan_task
-    async_add_entities(
-        VelbusClimate(channel)
-        for channel in entry.runtime_data.controller.get_all_climate()
+    """Set up Velbus climate based on config_entry."""
+    await async_setup_platform_discovery(
+        hass, entry, async_add_entities, discover_climate_entities, Platform.CLIMATE
     )
 
 
@@ -43,16 +41,18 @@ class VelbusClimate(VelbusEntity, ClimateEntity):
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.HEAT, HVACMode.COOL]
     _attr_preset_modes = list(PRESET_MODES)
 
     @property
-    def target_temperature(self) -> float | None:
+    @override
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self._channel.get_climate_target()
 
     @property
+    @override
     def preset_mode(self) -> str | None:
         """Return the current Preset for this channel."""
         return next(
@@ -65,30 +65,35 @@ class VelbusClimate(VelbusEntity, ClimateEntity):
         )
 
     @property
-    def current_temperature(self) -> float | None:
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._channel.get_state()
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode:
         """Return the current hvac mode based on cool_mode message."""
         return HVACMode.COOL if self._channel.get_cool_mode() else HVACMode.HEAT
 
     @api_call
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         await self._channel.set_temp(temp)
         self.async_write_ha_state()
 
     @api_call
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the new preset mode."""
         await self._channel.set_preset(PRESET_MODES[preset_mode])
         self.async_write_ha_state()
 
     @api_call
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the new hvac mode."""
         if hvac_mode not in self._attr_hvac_modes:

@@ -5,22 +5,18 @@ from unittest.mock import call, patch
 
 from androidtv.constants import KEYS
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.androidtv.const import (
     CONF_TURN_OFF_COMMAND,
     CONF_TURN_ON_COMMAND,
 )
 from homeassistant.components.remote import (
-    ATTR_NUM_REPEATS,
     DOMAIN as REMOTE_DOMAIN,
-    SERVICE_SEND_COMMAND,
+    RemoteService,
+    RemoteServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_COMMAND,
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -32,8 +28,6 @@ from .common import (
     SHELL_RESPONSE_STANDBY,
     setup_mock_entry,
 )
-
-from tests.common import MockConfigEntry
 
 
 def _setup(config: dict[str, Any]) -> tuple[str, str, MockConfigEntry]:
@@ -53,7 +47,7 @@ async def _test_service(
     if expected_call_args is None:
         expected_call_args = [None]
 
-    service_data = {ATTR_ENTITY_ID: entity_id}
+    service_data = {TargetKey.ENTITY_ID: entity_id}
     if additional_service_data:
         service_data.update(additional_service_data)
 
@@ -90,14 +84,17 @@ async def test_services_remote(hass: HomeAssistant, config) -> None:
             patchers.patch_shell(SHELL_RESPONSE_STANDBY)[patch_key],
             patchers.PATCH_SCREENCAP,
         ):
-            await _test_service(hass, entity_id, SERVICE_TURN_OFF, "turn_off")
-            await _test_service(hass, entity_id, SERVICE_TURN_ON, "turn_on")
+            await _test_service(hass, entity_id, RemoteService.TURN_OFF, "turn_off")
+            await _test_service(hass, entity_id, RemoteService.TURN_ON, "turn_on")
             await _test_service(
                 hass,
                 entity_id,
-                SERVICE_SEND_COMMAND,
+                RemoteService.SEND_COMMAND,
                 "adb_shell",
-                {ATTR_COMMAND: ["BACK", "test"], ATTR_NUM_REPEATS: 2},
+                {
+                    RemoteServiceArgument.COMMAND: ["BACK", "test"],
+                    RemoteServiceArgument.NUM_REPEATS: 2,
+                },
                 [
                     f"input keyevent {KEYS['BACK']}",
                     "test",
@@ -130,15 +127,15 @@ async def test_services_remote_custom(hass: HomeAssistant, config) -> None:
             patchers.PATCH_SCREENCAP,
         ):
             await _test_service(
-                hass, entity_id, SERVICE_TURN_OFF, "adb_shell", None, ["test off"]
+                hass, entity_id, RemoteService.TURN_OFF, "adb_shell", None, ["test off"]
             )
             await _test_service(
-                hass, entity_id, SERVICE_TURN_ON, "adb_shell", None, ["test on"]
+                hass, entity_id, RemoteService.TURN_ON, "adb_shell", None, ["test on"]
             )
 
 
 async def test_remote_unicode_decode_error(hass: HomeAssistant) -> None:
-    """Test sending a command via the send_command remote service that raises a UnicodeDecodeError exception."""
+    """Test send_command remote service raising UnicodeDecodeError."""
     patch_key, entity_id, config_entry = _setup(CONFIG_ANDROID_DEFAULT)
     config_entry.add_to_hass(hass)
     response = b"test response"
@@ -155,8 +152,11 @@ async def test_remote_unicode_decode_error(hass: HomeAssistant) -> None:
             try:
                 await hass.services.async_call(
                     REMOTE_DOMAIN,
-                    SERVICE_SEND_COMMAND,
-                    service_data={ATTR_ENTITY_ID: entity_id, ATTR_COMMAND: "BACK"},
+                    RemoteService.SEND_COMMAND,
+                    service_data={
+                        TargetKey.ENTITY_ID: entity_id,
+                        RemoteServiceArgument.COMMAND: "BACK",
+                    },
                     blocking=True,
                 )
                 pytest.fail("Exception not raised")

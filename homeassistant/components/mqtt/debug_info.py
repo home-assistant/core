@@ -1,8 +1,7 @@
 """Helper to handle a set of topics to subscribe to."""
 
-from __future__ import annotations
-
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 import datetime as dt
 import time
@@ -14,12 +13,12 @@ from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
 from .const import ATTR_DISCOVERY_PAYLOAD, ATTR_DISCOVERY_TOPIC
-from .models import DATA_MQTT, PublishPayloadType
+from .models import DATA_MQTT, PublishPayloadType, ReceiveMessage
 
 STORED_MESSAGES = 10
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class TimestampedPublishMessage:
     """MQTT Message."""
 
@@ -28,6 +27,8 @@ class TimestampedPublishMessage:
     qos: int
     retain: bool
     timestamp: float
+    encoding: str | None
+    kwargs: dict[str, Any]
 
 
 def log_message(
@@ -37,6 +38,8 @@ def log_message(
     payload: PublishPayloadType,
     qos: int,
     retain: bool,
+    encoding: str | None,
+    **kwargs: Any,
 ) -> None:
     """Log an outgoing MQTT message."""
     entity_info = hass.data[DATA_MQTT].debug_info_entities.setdefault(
@@ -44,16 +47,22 @@ def log_message(
     )
     if topic not in entity_info["transmitted"]:
         entity_info["transmitted"][topic] = {
-            "messages": deque([], STORED_MESSAGES),
+            "messages": deque(maxlen=STORED_MESSAGES),
         }
     msg = TimestampedPublishMessage(
-        topic, payload, qos, retain, timestamp=time.monotonic()
+        topic,
+        payload,
+        qos,
+        retain,
+        timestamp=time.monotonic(),
+        encoding=encoding,
+        kwargs=kwargs,
     )
     entity_info["transmitted"][topic]["messages"].append(msg)
 
 
 def add_subscription(
-    hass: HomeAssistant, subscription: str, entity_id: str | None
+    hass: HomeAssistant, subscription: str, entity_id: str | None, qos: int
 ) -> None:
     """Prepare debug data for subscription."""
     if entity_id:
@@ -63,10 +72,12 @@ def add_subscription(
         if subscription not in entity_info["subscriptions"]:
             entity_info["subscriptions"][subscription] = {
                 "count": 1,
-                "messages": deque([], STORED_MESSAGES),
+                "messages": deque(maxlen=STORED_MESSAGES),
+                "qos": qos,
             }
         else:
             entity_info["subscriptions"][subscription]["count"] += 1
+            entity_info["subscriptions"][subscription]["qos"] = qos
 
 
 def remove_subscription(
@@ -110,6 +121,15 @@ def remove_entity_data(hass: HomeAssistant, entity_id: str) -> None:
         del debug_info_entities[entity_id]
 
 
+def rename_entity_data(
+    hass: HomeAssistant, old_entity_id: str, new_entity_id: str
+) -> None:
+    """Move debug data to a new entity_id."""
+    debug_info_entities = hass.data[DATA_MQTT].debug_info_entities
+    if old_entity_id in debug_info_entities:
+        debug_info_entities[new_entity_id] = debug_info_entities.pop(old_entity_id)
+
+
 def add_trigger_discovery_data(
     hass: HomeAssistant,
     discovery_hash: tuple[str, str],
@@ -120,6 +140,7 @@ def add_trigger_discovery_data(
     hass.data[DATA_MQTT].debug_info_triggers[discovery_hash] = {
         "device_id": device_id,
         "discovery_data": discovery_data,
+        "messages": deque(maxlen=STORED_MESSAGES),
     }
 
 
@@ -141,6 +162,58 @@ def remove_trigger_discovery_data(
     hass.data[DATA_MQTT].debug_info_triggers.pop(discovery_hash, None)
 
 
+def _message_as_dict(
+    msg: ReceiveMessage | TimestampedPublishMessage, monotonic_time_diff: float
+) -> dict[str, Any]:
+    return {
+        "payload": str(msg.payload),
+        "qos": msg.qos,
+        "retain": msg.retain,
+        "time": dt_util.utc_from_timestamp(
+            msg.timestamp + monotonic_time_diff,
+            tz=dt.UTC,
+        ),
+        "topic": msg.topic,
+    }
+
+
+def messages_as_dicts(
+    messages: Iterable[ReceiveMessage | TimestampedPublishMessage],
+) -> list[dict[str, Any]]:
+    """Return stored messages with their time as a datetime."""
+    monotonic_time_diff = time.time() - time.monotonic()
+    return [_message_as_dict(msg, monotonic_time_diff) for msg in messages]
+
+
+def topics_for_entity(
+    hass: HomeAssistant, entity_id: str, include_messages: bool
+) -> list[dict[str, Any]]:
+    """Return the subscribed and published topics of an entity."""
+    if (entity_info := hass.data[DATA_MQTT].debug_info_entities.get(entity_id)) is None:
+        return []
+    topics: list[dict[str, Any]] = []
+    for topic, subscription in entity_info["subscriptions"].items():
+        item: dict[str, Any] = {
+            "topic": topic,
+            "direction": "subscribe",
+            "qos": subscription["qos"],
+        }
+        if include_messages:
+            item["messages"] = messages_as_dicts(subscription["messages"])
+        topics.append(item)
+    for topic, transmitted in entity_info["transmitted"].items():
+        messages = transmitted["messages"]
+        item = {
+            "topic": topic,
+            "direction": "publish",
+            "qos": messages[-1].qos,
+        }
+        if include_messages:
+            item["messages"] = messages_as_dicts(messages)
+        topics.append(item)
+    return topics
+
+
 def _info_for_entity(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
     entity_info = hass.data[DATA_MQTT].debug_info_entities[entity_id]
     monotonic_time_diff = time.time() - time.monotonic()
@@ -148,16 +221,7 @@ def _info_for_entity(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
         {
             "topic": topic,
             "messages": [
-                {
-                    "payload": str(msg.payload),
-                    "qos": msg.qos,
-                    "retain": msg.retain,
-                    "time": dt_util.utc_from_timestamp(
-                        msg.timestamp + monotonic_time_diff,
-                        tz=dt.UTC,
-                    ),
-                    "topic": msg.topic,
-                }
+                _message_as_dict(msg, monotonic_time_diff)
                 for msg in subscription["messages"]
             ],
         }
@@ -167,16 +231,7 @@ def _info_for_entity(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
         {
             "topic": topic,
             "messages": [
-                {
-                    "payload": str(msg.payload),
-                    "qos": msg.qos,
-                    "retain": msg.retain,
-                    "time": dt_util.utc_from_timestamp(
-                        msg.timestamp + monotonic_time_diff,
-                        tz=dt.UTC,
-                    ),
-                    "topic": msg.topic,
-                }
+                _message_as_dict(msg, monotonic_time_diff)
                 for msg in subscription["messages"]
             ],
         }

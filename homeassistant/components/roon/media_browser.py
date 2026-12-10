@@ -103,7 +103,8 @@ def library_payload(roon_server, zone_id, media_content_id):
         "count": ITEM_LIMIT,
     }
 
-    # Roon starts browsing for a zone where it left off - so start from the top unless otherwise specified
+    # Roon starts browsing for a zone where it left off
+    # so start from the top unless otherwise specified
     if media_content_id is None or media_content_id == "Explore":
         opts["pop_all"] = True
         content_id = "Explore"
@@ -151,6 +152,8 @@ def library_payload(roon_server, zone_id, media_content_id):
         if item.get("title") in EXCLUDE_ITEMS:
             continue
         entry = item_payload(roon_server, item, library_image_id)
+        if content_id == "Explore" and entry.can_expand and not entry.thumbnail:
+            entry.thumbnail = "/api/brands/integration/roon/logo.png"
         library_info.children.append(entry)
 
     return library_info

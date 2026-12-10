@@ -1,13 +1,11 @@
 """Offer MQTT listening automation rules."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from contextlib import suppress
 import logging
 from typing import Any
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.const import CONF_PAYLOAD, CONF_PLATFORM, CONF_VALUE_TEMPLATE
 from homeassistant.core import (
@@ -40,17 +38,17 @@ from .models import (
     PublishPayloadType,
     ReceiveMessage,
 )
-from .util import valid_subscribe_topic, valid_subscribe_topic_template
+from .util import valid_encoding, valid_subscribe_topic, valid_subscribe_topic_template
 
 TRIGGER_SCHEMA = cv.TRIGGER_BASE_SCHEMA.extend(
     {
-        vol.Required(CONF_PLATFORM): DOMAIN,
-        vol.Required(CONF_TOPIC): valid_subscribe_topic_template,
-        vol.Optional(CONF_PAYLOAD): cv.template,
-        vol.Optional(CONF_VALUE_TEMPLATE): cv.template,
-        vol.Optional(CONF_ENCODING, default=DEFAULT_ENCODING): cv.string,
-        vol.Optional(CONF_QOS, default=DEFAULT_QOS): vol.All(
-            vol.Coerce(int), vol.In([0, 1, 2])
+        probatio.Required(CONF_PLATFORM): DOMAIN,
+        probatio.Required(CONF_TOPIC): valid_subscribe_topic_template,
+        probatio.Optional(CONF_PAYLOAD): cv.template,
+        probatio.Optional(CONF_VALUE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_ENCODING, default=DEFAULT_ENCODING): valid_encoding,
+        probatio.Optional(CONF_QOS, default=DEFAULT_QOS): probatio.All(
+            probatio.Coerce(int), probatio.In([0, 1, 2])
         ),
     }
 )
@@ -63,8 +61,14 @@ async def async_attach_trigger(
     config: ConfigType,
     action: TriggerActionType,
     trigger_info: TriggerInfo,
+    *,
+    message_callback: Callable[[ReceiveMessage], None] | None = None,
 ) -> CALLBACK_TYPE:
-    """Listen for state changes based on configuration."""
+    """Listen for state changes based on configuration.
+
+    The message callback gets every received message, also those that do not
+    fire the trigger.
+    """
     trigger_data: TriggerData = trigger_info["trigger_data"]
     command_template: Callable[
         [PublishPayloadType, TemplateVarsType], PublishPayloadType
@@ -89,6 +93,8 @@ async def async_attach_trigger(
     @callback
     def mqtt_automation_listener(mqttmsg: ReceiveMessage) -> None:
         """Listen for MQTT messages."""
+        if message_callback is not None:
+            message_callback(mqttmsg)
         if wanted_payload is None or (
             (payload := value_template(mqttmsg.payload, PayloadSentinel.DEFAULT))
             and payload is not PayloadSentinel.DEFAULT

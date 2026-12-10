@@ -3,39 +3,76 @@
 from unittest.mock import AsyncMock
 
 from aioamazondevices.const.devices import SPEAKER_GROUP_FAMILY
-from aioamazondevices.exceptions import CannotConnect, CannotRetrieveData
+from aioamazondevices.exceptions import (
+    CannotAuthenticate,
+    CannotConnect,
+    CannotRetrieveData,
+    InvalidInputError,
+)
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.alexa_devices.const import DOMAIN
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SERVICE_TURN_ON
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 from .const import TEST_DEVICE_1_SN
 
-from tests.common import MockConfigEntry
-
 ENTITY_ID = "switch.echo_test_do_not_disturb"
 
 
 @pytest.mark.parametrize(
-    ("side_effect", "key", "error"),
+    ("side_effect", "expected_error", "key", "placeholders"),
     [
-        (CannotConnect, "cannot_connect_with_error", "CannotConnect()"),
-        (CannotRetrieveData, "cannot_retrieve_data_with_error", "CannotRetrieveData()"),
+        pytest.param(
+            CannotAuthenticate,
+            HomeAssistantError,
+            "invalid_auth",
+            {"error": "CannotAuthenticate()"},
+            id="cannot_authenticate",
+        ),
+        pytest.param(
+            CannotConnect,
+            HomeAssistantError,
+            "cannot_connect_with_error",
+            {"error": "CannotConnect()"},
+            id="cannot_connect",
+        ),
+        pytest.param(
+            CannotRetrieveData,
+            HomeAssistantError,
+            "cannot_retrieve_data_with_error",
+            {"error": "CannotRetrieveData()"},
+            id="cannot_retrieve_data",
+        ),
+        pytest.param(
+            ValueError,
+            HomeAssistantError,
+            "cannot_retrieve_data_with_error",
+            {"error": "ValueError()"},
+            id="value_error",
+        ),
+        pytest.param(
+            InvalidInputError,
+            ServiceValidationError,
+            "invalid_user_input",
+            None,
+            id="invalid_input",
+        ),
     ],
 )
 async def test_alexa_api_call_exceptions(
     hass: HomeAssistant,
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    side_effect: Exception,
+    side_effect: type[Exception],
+    expected_error: type[HomeAssistantError],
     key: str,
-    error: str,
+    placeholders: dict[str, str] | None,
 ) -> None:
     """Test alexa_api_call decorator for exceptions."""
 
@@ -47,17 +84,17 @@ async def test_alexa_api_call_exceptions(
     mock_amazon_devices_client.set_do_not_disturb.side_effect = side_effect
 
     # Call API
-    with pytest.raises(HomeAssistantError) as exc_info:
+    with pytest.raises(expected_error) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == key
-    assert exc_info.value.translation_placeholders == {"error": error}
+    assert exc_info.value.translation_placeholders == placeholders
 
 
 async def test_alexa_unique_id_migration(
@@ -81,8 +118,8 @@ async def test_alexa_unique_id_migration(
     )
 
     entity = entity_registry.async_get_or_create(
+        Platform.SWITCH,
         DOMAIN,
-        SWITCH_DOMAIN,
         unique_id=f"{TEST_DEVICE_1_SN}-do_not_disturb",
         device_id=device.id,
         config_entry=mock_config_entry,
@@ -119,8 +156,8 @@ async def test_alexa_dnd_group_removal(
     )
 
     entity = entity_registry.async_get_or_create(
+        Platform.SWITCH,
         DOMAIN,
-        SWITCH_DOMAIN,
         unique_id=f"{TEST_DEVICE_1_SN}-do_not_disturb",
         device_id=device.id,
         config_entry=mock_config_entry,
@@ -158,8 +195,8 @@ async def test_alexa_unsupported_notification_sensor_removal(
     )
 
     entity = entity_registry.async_get_or_create(
+        Platform.SENSOR,
         DOMAIN,
-        SENSOR_DOMAIN,
         unique_id=f"{TEST_DEVICE_1_SN}-Timer",
         device_id=device.id,
         config_entry=mock_config_entry,

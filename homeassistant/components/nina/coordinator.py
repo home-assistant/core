@@ -1,12 +1,10 @@
 """DataUpdateCoordinator for the nina integration."""
 
-from __future__ import annotations
-
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 import re
-from typing import Any
+from typing import Any, override
 
 from pynina import ApiError, Nina
 
@@ -16,12 +14,14 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
-    _LOGGER,
     CONF_AREA_FILTER,
     CONF_FILTERS,
     CONF_HEADLINE_FILTER,
     CONF_REGIONS,
+    DEFAULT_AREA_FILTER,
+    DEFAULT_HEADLINE_FILTER,
     DOMAIN,
+    LOGGER,
     SCAN_INTERVAL,
 )
 
@@ -52,19 +52,21 @@ class NINADataUpdateCoordinator(
 ):
     """Class to manage fetching NINA data API."""
 
-    config_entry: ConfigEntry
+    config_entry: NinaConfigEntry
 
     def __init__(
         self,
         hass: HomeAssistant,
-        config_entry: ConfigEntry,
+        config_entry: NinaConfigEntry,
     ) -> None:
         """Initialize."""
         self._nina: Nina = Nina(async_get_clientsession(hass))
-        self.headline_filter: str = config_entry.data[CONF_FILTERS][
-            CONF_HEADLINE_FILTER
-        ]
-        self.area_filter: str = config_entry.data[CONF_FILTERS][CONF_AREA_FILTER]
+
+        filters = config_entry.options.get(CONF_FILTERS, {})
+        self.headline_filter: str = filters.get(
+            CONF_HEADLINE_FILTER, DEFAULT_HEADLINE_FILTER
+        )
+        self.area_filter: str = filters.get(CONF_AREA_FILTER, DEFAULT_AREA_FILTER)
 
         regions: dict[str, str] = config_entry.data[CONF_REGIONS]
         for region in regions:
@@ -72,19 +74,23 @@ class NINADataUpdateCoordinator(
 
         super().__init__(
             hass,
-            _LOGGER,
+            LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
             update_interval=SCAN_INTERVAL,
         )
 
+    @override
     async def _async_update_data(self) -> dict[str, list[NinaWarningData]]:
         """Update data."""
         async with asyncio.timeout(10):
             try:
                 await self._nina.update()
             except ApiError as err:
-                raise UpdateFailed(err) from err
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="update_failed",
+                ) from err
             return self._parse_data()
 
     @staticmethod
@@ -124,8 +130,11 @@ class NINADataUpdateCoordinator(
                 if re.search(
                     self.headline_filter, raw_warn.headline, flags=re.IGNORECASE
                 ):
-                    _LOGGER.debug(
-                        f"Ignore warning ({raw_warn.id}) by headline filter ({self.headline_filter}) with headline: {raw_warn.headline}"
+                    LOGGER.debug(
+                        "Ignore warning (%s) by headline filter (%s) with headline: %s",
+                        raw_warn.id,
+                        self.headline_filter,
+                        raw_warn.headline,
                     )
                     continue
 
@@ -136,8 +145,11 @@ class NINADataUpdateCoordinator(
                 if not re.search(
                     self.area_filter, affected_areas_string, flags=re.IGNORECASE
                 ):
-                    _LOGGER.debug(
-                        f"Ignore warning ({raw_warn.id}) by area filter ({self.area_filter}) with area: {affected_areas_string}"
+                    LOGGER.debug(
+                        "Ignore warning (%s) by area filter (%s) with area: %s",
+                        raw_warn.id,
+                        self.area_filter,
+                        affected_areas_string,
                     )
                     continue
 

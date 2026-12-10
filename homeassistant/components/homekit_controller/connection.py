@@ -1,8 +1,7 @@
 """Helpers for managing a pairing with a HomeKit accessory or bridge."""
 
-from __future__ import annotations
-
 import asyncio
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from functools import partial
@@ -30,13 +29,13 @@ from aiohomekit.model.services import Service, ServicesTypes
 
 from homeassistant.components.thread import async_get_preferred_dataset
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_VIA_DEVICE, EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 
 from .config_flow import normalize_hkid
 from .const import (
@@ -63,6 +62,15 @@ MAX_POLL_FAILURES_TO_DECLARE_UNAVAILABLE = 3
 MAX_CHARACTERISTICS_PER_REQUEST = 49
 
 BLE_AVAILABILITY_CHECK_INTERVAL = 1800  # seconds
+
+IDENTIFIER_SERVICE_ID = "homekit_controller:service-id"
+
+# An accessory with several services of one of these types, like the outlets
+# of a power strip, gets a child device per service
+CHILD_DEVICE_SERVICE_TYPES = {
+    ServicesTypes.LIGHTBULB: "light",
+    ServicesTypes.OUTLET: "outlet",
+}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -134,6 +142,9 @@ class HKDevice:
         # Useful when routing events to triggers
         self.devices: dict[int, str] = {}
 
+        # A map of (aid, service iid) -> child device_id
+        self.child_devices: dict[tuple[int, int], str] = {}
+
         self.available = False
 
         self.pollable_characteristics: set[tuple[int, int]] = set()
@@ -142,9 +153,6 @@ class HKDevice:
         self._polling_lock = asyncio.Lock()
         self._polling_lock_warned = False
         self._poll_failures = 0
-
-        # This is set to True if we can't rely on serial numbers to be unique
-        self.unreliable_serial_numbers = False
 
         self.watchable_characteristics: set[tuple[int, int]] = set()
 
@@ -247,19 +255,20 @@ class HKDevice:
 
     @callback
     def async_set_available_state(self, available: bool) -> None:
-        """Mark state of all entities on this connection when it becomes available or unavailable."""
+        """Mark state of all entities on this connection."""
         _LOGGER.debug(
             "Called async_set_available_state with %s for %s", available, self.unique_id
         )
-        # Don't mark entities as unavailable during shutdown to preserve their last known state
-        # Also skip if the availability state hasn't changed
+        # Don't mark entities as unavailable during shutdown to
+        # preserve their last known state. Also skip if the
+        # availability state hasn't changed.
         if (self.hass.is_stopping and not available) or self.available == available:
             return
         self.available = available
         for callback_ in self._availability_callbacks:
             callback_()
 
-    async def _async_populate_ble_accessory_state(self, event: Event) -> None:
+    async def _async_populate_ble_accessory_state(self, hass: HomeAssistant) -> None:
         """Populate the BLE accessory state without blocking startup.
 
         If the accessory was asleep at startup we need to retry
@@ -299,7 +308,7 @@ class HKDevice:
         # yet.
         attempts = None if self.hass.state is CoreState.running else 1
         if (
-            transport == Transport.BLE
+            transport is Transport.BLE
             and pairing.accessories
             and pairing.accessories.has_aid(1)
         ):
@@ -310,10 +319,7 @@ class HKDevice:
             # previously we force an update after startup
             # is complete.
             entry.async_on_unload(
-                self.hass.bus.async_listen(
-                    EVENT_HOMEASSISTANT_STARTED,
-                    self._async_populate_ble_accessory_state,
-                )
+                async_at_started(self.hass, self._async_populate_ble_accessory_state)
             )
         else:
             await self.pairing.async_populate_accessories_state(
@@ -329,26 +335,28 @@ class HKDevice:
         )
         entry.async_on_unload(self._async_cancel_subscription_timer)
 
-        if transport != Transport.BLE:
+        if transport is not Transport.BLE:
             # Although async_populate_accessories_state fetched the accessory database,
             # the /accessories endpoint may return cached values from the accessory's
             # perspective. For example, Ecobee thermostats may report stale temperature
             # values (like 100°C) in their /accessories response after restarting.
             # We need to explicitly poll characteristics to get fresh sensor readings
             # before processing the entity map and creating devices.
-            # Use poll_all=True since entities haven't registered their characteristics yet.
+            # Use poll_all=True since entities haven't registered
+            # their characteristics yet.
             try:
                 await self.async_update(poll_all=True)
             except ValueError as exc:
                 _LOGGER.debug(
-                    "Accessory %s responded with unparsable response, first update was skipped: %s",
+                    "Accessory %s responded with unparsable"
+                    " response, first update was skipped: %s",
                     self.unique_id,
                     exc,
                 )
 
         await self.async_process_entity_map()
 
-        if transport != Transport.BLE:
+        if transport is not Transport.BLE:
             # Start regular polling after entity map is processed
             self._async_start_polling()
 
@@ -358,7 +366,7 @@ class HKDevice:
 
         self.async_set_available_state(self.pairing.is_available)
 
-        if transport == Transport.BLE:
+        if transport is Transport.BLE:
             # If we are using BLE, we need to periodically check of the
             # BLE device is available since we won't get callbacks
             # when it goes away since we HomeKit supports disconnected
@@ -406,20 +414,14 @@ class HKDevice:
         await self.async_load_platforms()
         self.add_entities()
 
+    def accessory_identifier(self, accessory: Accessory) -> tuple[str, str]:
+        """Return the device registry identifier of an accessory."""
+        return (IDENTIFIER_ACCESSORY_ID, f"{self.unique_id}:aid:{accessory.aid}")
+
     def device_info_for_accessory(self, accessory: Accessory) -> DeviceInfo:
         """Build a DeviceInfo for a given accessory."""
-        identifiers = {
-            (
-                IDENTIFIER_ACCESSORY_ID,
-                f"{self.unique_id}:aid:{accessory.aid}",
-            )
-        }
-
-        if not self.unreliable_serial_numbers:
-            identifiers.add((IDENTIFIER_SERIAL_NUMBER, accessory.serial_number))
-
         connections: set[tuple[str, str]] = set()
-        if self.pairing.transport == Transport.BLE and (
+        if self.pairing.transport is Transport.BLE and (
             discovery := self.pairing.controller.discoveries.get(
                 normalize_hkid(self.unique_id)
             )
@@ -428,13 +430,8 @@ class HKDevice:
                 (dr.CONNECTION_BLUETOOTH, cast(BleDiscovery, discovery).device.address),
             }
 
-        device_info = DeviceInfo(
-            identifiers={
-                (
-                    IDENTIFIER_ACCESSORY_ID,
-                    f"{self.unique_id}:aid:{accessory.aid}",
-                )
-            },
+        return DeviceInfo(
+            identifiers={self.accessory_identifier(accessory)},
             connections=connections,
             name=accessory.name,
             manufacturer=accessory.manufacturer,
@@ -444,15 +441,59 @@ class HKDevice:
             serial_number=accessory.serial_number,
         )
 
-        if accessory.aid != 1:
-            # Every pairing has an accessory 1
-            # It *doesn't* have a via_device, as it is the device we are connecting to
-            # Every other accessory should use it as its via device.
-            device_info[ATTR_VIA_DEVICE] = (
-                IDENTIFIER_ACCESSORY_ID,
-                f"{self.unique_id}:aid:1",
-            )
+    def child_device_services(self, accessory: Accessory) -> list[Service]:
+        """Return the services of an accessory that get their own child device."""
+        services_by_type: dict[str, list[Service]] = defaultdict(list)
+        for service in accessory.services:
+            if service.type not in CHILD_DEVICE_SERVICE_TYPES:
+                continue
+            # A service that another service links to is a part of that service
+            if accessory.services.first(child_service=service) is not None:
+                continue
+            services_by_type[service.type].append(service)
+        return [
+            service
+            for services in services_by_type.values()
+            if len(services) > 1
+            for service in services
+        ]
 
+    def child_device_identifier(self, aid: int, iid: int) -> tuple[str, str]:
+        """Return the device registry identifier of a child device."""
+        return (IDENTIFIER_SERVICE_ID, f"{self.unique_id}:aid:{aid}:iid:{iid}")
+
+    def child_device_info(self, aid: int, iid: int) -> ChildDeviceInfo | None:
+        """Return the child device info of a service, if it has a child device."""
+        if (aid, iid) not in self.child_devices:
+            return None
+        return ChildDeviceInfo(
+            identifiers={self.child_device_identifier(aid, iid)},
+            parent_device_id=self.devices[aid],
+        )
+
+    def _child_device_info_for_service(
+        self, accessory: Accessory, service: Service, parent_device_id: str, index: int
+    ) -> ChildDeviceInfo:
+        """Build the child device info of a service."""
+        device_info = ChildDeviceInfo(
+            identifiers={self.child_device_identifier(accessory.aid, service.iid)},
+            parent_device_id=parent_device_id,
+        )
+        name: str | None = service.value(CharacteristicsTypes.NAME)
+        if name and name.casefold().startswith(accessory.name.casefold()):
+            suffix = name[len(accessory.name) :]
+            # Only strip the accessory name when it ends at a word boundary
+            if not suffix or suffix[0] in " -_":
+                name = suffix.strip(" -_")
+        if name and not name.isdecimal():
+            device_info.name = name
+        else:
+            # A name that is only a number is used as the index
+            device_info.translation_key = CHILD_DEVICE_SERVICE_TYPES[service.type]
+            device_info.translation_placeholders = {
+                "index": name
+                or str(service.value(CharacteristicsTypes.SERVICE_LABEL_INDEX) or index)
+            }
         return device_info
 
     @callback
@@ -483,19 +524,29 @@ class HKDevice:
                     (DOMAIN, IDENTIFIER_LEGACY_SERIAL_NUMBER, accessory.serial_number)
                 )
 
-            device = device_registry.async_get_device(identifiers=identifiers)  # type: ignore[arg-type]
+            # Resolve to this config entry's own device. Several config entries can share
+            # the legacy identifier, in which case async_get_device returns a read-only
+            # composite spanning them and async_update_device would silently drop the
+            # identifier rename; scope the lookup to this entry instead.
+            candidates = device_registry.async_get_devices(identifiers=identifiers)  # type: ignore[arg-type]
+            device = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.config_entry_id == self.config_entry.entry_id
+                ),
+                None,
+            )
             if not device:
-                continue
-
-            if self.config_entry.entry_id not in device.config_entries:
-                _LOGGER.warning(
-                    (
-                        "Found candidate device for %s:aid:%s, but owned by a different"
-                        " config entry, skipping"
-                    ),
-                    self.unique_id,
-                    accessory.aid,
-                )
+                if candidates:
+                    _LOGGER.warning(
+                        (
+                            "Found candidate device for %s:aid:%s, but owned by a"
+                            " different config entry, skipping"
+                        ),
+                        self.unique_id,
+                        accessory.aid,
+                    )
                 continue
 
             _LOGGER.debug(
@@ -574,26 +625,26 @@ class HKDevice:
 
         device_registry = dr.async_get(self.hass)
         for accessory in self.entity_map.accessories:
-            identifiers = {
-                (
-                    IDENTIFIER_ACCESSORY_ID,
-                    f"{self.unique_id}:aid:{accessory.aid}",
-                )
-            }
+            identifier = (
+                IDENTIFIER_ACCESSORY_ID,
+                f"{self.unique_id}:aid:{accessory.aid}",
+            )
             legacy_serial_identifier = (
                 IDENTIFIER_SERIAL_NUMBER,
                 accessory.serial_number,
             )
 
-            device = device_registry.async_get_device(identifiers=identifiers)
+            device = device_registry.async_get_device_by_identifier(
+                identifier, self.config_entry.entry_id
+            )
             if not device or legacy_serial_identifier not in device.identifiers:
                 continue
 
-            device_registry.async_update_device(device.id, new_identifiers=identifiers)
+            device_registry.async_update_device(device.id, new_identifiers={identifier})
 
     @callback
     def async_reap_stale_entity_registry_entries(self) -> None:
-        """Delete entity registry entities for removed characteristics, services and accessories."""
+        """Delete entity registry entities for removed characteristics."""
         _LOGGER.debug(
             "Removing stale entity registry entries for pairing %s",
             self.unique_id,
@@ -621,7 +672,7 @@ class HKDevice:
                 current_unique_id.add((accessory.aid, service.iid, None))
 
                 for char in service.characteristics:
-                    if self.pairing.transport != Transport.BLE:
+                    if self.pairing.transport is not Transport.BLE:
                         if char.type == CharacteristicsTypes.THREAD_CONTROL_POINT:
                             continue
 
@@ -645,7 +696,7 @@ class HKDevice:
 
     @callback
     def async_migrate_ble_unique_id(self) -> None:
-        """Config entries from step_bluetooth used incorrect identifier for unique_id."""
+        """Config entries from step_bluetooth used wrong unique_id."""
         unique_id = normalize_hkid(self.unique_id)
         if unique_id != self.config_entry.unique_id:
             _LOGGER.debug(
@@ -668,75 +719,82 @@ class HKDevice:
         device_registry = dr.async_get(self.hass)
 
         devices = {}
+        child_devices: dict[tuple[int, int], str] = {}
+        bridge_device_id: str | None = None
 
-        # Accessories need to be created in the correct order or setting up
-        # relationships with ATTR_VIA_DEVICE may fail.
+        # Accessories are sorted by their HomeKit accessory id (aid). The bridge is
+        # always aid 1, so it is registered before the accessories that link back to
+        # it via via_device_id.
         for accessory in sorted(self.entity_map.accessories, key=attrgetter("aid")):
             device_info = self.device_info_for_accessory(accessory)
 
-            device = device_registry.async_get_or_create(
+            if accessory.aid != 1 and bridge_device_id is not None:
+                device_info.via_device_id = bridge_device_id
+
+            device = device_registry.async_get_or_create_from_info(
                 config_entry_id=self.config_entry.entry_id,
-                **device_info,
+                device_info=device_info,
             )
+
+            if accessory.aid == 1:
+                bridge_device_id = device.id
 
             devices[accessory.aid] = device.id
 
+            indexes: defaultdict[str, int] = defaultdict(int)
+            for service in self.child_device_services(accessory):
+                indexes[service.type] += 1
+                child_device = device_registry.async_get_or_create_child_from_info(
+                    config_entry_id=self.config_entry.entry_id,
+                    device_info=self._child_device_info_for_service(
+                        accessory, service, device.id, indexes[service.type]
+                    ),
+                )
+                child_devices[(accessory.aid, service.iid)] = child_device.id
+
+        previous_child_devices = self.child_devices
         self.devices = devices
+        self.child_devices = child_devices
 
-    @callback
-    def async_detect_workarounds(self) -> None:
-        """Detect any workarounds that are needed for this pairing."""
-        unreliable_serial_numbers = False
+        # A service gains or loses its child device when the services of its
+        # accessory change, so move its entities along before removing stale
+        # child devices, which would remove the entities with them
+        entity_registry = er.async_get(self.hass)
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, self.config_entry.entry_id
+        ):
+            if (iids := unique_id_to_iids(entry.unique_id)) is None:
+                continue
+            aid, iid, char_iid = iids
+            device_id = (
+                child_devices.get((aid, iid)) if iid is not None else None
+            ) or devices.get(aid)
+            if device_id is None or entry.device_id == device_id:
+                continue
+            updates: dict[str, Any] = {"device_id": device_id}
+            if iid is not None and char_iid is None:
+                # Rename with the move, so the entity's area follows to the child device
+                if (aid, iid) in child_devices:
+                    updates["has_entity_name"] = True
+                    updates["original_name"] = None
+                elif (aid, iid) in previous_child_devices:
+                    updates["has_entity_name"] = False
+            entity_registry.async_update_entity(entry.entity_id, **updates)
 
-        devices = set()
-
-        for accessory in self.entity_map.accessories:
-            if not valid_serial_number(accessory.serial_number):
-                _LOGGER.debug(
-                    (
-                        "Serial number %r is not valid, it cannot be used as a unique"
-                        " identifier"
-                    ),
-                    accessory.serial_number,
-                )
-                unreliable_serial_numbers = True
-
-            elif accessory.serial_number in devices:
-                _LOGGER.debug(
-                    (
-                        "Serial number %r is duplicated within this pairing, it cannot"
-                        " be used as a unique identifier"
-                    ),
-                    accessory.serial_number,
-                )
-                unreliable_serial_numbers = True
-
-            elif accessory.serial_number == accessory.hardware_revision:
-                # This is a known bug with some devices (e.g. RYSE SmartShades)
-                _LOGGER.debug(
-                    (
-                        "Serial number %r is actually the hardware revision, it cannot"
-                        " be used as a unique identifier"
-                    ),
-                    accessory.serial_number,
-                )
-                unreliable_serial_numbers = True
-
-            devices.add(accessory.serial_number)
-
-        self.unreliable_serial_numbers = unreliable_serial_numbers
+        child_device_ids = set(child_devices.values())
+        for child_device in dr.async_child_entries_for_config_entry(
+            device_registry, self.config_entry.entry_id
+        ):
+            if child_device.id not in child_device_ids:
+                device_registry.async_remove_device(child_device.id)
 
     async def async_process_entity_map(self) -> None:
         """Process the entity map and load any platforms or entities that need adding.
 
-        This is idempotent and will be called at startup and when we detect metadata changes
-        via the c# counter on the zeroconf record.
+        This is idempotent and will be called at startup and when
+        we detect metadata changes via the c# counter on the
+        zeroconf record.
         """
-        # Ensure the Pairing object has access to the latest version of the entity map. This
-        # is especially important for BLE, as the Pairing instance relies on the entity map
-        # to map aid/iid to GATT characteristics. So push it to there as well.
-        self.async_detect_workarounds()
-
         # Migrate to new device ids
         self.async_migrate_devices()
 
@@ -1053,7 +1111,7 @@ class HKDevice:
     @property
     def is_unprovisioned_thread_device(self) -> bool:
         """Is this a thread capable device not connected by CoAP."""
-        if self.pairing.controller.transport_type != TransportType.BLE:
+        if self.pairing.controller.transport_type is not TransportType.BLE:
             return False
 
         if not self.entity_map.aid(1).services.first(
@@ -1065,7 +1123,7 @@ class HKDevice:
 
     async def async_thread_provision(self) -> None:
         """Migrate a HomeKit pairing to CoAP (Thread)."""
-        if self.pairing.controller.transport_type == TransportType.COAP:
+        if self.pairing.controller.transport_type is TransportType.COAP:
             raise HomeAssistantError("Already connected to a thread network")
 
         if not (dataset := await async_get_preferred_dataset(self.hass)):
@@ -1095,7 +1153,8 @@ class HKDevice:
 
         except AccessoryNotFoundError as exc:
             _LOGGER.debug(
-                "%s: Failed to appear on local network as a Thread device, reverting to BLE",
+                "%s: Failed to appear on local network as a"
+                " Thread device, reverting to BLE",
                 self.unique_id,
             )
             raise HomeAssistantError("Could not migrate device to Thread") from exc

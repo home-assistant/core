@@ -1,9 +1,7 @@
 """Support for Notion binary sensors."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, override
 
 from aionotion.listener.models import ListenerKind
 
@@ -112,21 +110,18 @@ async def async_setup_entry(
     """Set up Notion sensors based on a config entry."""
     coordinator = entry.runtime_data
 
-    async_add_entities(
-        [
-            NotionBinarySensor(
-                coordinator,
-                listener_id,
-                sensor.uuid,
-                sensor.bridge.id,
-                description,
+    entities: list[NotionBinarySensor] = []
+    for listener_id, listener in coordinator.data.listeners.items():
+        for description in BINARY_SENSOR_DESCRIPTIONS:
+            if description.listener_kind.value != listener.definition_id:
+                continue
+            sensor = coordinator.data.sensors[listener.sensor_id]
+            entities.append(
+                NotionBinarySensor(
+                    coordinator, listener_id, sensor.uuid, sensor.bridge.id, description
+                )
             )
-            for listener_id, listener in coordinator.data.listeners.items()
-            for description in BINARY_SENSOR_DESCRIPTIONS
-            if description.listener_kind.value == listener.definition_id
-            and (sensor := coordinator.data.sensors[listener.sensor_id])
-        ]
-    )
+    async_add_entities(entities)
 
 
 class NotionBinarySensor(NotionEntity, BinarySensorEntity):
@@ -135,6 +130,7 @@ class NotionBinarySensor(NotionEntity, BinarySensorEntity):
     entity_description: NotionBinarySensorDescription
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         if not self.listener.insights.primary.value:

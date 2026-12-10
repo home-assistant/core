@@ -1,7 +1,5 @@
 """Models for Ruuvi Gateway integration."""
 
-from __future__ import annotations
-
 import dataclasses
 
 from .bluetooth import RuuviGatewayScanner
@@ -13,4 +11,5 @@ class RuuviGatewayRuntimeData:
     """Runtime data for Ruuvi Gateway integration."""
 
     update_coordinator: RuuviGatewayUpdateCoordinator
-    scanner: RuuviGatewayScanner
+    # None when the user disabled the Bluetooth entry of the scanner
+    scanner: RuuviGatewayScanner | None

@@ -1,19 +1,14 @@
 """LED BLE integration light platform."""
 
-from __future__ import annotations
-
-from typing import Any, cast
+from typing import Any, cast, override
 
 from led_ble import LEDBLE
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
-    ATTR_WHITE,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -77,34 +72,52 @@ class LEDBLEEntity(CoordinatorEntity[LEDBLECoordinator], LightEntity):
             round(brightness / 255 * 100),
         )
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
-        brightness = cast(int, kwargs.get(ATTR_BRIGHTNESS, self.brightness))
-        if effect := kwargs.get(ATTR_EFFECT):
+        brightness = cast(
+            int, kwargs.get(LightServiceArgument.BRIGHTNESS, self.brightness)
+        )
+        if not self._device.on and any(
+            attr in kwargs
+            for attr in (
+                LightServiceArgument.EFFECT,
+                LightServiceArgument.RGB_COLOR,
+                LightServiceArgument.BRIGHTNESS,
+                LightServiceArgument.WHITE,
+            )
+        ):
+            # The device ignores colour, brightness and effect writes while it
+            # is off, so power it on first.
+            await self._device.turn_on()
+        if effect := kwargs.get(LightServiceArgument.EFFECT):
             await self._async_set_effect(effect, brightness)
             return
-        if ATTR_RGB_COLOR in kwargs:
-            rgb = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            rgb = kwargs[LightServiceArgument.RGB_COLOR]
             await self._device.set_rgb(rgb, brightness)
             return
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self._device.set_brightness(brightness)
             return
-        if ATTR_WHITE in kwargs:
-            await self._device.set_white(kwargs[ATTR_WHITE])
+        if LightServiceArgument.WHITE in kwargs:
+            await self._device.set_white(kwargs[LightServiceArgument.WHITE])
             return
         await self._device.turn_on()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the light to turn off."""
         await self._device.turn_off()
 
     @callback
+    @override
     def _handle_coordinator_update(self, *args: Any) -> None:
         """Handle data update."""
         self._async_update_attrs()
         self.async_write_ha_state()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
         self.async_on_remove(

@@ -18,6 +18,8 @@ ABBREVIATIONS = {
     "bri_stat_t": "brightness_state_topic",
     "bri_tpl": "brightness_template",
     "bri_val_tpl": "brightness_value_template",
+    "cdevs": "child_devices",
+    "clsd_tilt_pos": "closed_tilt_positions",
     "cln_segmnts_cmd_t": "clean_segments_command_topic",
     "cln_segmnts_cmd_tpl": "clean_segments_command_template",
     "clr_temp_cmd_tpl": "color_temp_command_template",
@@ -108,8 +110,10 @@ ABBREVIATIONS = {
     "mode_stat_t": "mode_state_topic",
     "mode_stat_tpl": "mode_state_template",
     "modes": "modes",
+    "msg_exp_int": "message_expiry_interval",
     "name": "name",
     "o": "origin",
+    "open_tilt_pos": "open_tilt_position",
     "off_dly": "off_delay",
     "on_cmd_type": "on_command_type",
     "ops": "options",
@@ -214,6 +218,8 @@ ABBREVIATIONS = {
     "stat_tpl": "state_template",
     "stat_val_tpl": "state_value_template",
     "step": "step",
+    "stop_cmd_t": "stop_command_topic",
+    "stop_cmd_tpl": "stop_command_template",
     "strt_mw_cmd_t": "start_mowing_command_topic",
     "strt_mw_cmd_tpl": "start_mowing_command_template",
     "stype": "subtype",
@@ -248,15 +254,18 @@ ABBREVIATIONS = {
     "tilt_clsd_val": "tilt_closed_value",
     "tilt_cmd_t": "tilt_command_topic",
     "tilt_cmd_tpl": "tilt_command_template",
+    "tilt_end_ang": "tilt_end_angle",
     "tilt_max": "tilt_max",
     "tilt_min": "tilt_min",
     "tilt_opnd_val": "tilt_opened_value",
     "tilt_opt": "tilt_optimistic",
     "tilt_status_t": "tilt_status_topic",
     "tilt_status_tpl": "tilt_status_template",
+    "tilt_strt_ang": "tilt_start_angle",
     "tit": "title",
     "t": "topic",
     "trns": "transition",
+    "tz": "timezone",
     "uniq_id": "unique_id",
     "unit_of_meas": "unit_of_measurement",
     "url_t": "url_topic",
@@ -271,6 +280,7 @@ ABBREVIATIONS = {
     "l_ver_t": "latest_version_topic",
     "l_ver_tpl": "latest_version_template",
     "pl_inst": "payload_install",
+    "vis": "visible_by_default",
 }
 
 DEVICE_ABBREVIATIONS = {
@@ -285,6 +295,7 @@ DEVICE_ABBREVIATIONS = {
     "sw": "sw_version",
     "sa": "suggested_area",
     "sn": "serial_number",
+    "cdev": "child_device",
 }
 
 ORIGIN_ABBREVIATIONS = {

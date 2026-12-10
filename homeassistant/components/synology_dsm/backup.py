@@ -1,10 +1,9 @@
 """Support for Synology DSM backup agents."""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator, Callable, Coroutine
 import logging
-from typing import TYPE_CHECKING, Any
+from time import monotonic
+from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import StreamReader
 from synology_dsm.api.file_station import SynoFileStation
@@ -21,6 +20,7 @@ from homeassistant.components.backup import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import ChunkAsyncStreamIterator
 from homeassistant.helpers.json import json_dumps
+from homeassistant.util.async_ import gather_with_limited_concurrency
 from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import (
@@ -32,6 +32,9 @@ from .const import (
 from .coordinator import SynologyDSMConfigEntry
 
 LOGGER = logging.getLogger(__name__)
+
+CACHE_TTL = 300
+METADATA_DOWNLOAD_CONCURRENCY = 4
 
 
 def suggested_filenames(backup: AgentBackup) -> tuple[str, str]:
@@ -105,6 +108,15 @@ class SynologyDSMBackupAgent(BackupAgent):
         syno_data = entry.runtime_data
         self.api = syno_data.api
         self.backup_base_names: dict[str, str] = {}
+        self._cache_backups: dict[str, AgentBackup] = {}
+        self._cache_base_names: dict[str, str] = {}
+        self._cache_expiration = 0.0
+        self._cache_version = 0
+
+    def _invalidate_cache(self) -> None:
+        """Make the next listing read the backup folder again."""
+        self._cache_expiration = 0.0
+        self._cache_version += 1
 
     @property
     def _file_station(self) -> SynoFileStation:
@@ -126,6 +138,7 @@ class SynologyDSMBackupAgent(BackupAgent):
         base_name = self.backup_base_names[backup_id]
         return (f"{base_name}.tar", f"{base_name}_meta.json")
 
+    @override
     async def async_download_backup(
         self,
         backup_id: str,
@@ -151,6 +164,7 @@ class SynologyDSMBackupAgent(BackupAgent):
 
         return ChunkAsyncStreamIterator(resp)
 
+    @override
     async def async_upload_backup(
         self,
         *,
@@ -166,13 +180,21 @@ class SynologyDSMBackupAgent(BackupAgent):
         """
 
         (filename_tar, filename_meta) = suggested_filenames(backup)
+        stream = await open_stream()
+
+        async def stream_with_progress() -> AsyncIterator[bytes]:
+            bytes_uploaded = 0
+            async for chunk in stream:
+                bytes_uploaded += len(chunk)
+                on_progress(bytes_uploaded=bytes_uploaded)
+                yield chunk
 
         # upload backup.tar file first
         try:
             await self._file_station.upload_file(
                 path=self.path,
                 filename=filename_tar,
-                source=await open_stream(),
+                source=stream_with_progress(),
                 create_parents=True,
             )
         except SynologyDSMAPIErrorException as err:
@@ -188,6 +210,9 @@ class SynologyDSMBackupAgent(BackupAgent):
         except SynologyDSMAPIErrorException as err:
             raise BackupAgentError("Failed to upload backup") from err
 
+        self._invalidate_cache()
+
+    @override
     async def async_delete_backup(
         self,
         backup_id: str,
@@ -214,12 +239,20 @@ class SynologyDSMBackupAgent(BackupAgent):
                     LOGGER.error("Failed to delete backup: %s", err)
                     raise BackupAgentError("Failed to delete backup") from err
 
+        self._invalidate_cache()
+
+    @override
     async def async_list_backups(self, **kwargs: Any) -> list[AgentBackup]:
         """List backups."""
         return list((await self._async_list_backups(**kwargs)).values())
 
     async def _async_list_backups(self, **kwargs: Any) -> dict[str, AgentBackup]:
         """List backups."""
+        if monotonic() < self._cache_expiration:
+            # _async_backup_filenames reads the base names of the returned listing
+            self.backup_base_names = self._cache_base_names
+            return self._cache_backups
+        cache_version = self._cache_version
 
         async def _download_meta_data(filename: str) -> JsonObjectType:
             try:
@@ -237,6 +270,13 @@ class SynologyDSMBackupAgent(BackupAgent):
             except Exception as err:
                 raise BackupAgentError("Failed to read meta data") from err
 
+        async def _try_download_meta_data(filename: str) -> JsonObjectType | None:
+            try:
+                return await _download_meta_data(filename)
+            except BackupAgentError as err:
+                LOGGER.error("Failed to download meta data: %s", err)
+                return None
+
         try:
             files = await self._file_station.get_files(path=self.path, limit=1000)
         except SynologyDSMAPIErrorException as err:
@@ -245,22 +285,32 @@ class SynologyDSMBackupAgent(BackupAgent):
         if TYPE_CHECKING:
             assert files
 
+        meta_filenames = [
+            file.name for file in files if file.name.endswith("_meta.json")
+        ]
+        meta_datas: list[JsonObjectType | None] = await gather_with_limited_concurrency(
+            METADATA_DOWNLOAD_CONCURRENCY,
+            *(_try_download_meta_data(filename) for filename in meta_filenames),
+        )
+
         backups: dict[str, AgentBackup] = {}
         backup_base_names: dict[str, str] = {}
-        for file in files:
-            if file.name.endswith("_meta.json"):
-                try:
-                    meta_data = await _download_meta_data(file.name)
-                except BackupAgentError as err:
-                    LOGGER.error("Failed to download meta data: %s", err)
-                    continue
-                agent_backup = AgentBackup.from_dict(meta_data)
-                backup_id = agent_backup.backup_id
-                backups[backup_id] = agent_backup
-                backup_base_names[backup_id] = file.name.replace("_meta.json", "")
+        for filename, meta_data in zip(meta_filenames, meta_datas, strict=True):
+            if meta_data is None:
+                continue
+            agent_backup = AgentBackup.from_dict(meta_data)
+            backup_id = agent_backup.backup_id
+            backups[backup_id] = agent_backup
+            backup_base_names[backup_id] = filename.replace("_meta.json", "")
         self.backup_base_names = backup_base_names
+        # Don't cache an incomplete listing or one older than the last upload or delete
+        if None not in meta_datas and cache_version == self._cache_version:
+            self._cache_backups = backups
+            self._cache_base_names = backup_base_names
+            self._cache_expiration = monotonic() + CACHE_TTL
         return backups
 
+    @override
     async def async_get_backup(
         self,
         backup_id: str,

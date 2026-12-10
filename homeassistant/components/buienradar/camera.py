@@ -1,13 +1,12 @@
 """Provide animated GIF loops of Buienradar imagery."""
 
-from __future__ import annotations
-
 import asyncio
 from datetime import datetime, timedelta
 import logging
+from typing import override
 
 import aiohttp
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.camera import Camera
 from homeassistant.const import CONF_COUNTRY_CODE, CONF_LATITUDE, CONF_LONGITUDE
@@ -16,13 +15,13 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import BuienRadarConfigEntry
 from .const import CONF_DELTA, DEFAULT_COUNTRY, DEFAULT_DELTA, DEFAULT_DIMENSION
+from .coordinator import BuienRadarConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 # Maximum range according to docs
-DIM_RANGE = vol.All(vol.Coerce(int), vol.Range(min=120, max=700))
+DIM_RANGE = probatio.All(probatio.Coerce(int), probatio.Range(min=120, max=700))
 
 # Multiple choice for available Radar Map URL
 SUPPORTED_COUNTRY_CODES = ["NL", "BE"]
@@ -137,6 +136,7 @@ class BuienradarCam(Camera):
             _LOGGER.error("Failed to fetch image, %s", type(err))
             return False
 
+    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:

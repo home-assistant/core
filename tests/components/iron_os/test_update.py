@@ -5,16 +5,19 @@ from unittest.mock import AsyncMock, patch
 
 from pynecil import CommunicationError, UpdateException
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    mock_restore_cache,
+    snapshot_platform,
+)
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.update import ATTR_INSTALLED_VERSION
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, mock_restore_cache, snapshot_platform
-from tests.typing import WebSocketGenerator
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +30,7 @@ async def update_only() -> AsyncGenerator[None]:
         yield
 
 
-@pytest.mark.usefixtures("mock_pynecil", "ble_device", "mock_ironosupdate")
+@pytest.mark.usefixtures("mock_pynecil", "ble_device")
 async def test_update(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -54,7 +57,7 @@ async def test_update(
         }
     )
     result = await ws_client.receive_json()
-    assert result["result"] == snapshot
+    assert result["result"]["release_notes"] == snapshot
 
 
 @pytest.mark.usefixtures("ble_device", "mock_pynecil")
@@ -93,7 +96,7 @@ async def test_update_restore_last_state(
             State(
                 "update.pinecil_firmware",
                 STATE_ON,
-                attributes={ATTR_INSTALLED_VERSION: "v2.21"},
+                attributes={UpdateEntityStateAttribute.INSTALLED_VERSION: "v2.21"},
             ),
         ),
     )
@@ -106,4 +109,4 @@ async def test_update_restore_last_state(
     state = hass.states.get("update.pinecil_firmware")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.21"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.21"

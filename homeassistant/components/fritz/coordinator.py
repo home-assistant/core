@@ -1,18 +1,15 @@
 """Support for AVM FRITZ!Box classes."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
-import logging
-import re
-from typing import Any, TypedDict, cast
+from typing import Any, TypedDict, cast, override
+from xml.etree.ElementTree import ParseError
 
 from fritzconnection import FritzConnection
-from fritzconnection.core.exceptions import FritzActionError
+from fritzconnection.core.exceptions import FritzActionError, FritzConnectionException
 from fritzconnection.lib.fritzcall import FritzCall
 from fritzconnection.lib.fritzhosts import FritzHosts
 from fritzconnection.lib.fritzstatus import FritzStatus
@@ -22,11 +19,10 @@ import xmltodict
 from homeassistant.components.device_tracker import (
     CONF_CONSIDER_HOME,
     DEFAULT_CONSIDER_HOME,
-    DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -34,6 +30,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
+from homeassistant.util.json import JsonArrayType, JsonObjectType
 
 from .const import (
     CONF_OLD_DISCOVERY,
@@ -45,10 +42,11 @@ from .const import (
     DOMAIN,
     FRITZ_AUTH_EXCEPTIONS,
     FRITZ_EXCEPTIONS,
+    LOGGER,
     SCAN_INTERVAL,
     MeshRoles,
 )
-from .helpers import ha_is_stopping
+from .helpers import ha_is_stopping, normalize_version
 from .models import (
     ConnectionInfo,
     Device,
@@ -56,9 +54,8 @@ from .models import (
     HostAttributes,
     HostInfo,
     Interface,
+    LinkInfo,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 FRITZ_DATA_KEY: HassKey[FritzData] = HassKey(DOMAIN)
 
@@ -69,6 +66,7 @@ type FritzConfigEntry = ConfigEntry[AvmWrapper]
 class FritzData:
     """Storage class for platform global data."""
 
+    link_sensors: dict[str, dict[str, set[str]]] = field(default_factory=dict)
     tracked: dict[str, set[str]] = field(default_factory=dict)
     profile_switches: dict[str, set[str]] = field(default_factory=dict)
     wol_buttons: dict[str, set[str]] = field(default_factory=dict)
@@ -87,6 +85,9 @@ class UpdateCoordinatorDataType(TypedDict):
 
     call_deflections: dict[int, dict]
     entity_states: dict[str, StateType | bool]
+    wifi_networks: dict[int, dict[str, Any]]
+    guest_wifi: int | None
+    port_mappings: dict[int, dict[str, Any]]
 
 
 class FritzConnectionCached(FritzConnection):  # type: ignore[misc]
@@ -97,7 +98,7 @@ class FritzConnectionCached(FritzConnection):  # type: ignore[misc]
     def clear_cache(self) -> None:
         """Clear cached calls."""
         self._call_cache = {}
-        _LOGGER.debug("Cleared FritzConnection call action cache")
+        LOGGER.debug("Cleared FritzConnection call action cache")
 
     def call_action(
         self,
@@ -108,7 +109,7 @@ class FritzConnectionCached(FritzConnection):  # type: ignore[misc]
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Call action with cached services. Only get actions are cached."""
-        if not action_name.lower().startswith("get"):
+        if not action_name.lower().startswith(("get", "x_avm-de_get")):
             return super().call_action(  # type: ignore[no-any-return]
                 service_name, action_name, arguments=arguments, **kwargs
             )
@@ -120,7 +121,7 @@ class FritzConnectionCached(FritzConnection):  # type: ignore[misc]
 
         cache_key = slugify(f"{service_name}:{action_name}:{arguments}:{kwargs_key}")
         if (result := self._call_cache.get(cache_key)) is not None:
-            _LOGGER.debug("Using cached result for %s %s", service_name, action_name)
+            LOGGER.debug("Using cached result for %s %s", service_name, action_name)
             return result
 
         result = super().call_action(
@@ -155,7 +156,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         super().__init__(
             hass=hass,
             config_entry=config_entry,
-            logger=_LOGGER,
+            logger=LOGGER,
             name=f"{DOMAIN}-{host}-coordinator",
             update_interval=timedelta(seconds=SCAN_INTERVAL),
         )
@@ -168,12 +169,14 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self.mesh_wifi_uplink = False
         self.device_conn_type: str | None = None
         self.device_is_router: bool = False
+        self.hosts: dict[str, Device] | None = None
         self.password = password
         self.port = port
         self.username = username
         self.use_tls = use_tls
         self.device_discovery_enabled = device_discovery_enabled
         self.has_call_deflections: bool = False
+        self.has_guest_wifi: bool = False
         self._model: str | None = None
         self._current_firmware: str | None = None
         self._latest_firmware: str | None = None
@@ -182,11 +185,22 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self._entity_update_functions: dict[
             str, Callable[[FritzStatus, StateType], Any]
         ] = {}
+        self._wifi_network_indexes: set[int] = set()
+        self._guest_wifi_registered = False
+        self._port_mapping_indexes: set[int] = set()
+        self._mesh_topology_raw: JsonObjectType | None = None
+        self._hosts_attributes_raw: JsonArrayType | None = None
 
     async def async_setup(self, options: Mapping[str, Any] | None = None) -> None:
         """Wrap up FritzboxTools class setup."""
         self._options = options
         await self.hass.async_add_executor_job(self.setup)
+
+        fritz_data = self.hass.data[FRITZ_DATA_KEY]
+        fritz_data.link_sensors[self.unique_id] = {}
+        fritz_data.tracked[self.unique_id] = set()
+        fritz_data.profile_switches[self.unique_id] = set()
+        fritz_data.wol_buttons[self.unique_id] = set()
 
         device_registry = dr.async_get(self.hass)
         device_registry.async_get_or_create(
@@ -212,13 +226,10 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             use_tls=self.use_tls,
             timeout=60.0,
             pool_maxsize=30,
+            redact_debug_log=True,
         )
 
-        if not self.connection:
-            _LOGGER.error("Unable to establish a connection with %s", self.host)
-            return
-
-        _LOGGER.debug(
+        LOGGER.debug(
             "detected services on %s %s",
             self.host,
             list(self.connection.services.keys()),
@@ -228,15 +239,23 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self.fritz_guest_wifi = FritzGuestWLAN(fc=self.connection)
         self.fritz_status = FritzStatus(fc=self.connection)
         self.fritz_call = FritzCall(fc=self.connection)
-        info = self.fritz_status.get_device_info()
+        try:
+            info = self.fritz_status.get_device_info()
+        except ParseError as ex:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="error_parse_device_info",
+            ) from ex
 
-        _LOGGER.debug(
+        LOGGER.debug(
             "gathered device info of %s %s",
             self.host,
             {
                 **vars(info),
                 "NewDeviceLog": "***omitted***",
+                "device_log": "***omitted***",
                 "NewSerialNumber": "***omitted***",
+                "serial_number": "***omitted***",
             },
         )
 
@@ -244,12 +263,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             self._unique_id = info.serial_number
 
         self._model = info.model_name
-        if (
-            version_normalized := re.search(r"^\d+\.[0]?(.*)", info.software_version)
-        ) is not None:
-            self._current_firmware = version_normalized.group(1)
-        else:
-            self._current_firmware = info.software_version
+        self._current_firmware = normalize_version(info.software_version)
 
         (
             self._update_available,
@@ -258,12 +272,26 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         ) = self._update_device_info()
 
         if self.fritz_status.has_wan_support:
-            self.device_conn_type = (
-                self.fritz_status.get_default_connection_service().connection_service
-            )
-            self.device_is_router = self.fritz_status.has_wan_enabled
+            self.device_conn_type = self.fritz_status.connection_service
+            try:
+                self.device_is_router = self.fritz_status.has_wan_enabled
+            except FritzActionError:
+                LOGGER.debug("assume that device has no wan enabled", exc_info=True)
+                self.device_is_router = False
 
         self.has_call_deflections = "X_AVM-DE_OnTel1" in self.connection.services
+
+        # Some firmwares advertise the guest Wi-Fi service but reject every call to it
+        try:
+            self.fritz_guest_wifi.get_info()
+        except FritzConnectionException as ex:
+            LOGGER.warning(
+                "Guest Wi-Fi of %s is not accessible, skipping guest Wi-Fi entities: %s",
+                self.host,
+                ex,
+            )
+        else:
+            self.has_guest_wifi = True
 
     async def async_register_entity_updates(
         self, key: str, update_fn: Callable[[FritzStatus, StateType], Any]
@@ -273,11 +301,11 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         def unregister_entity_updates() -> None:
             """Unregister an entity to be updated by coordinator."""
             if key in self._entity_update_functions:
-                _LOGGER.debug("unregister entity %s from updates", key)
+                LOGGER.debug("unregister entity %s from updates", key)
                 self._entity_update_functions.pop(key)
 
         if key not in self._entity_update_functions:
-            _LOGGER.debug("register entity %s for updates", key)
+            LOGGER.debug("register entity %s for updates", key)
             self._entity_update_functions[key] = update_fn
             if self.fritz_status:
                 self.data["entity_states"][
@@ -287,24 +315,119 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 )
         return unregister_entity_updates
 
+    async def async_register_wifi_network(self, index: int) -> Callable[[], None]:
+        """Register a Wi-Fi network to be updated by coordinator."""
+
+        def unregister_wifi_network() -> None:
+            """Unregister a Wi-Fi network from coordinator updates."""
+            self._wifi_network_indexes.discard(index)
+            self.data["wifi_networks"].pop(index, None)
+
+        self._wifi_network_indexes.add(index)
+        self.data["wifi_networks"][index] = await self.hass.async_add_executor_job(
+            self._get_wifi_network, index
+        )
+        return unregister_wifi_network
+
+    def _get_wifi_network(self, index: int) -> dict[str, Any]:
+        """Get a Wi-Fi network configuration."""
+        return self.connection.call_action(f"WLANConfiguration{index}", "GetInfo")
+
+    def _wifi_networks_update(self) -> dict[int, dict[str, Any]]:
+        """Update registered Wi-Fi networks."""
+        return {
+            index: self._get_wifi_network(index) for index in self._wifi_network_indexes
+        }
+
+    async def async_register_guest_wifi(self) -> Callable[[], None]:
+        """Register the guest Wi-Fi to be updated by coordinator."""
+
+        def unregister_guest_wifi() -> None:
+            """Unregister the guest Wi-Fi from coordinator updates."""
+            self._guest_wifi_registered = False
+            self.data["guest_wifi"] = None
+
+        self._guest_wifi_registered = True
+        self.data["guest_wifi"] = await self.hass.async_add_executor_job(
+            self._guest_wifi_update
+        )
+        return unregister_guest_wifi
+
+    def _guest_wifi_update(self) -> int | None:
+        """Return a fingerprint of the guest Wi-Fi QR code content."""
+        if not self._guest_wifi_registered:
+            return None
+        # Hashed so the password doesn't end up in coordinator data or logs
+        return hash(
+            (
+                self.fritz_guest_wifi.ssid,
+                self.fritz_guest_wifi.beacontype,
+                self.fritz_guest_wifi.is_hidden,
+                self.fritz_guest_wifi.get_password(),
+            )
+        )
+
+    async def async_register_port_mapping(self, index: int) -> Callable[[], None]:
+        """Register a port mapping to be updated by coordinator."""
+
+        def unregister_port_mapping() -> None:
+            """Unregister a port mapping from coordinator updates."""
+            self._port_mapping_indexes.discard(index)
+            self.data["port_mappings"].pop(index, None)
+
+        self._port_mapping_indexes.add(index)
+        self.data["port_mappings"][index] = await self.hass.async_add_executor_job(
+            self._get_port_mapping, index
+        )
+        return unregister_port_mapping
+
+    def _get_port_mapping(self, index: int) -> dict[str, Any]:
+        """Get a port mapping entry."""
+        return self.connection.call_action(
+            f"{self.device_conn_type}1",
+            "GetGenericPortMappingEntry",
+            NewPortMappingIndex=index,
+        )
+
+    def _port_mappings_update(self) -> dict[int, dict[str, Any]]:
+        """Update registered port mappings."""
+        return {
+            index: self._get_port_mapping(index) for index in self._port_mapping_indexes
+        }
+
+    def _registered_entities_update(
+        self,
+    ) -> tuple[dict[int, dict[str, Any]], int | None, dict[int, dict[str, Any]]]:
+        """Update registered Wi-Fi networks, guest Wi-Fi and port mappings."""
+        return (
+            self._wifi_networks_update(),
+            self._guest_wifi_update(),
+            self._port_mappings_update(),
+        )
+
     def _entity_states_update(self) -> dict:
         """Run registered entity update calls."""
         entity_states = {}
         for key in list(self._entity_update_functions):
             if (update_fn := self._entity_update_functions.get(key)) is not None:
-                _LOGGER.debug("update entity %s", key)
+                LOGGER.debug("update entity %s", key)
                 entity_states[key] = update_fn(
                     self.fritz_status, self.data["entity_states"].get(key)
                 )
         return entity_states
 
+    @override
     async def _async_update_data(self) -> UpdateCoordinatorDataType:
         """Update FritzboxTools data."""
         entity_data: UpdateCoordinatorDataType = {
             "call_deflections": {},
             "entity_states": {},
+            "wifi_networks": {},
+            "guest_wifi": None,
+            "port_mappings": {},
         }
         self.connection.clear_cache()
+        self.hosts = None
         try:
             await self.async_update_device_info()
 
@@ -319,8 +442,14 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 entity_data[
                     "call_deflections"
                 ] = await self.async_update_call_deflections()
+
+            (
+                entity_data["wifi_networks"],
+                entity_data["guest_wifi"],
+                entity_data["port_mappings"],
+            ) = await self.hass.async_add_executor_job(self._registered_entities_update)
         except FRITZ_EXCEPTIONS as ex:
-            _LOGGER.debug(
+            LOGGER.debug(
                 "Reload %s due to error '%s' to ensure proper re-login",
                 self.config_entry.title,
                 ex,
@@ -332,7 +461,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 translation_placeholders={"error": str(ex)},
             ) from ex
 
-        _LOGGER.debug("entity_data: %s", entity_data)
+        LOGGER.debug("entity_data: %s", entity_data)
 
         await self.async_trigger_cleanup()
 
@@ -375,6 +504,16 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         return self._release_url
 
     @property
+    def hosts_attributes_raw(self) -> JsonArrayType | None:
+        """Return the hosts attributes, as received from the device."""
+        return self._hosts_attributes_raw
+
+    @property
+    def mesh_topology_raw(self) -> JsonObjectType | None:
+        """Return mesh topology, as received from the device."""
+        return self._mesh_topology_raw
+
+    @property
     def mac(self) -> str:
         """Return device Mac address."""
         if not self._unique_id:
@@ -411,7 +550,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             )
             return not wan_access.get("NewDisallow")
         except FRITZ_EXCEPTIONS as ex:
-            _LOGGER.debug(
+            LOGGER.debug(
                 (
                     "could not get WAN access rule for client device with IP '%s',"
                     " error: %s"
@@ -433,6 +572,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                         self.fritz_hosts.get_hosts_attributes
                     ),
                 )
+                self._hosts_attributes_raw = cast(JsonArrayType, hosts_attributes)
             except FritzActionError:
                 hosts_info = cast(
                     list[HostInfo],
@@ -441,11 +581,10 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                     ),
                 )
         except Exception as ex:
-            if not self.hass.is_stopping:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="error_refresh_hosts_info",
-                ) from ex
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="error_refresh_hosts_info",
+            ) from ex
 
         hosts: dict[str, Device] = {}
         if hosts_attributes:
@@ -494,7 +633,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
     def _update_device_info(self) -> tuple[bool, str | None, str | None]:
         """Retrieve latest device information from the FRITZ!Box."""
         info = self.connection.call_action("UserInterface1", "GetInfo")
-        version = info.get("NewX_AVM-DE_Version")
+        version = normalize_version(info.get("NewX_AVM-DE_Version"))
         release_url = info.get("NewX_AVM-DE_InfoURL")
         return bool(version), version, release_url
 
@@ -523,7 +662,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self, dev_info: Device, dev_mac: str, consider_home: float
     ) -> bool:
         """Update device lists and return if device is new."""
-        _LOGGER.debug("Client dev_info: %s", dev_info)
+        LOGGER.debug("Client dev_info: %s", dev_info)
 
         if dev_mac in self._devices:
             self._devices[dev_mac].update(dev_info, consider_home)
@@ -533,13 +672,18 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self._devices[dev_mac] = device
 
         # manually register device entry for new connected device
-        dr.async_get(self.hass).async_get_or_create(
+        device_registry = dr.async_get(self.hass)
+        device_registry.async_get_or_create(
             config_entry_id=self.config_entry.entry_id,
             connections={(CONNECTION_NETWORK_MAC, dev_mac)},
-            default_manufacturer="FRITZ!",
-            default_model="FRITZ!Box Tracked device",
-            default_name=device.hostname,
-            via_device=(DOMAIN, self.unique_id),
+            manufacturer="FRITZ!",
+            model="FRITZ!Box Tracked device",
+            name=device.hostname,
+            via_device_id=dr.async_get_device_id_by_identifier(
+                self.hass,
+                (DOMAIN, self.unique_id),
+                config_entry_id=self.config_entry.entry_id,
+            ),
         )
         return True
 
@@ -552,7 +696,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
     async def async_update_device_info(self, now: datetime | None = None) -> None:
         """Update own device information."""
 
-        _LOGGER.debug("Checking host info for FRITZ!Box device %s", self.host)
+        LOGGER.debug("Checking host info for FRITZ!Box device %s", self.host)
         (
             self._update_available,
             self._latest_firmware,
@@ -562,11 +706,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
     async def async_scan_devices(self, now: datetime | None = None) -> None:
         """Scan for new network devices."""
 
-        if self.hass.is_stopping:
-            ha_is_stopping("scan devices")
-            return
-
-        _LOGGER.debug("Checking devices for FRITZ!Box device %s", self.host)
+        LOGGER.debug("Checking devices for FRITZ!Box device %s", self.host)
         _default_consider_home = DEFAULT_CONSIDER_HOME.total_seconds()
         if self._options:
             consider_home = self._options.get(
@@ -576,17 +716,23 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             consider_home = _default_consider_home
 
         new_device = False
-        hosts = await self._async_update_hosts_info()
+        self._mesh_topology_raw = None
+        self._hosts_attributes_raw = None
 
         if not self.fritz_status.device_has_mesh_support or (
             self._options
             and self._options.get(CONF_OLD_DISCOVERY, DEFAULT_CONF_OLD_DISCOVERY)
         ):
-            _LOGGER.debug(
+            self.hosts = await self._async_update_hosts_info()
+            LOGGER.debug(
                 "Using old hosts discovery method. (Mesh not supported or user option)"
             )
             self.mesh_role = MeshRoles.NONE
-            for mac, info in hosts.items():
+            for mac, info in self.hosts.items():
+                # The box lists its own LAN MAC in the Hosts table; skip it so it
+                # is not tracked as a child of itself, as the mesh path does.
+                if dr.format_mac(mac) == self.mac:
+                    continue
                 if self.manage_device_info(info, mac, consider_home):
                     new_device = True
             await self.async_send_signal_device_update(new_device)
@@ -599,6 +745,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 )
             ) or not isinstance(topology, dict):
                 raise Exception("Mesh supported but empty topology reported")  # noqa: TRY002
+            self._mesh_topology_raw = cast(JsonObjectType, topology)
         except FritzActionError:
             self.mesh_role = MeshRoles.SLAVE
             # Avoid duplicating device trackers
@@ -629,6 +776,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                     self.mesh_role = MeshRoles(node["mesh_role"])
 
         # second get all client devices
+        self.hosts = await self._async_update_hosts_info()
         for node in topology.get("nodes", []):
             if node["is_meshed"]:
                 continue
@@ -636,10 +784,10 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             for interf in node["node_interfaces"]:
                 dev_mac = interf["mac_address"]
 
-                if dev_mac not in hosts:
+                if dev_mac not in self.hosts:
                     continue
 
-                dev_info: Device = hosts[dev_mac]
+                dev_info: Device = self.hosts[dev_mac]
 
                 for link in interf["node_links"]:
                     if link.get("state") != "CONNECTED":
@@ -653,6 +801,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                         dev_info.connected_to = intf["device"]
                         dev_info.connection_type = intf["type"]
                         dev_info.ssid = intf.get("ssid")
+                        dev_info.link_info = LinkInfo.from_node_link(link)
 
                 if self.manage_device_info(dev_info, dev_mac, consider_home):
                     new_device = True
@@ -672,7 +821,18 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
 
     async def async_trigger_reconnect(self) -> None:
         """Trigger device reconnect."""
-        await self.hass.async_add_executor_job(self.connection.reconnect)
+        try:
+            await self.hass.async_add_executor_job(
+                self.connection.call_action,
+                f"{self.device_conn_type}1",
+                "ForceTermination",
+            )
+        except FritzConnectionException as ex:
+            # ignore UPnPError:
+            # errorCode: 707
+            # errorDescription: DisconnectInProgress
+            if "disconnectinprogress" not in str(ex).lower():
+                raise
 
     async def async_trigger_set_guest_password(
         self, password: str | None, length: int
@@ -692,24 +852,33 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
 
     async def async_trigger_cleanup(self) -> None:
         """Trigger device trackers cleanup."""
-        _LOGGER.debug("Device tracker cleanup triggered")
+        LOGGER.debug("Device tracker cleanup triggered")
         device_hosts = {self.mac: Device(True, "", "", "", "", None)}
         if self.device_discovery_enabled:
-            device_hosts = await self._async_update_hosts_info()
+            if self.hosts is None:
+                # Hosts were not fetched in this update, so clients can't be judged stale
+                return
+            device_hosts.update(self.hosts)
         entity_reg: er.EntityRegistry = er.async_get(self.hass)
         config_entry = self.config_entry
 
         entities: list[er.RegistryEntry] = er.async_entries_for_config_entry(
             entity_reg, config_entry.entry_id
         )
+        # Legacy guest Wi-Fi image unique_ids are lowercase until migrated on platform setup
+        box_prefix = self.unique_id.lower()
         for entity in entities:
+            if entity.unique_id.lower().startswith(box_prefix):
+                continue
             entry_mac = entity.unique_id.split("_")[0]
-            if (
-                entity.domain == DEVICE_TRACKER_DOMAIN
-                or "_internet_access" in entity.unique_id
-            ) and entry_mac not in device_hosts:
-                _LOGGER.debug("Removing orphan entity entry %s", entity.entity_id)
+            # The box lists its own MAC in the Hosts table, but never tracks itself
+            if entry_mac not in device_hosts or dr.format_mac(entry_mac) == self.mac:
+                LOGGER.debug("Removing orphan entity entry %s", entity.entity_id)
                 entity_reg.async_remove(entity.entity_id)
+
+        # Forget devices the FRITZ!Box dropped, so they count as new if they return
+        for mac in self._devices.keys() - device_hosts.keys():
+            self._devices.pop(mac)
 
         device_reg = dr.async_get(self.hass)
         valid_connections = {
@@ -719,10 +888,38 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             device_reg, config_entry.entry_id
         ):
             if not any(con in device.connections for con in valid_connections):
-                _LOGGER.debug("Removing obsolete device entry %s", device.name)
-                device_reg.async_update_device(
-                    device.id, remove_config_entry_id=config_entry.entry_id
-                )
+                LOGGER.debug("Removing obsolete device entry %s", device.name)
+                device_reg.async_remove_device(device.id)
+
+        fritz_data = self.hass.data[FRITZ_DATA_KEY]
+
+        link_sensors = fritz_data.link_sensors.get(self.unique_id, {})
+        for mac in link_sensors.copy():
+            if mac in device_hosts:
+                continue
+            LOGGER.debug("Removing orphan mac address %s from link sensors", mac)
+            link_sensors.pop(mac)
+
+        tracked = fritz_data.tracked.get(self.unique_id, set())
+        for mac in tracked.copy():
+            if mac in device_hosts:
+                continue
+            LOGGER.debug("Removing orphan mac address %s from device trackers", mac)
+            tracked.remove(mac)
+
+        profile_switches = fritz_data.profile_switches.get(self.unique_id, set())
+        for mac in profile_switches.copy():
+            if mac in device_hosts:
+                continue
+            LOGGER.debug("Removing orphan mac address %s from profile switches", mac)
+            profile_switches.remove(mac)
+
+        wol_buttons = fritz_data.wol_buttons.get(self.unique_id, set())
+        for mac in wol_buttons.copy():
+            if mac in device_hosts:
+                continue
+            LOGGER.debug("Removing orphan mac address %s from WOL buttons", mac)
+            wol_buttons.remove(mac)
 
 
 class AvmWrapper(FritzBoxTools):
@@ -754,13 +951,13 @@ class AvmWrapper(FritzBoxTools):
                 )
             )
         except FRITZ_AUTH_EXCEPTIONS:
-            _LOGGER.exception(
+            LOGGER.exception(
                 "Authorization Error: Please check the provided credentials and"
                 " verify that you can log into the web interface"
             )
             return {}
         except FRITZ_EXCEPTIONS:
-            _LOGGER.exception(
+            LOGGER.exception(
                 "Service/Action Error: cannot execute service %s with action %s",
                 service_name,
                 action_name,
@@ -793,6 +990,23 @@ class AvmWrapper(FritzBoxTools):
 
         return bool(await self.hass.async_add_executor_job(wrap_external_ipv6))
 
+    async def async_addon_infos_supported(self) -> bool:
+        """Check if the WAN interface provides transmission rate and traffic data."""
+
+        if not self.device_is_router:
+            return False
+
+        try:
+            await self.hass.async_add_executor_job(
+                partial(self.connection.call_action, "WANCommonIFC1", "GetAddonInfos")
+            )
+        except FritzConnectionException:
+            LOGGER.debug(
+                "Transmission rate and traffic data not supported by the device"
+            )
+            return False
+        return True
+
     async def async_get_connection_info(self) -> ConnectionInfo:
         """Return ConnectionInfo data."""
 
@@ -802,8 +1016,9 @@ class AvmWrapper(FritzBoxTools):
             mesh_role=self.mesh_role,
             wan_enabled=self.device_is_router,
             ipv6_active=await self.async_ipv6_active(),
+            addon_infos_supported=await self.async_addon_infos_supported(),
         )
-        _LOGGER.debug(
+        LOGGER.debug(
             "ConnectionInfo for FritzBox %s: %s",
             self.host,
             connection_info,
@@ -884,6 +1099,9 @@ class AvmWrapper(FritzBoxTools):
     async def async_get_current_user_rights(self) -> dict[str, Any]:
         """Call X_AVM-DE_GetCurrentUser service."""
 
+        if "LANConfigSecurity1" not in self.connection.services:
+            return {}
+
         result = await self._async_service_call(
             "LANConfigSecurity",
             "1",
@@ -905,3 +1123,15 @@ class AvmWrapper(FritzBoxTools):
             "X_AVM-DE_WakeOnLANByMACAddress",
             NewMACAddress=mac_address,
         )
+
+    async def async_get_firmware_extra_infos(self) -> dict[str, Any]:
+        """Return extra infos for firmware."""
+        return await self._async_service_call("UserInterface", "1", "X_AVM-DE_GetInfo")
+
+    async def async_get_device_uptime_hours(self) -> int:
+        """Get device uptime in hours."""
+
+        def _get_uptime_hours() -> int:
+            return int(self.fritz_status.device_uptime // 3600)
+
+        return await self.hass.async_add_executor_job(_get_uptime_hours)

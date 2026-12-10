@@ -1,9 +1,10 @@
 """Config flow for HomeWizard."""
 
-from __future__ import annotations
-
+import asyncio
 from collections.abc import Mapping
-from typing import Any
+from contextlib import suppress
+import ipaddress
+from typing import TYPE_CHECKING, Any, override
 
 from homewizard_energy import (
     HomeWizardEnergy,
@@ -18,12 +19,17 @@ from homewizard_energy.errors import (
     UnsupportedError,
 )
 from homewizard_energy.models import Device
-import voluptuous as vol
+import probatio
 
 from homeassistant.components import onboarding
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_USER,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_IP_ADDRESS, CONF_TOKEN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import instance_id
@@ -32,6 +38,9 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .const import CONF_PRODUCT_NAME, CONF_PRODUCT_TYPE, CONF_SERIAL, DOMAIN, LOGGER
+
+TOKEN_POLL_INTERVAL = 2
+TOKEN_TIMEOUT = 300
 
 
 class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -43,7 +52,17 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
     product_name: str | None = None
     product_type: str | None = None
     serial: str | None = None
+    _token: str | None = None
+    _token_task: asyncio.Task[str] | None = None
+    _removed = False
 
+    @callback
+    @override
+    def async_remove(self) -> None:
+        """Mark the flow as removed so no token polling is started for it."""
+        self._removed = True
+
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -61,7 +80,8 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_authorize()
             else:
                 await self.async_set_unique_id(
-                    f"{device_info.product_type}_{device_info.serial}"
+                    f"{device_info.product_type}_{device_info.serial}",
+                    raise_on_progress=False,
                 )
                 self._abort_if_unique_id_configured(updates=user_input)
                 return self.async_create_entry(
@@ -72,9 +92,9 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
         user_input = user_input or {}
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(
+                    probatio.Required(
                         CONF_IP_ADDRESS, default=user_input.get(CONF_IP_ADDRESS)
                     ): TextSelector(),
                 }
@@ -85,32 +105,66 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_authorize(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step where we attempt to get a token."""
-        assert self.ip_address
+        """Wait in the background until the user presses the device button."""
+        if TYPE_CHECKING:
+            assert self.ip_address
 
-        # Tell device we want a token, user must now press the button within 30 seconds
-        # The first attempt will always fail, but this opens the window to press the button
-        token = await async_request_token(self.hass, self.ip_address)
-        errors: dict[str, str] | None = None
+        if self._token_task is None:
+            # The flow manager would not track or cancel a task started after
+            # the flow was closed, e.g. while the user step was connecting
+            if self._removed:
+                return self.async_abort(reason="flow_closed")
+            self._token_task = self.hass.async_create_task(
+                async_wait_for_token(self.hass, self.ip_address)
+            )
 
-        if token is None:
-            if user_input is not None:
-                errors = {"base": "authorization_failed"}
+        if not self._token_task.done():
+            return self.async_show_progress(
+                step_id="authorize",
+                progress_action="wait_for_button",
+                progress_task=self._token_task,
+            )
 
-            return self.async_show_form(step_id="authorize", errors=errors)
+        token_task, self._token_task = self._token_task, None
+        try:
+            self._token = token_task.result()
+        except TimeoutError:
+            return self.async_show_progress_done(next_step_id="authorize_timeout")
+        return self.async_show_progress_done(next_step_id="finish_authorize")
 
-        # Now we got a token, we can ask for some more info
+    async def async_step_authorize_timeout(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the user retry after the button was not pressed in time."""
+        if user_input is not None:
+            return await self.async_step_authorize()
+        return self.async_show_form(step_id="authorize_timeout")
 
-        async with HomeWizardEnergyV2(self.ip_address, token=token) as api:
+    async def async_step_finish_authorize(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Create or update the entry with the received token."""
+        if TYPE_CHECKING:
+            assert self.ip_address
+            assert self._token
+
+        if self.source == SOURCE_REAUTH:
+            return self.async_update_reload_and_abort(
+                self._get_reauth_entry(),
+                data_updates={CONF_TOKEN: self._token},
+            )
+
+        async with HomeWizardEnergyV2(self.ip_address, token=self._token) as api:
             device_info = await api.device()
 
         data = {
             CONF_IP_ADDRESS: self.ip_address,
-            CONF_TOKEN: token,
+            CONF_TOKEN: self._token,
         }
 
         await self.async_set_unique_id(
-            f"{device_info.product_type}_{device_info.serial}"
+            f"{device_info.product_type}_{device_info.serial}",
+            raise_on_progress=self.source != SOURCE_USER,
         )
         self._abort_if_unique_id_configured(updates=data)
         return self.async_create_entry(
@@ -118,6 +172,7 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
             data=data,
         )
 
+    @override
     async def async_step_zeroconf(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
@@ -130,18 +185,27 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
         ):
             return self.async_abort(reason="invalid_discovery_parameters")
 
-        self.ip_address = discovery_info.host
         self.product_type = discovery_info.properties[CONF_PRODUCT_TYPE]
         self.product_name = discovery_info.properties[CONF_PRODUCT_NAME]
         self.serial = discovery_info.properties[CONF_SERIAL]
 
-        await self.async_set_unique_id(f"{self.product_type}_{self.serial}")
-        self._abort_if_unique_id_configured(
-            updates={CONF_IP_ADDRESS: discovery_info.host}
+        unique_id = f"{self.product_type}_{self.serial}"
+        await self.async_set_unique_id(unique_id)
+
+        current_ip_address: str | None = None
+        if entry := self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, unique_id
+        ):
+            current_ip_address = entry.data.get(CONF_IP_ADDRESS)
+
+        self.ip_address = _select_discovery_ip_address(
+            discovery_info, current_ip_address
         )
+        self._abort_if_unique_id_configured(updates={CONF_IP_ADDRESS: self.ip_address})
 
         return await self.async_step_discovery_confirm()
 
+    @override
     async def async_step_dhcp(
         self, discovery_info: DhcpServiceInfo
     ) -> ConfigFlowResult:
@@ -194,8 +258,6 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
                     data={CONF_IP_ADDRESS: self.ip_address},
                 )
 
-        self._set_confirm_only()
-
         # We won't be adding mac/serial to the title for devices
         # that users generally don't have multiple of.
         name = self.product_name
@@ -206,9 +268,9 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="discovery_confirm",
             description_placeholders={
-                CONF_PRODUCT_TYPE: self.product_type,
-                CONF_SERIAL: self.serial,
-                CONF_IP_ADDRESS: self.ip_address,
+                "product_type": self.product_type,
+                "serial": self.serial,
+                "ip_address": self.ip_address,
             },
             errors=errors,
         )
@@ -219,7 +281,8 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle re-auth if API was disabled."""
         self.ip_address = entry_data[CONF_IP_ADDRESS]
 
-        # If token exists, we assume we use the v2 API and that the token has been invalidated
+        # If token exists, we assume we use the v2 API and that
+        # the token has been invalidated
         if entry_data.get(CONF_TOKEN):
             return await self.async_step_reauth_confirm_update_token()
 
@@ -229,7 +292,7 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_enable_api(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm reauth dialog, where user is asked to re-enable the HomeWizard API."""
+        """Confirm reauth dialog to re-enable the HomeWizard API."""
         errors: dict[str, str] | None = None
         if user_input is not None:
             reauth_entry = self._get_reauth_entry()
@@ -248,26 +311,11 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Confirm reauth dialog."""
-        assert self.ip_address
-
-        errors: dict[str, str] | None = None
-
-        token = await async_request_token(self.hass, self.ip_address)
-
+        # Reauth flows start without the user, so only poll once they confirm
         if user_input is not None:
-            if token is None:
-                errors = {"base": "authorization_failed"}
-            else:
-                return self.async_update_reload_and_abort(
-                    self._get_reauth_entry(),
-                    data_updates={
-                        CONF_TOKEN: token,
-                    },
-                )
+            return await self.async_step_authorize()
 
-        return self.async_show_form(
-            step_id="reauth_confirm_update_token", errors=errors
-        )
+        return self.async_show_form(step_id="reauth_confirm_update_token")
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -297,9 +345,9 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(
+                    probatio.Required(
                         CONF_IP_ADDRESS,
                         default=reconfigure_entry.data.get(CONF_IP_ADDRESS),
                     ): TextSelector(),
@@ -310,6 +358,31 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
             },
             errors=errors,
         )
+
+
+def _select_discovery_ip_address(
+    discovery_info: ZeroconfServiceInfo, current_ip_address: str | None
+) -> str:
+    """Select the IP address to use for a device found with zeroconf.
+
+    Devices can advertise both an IPv4 and an IPv6 address. Keep the configured
+    address while the device still advertises it, so the entry isn't updated
+    and reloaded on every discovery. Otherwise prefer IPv4, which is also the
+    address DHCP discovery updates the entry with.
+    """
+    addresses = [
+        address
+        for address in discovery_info.ip_addresses
+        if not address.is_link_local and not address.is_unspecified
+    ]
+    if current_ip_address is not None:
+        with suppress(ValueError):
+            if ipaddress.ip_address(current_ip_address) in addresses:
+                return current_ip_address
+    return next(
+        (str(address) for address in addresses if address.version == 4),
+        discovery_info.host,
+    )
 
 
 async def async_try_connect(ip_address: str, token: str | None = None) -> Device:
@@ -355,23 +428,24 @@ async def async_try_connect(ip_address: str, token: str | None = None) -> Device
         await energy_api.close()
 
 
-async def async_request_token(hass: HomeAssistant, ip_address: str) -> str | None:
-    """Try to request a token from the device.
+async def async_wait_for_token(hass: HomeAssistant, ip_address: str) -> str:
+    """Poll the device for a token until the user presses the button.
 
-    This method is used to request a token from the device,
-    it will return None if the token request failed.
+    Raises TimeoutError when the button is not pressed within TOKEN_TIMEOUT.
     """
-
+    uuid = await instance_id.async_get(hass)
     api = HomeWizardEnergyV2(ip_address)
 
-    # Get a part of the unique id to make the token unique
-    # This is to prevent token conflicts when multiple HA instances are used
-    uuid = await instance_id.async_get(hass)
-
     try:
-        return await api.get_token(f"home-assistant#{uuid[:6]}")
-    except DisabledError:
-        return None
+        async with asyncio.timeout(TOKEN_TIMEOUT):
+            while True:
+                try:
+                    return await api.get_token(f"home-assistant#{uuid[:6]}")
+                except DisabledError:
+                    pass
+                except RequestError:
+                    LOGGER.debug("Device unreachable while waiting for button press")
+                await asyncio.sleep(TOKEN_POLL_INTERVAL)
     finally:
         await api.close()
 

@@ -10,13 +10,14 @@ from pyvesync.base_devices.outlet_base import VeSyncOutlet
 from pyvesync.base_devices.purifier_base import VeSyncPurifier
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import ProductTypes
+from pyvesync.devices.vesyncfan import VeSyncPedestalFan
 from pyvesync.devices.vesyncswitch import VeSyncWallSwitch
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def rgetattr(obj: object, attr: str) -> object | str | None:
-    """Return a string in the form word.1.2.3 and return the item as 3. Note that this last value could be in a dict as well."""
+    """Return nested attribute from a dotted path string."""
     _this_func = rgetattr
     sp = attr.split(".", 1)
     if len(sp) == 1:
@@ -55,8 +56,14 @@ def is_outlet(device: VeSyncBaseDevice) -> TypeGuard[VeSyncOutlet]:
     return device.product_type == ProductTypes.OUTLET
 
 
+def is_pedestal_fan(device: VeSyncBaseDevice) -> TypeGuard[VeSyncPedestalFan]:
+    """Check if the device represents a pedestal fan."""
+
+    return isinstance(device, VeSyncPedestalFan)
+
+
 def is_wall_switch(device: VeSyncBaseDevice) -> TypeGuard[VeSyncWallSwitch]:
-    """Check if the device represents a wall switch, note this doessn't include dimming switches."""
+    """Check if the device represents a wall switch."""
     if device.product_type != ProductTypes.SWITCH:
         return False
 

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 from aiohttp import ClientError
 from aioimmich.exceptions import ImmichUnauthorizedError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.immich.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER
@@ -21,13 +22,24 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from .const import MOCK_CONFIG_ENTRY_DATA, MOCK_USER_DATA
 
-from tests.common import MockConfigEntry
 
-
+@pytest.mark.parametrize(
+    ("user_name", "title"),
+    [
+        pytest.param("user", "user", id="with_name"),
+        pytest.param(None, "user@immich.local", id="without_name"),
+    ],
+)
 async def test_step_user(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_immich: Mock
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_immich: Mock,
+    user_name: str | None,
+    title: str,
 ) -> None:
     """Test a user initiated config flow."""
+    mock_immich.users.async_get_my_user.return_value.name = user_name
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -40,7 +52,7 @@ async def test_step_user(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "user"
+    assert result["title"] == title
     assert result["data"] == MOCK_CONFIG_ENTRY_DATA
     assert result["result"].unique_id == "e7ef5713-9dab-4bd4-b899-715b0ca4379e"
     assert len(mock_setup_entry.mock_calls) == 1
@@ -64,12 +76,9 @@ async def test_step_user(
         (Exception, "unknown"),
     ],
 )
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_step_user_error_handling(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_immich: Mock,
-    exception: Exception,
-    error: str,
+    hass: HomeAssistant, mock_immich: Mock, exception: Exception, error: str
 ) -> None:
     """Test a user initiated config flow with errors."""
     result = await hass.config_entries.flow.async_init(
@@ -98,9 +107,8 @@ async def test_step_user_error_handling(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_step_user_invalid_url(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_immich: Mock
-) -> None:
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_step_user_invalid_url(hass: HomeAssistant, mock_immich: Mock) -> None:
     """Test a user initiated config flow with errors."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -144,11 +152,9 @@ async def test_user_already_configured(
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reauth_flow(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_immich: Mock,
-    mock_config_entry: MockConfigEntry,
+    hass: HomeAssistant, mock_immich: Mock, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test reauthentication flow."""
     mock_config_entry.add_to_hass(hass)
@@ -227,11 +233,9 @@ async def test_reauth_flow_error_handling(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reauth_flow_mismatch(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_immich: Mock,
-    mock_config_entry: MockConfigEntry,
+    hass: HomeAssistant, mock_immich: Mock, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test reauthentication flow with mis-matching unique id."""
     mock_config_entry.add_to_hass(hass)
@@ -251,11 +255,9 @@ async def test_reauth_flow_mismatch(
     assert result["reason"] == "unique_id_mismatch"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_flow(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_immich: Mock,
-    mock_config_entry: MockConfigEntry,
+    hass: HomeAssistant, mock_immich: Mock, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test reconfigure flow."""
     mock_config_entry.add_to_hass(hass)
@@ -294,9 +296,9 @@ async def test_reconfigure_flow(
         (Exception, "unknown"),
     ],
 )
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_step_reconfigure_error_handling(
     hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
     mock_immich: Mock,
     mock_config_entry: MockConfigEntry,
     exception: Exception,
@@ -328,11 +330,9 @@ async def test_step_reconfigure_error_handling(
     assert result["reason"] == "reconfigure_successful"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_step_reconfigure_invalid_url(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_immich: Mock,
-    mock_config_entry: MockConfigEntry,
+    hass: HomeAssistant, mock_immich: Mock, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test a user initiated config flow with errors."""
     mock_config_entry.add_to_hass(hass)

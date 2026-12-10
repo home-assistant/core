@@ -6,38 +6,8 @@ from typing import Any
 from unittest.mock import call, patch
 
 import pytest
-
-from homeassistant.components import mqtt, vacuum
-from homeassistant.components.mqtt import vacuum as mqttvacuum
-from homeassistant.components.mqtt.const import CONF_COMMAND_TOPIC, CONF_STATE_TOPIC
-from homeassistant.components.mqtt.vacuum import (
-    ALL_SERVICES,
-    MQTT_VACUUM_ATTRIBUTES_BLOCKED,
-    SERVICE_TO_STRING,
-    services_to_strings,
-)
-from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
-    ATTR_FAN_SPEED_LIST,
-    SERVICE_CLEAN_SPOT,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_START,
-    SERVICE_STOP,
-    VacuumActivity,
-)
-from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    CONF_NAME,
-    ENTITY_MATCH_ALL,
-    STATE_UNKNOWN,
-)
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -66,21 +36,49 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
-
-from tests.common import async_fire_mqtt_message
-from tests.components.vacuum import common
-from tests.typing import (
+from pytest_homeassistant.typing import (
     MqttMockHAClientGenerator,
     MqttMockPahoClient,
     WebSocketGenerator,
 )
+
+from homeassistant.components import vacuum
+from homeassistant.components.mqtt import vacuum as mqttvacuum
+from homeassistant.components.mqtt.const import (
+    CONF_COMMAND_TOPIC,
+    CONF_STATE_TOPIC,
+    DOMAIN,
+)
+from homeassistant.components.mqtt.vacuum import (
+    ALL_SERVICES,
+    MQTT_VACUUM_ATTRIBUTES_BLOCKED,
+    SERVICE_TO_STRING,
+    services_to_strings,
+)
+from homeassistant.components.vacuum import (
+    VacuumActivity,
+    VacuumEntityCapabilityAttribute,
+    VacuumEntityStateAttribute,
+    VacuumService,
+)
+from homeassistant.const import (
+    CONF_NAME,
+    ENTITY_MATCH_ALL,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+
+from tests.components.vacuum import common
 
 COMMAND_TOPIC = "vacuum/command"
 SEND_COMMAND_TOPIC = "vacuum/send_command"
 STATE_TOPIC = "vacuum/state"
 
 DEFAULT_CONFIG = {
-    mqtt.DOMAIN: {
+    DOMAIN: {
         vacuum.DOMAIN: {
             CONF_NAME: "mqtttest",
             CONF_COMMAND_TOPIC: COMMAND_TOPIC,
@@ -93,7 +91,7 @@ DEFAULT_CONFIG = {
 }
 
 CONFIG_CLEAN_SEGMENTS = {
-    mqtt.DOMAIN: {
+    DOMAIN: {
         vacuum.DOMAIN: {
             CONF_NAME: "test",
             CONF_STATE_TOPIC: STATE_TOPIC,
@@ -103,7 +101,7 @@ CONFIG_CLEAN_SEGMENTS = {
     }
 }
 
-DEFAULT_CONFIG_2 = {mqtt.DOMAIN: {vacuum.DOMAIN: {"name": "test"}}}
+DEFAULT_CONFIG_2 = {DOMAIN: {vacuum.DOMAIN: {"name": "test"}}}
 
 CONFIG_ALL_SERVICES = help_custom_config(
     vacuum.DOMAIN,
@@ -139,60 +137,80 @@ async def test_all_commands(
     mqtt_mock = await mqtt_mock_entry()
 
     await hass.services.async_call(
-        vacuum.DOMAIN, SERVICE_START, {"entity_id": ENTITY_MATCH_ALL}, blocking=True
-    )
-    mqtt_mock.async_publish.assert_called_once_with(COMMAND_TOPIC, "start", 0, False)
-    mqtt_mock.async_publish.reset_mock()
-
-    await hass.services.async_call(
-        vacuum.DOMAIN, SERVICE_STOP, {"entity_id": ENTITY_MATCH_ALL}, blocking=True
-    )
-    mqtt_mock.async_publish.assert_called_once_with(COMMAND_TOPIC, "stop", 0, False)
-    mqtt_mock.async_publish.reset_mock()
-
-    await hass.services.async_call(
-        vacuum.DOMAIN, SERVICE_PAUSE, {"entity_id": ENTITY_MATCH_ALL}, blocking=True
-    )
-    mqtt_mock.async_publish.assert_called_once_with(COMMAND_TOPIC, "pause", 0, False)
-    mqtt_mock.async_publish.reset_mock()
-
-    await hass.services.async_call(
-        vacuum.DOMAIN, SERVICE_LOCATE, {"entity_id": ENTITY_MATCH_ALL}, blocking=True
-    )
-    mqtt_mock.async_publish.assert_called_once_with(COMMAND_TOPIC, "locate", 0, False)
-    mqtt_mock.async_publish.reset_mock()
-
-    await hass.services.async_call(
         vacuum.DOMAIN,
-        SERVICE_CLEAN_SPOT,
+        VacuumService.START,
         {"entity_id": ENTITY_MATCH_ALL},
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
-        COMMAND_TOPIC, "clean_spot", 0, False
+        COMMAND_TOPIC, "start", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     await hass.services.async_call(
         vacuum.DOMAIN,
-        SERVICE_RETURN_TO_BASE,
+        VacuumService.STOP,
         {"entity_id": ENTITY_MATCH_ALL},
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
-        COMMAND_TOPIC, "return_to_base", 0, False
+        COMMAND_TOPIC, "stop", 0, False, message_expiry_interval=None
+    )
+    mqtt_mock.async_publish.reset_mock()
+
+    await hass.services.async_call(
+        vacuum.DOMAIN,
+        VacuumService.PAUSE,
+        {"entity_id": ENTITY_MATCH_ALL},
+        blocking=True,
+    )
+    mqtt_mock.async_publish.assert_called_once_with(
+        COMMAND_TOPIC, "pause", 0, False, message_expiry_interval=None
+    )
+    mqtt_mock.async_publish.reset_mock()
+
+    await hass.services.async_call(
+        vacuum.DOMAIN,
+        VacuumService.LOCATE,
+        {"entity_id": ENTITY_MATCH_ALL},
+        blocking=True,
+    )
+    mqtt_mock.async_publish.assert_called_once_with(
+        COMMAND_TOPIC, "locate", 0, False, message_expiry_interval=None
+    )
+    mqtt_mock.async_publish.reset_mock()
+
+    await hass.services.async_call(
+        vacuum.DOMAIN,
+        VacuumService.CLEAN_SPOT,
+        {"entity_id": ENTITY_MATCH_ALL},
+        blocking=True,
+    )
+    mqtt_mock.async_publish.assert_called_once_with(
+        COMMAND_TOPIC, "clean_spot", 0, False, message_expiry_interval=None
+    )
+    mqtt_mock.async_publish.reset_mock()
+
+    await hass.services.async_call(
+        vacuum.DOMAIN,
+        VacuumService.RETURN_TO_BASE,
+        {"entity_id": ENTITY_MATCH_ALL},
+        blocking=True,
+    )
+    mqtt_mock.async_publish.assert_called_once_with(
+        COMMAND_TOPIC, "return_to_base", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_set_fan_speed(hass, "medium", "vacuum.mqtttest")
     mqtt_mock.async_publish.assert_called_once_with(
-        "vacuum/set_fan_speed", "medium", 0, False
+        "vacuum/set_fan_speed", "medium", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     await common.async_send_command(hass, "44 FE 93", entity_id="vacuum.mqtttest")
     mqtt_mock.async_publish.assert_called_once_with(
-        "vacuum/send_command", "44 FE 93", 0, False
+        "vacuum/send_command", "44 FE 93", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
@@ -228,26 +246,8 @@ async def test_commands_without_supported_features(
     mqtt_mock = await mqtt_mock_entry()
 
     await hass.services.async_call(
-        vacuum.DOMAIN, SERVICE_START, {"entity_id": ENTITY_MATCH_ALL}, blocking=True
-    )
-    mqtt_mock.async_publish.assert_not_called()
-    mqtt_mock.async_publish.reset_mock()
-
-    await hass.services.async_call(
-        vacuum.DOMAIN, SERVICE_PAUSE, {"entity_id": ENTITY_MATCH_ALL}, blocking=True
-    )
-    mqtt_mock.async_publish.assert_not_called()
-    mqtt_mock.async_publish.reset_mock()
-
-    await hass.services.async_call(
-        vacuum.DOMAIN, SERVICE_STOP, {"entity_id": ENTITY_MATCH_ALL}, blocking=True
-    )
-    mqtt_mock.async_publish.assert_not_called()
-    mqtt_mock.async_publish.reset_mock()
-
-    await hass.services.async_call(
         vacuum.DOMAIN,
-        SERVICE_RETURN_TO_BASE,
+        VacuumService.START,
         {"entity_id": ENTITY_MATCH_ALL},
         blocking=True,
     )
@@ -255,14 +255,44 @@ async def test_commands_without_supported_features(
     mqtt_mock.async_publish.reset_mock()
 
     await hass.services.async_call(
-        vacuum.DOMAIN, SERVICE_LOCATE, {"entity_id": ENTITY_MATCH_ALL}, blocking=True
+        vacuum.DOMAIN,
+        VacuumService.PAUSE,
+        {"entity_id": ENTITY_MATCH_ALL},
+        blocking=True,
     )
     mqtt_mock.async_publish.assert_not_called()
     mqtt_mock.async_publish.reset_mock()
 
     await hass.services.async_call(
         vacuum.DOMAIN,
-        SERVICE_CLEAN_SPOT,
+        VacuumService.STOP,
+        {"entity_id": ENTITY_MATCH_ALL},
+        blocking=True,
+    )
+    mqtt_mock.async_publish.assert_not_called()
+    mqtt_mock.async_publish.reset_mock()
+
+    await hass.services.async_call(
+        vacuum.DOMAIN,
+        VacuumService.RETURN_TO_BASE,
+        {"entity_id": ENTITY_MATCH_ALL},
+        blocking=True,
+    )
+    mqtt_mock.async_publish.assert_not_called()
+    mqtt_mock.async_publish.reset_mock()
+
+    await hass.services.async_call(
+        vacuum.DOMAIN,
+        VacuumService.LOCATE,
+        {"entity_id": ENTITY_MATCH_ALL},
+        blocking=True,
+    )
+    mqtt_mock.async_publish.assert_not_called()
+    mqtt_mock.async_publish.reset_mock()
+
+    await hass.services.async_call(
+        vacuum.DOMAIN,
+        VacuumService.CLEAN_SPOT,
         {"entity_id": ENTITY_MATCH_ALL},
         blocking=True,
     )
@@ -318,9 +348,10 @@ async def test_command_without_command_topic(
 @pytest.mark.parametrize("hass_config", [CONFIG_CLEAN_SEGMENTS])
 async def test_clean_segments_initial_setup_without_repair_issue(
     hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
     mqtt_mock_entry: MqttMockHAClientGenerator,
 ) -> None:
-    """Test initial setup does not fire repair flow after cleanable segments are received."""
+    """Test setup does not fire repair after segments are received."""
     await mqtt_mock_entry()
     # Receive a valid state
     state = hass.states.get("vacuum.test")
@@ -340,10 +371,9 @@ async def test_clean_segments_initial_setup_without_repair_issue(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.CLEANING
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
-    issue_registry = ir.async_get(hass)
     assert len(issue_registry.issues) == 0
 
 
@@ -352,13 +382,14 @@ async def test_clean_segments_command(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
     mqtt_mock_entry: MqttMockHAClientGenerator,
 ) -> None:
     """Test cleaning segments and repair flow."""
-    config_entry = hass.config_entries.async_entries(mqtt.DOMAIN)[0]
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
     entity_registry.async_get_or_create(
         vacuum.DOMAIN,
-        mqtt.DOMAIN,
+        DOMAIN,
         "veryunique",
         config_entry=config_entry,
         suggested_object_id="test",
@@ -389,17 +420,18 @@ async def test_clean_segments_command(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.IDLE
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
-    issue_registry = ir.async_get(hass)
     # We do not expect a repair flow as the segments did not change
     assert len(issue_registry.issues) == 0
 
     await common.async_clean_area(hass, ["Nabu Casa"], entity_id="vacuum.test")
     assert (
-        call("vacuum/clean_segment", '["1","2"]', 0, False)
+        call(
+            "vacuum/clean_segment", '["1","2"]', 0, False, message_expiry_interval=None
+        )
         in mqtt_mock.async_publish.mock_calls
     )
     await hass.async_block_till_done()
@@ -428,6 +460,118 @@ async def test_clean_segments_command(
         {"id": "2", "name": "Kitchen", "group": None},
         {"id": "3", "name": "Diningroom", "group": None},
     ]
+
+
+SEGMENTS_MATCHING = {"1": "Livingroom", "2": "Kitchen"}
+SEGMENTS_IDS_AS_NAMES = {"1": "1", "2": "2"}
+
+
+@pytest.mark.parametrize("hass_config", [CONFIG_CLEAN_SEGMENTS])
+@pytest.mark.parametrize(
+    ("payload_after_mismatch", "expected_issues"),
+    [
+        pytest.param(
+            {"state": "cleaning", "segments": SEGMENTS_MATCHING},
+            0,
+            id="segments_restored",
+        ),
+        pytest.param({"state": "cleaning", "segments": {}}, 1, id="empty_segments"),
+        pytest.param({"state": "cleaning"}, 1, id="no_segments"),
+    ],
+)
+async def test_clean_segments_repair_issue_cleared(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    payload_after_mismatch: dict[str, Any],
+    expected_issues: int,
+) -> None:
+    """Test the repair issue is cleared when the mapped segments are reported again."""
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+    entity_registry.async_get_or_create(
+        vacuum.DOMAIN,
+        DOMAIN,
+        "veryunique",
+        config_entry=config_entry,
+        suggested_object_id="test",
+    )
+    entity_registry.async_update_entity_options(
+        "vacuum.test",
+        vacuum.DOMAIN,
+        {
+            "area_mapping": {"Nabu Casa": ["1", "2"]},
+            "last_seen_segments": [
+                {"id": "1", "name": "Livingroom"},
+                {"id": "2", "name": "Kitchen"},
+            ],
+        },
+    )
+    await mqtt_mock_entry()
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(
+        hass,
+        "vacuum/state",
+        json.dumps({"state": "cleaning", "segments": SEGMENTS_IDS_AS_NAMES}),
+    )
+    await hass.async_block_till_done()
+    assert len(issue_registry.issues) == 1
+
+    async_fire_mqtt_message(hass, "vacuum/state", json.dumps(payload_after_mismatch))
+    await hass.async_block_till_done()
+    assert len(issue_registry.issues) == expected_issues
+
+
+@pytest.mark.parametrize("hass_config", [CONFIG_CLEAN_SEGMENTS])
+async def test_clean_segments_stale_repair_issue_cleared(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+) -> None:
+    """Test a repair issue created by an earlier entity instance is cleared."""
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+    entity_entry = entity_registry.async_get_or_create(
+        vacuum.DOMAIN,
+        DOMAIN,
+        "veryunique",
+        config_entry=config_entry,
+        suggested_object_id="test",
+    )
+    entity_registry.async_update_entity_options(
+        "vacuum.test",
+        vacuum.DOMAIN,
+        {
+            "area_mapping": {"Nabu Casa": ["1", "2"]},
+            "last_seen_segments": [
+                {"id": "1", "name": "Livingroom"},
+                {"id": "2", "name": "Kitchen"},
+            ],
+        },
+    )
+    issue_id = f"segments_changed_{entity_entry.id}"
+    # Simulates an issue left open by an entity instance removed in a reload
+    ir.async_create_issue(
+        hass,
+        vacuum.DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="segments_changed",
+        translation_placeholders={"entity_id": "vacuum.test"},
+    )
+    await mqtt_mock_entry()
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(vacuum.DOMAIN, issue_id) is not None
+
+    async_fire_mqtt_message(
+        hass,
+        "vacuum/state",
+        json.dumps({"state": "idle", "segments": SEGMENTS_MATCHING}),
+    )
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(vacuum.DOMAIN, issue_id) is None
 
 
 @pytest.mark.parametrize(
@@ -473,7 +617,7 @@ async def test_clean_segments_command_template(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.IDLE
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
@@ -481,7 +625,7 @@ async def test_clean_segments_command_template(
         hass, ["Livingroom", "Kitchen"], entity_id="vacuum.test"
     )
     assert (
-        call("vacuum/clean_segment", "1;2", 0, False)
+        call("vacuum/clean_segment", "1;2", 0, False, message_expiry_interval=None)
         in mqtt_mock.async_publish.mock_calls
     )
 
@@ -511,7 +655,10 @@ async def test_clean_segments_command_template(
                     },
                 ),
             ),
-            "Option `clean_segments_command_topic` requires `unique_id` to be configured",
+            (
+                "Option `clean_segments_command_topic`"
+                " requires `unique_id` to be configured"
+            ),
         ),
     ],
 )
@@ -536,7 +683,7 @@ async def test_removing_clean_segments_command_topic_resets_feature(
     """
     await mqtt_mock_entry()
 
-    config_with_clean_segments_command_topic = CONFIG_CLEAN_SEGMENTS[mqtt.DOMAIN][
+    config_with_clean_segments_command_topic = CONFIG_CLEAN_SEGMENTS[DOMAIN][
         vacuum.DOMAIN
     ]
     async_fire_mqtt_message(
@@ -558,7 +705,7 @@ async def test_removing_clean_segments_command_topic_resets_feature(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.IDLE
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
@@ -587,7 +734,57 @@ async def test_removing_clean_segments_command_topic_resets_feature(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.CLEANING
     assert not (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
+        & vacuum.VacuumEntityFeature.CLEAN_AREA
+    )
+
+
+async def test_clean_area_feature_preserved_on_config_update(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+) -> None:
+    """Test clean area is preserved when config is updated.
+
+    When a new config arrives that still has `clean_segments_command_topic` and
+    segments were previously received from state, the CLEAN_AREA feature should
+    be preserved without needing another state message.
+    """
+    await mqtt_mock_entry()
+
+    config = CONFIG_CLEAN_SEGMENTS[DOMAIN][vacuum.DOMAIN]
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/vacuum/bla/config",
+        json.dumps(config),
+    )
+    await hass.async_block_till_done()
+    message = """{
+        "battery_level": 54,
+        "state": "idle",
+        "segments":{
+            "1":"Livingroom",
+            "2":"Kitchen"
+        }
+    }"""
+    async_fire_mqtt_message(hass, "vacuum/state", message)
+    await hass.async_block_till_done()
+    state = hass.states.get("vacuum.test")
+    assert (
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
+        & vacuum.VacuumEntityFeature.CLEAN_AREA
+    )
+
+    updated_config = config.copy()
+    updated_config["name"] = "renamed"
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/vacuum/bla/config",
+        json.dumps(updated_config),
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("vacuum.test")
+    assert (
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
@@ -609,7 +806,7 @@ async def test_status(
     async_fire_mqtt_message(hass, "vacuum/state", message)
     state = hass.states.get("vacuum.mqtttest")
     assert state.state == VacuumActivity.CLEANING
-    assert state.attributes.get(ATTR_FAN_SPEED) == "max"
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == "max"
 
     message = """{
         "battery_level": 61,
@@ -620,8 +817,13 @@ async def test_status(
     async_fire_mqtt_message(hass, "vacuum/state", message)
     state = hass.states.get("vacuum.mqtttest")
     assert state.state == VacuumActivity.DOCKED
-    assert state.attributes.get(ATTR_FAN_SPEED) == "min"
-    assert state.attributes.get(ATTR_FAN_SPEED_LIST) == ["min", "medium", "high", "max"]
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == "min"
+    assert state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST) == [
+        "min",
+        "medium",
+        "high",
+        "max",
+    ]
 
     message = '{"state":null}'
     async_fire_mqtt_message(hass, "vacuum/state", message)
@@ -638,8 +840,7 @@ async def test_status(
             (
                 {
                     mqttvacuum.CONF_SUPPORTED_FEATURES: services_to_strings(
-                        mqttvacuum.DEFAULT_SERVICES
-                        | vacuum.VacuumEntityFeature.BATTERY,
+                        mqttvacuum.DEFAULT_SERVICES,
                         SERVICE_TO_STRING,
                     )
                 },
@@ -660,8 +861,8 @@ async def test_no_fan_vacuum(
     async_fire_mqtt_message(hass, "vacuum/state", message)
     state = hass.states.get("vacuum.mqtttest")
     assert state.state == VacuumActivity.CLEANING
-    assert state.attributes.get(ATTR_FAN_SPEED) is None
-    assert state.attributes.get(ATTR_FAN_SPEED_LIST) is None
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) is None
+    assert state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST) is None
 
     message = """{
         "battery_level": 54,
@@ -672,8 +873,8 @@ async def test_no_fan_vacuum(
     state = hass.states.get("vacuum.mqtttest")
 
     assert state.state == VacuumActivity.CLEANING
-    assert state.attributes.get(ATTR_FAN_SPEED) is None
-    assert state.attributes.get(ATTR_FAN_SPEED_LIST) is None
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) is None
+    assert state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST) is None
 
     message = """{
         "battery_level": 61,
@@ -802,7 +1003,7 @@ async def test_discovery_update_attr(
     "hass_config",
     [
         {
-            mqtt.DOMAIN: {
+            DOMAIN: {
                 vacuum.DOMAIN: [
                     {
                         "name": "Test 1",
@@ -932,7 +1133,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         vacuum.DOMAIN,
         DEFAULT_CONFIG_2,
-        vacuum.SERVICE_START,
+        VacuumService.START,
         command_payload="start",
         state_payload="{}",
     )
@@ -941,23 +1142,23 @@ async def test_entity_debug_info_message(
 @pytest.mark.parametrize(
     ("service", "topic", "parameters", "payload", "template"),
     [
-        (vacuum.SERVICE_START, "command_topic", None, "start", None),
-        (vacuum.SERVICE_CLEAN_SPOT, "command_topic", None, "clean_spot", None),
+        (VacuumService.START, "command_topic", None, "start", None),
+        (VacuumService.CLEAN_SPOT, "command_topic", None, "clean_spot", None),
         (
-            vacuum.SERVICE_SET_FAN_SPEED,
+            VacuumService.SET_FAN_SPEED,
             "set_fan_speed_topic",
             {"fan_speed": "medium"},
             "medium",
             None,
         ),
         (
-            vacuum.SERVICE_SEND_COMMAND,
+            VacuumService.SEND_COMMAND,
             "send_command_topic",
             {"command": "custom command"},
             "custom command",
             None,
         ),
-        (vacuum.SERVICE_STOP, "command_topic", None, "stop", None),
+        (VacuumService.STOP, "command_topic", None, "stop", None),
     ],
 )
 async def test_publishing_with_custom_encoding(
@@ -973,7 +1174,7 @@ async def test_publishing_with_custom_encoding(
     """Test publishing MQTT payload with different encoding."""
     domain = vacuum.DOMAIN
     config = deepcopy(DEFAULT_CONFIG)
-    config[mqtt.DOMAIN][domain]["supported_features"] = [
+    config[DOMAIN][domain]["supported_features"] = [
         "clean_spot",
         "fan_speed",
         "locate",
@@ -1038,7 +1239,7 @@ async def test_encoding_subscribable_topics(
         hass,
         mqtt_mock_entry,
         vacuum.DOMAIN,
-        DEFAULT_CONFIG[mqtt.DOMAIN][vacuum.DOMAIN],
+        DEFAULT_CONFIG[DOMAIN][vacuum.DOMAIN],
         topic,
         value,
         attribute,

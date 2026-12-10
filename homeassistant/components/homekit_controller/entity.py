@@ -1,8 +1,6 @@
 """Homekit Controller entities."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from aiohomekit.model.characteristics import (
     EVENT_CHARACTERISTICS,
@@ -13,7 +11,7 @@ from aiohomekit.model.characteristics import (
 from aiohomekit.model.services import Service, ServicesTypes
 
 from homeassistant.core import CALLBACK_TYPE, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.typing import ConfigType
 
@@ -43,6 +41,7 @@ class HomeKitEntity(Entity):
         )
         self._char_name: str | None = None
         self._char_subscription: CALLBACK_TYPE | None = None
+        self._default_has_entity_name = self.has_entity_name
         self.async_setup()
         self._attr_unique_id = f"{accessory.unique_id}_{self._aid}_{self._iid}"
         super().__init__()
@@ -89,6 +88,7 @@ class HomeKitEntity(Entity):
         self._async_subscribe_chars()
         self.async_write_ha_state()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Entity added to hass."""
         self._async_subscribe_chars()
@@ -99,6 +99,7 @@ class HomeKitEntity(Entity):
             self._accessory.async_subscribe_availability(self._async_write_ha_state)
         )
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Prepare to be removed from hass."""
         self._async_unsubscribe_chars()
@@ -161,12 +162,13 @@ class HomeKitEntity(Entity):
 
         char_types = self.get_characteristic_types()
 
-        # Setup events and/or polling for characteristics directly attached to this entity
+        # Setup events and/or polling for characteristics
+        # directly attached to this entity
         for char in self.service.characteristics.filter(char_types=char_types):
             self._setup_characteristic(char)
 
-        # Setup events and/or polling for characteristics attached to sub-services of this
-        # entity (like an INPUT_SOURCE).
+        # Setup events and/or polling for characteristics attached
+        # to sub-services of this entity (like an INPUT_SOURCE).
         for service in self.accessory.services.filter(parent_service=self.service):
             for char in service.characteristics.filter(char_types=char_types):
                 self._setup_characteristic(char)
@@ -174,6 +176,14 @@ class HomeKitEntity(Entity):
         self.all_characteristics.update(self.pollable_characteristics)
         self.all_characteristics.update(self.watchable_characteristics)
         self.all_iids = {iid for _, iid in self.all_characteristics}
+        if self._is_child_device_main_entity():
+            self._attr_has_entity_name = True
+            self._attr_name = None
+        else:
+            self._attr_has_entity_name = self._default_has_entity_name
+            if not self.has_entity_name:
+                self._attr_name = self._homekit_name()
+        self._async_clear_property_cache(("has_entity_name", "name"))
 
     def _setup_characteristic(self, char: Characteristic) -> None:
         """Configure an entity based on a HomeKit characteristics metadata."""
@@ -206,9 +216,8 @@ class HomeKitEntity(Entity):
         """Return the default name of the device."""
         return None
 
-    @property
-    def name(self) -> str | None:
-        """Return the name of the device if any."""
+    def _homekit_name(self) -> str:
+        """Return the name provided by the HomeKit accessory."""
         accessory_name = self.accessory.name
         # If the service has a name char, use that, if not
         # fallback to the default name provided by the subclass
@@ -227,6 +236,7 @@ class HomeKitEntity(Entity):
         return accessory_name
 
     @property
+    @override
     def available(self) -> bool:
         """Return True if entity is available."""
         all_iids = self.all_iids
@@ -235,9 +245,16 @@ class HomeKitEntity(Entity):
                 return False
         return self._accessory.available
 
+    def _is_child_device_main_entity(self) -> bool:
+        """Return if the entity represents a service with its own child device."""
+        return (self._aid, self._iid) in self._accessory.child_devices
+
     @property
-    def device_info(self) -> DeviceInfo:
+    @override
+    def device_info(self) -> DeviceInfo | ChildDeviceInfo:
         """Return the device info."""
+        if child_device_info := self._accessory.child_device_info(self._aid, self._iid):
+            return child_device_info
         return self._accessory.device_info_for_accessory(self.accessory)
 
     def get_characteristic_types(self) -> list[str]:
@@ -250,7 +267,7 @@ class HomeKitEntity(Entity):
 
 
 class AccessoryEntity(HomeKitEntity):
-    """A HomeKit entity that is related to an entire accessory rather than a specific service or characteristic."""
+    """A HomeKit entity related to an entire accessory."""
 
     def __init__(self, accessory: HKDevice, devinfo: ConfigType) -> None:
         """Initialise a generic HomeKit accessory."""
@@ -258,6 +275,7 @@ class AccessoryEntity(HomeKitEntity):
         self._attr_unique_id = f"{accessory.unique_id}_{self._aid}"
 
     @property
+    @override
     def old_unique_id(self) -> str:
         """Return the old ID of this device."""
         serial = self.accessory_info.value(CharacteristicsTypes.SERIAL_NUMBER)
@@ -265,10 +283,11 @@ class AccessoryEntity(HomeKitEntity):
 
 
 class BaseCharacteristicEntity(HomeKitEntity):
-    """A HomeKit entity that is related to an single characteristic rather than a whole service.
+    """A HomeKit entity related to a single characteristic.
 
-    This is typically used to expose additional sensor, binary_sensor or number entities that don't belong with
-    the service entity.
+    This is typically used to expose additional sensor,
+    binary_sensor or number entities that don't belong
+    with the service entity.
     """
 
     def __init__(
@@ -279,34 +298,40 @@ class BaseCharacteristicEntity(HomeKitEntity):
         super().__init__(accessory, devinfo)
         self._entity_key = (self._aid, self._iid, char.iid)
 
-    @callback
-    def _async_remove_entity_if_characteristics_disappeared(self) -> bool:
-        """Handle characteristic disappearance."""
-        if (
-            not self._accessory.entity_map.aid(self._aid)
-            .services.iid(self._iid)
-            .get_char_by_iid(self._char.iid)
-        ):
-            self._async_handle_entity_removed()
-            return True
+    @override
+    def _is_child_device_main_entity(self) -> bool:
+        """Return False, as a characteristic is only a part of its service."""
         return False
 
     @callback
+    @override
     def _async_config_changed(self) -> None:
         """Handle accessory discovery changes."""
-        if (
-            not self._async_remove_entity_if_accessory_or_service_disappeared()
-            and not self._async_remove_entity_if_characteristics_disappeared()
-        ):
-            super()._async_reconfigure()
+        if self._async_remove_entity_if_accessory_or_service_disappeared():
+            return
+
+        char = (
+            self._accessory.entity_map.aid(self._aid)
+            .services.iid(self._iid)
+            .get_char_by_iid(self._char.iid)
+        )
+        if char is None:
+            self._async_handle_entity_removed()
+            return
+
+        self._char = char
+        super()._async_reconfigure()
 
 
 class CharacteristicEntity(BaseCharacteristicEntity):
-    """A HomeKit entity that is related to an single characteristic rather than a whole service.
+    """A HomeKit entity related to a single characteristic.
 
-    This is typically used to expose additional sensor, binary_sensor or number entities that don't belong with
-    the service entity.
+    This is typically used to expose additional sensor,
+    binary_sensor or number entities that don't belong
+    with the service entity.
     """
+
+    _attr_has_entity_name = True
 
     def __init__(
         self, accessory: HKDevice, devinfo: ConfigType, char: Characteristic
@@ -318,7 +343,12 @@ class CharacteristicEntity(BaseCharacteristicEntity):
         )
 
     @property
+    @override
     def old_unique_id(self) -> str:
         """Return the old ID of this device."""
         serial = self.accessory_info.value(CharacteristicsTypes.SERIAL_NUMBER)
-        return f"homekit-{serial}-aid:{self._aid}-sid:{self._char.service.iid}-cid:{self._char.iid}"
+        return (
+            f"homekit-{serial}-aid:{self._aid}"
+            f"-sid:{self._char.service.iid}"
+            f"-cid:{self._char.iid}"
+        )

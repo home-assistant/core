@@ -1,7 +1,5 @@
 """Helper to handle a set of topics to subscribe to."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -49,7 +47,7 @@ class EntitySubscription:
             return
 
         # Prepare debug data
-        debug_info.add_subscription(self.hass, self.topic, self.entity_id)
+        debug_info.add_subscription(self.hass, self.topic, self.entity_id, self.qos)
 
         self.should_subscribe = True
 

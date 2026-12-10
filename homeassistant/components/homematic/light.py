@@ -1,18 +1,12 @@
 """Support for Homematic lights."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -51,6 +45,7 @@ class HMLight(HMDevice, LightEntity):
     _attr_max_color_temp_kelvin = 6500  # 153 Mireds
 
     @property
+    @override
     def brightness(self) -> int | None:
         """Return the brightness of this light between 0..255."""
         # Is dimmer?
@@ -59,6 +54,7 @@ class HMLight(HMDevice, LightEntity):
         return None
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if light is on."""
         try:
@@ -67,6 +63,7 @@ class HMLight(HMDevice, LightEntity):
             return False
 
     @property
+    @override
     def color_mode(self) -> ColorMode:
         """Return the color mode of the light."""
         if "COLOR" in self._hmdevice.WRITENODE:
@@ -76,6 +73,7 @@ class HMLight(HMDevice, LightEntity):
         return ColorMode.BRIGHTNESS
 
     @property
+    @override
     def supported_color_modes(self) -> set[ColorMode]:
         """Flag supported color modes."""
         color_modes: set[ColorMode] = set()
@@ -90,6 +88,7 @@ class HMLight(HMDevice, LightEntity):
         return color_modes
 
     @property
+    @override
     def supported_features(self) -> LightEntityFeature:
         """Flag supported features."""
         features = LightEntityFeature.TRANSITION
@@ -98,6 +97,7 @@ class HMLight(HMDevice, LightEntity):
         return features
 
     @property
+    @override
     def hs_color(self) -> tuple[float, float] | None:
         """Return the hue and saturation color value [float, float]."""
         if ColorMode.HS not in self.supported_color_modes:
@@ -106,6 +106,7 @@ class HMLight(HMDevice, LightEntity):
         return hue * 360.0, sat * 100.0
 
     @property
+    @override
     def color_temp_kelvin(self) -> int | None:
         """Return the color temperature value in Kelvin."""
         if ColorMode.COLOR_TEMP not in self.supported_color_modes:
@@ -116,6 +117,7 @@ class HMLight(HMDevice, LightEntity):
         )
 
     @property
+    @override
     def effect_list(self) -> list[str] | None:
         """Return the list of supported effects."""
         if not self.supported_features & LightEntityFeature.EFFECT:
@@ -123,49 +125,57 @@ class HMLight(HMDevice, LightEntity):
         return self._hmdevice.get_effect_list()
 
     @property
+    @override
     def effect(self) -> str | None:
         """Return the current color change program of the light."""
         if not self.supported_features & LightEntityFeature.EFFECT:
             return None
         return self._hmdevice.get_effect()
 
+    @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the light on and/or change color or color effect settings."""
-        if ATTR_TRANSITION in kwargs:
-            self._hmdevice.setValue("RAMP_TIME", kwargs[ATTR_TRANSITION], self._channel)
+        if LightServiceArgument.TRANSITION in kwargs:
+            self._hmdevice.setValue(
+                "RAMP_TIME", kwargs[LightServiceArgument.TRANSITION], self._channel
+            )
 
-        if ATTR_BRIGHTNESS in kwargs and self._state == "LEVEL":
-            percent_bright = float(kwargs[ATTR_BRIGHTNESS]) / 255
+        if LightServiceArgument.BRIGHTNESS in kwargs and self._state == "LEVEL":
+            percent_bright = float(kwargs[LightServiceArgument.BRIGHTNESS]) / 255
             self._hmdevice.set_level(percent_bright, self._channel)
         elif (
-            ATTR_HS_COLOR not in kwargs
-            and ATTR_COLOR_TEMP_KELVIN not in kwargs
-            and ATTR_EFFECT not in kwargs
+            LightServiceArgument.HS_COLOR not in kwargs
+            and LightServiceArgument.COLOR_TEMP_KELVIN not in kwargs
+            and LightServiceArgument.EFFECT not in kwargs
         ):
             self._hmdevice.on(self._channel)
 
-        if ATTR_HS_COLOR in kwargs:
+        if LightServiceArgument.HS_COLOR in kwargs:
             self._hmdevice.set_hs_color(
-                hue=kwargs[ATTR_HS_COLOR][0] / 360.0,
-                saturation=kwargs[ATTR_HS_COLOR][1] / 100.0,
+                hue=kwargs[LightServiceArgument.HS_COLOR][0] / 360.0,
+                saturation=kwargs[LightServiceArgument.HS_COLOR][1] / 100.0,
                 channel=self._channel,
             )
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             mireds = color_util.color_temperature_kelvin_to_mired(
-                kwargs[ATTR_COLOR_TEMP_KELVIN]
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             )
             hm_temp = (MAX_MIREDS - mireds) / (MAX_MIREDS - MIN_MIREDS)
             self._hmdevice.set_color_temp(hm_temp)
-        if ATTR_EFFECT in kwargs:
-            self._hmdevice.set_effect(kwargs[ATTR_EFFECT])
+        if LightServiceArgument.EFFECT in kwargs:
+            self._hmdevice.set_effect(kwargs[LightServiceArgument.EFFECT])
 
+    @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        if ATTR_TRANSITION in kwargs:
-            self._hmdevice.setValue("RAMP_TIME", kwargs[ATTR_TRANSITION], self._channel)
+        if LightServiceArgument.TRANSITION in kwargs:
+            self._hmdevice.setValue(
+                "RAMP_TIME", kwargs[LightServiceArgument.TRANSITION], self._channel
+            )
 
         self._hmdevice.off(self._channel)
 
+    @override
     def _init_data_struct(self) -> None:
         """Generate a data dict (self._data) from the Homematic metadata."""
         # Use LEVEL

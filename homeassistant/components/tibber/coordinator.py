@@ -1,12 +1,11 @@
 """Coordinator for Tibber sensors."""
 
-from __future__ import annotations
-
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 import logging
 import random
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast, override
 
 from aiohttp.client_exceptions import ClientError
 import tibber
@@ -24,7 +23,7 @@ from homeassistant.components.recorder.statistics import (
     statistics_during_period,
 )
 from homeassistant.const import UnitOfEnergy
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
@@ -102,7 +101,7 @@ class TibberCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
         config_entry: TibberConfigEntry,
         *,
         name: str,
-        update_interval: timedelta,
+        update_interval: timedelta | None = None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -138,22 +137,58 @@ class TibberDataCoordinator(TibberCoordinator[None]):
             name=f"Tibber {tibber_connection.name}",
             update_interval=timedelta(minutes=20),
         )
+        self._failed_updates: set[str] = set()
 
+    @override
     async def _async_update_data(self) -> None:
-        """Update data via API."""
+        """Update data via API.
+
+        Consumption and production data only back optional sensors and the
+        statistics. A Tibber backend error while fetching them must not fail
+        the coordinator, as that would prevent the integration from loading.
+        """
         tibber_connection = await self._async_get_client()
 
         try:
-            await tibber_connection.fetch_consumption_data_active_homes()
-            await tibber_connection.fetch_production_data_active_homes()
-            await self._insert_statistics()
-        except tibber.RetryableHttpExceptionError as err:
-            raise UpdateFailed(f"Error communicating with API ({err.status})") from err
+            await self._async_update_optional(
+                "consumption data",
+                tibber_connection.fetch_consumption_data_active_homes,
+            )
+            await self._async_update_optional(
+                "production data",
+                tibber_connection.fetch_production_data_active_homes,
+            )
+            await self._async_update_optional("statistics", self._insert_statistics)
         except tibber.FatalHttpExceptionError:
             # Fatal error. Reload config entry to show correct error.
             self.hass.async_create_task(
                 self.hass.config_entries.async_reload(self.config_entry.entry_id)
             )
+
+    async def _async_update_optional(
+        self, name: str, update: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Run an update step and log, instead of raise, Tibber backend errors.
+
+        The warning is only logged once until the step succeeds again.
+        """
+        try:
+            await update()
+        except tibber.RetryableHttpExceptionError as err:
+            if name in self._failed_updates:
+                _LOGGER.debug("Still unable to update Tibber %s: %s", name, err)
+            else:
+                self._failed_updates.add(name)
+                _LOGGER.warning(
+                    "Unable to update Tibber %s, the other Tibber data is not"
+                    " affected and the update will be retried: %s",
+                    name,
+                    err,
+                )
+        else:
+            if name in self._failed_updates:
+                self._failed_updates.discard(name)
+                _LOGGER.info("Updating Tibber %s recovered", name)
 
     async def _insert_statistics(self) -> None:
         """Insert Tibber statistics."""
@@ -278,21 +313,57 @@ class TibberDataCoordinator(TibberCoordinator[None]):
 
 
 class TibberPriceCoordinator(TibberCoordinator[dict[str, TibberHomeData]]):
-    """Handle Tibber price data and insert statistics."""
+    """Handle Tibber price data."""
 
     def __init__(
         self,
         hass: HomeAssistant,
         config_entry: TibberConfigEntry,
+        price_fetch_coordinator: TibberFetchPriceCoordinator,
     ) -> None:
         """Initialize the price coordinator."""
         super().__init__(
             hass,
             config_entry,
             name=f"{DOMAIN} price",
-            update_interval=timedelta(minutes=1),
         )
-        self._tomorrow_price_poll_threshold_seconds = random.uniform(0, 3600 * 10)
+        self._price_fetch_coordinator = price_fetch_coordinator
+        self._unsub_price_fetch_listener: CALLBACK_TYPE | None = None
+
+    @callback
+    def _build_price_data(self) -> dict[str, TibberHomeData]:
+        """Build derived price data from the fetched Tibber homes."""
+        return {
+            home_id: _build_home_data(home)
+            for home_id, home in (self._price_fetch_coordinator.data or {}).items()
+        }
+
+    @callback
+    def _async_handle_price_fetch_update(self) -> None:
+        """Update derived price data when fetched prices change."""
+        self.update_interval = self._time_until_next_15_minute()
+        self.async_set_updated_data(self._build_price_data())
+
+    @callback
+    @override
+    def _schedule_refresh(self) -> None:
+        """Start listening to fetched price data when entities subscribe."""
+        super()._schedule_refresh()
+        if self._unsub_price_fetch_listener is None:
+            self._unsub_price_fetch_listener = (
+                self._price_fetch_coordinator.async_add_listener(
+                    self._async_handle_price_fetch_update
+                )
+            )
+
+    @callback
+    @override
+    def _unschedule_refresh(self) -> None:
+        """Stop listening to fetched price data when unused."""
+        super()._unschedule_refresh()
+        if self._unsub_price_fetch_listener is not None:
+            self._unsub_price_fetch_listener()
+            self._unsub_price_fetch_listener = None
 
     def _time_until_next_15_minute(self) -> timedelta:
         """Return time until the next 15-minute boundary (0, 15, 30, 45) in UTC."""
@@ -308,8 +379,33 @@ class TibberPriceCoordinator(TibberCoordinator[dict[str, TibberHomeData]]):
             )
         return next_run - now
 
+    @override
     async def _async_update_data(self) -> dict[str, TibberHomeData]:
-        """Update data via API and return per-home data for sensors."""
+        self.update_interval = self._time_until_next_15_minute()
+        return self._build_price_data()
+
+
+class TibberFetchPriceCoordinator(TibberCoordinator[dict[str, tibber.TibberHome]]):
+    """Fetch Tibber price data from the API."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: TibberConfigEntry,
+    ) -> None:
+        """Initialize the price coordinator."""
+        super().__init__(
+            hass,
+            config_entry,
+            name=f"{DOMAIN} price fetch",
+        )
+        self._tomorrow_price_poll_threshold_seconds = random.uniform(
+            3600 * 14, 3600 * 22
+        )
+
+    @override
+    async def _async_update_data(self) -> dict[str, tibber.TibberHome]:
+        """Fetch latest price data via API and return per-home data."""
         tibber_connection = await self._async_get_client()
         active_homes = tibber_connection.get_homes(only_active=True)
 
@@ -341,28 +437,31 @@ class TibberPriceCoordinator(TibberCoordinator[dict[str, TibberHomeData]]):
                 return True
             if _has_prices_tomorrow(home):
                 return False
-            if (today_end - now).total_seconds() < (
-                self._tomorrow_price_poll_threshold_seconds
+            if now >= today_start + timedelta(
+                seconds=self._tomorrow_price_poll_threshold_seconds
             ):
                 return True
             return False
 
-        homes_to_update = [home for home in active_homes if _needs_update(home)]
+        self.update_interval = timedelta(seconds=random.uniform(60, 60 * 10))
 
         try:
-            if homes_to_update:
-                await asyncio.gather(
-                    *(home.update_info_and_price_info() for home in homes_to_update)
+            await asyncio.gather(
+                *(
+                    home.update_info_and_price_info()
+                    for home in active_homes
+                    if _needs_update(home)
                 )
-        except tibber.RetryableHttpExceptionError as err:
-            raise UpdateFailed(f"Error communicating with API ({err.status})") from err
-        except tibber.FatalHttpExceptionError as err:
-            raise UpdateFailed(f"Error communicating with API ({err.status})") from err
+            )
+        except tibber.exceptions.RateLimitExceededError as err:
+            raise UpdateFailed(
+                f"Rate limit exceeded, retry after {err.retry_after} seconds",
+                retry_after=err.retry_after,
+            ) from err
+        except tibber.exceptions.HttpExceptionError as err:
+            raise UpdateFailed(f"Error communicating with API ({err})") from err
 
-        result = {home.home_id: _build_home_data(home) for home in active_homes}
-
-        self.update_interval = self._time_until_next_15_minute()
-        return result
+        return {home.home_id: home for home in active_homes}
 
 
 class TibberDataAPICoordinator(TibberCoordinator[dict[str, TibberDevice]]):
@@ -397,12 +496,14 @@ class TibberDataAPICoordinator(TibberCoordinator[dict[str, TibberDevice]]):
             return device_sensors.get(sensor_id)
         return None
 
+    @override
     async def _async_setup(self) -> None:
         """Initial load of Tibber Data API devices."""
         client = await self._async_get_client()
         devices = await client.data_api.get_all_devices()
         self._build_sensor_lookup(devices)
 
+    @override
     async def _async_update_data(self) -> dict[str, TibberDevice]:
         """Fetch the latest device capabilities from the Tibber Data API."""
         client = await self._async_get_client()
@@ -413,5 +514,7 @@ class TibberDataAPICoordinator(TibberCoordinator[dict[str, TibberDevice]]):
                 f"Rate limit exceeded, retry after {err.retry_after} seconds",
                 retry_after=err.retry_after,
             ) from err
+        except tibber.exceptions.HttpExceptionError as err:
+            raise UpdateFailed(f"Error communicating with API ({err})") from err
         self._build_sensor_lookup(devices)
         return devices

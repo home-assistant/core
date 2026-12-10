@@ -1,12 +1,10 @@
 """The LG webOS TV integration."""
 
-from __future__ import annotations
+from urllib.parse import urlparse
 
-from contextlib import suppress
+from aiowebostv import WebOsClient
 
-from aiowebostv import WebOsClient, WebOsTvPairError
-
-from homeassistant.components import notify as hass_notify
+from homeassistant.components import notify as hass_notify, ssdp
 from homeassistant.const import (
     ATTR_CONFIG_ENTRY_ID,
     CONF_CLIENT_SECRET,
@@ -16,13 +14,13 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import Event, HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv, discovery
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DATA_HASS_CONFIG, DOMAIN, PLATFORMS, WEBOSTV_EXCEPTIONS
-from .helpers import WebOsTvConfigEntry, update_client_key
+from .const import DOMAIN, PLATFORMS
+from .coordinator import WebOsTvConfigEntry, WebOsTvDataUpdateCoordinator
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -30,31 +28,51 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the LG webOS TV platform."""
-    hass.data.setdefault(DOMAIN, {DATA_HASS_CONFIG: config})
-
     async_setup_services(hass)
 
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> None:
     """Set the config entry up."""
     host = entry.data[CONF_HOST]
     key = entry.data[CONF_CLIENT_SECRET]
 
-    # Attempt a connection, but fail gracefully if tv is off for example.
-    entry.runtime_data = client = WebOsClient(
-        host, key, client_session=async_get_clientsession(hass)
-    )
-    with suppress(*WEBOSTV_EXCEPTIONS):
-        try:
-            await client.connect()
-        except WebOsTvPairError as err:
-            raise ConfigEntryAuthFailed(err) from err
+    client = WebOsClient(host, key, client_session=async_get_clientsession(hass))
+    entry.runtime_data = coordinator = WebOsTvDataUpdateCoordinator(hass, entry, client)
+    await coordinator.async_config_entry_first_refresh()
+    await client.register_state_update_callback(coordinator.async_handle_update)
 
-    # If pairing request accepted there will be no error
-    # Update the stored key without triggering reauth
-    update_client_key(hass, entry)
+    udn = f"uuid:{entry.unique_id}"
+
+    async def _async_ssdp_update(
+        _discovery_info: SsdpServiceInfo, change: ssdp.SsdpChange
+    ) -> None:
+        """Update the host when the TV announces a new address."""
+        if change is ssdp.SsdpChange.BYEBYE:
+            return
+        # Headers are cached per service type and may hold an old location,
+        # so use the most recently received one.
+        latest = max(
+            await ssdp.async_get_discovery_info_by_udn(hass, udn),
+            key=lambda info: info.ssdp_headers["_timestamp"],
+            default=None,
+        )
+        if latest is None or not latest.ssdp_location:
+            return
+        host = urlparse(latest.ssdp_location).hostname
+        if not host or host == entry.data[CONF_HOST]:
+            return
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_HOST: host}
+        )
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    # Match on the UDN, as the discovery flow only sees the location change
+    # if the TV first announces it for the webOS service type.
+    entry.async_on_unload(
+        await ssdp.async_register_callback(hass, _async_ssdp_update, {"_udn": udn})
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -69,7 +87,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> b
                 CONF_NAME: entry.title,
                 ATTR_CONFIG_ENTRY_ID: entry.entry_id,
             },
-            hass.data[DOMAIN][DATA_HASS_CONFIG],
+            {},
         )
     )
 
@@ -81,15 +99,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> b
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_on_stop)
     )
-    return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> None:
     """Unload a config entry."""
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        client = entry.runtime_data
-        await hass_notify.async_reload(hass, DOMAIN)
-        client.clear_state_update_callbacks()
-        await client.disconnect()
-
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    client = entry.runtime_data.client
+    await hass_notify.async_reload(hass, DOMAIN)
+    client.clear_state_update_callbacks()
+    await client.disconnect()

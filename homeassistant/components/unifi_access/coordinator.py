@@ -1,13 +1,13 @@
 """Data update coordinator for the UniFi Access integration."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 import logging
 import math
-from typing import Any, cast
+import time
+from typing import Any, cast, override
+import unicodedata
 
 from unifi_access_api import (
     ApiAuthError,
@@ -24,13 +24,16 @@ from unifi_access_api import (
     WsMessageHandler,
 )
 from unifi_access_api.models.websocket import (
+    DeviceUpdate,
     HwDoorbell,
     InsightsAdd,
     LocationUpdateState,
     LocationUpdateV2,
     LogAdd,
+    RemoteView,
     SettingUpdate,
     ThumbnailInfo,
+    V2DeviceUpdate,
     V2LocationState,
     V2LocationUpdate,
     WebsocketMessage,
@@ -51,7 +54,12 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Expiry window for deduplicating access events, in seconds
+_ACCESS_EVENT_DEDUP_WINDOW = 10.0
+
 type UnifiAccessConfigEntry = ConfigEntry[UnifiAccessCoordinator]
+# (event object, event type, published, result, auth, actor, door)
+type _AccessEventKey = tuple[str, str, int, str, str, str, str]
 
 
 @dataclass(frozen=True)
@@ -99,6 +107,7 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
         self.client = client
         self._event_listeners: list[Callable[[DoorEvent], None]] = []
         self._device_to_door: dict[str, str] = {}
+        self._recent_access_events: dict[_AccessEventKey, float] = {}
 
     @callback
     def async_subscribe_door_events(
@@ -167,12 +176,16 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
             self.data = updated_data
             self.async_update_listeners()
 
+    @override
     async def _async_setup(self) -> None:
         """Set up the WebSocket connection for push updates."""
         handlers: dict[str, WsMessageHandler] = {
             "access.data.device.location_update_v2": self._handle_location_update,
             "access.data.v2.location.update": self._handle_v2_location_update,
+            "access.data.v2.device.update": self._handle_v2_device_update,
+            "access.data.device.update": self._handle_device_update,
             "access.hw.door_bell": self._handle_doorbell,
+            "access.remote_view": self._handle_remote_view,
             "access.logs.insights.add": self._handle_insights_add,
             "access.logs.add": self._handle_logs_add,
             "access.data.setting.update": self._handle_setting_update,
@@ -183,6 +196,7 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
             on_disconnect=self._on_ws_disconnect,
         )
 
+    @override
     async def _async_update_data(self) -> UnifiAccessData:
         """Fetch all doors and emergency status from the API."""
         try:
@@ -192,15 +206,31 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
                     self.client.get_emergency_status(),
                 )
         except ApiAuthError as err:
-            raise ConfigEntryAuthFailed(f"Authentication failed: {err}") from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed_auth",
+            ) from err
         except ApiConnectionError as err:
-            raise UpdateFailed(f"Error connecting to API: {err}") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed_connection",
+            ) from err
         except ApiError as err:
-            raise UpdateFailed(f"Error communicating with API: {err}") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed_api",
+            ) from err
         except TimeoutError as err:
-            raise UpdateFailed("Timeout communicating with UniFi Access API") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed_timeout",
+            ) from err
 
-        previous_lock_rules = self.data.door_lock_rules.copy() if self.data else {}
+        previous_lock_rules = (
+            data.door_lock_rules.copy()
+            if (data := self.data_or_none) is not None
+            else {}
+        )
         door_lock_rules: dict[str, DoorLockRuleStatus] = {}
         unconfirmed_lock_rule_doors: set[str] = set()
         lock_rule_support_complete = True
@@ -278,10 +308,7 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
                 for identifier in device.identifiers
             ):
                 continue
-            device_registry.async_update_device(
-                device_id=device.id,
-                remove_config_entry_id=self.config_entry.entry_id,
-            )
+            device_registry.async_remove_device(device.id)
 
     def _on_ws_connect(self) -> None:
         """Handle WebSocket connection established."""
@@ -345,12 +372,13 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
         updated_lock_rule = current_lock_rule
         lock_rule_updated = False
         if ws_state is not None:
-            if ws_state.dps is not None:
+            if "dps" in ws_state.model_fields_set and ws_state.dps is not None:
                 updates["door_position_status"] = ws_state.dps
-            if ws_state.lock == "locked":
-                updates["door_lock_relay_status"] = DoorLockRelayStatus.LOCK
-            elif ws_state.lock == "unlocked":
-                updates["door_lock_relay_status"] = DoorLockRelayStatus.UNLOCK
+            if "lock" in ws_state.model_fields_set:
+                if ws_state.lock == "locked":
+                    updates["door_lock_relay_status"] = DoorLockRelayStatus.LOCK
+                elif ws_state.lock == "unlocked":
+                    updates["door_lock_relay_status"] = DoorLockRelayStatus.UNLOCK
 
             if "remain_lock" in ws_state.model_fields_set:
                 lock_rule_updated = True
@@ -428,6 +456,84 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
             {},
         )
 
+    async def _handle_remote_view(self, msg: WebsocketMessage) -> None:
+        """Handle remote view (video intercom doorbell press) events."""
+        remote_view = cast(RemoteView, msg)
+        device_id = remote_view.data.device_id
+        if device_id and device_id in self._device_to_door:
+            self._dispatch_door_event(
+                self._device_to_door[device_id], "doorbell", "ring", {}
+            )
+            return
+        door_name = remote_view.data.door_name
+        if (data := self.data_or_none) is not None and door_name:
+            normalized = unicodedata.normalize("NFC", door_name.strip())
+            for door in data.doors.values():
+                if unicodedata.normalize("NFC", door.name.strip()) == normalized:
+                    self._dispatch_door_event(door.id, "doorbell", "ring", {})
+                    return
+        _LOGGER.debug(
+            "Received access.remote_view for unknown device %s (door '%s')",
+            device_id,
+            door_name,
+        )
+
+    async def _handle_v2_device_update(self, msg: WebsocketMessage) -> None:
+        """Handle V2 device update messages."""
+        update = cast(V2DeviceUpdate, msg)
+        device_id = update.data.id
+        if not device_id:
+            return
+        first_valid_door_id: str | None = None
+        for loc_state in update.data.location_states:
+            door_id = loc_state.location_id
+            if not door_id:
+                continue
+            if first_valid_door_id is None:
+                first_valid_door_id = door_id
+            self._process_door_update(door_id, loc_state)
+        if first_valid_door_id is not None:
+            self._device_to_door[device_id] = first_valid_door_id
+
+    async def _handle_device_update(self, msg: WebsocketMessage) -> None:
+        """Handle device update messages."""
+        update = cast(DeviceUpdate, msg)
+        if update.data.unique_id and update.data.door and update.data.door.unique_id:
+            self._device_to_door[update.data.unique_id] = update.data.door.unique_id
+
+    def _is_duplicate_access_event(
+        self,
+        event_object_id: str,
+        event_type: str,
+        published: int | None,
+        result: str,
+        auth_id: str,
+        actor: str,
+        door_id: str,
+    ) -> bool:
+        """Record an access event and return True when it was already dispatched.
+
+        The controller can deliver the same door event twice — once as an
+        ``access.logs.insights.add`` and once as an ``access.logs.add``
+        message. Only events that reach this point are recorded, so a copy
+        that could not be resolved to a door does not shadow its pair.
+        """
+        published = published or 0
+        if not published:
+            return False
+        now = time.monotonic()
+        self._recent_access_events = {
+            key: seen_at
+            for key, seen_at in self._recent_access_events.items()
+            if now - seen_at <= _ACCESS_EVENT_DEDUP_WINDOW
+        }
+        key = (event_object_id, event_type, published, result, auth_id, actor, door_id)
+        if key in self._recent_access_events:
+            _LOGGER.debug("Suppressing duplicate access event %s", key)
+            return True
+        self._recent_access_events[key] = now
+        return False
+
     async def _handle_insights_add(self, msg: WebsocketMessage) -> None:
         """Handle access insights events (entry/exit)."""
         insights = cast(InsightsAdd, msg)
@@ -444,9 +550,63 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
             attrs["authentication"] = insights.data.metadata.authentication.display_name
         if insights.data.result:
             attrs["result"] = insights.data.result
+        if insights.data.metadata.direction:
+            attrs["direction"] = insights.data.metadata.direction
         for door in door_entries:
-            if door.id:
-                self._dispatch_door_event(door.id, "access", event_type, attrs)
+            if not door.id:
+                continue
+            if (door_id := self._resolve_insights_door_id(door.id, msg)) is None:
+                _LOGGER.debug(
+                    "Received access.logs.insights.add for unknown door %s", door.id
+                )
+                continue
+            if self._is_duplicate_access_event(
+                insights.event_object_id,
+                insights.data.event_type,
+                insights.data.published,
+                insights.data.result,
+                insights.data.metadata.authentication.id or "",
+                insights.data.metadata.actor.display_name,
+                door_id,
+            ):
+                continue
+            self._dispatch_door_event(door_id, "access", event_type, attrs)
+
+    def _resolve_insights_door_id(
+        self, metadata_door_id: str, msg: WebsocketMessage
+    ) -> str | None:
+        """Return the door for an insights door entry.
+
+        UAH-DOOR hubs send their own MAC as the door ID.
+        """
+        if self.data is None:
+            return None  # type: ignore[unreachable]
+        if metadata_door_id in self.data.doors:
+            return metadata_door_id
+        if metadata_door_id == msg.event_object_id:
+            return self._resolve_hub_door_id(msg)
+        return None
+
+    def _resolve_logs_door_id(self, log: LogAdd) -> str | None:
+        """Return the door for a logs.add event without a mapped device.
+
+        UAH-DOOR hubs send their own MAC as the door target.
+        """
+        if self.data is None:
+            return None  # type: ignore[unreachable]
+        for target in log.data.source.target:
+            if target.type == "door" and target.id in self.data.doors:
+                return target.id
+        return self._resolve_hub_door_id(log)
+
+    def _resolve_hub_door_id(self, msg: WebsocketMessage) -> str | None:
+        """Return the door of the hub that sent the message."""
+        doors = self.data.doors
+        if (door_id := self._device_to_door.get(msg.event_object_id)) in doors:
+            return door_id
+        if msg.door_id in doors:
+            return msg.door_id
+        return None
 
     async def _handle_logs_add(self, msg: WebsocketMessage) -> None:
         """Handle access log events (entry/exit via access.logs.add)."""
@@ -457,10 +617,12 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
             return
         if device_target.id in self._device_to_door:
             door_id = self._device_to_door[device_target.id]
-        elif msg.door_id:
-            # UAH-DOOR devices: door_id is enriched by the library via MAC→door map
-            door_id = msg.door_id
+        elif (resolved_door_id := self._resolve_logs_door_id(log)) is not None:
+            door_id = resolved_door_id
         else:
+            _LOGGER.debug(
+                "Received access.logs.add for unknown device %s", device_target.id
+            )
             return
         event_type = (
             "access_granted" if source.event.result == "ACCESS" else "access_denied"
@@ -472,6 +634,18 @@ class UnifiAccessCoordinator(DataUpdateCoordinator[UnifiAccessData]):
             attrs["authentication"] = source.authentication.credential_provider
         if source.event.result:
             attrs["result"] = source.event.result
+        if source.direction:
+            attrs["direction"] = source.direction
+        if self._is_duplicate_access_event(
+            log.event_object_id,
+            source.event.type,
+            source.event.published,
+            source.event.result,
+            source.authentication.issuer or "",
+            source.actor.display_name,
+            door_id,
+        ):
+            return
         self._dispatch_door_event(door_id, "access", event_type, attrs)
 
     def get_lock_rule_status(self, door_id: str) -> DoorLockRuleStatus | None:

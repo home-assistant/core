@@ -1,28 +1,29 @@
 """Test Volvo locks."""
 
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 from volvocarsapi.api import VolvoCarsApi
 from volvocarsapi.models import VolvoApiException, VolvoCarsCommandResult
 
-from homeassistant.components.lock import (
-    DOMAIN as LOCK_DOMAIN,
-    SERVICE_LOCK,
-    SERVICE_UNLOCK,
-    LockState,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
+from homeassistant.components.volvo.coordinator import FAST_INTERVAL
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import configure_mock
 from .const import DEFAULT_VIN
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.mark.usefixtures("mock_api", "full_model")
@@ -48,7 +49,7 @@ async def test_lock(
 @pytest.mark.usefixtures("full_model")
 @pytest.mark.parametrize(
     "action",
-    [SERVICE_UNLOCK, SERVICE_LOCK],
+    [LockService.UNLOCK, LockService.LOCK],
 )
 async def test_unlock_lock(
     hass: HomeAssistant,
@@ -64,7 +65,7 @@ async def test_unlock_lock(
     await hass.services.async_call(
         LOCK_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "lock.volvo_xc40_lock"},
+        {TargetKey.ENTITY_ID: "lock.volvo_xc40_lock"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -75,7 +76,7 @@ async def test_unlock_lock(
 @pytest.mark.usefixtures("full_model")
 @pytest.mark.parametrize(
     "action",
-    [SERVICE_UNLOCK, SERVICE_LOCK],
+    [LockService.UNLOCK, LockService.LOCK],
 )
 async def test_unlock_lock_error(
     hass: HomeAssistant,
@@ -97,7 +98,7 @@ async def test_unlock_lock_error(
         await hass.services.async_call(
             LOCK_DOMAIN,
             action,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -128,9 +129,82 @@ async def test_unlock_failure(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             LOCK_DOMAIN,
-            SERVICE_UNLOCK,
-            {ATTR_ENTITY_ID: entity_id},
+            LockService.UNLOCK,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == LockState.LOCKED
+
+
+@pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
+@pytest.mark.usefixtures("full_model")
+async def test_lock_unavailable_when_api_field_missing(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_integration: Callable[[], Awaitable[bool]],
+    mock_api: VolvoCarsApi,
+) -> None:
+    """Test lock becomes unavailable when centralLock is missing from API response."""
+
+    with patch("homeassistant.components.volvo.PLATFORMS", [Platform.LOCK]):
+        assert await setup_integration()
+
+    entity_id = "lock.volvo_xc40_lock"
+    assert hass.states.get(entity_id).state == LockState.LOCKED
+
+    # Simulate API returning doors data without centralLock
+    configure_mock(mock_api.async_get_doors_status, return_value={})
+    freezer.tick(timedelta(minutes=FAST_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("full_model")
+async def test_ha_lock_triggers_location_update(
+    hass: HomeAssistant,
+    setup_integration: Callable[[], Awaitable[bool]],
+    mock_api: VolvoCarsApi,
+) -> None:
+    """Test that locking via HA triggers a location update."""
+
+    with patch("homeassistant.components.volvo.PLATFORMS", [Platform.LOCK]):
+        assert await setup_integration()
+
+    location_call_count_before: int = mock_api.async_get_location.call_count
+
+    await hass.services.async_call(
+        LOCK_DOMAIN,
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: "lock.volvo_xc40_lock"},
+        blocking=True,
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_api.async_get_location.call_count > location_call_count_before
+
+
+@pytest.mark.usefixtures("full_model")
+async def test_ha_unlock_does_not_trigger_location_update(
+    hass: HomeAssistant,
+    setup_integration: Callable[[], Awaitable[bool]],
+    mock_api: VolvoCarsApi,
+) -> None:
+    """Test that unlocking via HA does not trigger a location update."""
+
+    with patch("homeassistant.components.volvo.PLATFORMS", [Platform.LOCK]):
+        assert await setup_integration()
+
+    location_call_count_before: int = mock_api.async_get_location.call_count
+
+    await hass.services.async_call(
+        LOCK_DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.volvo_xc40_lock"},
+        blocking=True,
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_api.async_get_location.call_count == location_call_count_before

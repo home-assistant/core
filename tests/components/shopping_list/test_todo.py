@@ -4,19 +4,16 @@ from collections.abc import Callable, Coroutine
 from typing import Any
 
 import pytest
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.todo import (
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-
-from tests.typing import WebSocketGenerator
 
 TEST_ENTITY = "todo.shopping_list"
 
@@ -70,7 +67,7 @@ async def test_get_items(
     sl_setup: None,
     ws_get_items: WsGetItemsType,
 ) -> None:
-    """Test creating a shopping list item with the WS API and verifying with To-do API."""
+    """Test creating a shopping list item via WS API."""
     client = await hass_ws_client(hass)
 
     state = hass.states.get(TEST_ENTITY)
@@ -106,9 +103,9 @@ async def test_add_item(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
         {
-            ATTR_ITEM: "soda",
+            TodoServiceArgument.ITEM: "soda",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -132,8 +129,8 @@ async def test_remove_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "soda"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
     items = await ws_get_items()
@@ -150,9 +147,9 @@ async def test_remove_item(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
         {
-            ATTR_ITEM: [items[0]["uid"]],
+            TodoServiceArgument.ITEM: [items[0]["uid"]],
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -176,9 +173,9 @@ async def test_bulk_remove(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
             {
-                ATTR_ITEM: "soda",
+                TodoServiceArgument.ITEM: "soda",
             },
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -194,9 +191,9 @@ async def test_bulk_remove(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
         {
-            ATTR_ITEM: uids,
+            TodoServiceArgument.ITEM: uids,
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -220,9 +217,9 @@ async def test_update_item(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
         {
-            ATTR_ITEM: "soda",
+            TodoServiceArgument.ITEM: "soda",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -242,10 +239,10 @@ async def test_update_item(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
         {
-            ATTR_ITEM: "soda",
-            ATTR_STATUS: "completed",
+            TodoServiceArgument.ITEM: "soda",
+            TodoServiceArgument.STATUS: "completed",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -273,9 +270,9 @@ async def test_partial_update_item(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
         {
-            ATTR_ITEM: "soda",
+            TodoServiceArgument.ITEM: "soda",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -295,10 +292,10 @@ async def test_partial_update_item(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
         {
-            ATTR_ITEM: item["uid"],
-            ATTR_STATUS: "completed",
+            TodoServiceArgument.ITEM: item["uid"],
+            TodoServiceArgument.STATUS: "completed",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -318,10 +315,10 @@ async def test_partial_update_item(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
         {
-            ATTR_ITEM: item["uid"],
-            ATTR_RENAME: "other summary",
+            TodoServiceArgument.ITEM: item["uid"],
+            TodoServiceArgument.RENAME: "other summary",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -349,10 +346,10 @@ async def test_update_invalid_item(
             TODO_DOMAIN,
             TodoServices.UPDATE_ITEM,
             {
-                ATTR_ITEM: "invalid-uid",
-                ATTR_RENAME: "Example task",
+                TodoServiceArgument.ITEM: "invalid-uid",
+                TodoServiceArgument.RENAME: "Example task",
             },
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -399,9 +396,9 @@ async def test_move_item(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
             {
-                ATTR_ITEM: f"item {i}",
+                TodoServiceArgument.ITEM: f"item {i}",
             },
-            target={ATTR_ENTITY_ID: TEST_ENTITY},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
 
@@ -436,8 +433,8 @@ async def test_move_invalid_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "soda"},
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        {TodoServiceArgument.ITEM: "soda"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -464,9 +461,9 @@ async def test_subscribe_item(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
         {
-            ATTR_ITEM: "soda",
+            TodoServiceArgument.ITEM: "soda",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
@@ -499,10 +496,10 @@ async def test_subscribe_item(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
         {
-            ATTR_ITEM: "soda",
-            ATTR_RENAME: "milk",
+            TodoServiceArgument.ITEM: "soda",
+            TodoServiceArgument.RENAME: "milk",
         },
-        target={ATTR_ENTITY_ID: TEST_ENTITY},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 

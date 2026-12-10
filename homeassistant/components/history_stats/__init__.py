@@ -1,53 +1,52 @@
 """The history_stats component."""
 
-from __future__ import annotations
-
 from datetime import timedelta
 import logging
 
 from homeassistant.components.sensor import CONF_STATE_CLASS, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ENTITY_ID, CONF_STATE
+from homeassistant.const import CONF_ENTITY_ID, CONF_STATE, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device import async_entity_id_to_device_id
 from homeassistant.helpers.helper_integration import (
     async_handle_source_entity_changes,
-    async_remove_helper_config_entry_from_source_device,
+    async_remove_helper_devices,
 )
 from homeassistant.helpers.template import Template
 
 from .const import (
-    CONF_DURATION,
-    CONF_END,
     CONF_MIN_STATE_DURATION,
-    CONF_START,
+    CONF_PERIOD,
+    DOMAIN,
     PLATFORMS,
-    SECTION_ADVANCED_SETTINGS,
+    SECTION_ADDITIONAL_SETTINGS,
+    Period,
 )
 from .coordinator import HistoryStatsUpdateCoordinator
 from .data import HistoryStats
+from .helpers import resolve_period_config
 
 type HistoryStatsConfigEntry = ConfigEntry[HistoryStatsUpdateCoordinator]
 
 _LOGGER = logging.getLogger(__name__)
 
+__all__ = [
+    "DOMAIN",
+]
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: HistoryStatsConfigEntry
-) -> bool:
+) -> None:
     """Set up History stats from a config entry."""
 
     entity_id: str = entry.options[CONF_ENTITY_ID]
     entity_states: list[str] = entry.options[CONF_STATE]
-    start: str | None = entry.options.get(CONF_START)
-    end: str | None = entry.options.get(CONF_END)
+    period_config = resolve_period_config(entry.options, entry.options[CONF_TYPE])
 
-    duration: timedelta | None = None
     min_state_duration: timedelta
-    if duration_dict := entry.options.get(CONF_DURATION):
-        duration = timedelta(**duration_dict)
-    advanced_settings = entry.options.get(SECTION_ADVANCED_SETTINGS, {})
-    if min_state_duration_dict := advanced_settings.get(CONF_MIN_STATE_DURATION):
+    additional_settings = entry.options.get(SECTION_ADDITIONAL_SETTINGS, {})
+    if min_state_duration_dict := additional_settings.get(CONF_MIN_STATE_DURATION):
         min_state_duration = timedelta(**min_state_duration_dict)
     else:
         min_state_duration = timedelta(0)
@@ -56,9 +55,9 @@ async def async_setup_entry(
         hass,
         entity_id,
         entity_states,
-        Template(start, hass) if start else None,
-        Template(end, hass) if end else None,
-        duration,
+        Template(period_config.start, hass) if period_config.start else None,
+        Template(period_config.end, hass) if period_config.end else None,
+        period_config.duration,
         min_state_duration,
     )
     coordinator = HistoryStatsUpdateCoordinator(hass, history_stats, entry, entry.title)
@@ -80,7 +79,6 @@ async def async_setup_entry(
     entry.async_on_unload(
         async_handle_source_entity_changes(
             hass,
-            add_helper_config_entry_to_device=False,
             helper_config_entry_id=entry.entry_id,
             set_source_entity_id_or_uuid=set_source_entity_id_or_uuid,
             source_device_id=async_entity_id_to_device_id(
@@ -93,18 +91,15 @@ async def async_setup_entry(
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
 
-
-async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+async def async_migrate_entry(
+    hass: HomeAssistant, config_entry: HistoryStatsConfigEntry
+) -> None:
     """Migrate old entry."""
     _LOGGER.debug(
         "Migrating from version %s.%s", config_entry.version, config_entry.minor_version
     )
 
-    if config_entry.version > 1:
-        # This means the user has downgraded from a future version
-        return False
     if config_entry.version == 1:
         options = {**config_entry.options}
         if config_entry.minor_version < 2:
@@ -112,7 +107,7 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
             if source_device_id := async_entity_id_to_device_id(
                 hass, options[CONF_ENTITY_ID]
             ):
-                async_remove_helper_config_entry_from_source_device(
+                async_remove_helper_devices(
                     hass,
                     helper_config_entry_id=config_entry.entry_id,
                     source_device_id=source_device_id,
@@ -126,6 +121,20 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
         hass.config_entries.async_update_entry(
             config_entry, options=options, minor_version=3
         )
+        # The "advanced_settings" section was renamed to "additional_settings"
+        if (additional := options.pop("advanced_settings", None)) is not None:
+            options[SECTION_ADDITIONAL_SETTINGS] = additional
+        hass.config_entries.async_update_entry(
+            config_entry, options=options, version=2, minor_version=1
+        )
+
+    if config_entry.version == 2 and config_entry.minor_version < 2:
+        # Entries created before period presets keep their custom period
+        hass.config_entries.async_update_entry(
+            config_entry,
+            options={**config_entry.options, CONF_PERIOD: Period.CUSTOM},
+            minor_version=2,
+        )
 
     _LOGGER.debug(
         "Migration to version %s.%s successful",
@@ -133,11 +142,9 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
         config_entry.minor_version,
     )
 
-    return True
-
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: HistoryStatsConfigEntry
-) -> bool:
+) -> None:
     """Unload History stats config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

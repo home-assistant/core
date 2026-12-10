@@ -1,13 +1,15 @@
 """Test the ISS sensor platform."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+
 from homeassistant.components.iss.const import DEFAULT_NAME, DOMAIN
-from homeassistant.const import ATTR_LATITUDE, ATTR_LONGITUDE, CONF_SHOW_ON_MAP
+from homeassistant.const import CONF_SHOW_ON_MAP, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-
-from tests.common import MockConfigEntry
 
 
 async def test_sensor_created(
@@ -29,8 +31,8 @@ async def test_sensor_attributes_show_on_map_false(
     assert state.attributes["lat"] == "40.271698"
     assert state.attributes["long"] == "15.619478"
     # Should NOT have ATTR_LATITUDE/ATTR_LONGITUDE when show_on_map is False
-    assert ATTR_LATITUDE not in state.attributes
-    assert ATTR_LONGITUDE not in state.attributes
+    assert EntityStateAttribute.LATITUDE not in state.attributes
+    assert EntityStateAttribute.LONGITUDE not in state.attributes
 
 
 async def test_sensor_attributes_show_on_map_true(
@@ -48,24 +50,25 @@ async def test_sensor_attributes_show_on_map_true(
     assert state is not None
     assert state.state == "7"
     # Should have ATTR_LATITUDE/ATTR_LONGITUDE when show_on_map is True
-    assert state.attributes[ATTR_LATITUDE] == "40.271698"
-    assert state.attributes[ATTR_LONGITUDE] == "15.619478"
+    assert state.attributes[EntityStateAttribute.LATITUDE] == "40.271698"
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == "15.619478"
     # Should NOT have lat/long keys
     assert "lat" not in state.attributes
     assert "long" not in state.attributes
 
 
 async def test_sensor_device_info(
-    hass: HomeAssistant, init_integration: MockConfigEntry
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    init_integration: MockConfigEntry,
 ) -> None:
     """Test sensor has correct device info."""
-    entity_registry = er.async_get(hass)
     entity = entity_registry.async_get("sensor.iss")
 
     assert entity is not None
     assert entity.unique_id == f"{init_integration.entry_id}_people"
 
-    device_registry = dr.async_get(hass)
     device = device_registry.async_get(entity.device_id)
 
     assert device is not None
@@ -74,7 +77,10 @@ async def test_sensor_device_info(
 
 
 async def test_sensor_updates_with_coordinator(
-    hass: HomeAssistant, init_integration: MockConfigEntry, mock_pyiss: MagicMock
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_pyiss: MagicMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test sensor updates when coordinator data changes."""
     state = hass.states.get("sensor.iss")
@@ -87,10 +93,9 @@ async def test_sensor_updates_with_coordinator(
         "longitude": "-100.0",
     }
 
-    # Trigger coordinator refresh
-    coordinator = init_integration.runtime_data
-    await coordinator.async_refresh()
-    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Check sensor updated
     state = hass.states.get("sensor.iss")

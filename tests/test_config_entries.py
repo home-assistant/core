@@ -1,29 +1,46 @@
 """Test the config manager."""
 
-from __future__ import annotations
-
 import asyncio
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from copy import deepcopy
+import dataclasses
 from datetime import timedelta
 from ipaddress import ip_address
 import logging
+from pathlib import Path
 import re
 from typing import Any, Self
 from unittest.mock import ANY, AsyncMock, Mock, patch
 
+from aiohttp import RequestInfo
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockEntity,
+    MockModule,
+    MockPlatform,
+    async_capture_events,
+    async_fire_time_changed,
+    flush_store,
+    help_test_all,
+    import_and_test_deprecated_constant,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
 from syrupy.assertion import SnapshotAssertion
-import voluptuous as vol
 
 from homeassistant import config_entries, data_entry_flow, loader
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    CONF_NAME,
     EVENT_COMPONENT_LOADED,
+    EVENT_HOMEASSISTANT_START,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
@@ -42,8 +59,14 @@ from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
     HomeAssistantError,
+    OAuth2TokenRequestReauthError,
 )
-from homeassistant.helpers import entity_registry as er, frame, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    frame,
+    issue_registry as ir,
+)
 from homeassistant.helpers.discovery_flow import DiscoveryKey
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.json import json_dumps
@@ -56,19 +79,6 @@ from homeassistant.setup import async_set_domains_to_be_loaded, async_setup_comp
 from homeassistant.util import dt as dt_util
 from homeassistant.util.async_ import create_eager_task
 from homeassistant.util.json import json_loads
-
-from .common import (
-    MockConfigEntry,
-    MockEntity,
-    MockModule,
-    MockPlatform,
-    async_capture_events,
-    async_fire_time_changed,
-    flush_store,
-    mock_config_flow,
-    mock_integration,
-    mock_platform,
-)
 
 
 def _get_flow_context(
@@ -119,7 +129,7 @@ def mock_handlers() -> Generator[None]:
             if user_input is None:
                 return self.async_show_form(
                     step_id="reauth_confirm",
-                    description_placeholders={CONF_NAME: "Custom title"},
+                    description_placeholders={"name": "Custom title"},
                 )
             return self.async_abort(reason="test")
 
@@ -151,22 +161,20 @@ async def test_setup_race_only_setup_once(hass: HomeAssistant) -> None:
         await slow_setup_future
         return True
 
-    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setup entry."""
         slow = entry.data["slow"]
         if slow:
             await slow_config_entry_setup_future
-            return True
+            return
         nonlocal attempts
         attempts += 1
         if attempts == 1:
             raise ConfigEntryNotReady
         await fast_config_entry_setup_future
-        return True
 
-    async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock unload entry."""
-        return True
 
     mock_integration(
         hass,
@@ -228,8 +236,8 @@ async def test_call_setup_entry(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
     assert not entry.supports_unload
 
-    mock_setup_entry = AsyncMock(return_value=True)
-    mock_migrate_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
+    mock_migrate_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -252,13 +260,13 @@ async def test_call_setup_entry(hass: HomeAssistant) -> None:
 
 
 async def test_call_setup_entry_without_reload_support(hass: HomeAssistant) -> None:
-    """Test we call <component>.setup_entry and the <component> does not support unloading."""
+    """Test setup_entry when the component does not support unloading."""
     entry = MockConfigEntry(domain="comp")
     entry.add_to_hass(hass)
     assert not entry.supports_unload
 
-    mock_setup_entry = AsyncMock(return_value=True)
-    mock_migrate_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
+    mock_migrate_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -282,7 +290,9 @@ async def test_call_setup_entry_without_reload_support(hass: HomeAssistant) -> N
 
 @pytest.mark.parametrize(("major_version", "minor_version"), [(2, 1), (1, 2), (2, 2)])
 async def test_call_async_migrate_entry(
-    hass: HomeAssistant, major_version: int, minor_version: int
+    hass: HomeAssistant,
+    major_version: int,
+    minor_version: int,
 ) -> None:
     """Test we call <component>.async_migrate_entry when version mismatch."""
     entry = MockConfigEntry(
@@ -292,8 +302,8 @@ async def test_call_async_migrate_entry(
 
     entry.add_to_hass(hass)
 
-    mock_migrate_entry = AsyncMock(return_value=True)
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_migrate_entry = AsyncMock(return_value=None)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -305,7 +315,20 @@ async def test_call_async_migrate_entry(
     )
     mock_platform(hass, "comp.config_flow", None)
 
-    with patch("homeassistant.config_entries.support_entry_unload", return_value=True):
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 3
+        MINOR_VERSION = 1
+
+        async def async_step_user(self, user_input=None):
+            """Test user step."""
+            return self.async_create_entry(title="title", data={})
+
+    with (
+        mock_config_flow("comp", TestFlow),
+        patch("homeassistant.config_entries.support_entry_unload", return_value=True),
+    ):
         result = await async_setup_component(hass, "comp", {})
         await hass.async_block_till_done()
     assert result
@@ -315,19 +338,20 @@ async def test_call_async_migrate_entry(
     assert entry.supports_unload
 
 
+@pytest.mark.parametrize("migrate_result", [False, "foo"])
 @pytest.mark.parametrize(("major_version", "minor_version"), [(2, 1), (1, 2), (2, 2)])
-async def test_call_async_migrate_entry_failure_false(
-    hass: HomeAssistant, major_version: int, minor_version: int
+async def test_call_async_migrate_entry_failure(
+    hass: HomeAssistant, major_version: int, minor_version: int, migrate_result: Any
 ) -> None:
-    """Test migration fails if returns false."""
+    """Test migration fails if it returns False or a non-boolean."""
     entry = MockConfigEntry(
         domain="comp", version=major_version, minor_version=minor_version
     )
     entry.add_to_hass(hass)
     assert not entry.supports_unload
 
-    mock_migrate_entry = AsyncMock(return_value=False)
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_migrate_entry = AsyncMock(return_value=migrate_result)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -339,7 +363,18 @@ async def test_call_async_migrate_entry_failure_false(
     )
     mock_platform(hass, "comp.config_flow", None)
 
-    result = await async_setup_component(hass, "comp", {})
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 3
+        MINOR_VERSION = 1
+
+        async def async_step_user(self, user_input=None):
+            """Test user step."""
+            return self.async_create_entry(title="title", data={})
+
+    with mock_config_flow("comp", TestFlow):
+        result = await async_setup_component(hass, "comp", {})
     assert result
     assert len(mock_migrate_entry.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 0
@@ -359,7 +394,7 @@ async def test_call_async_migrate_entry_failure_exception(
     assert not entry.supports_unload
 
     mock_migrate_entry = AsyncMock(side_effect=Exception)
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -371,7 +406,18 @@ async def test_call_async_migrate_entry_failure_exception(
     )
     mock_platform(hass, "comp.config_flow", None)
 
-    result = await async_setup_component(hass, "comp", {})
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 3
+        MINOR_VERSION = 1
+
+        async def async_step_user(self, user_input=None):
+            """Test user step."""
+            return self.async_create_entry(title="title", data={})
+
+    with mock_config_flow("comp", TestFlow):
+        result = await async_setup_component(hass, "comp", {})
     assert result
     assert len(mock_migrate_entry.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 0
@@ -379,19 +425,16 @@ async def test_call_async_migrate_entry_failure_exception(
     assert not entry.supports_unload
 
 
-@pytest.mark.parametrize(("major_version", "minor_version"), [(2, 1), (1, 2), (2, 2)])
-async def test_call_async_migrate_entry_failure_not_bool(
-    hass: HomeAssistant, major_version: int, minor_version: int
+async def test_migrate_from_higher_version_not_supported(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test migration fails if boolean not returned."""
-    entry = MockConfigEntry(
-        domain="comp", version=major_version, minor_version=minor_version
-    )
+    """Test migration fails when downgrading (higher version to lower version)."""
+    entry = MockConfigEntry(domain="comp", version=2, minor_version=1)
     entry.add_to_hass(hass)
     assert not entry.supports_unload
 
     mock_migrate_entry = AsyncMock(return_value=None)
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -403,12 +446,319 @@ async def test_call_async_migrate_entry_failure_not_bool(
     )
     mock_platform(hass, "comp.config_flow", None)
 
-    result = await async_setup_component(hass, "comp", {})
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 1
+        MINOR_VERSION = 1
+
+        async def async_step_user(self, user_input=None):
+            """Test user step."""
+            return self.async_create_entry(title="title", data={})
+
+    with mock_config_flow("comp", TestFlow):
+        result = await async_setup_component(hass, "comp", {})
     assert result
-    assert len(mock_migrate_entry.mock_calls) == 1
+    assert len(mock_migrate_entry.mock_calls) == 0
     assert len(mock_setup_entry.mock_calls) == 0
     assert entry.state is config_entries.ConfigEntryState.MIGRATION_ERROR
+    assert (
+        "Config entry Mock Title for comp has version 2 which is higher than the current version 1"
+        in caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    (
+        "mock_migrate_entry",
+        "state",
+        "log_message",
+        "logs",
+        "translation_key",
+        "translation_domain",
+    ),
+    [
+        pytest.param(
+            AsyncMock(
+                side_effect=ConfigEntryError(
+                    translation_key="error", translation_domain="comp"
+                )
+            ),
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            "Error migrating entry Mock Title for comp",
+            True,
+            "error",
+            "comp",
+            id="ConfigEntryError",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=ConfigEntryAuthFailed(
+                    translation_key="error", translation_domain="comp"
+                )
+            ),
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            "Config entry 'Mock Title' for comp integration could not authenticate",
+            True,
+            "error",
+            "comp",
+            id="ConfigEntryAuthFailed",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=ConfigEntryNotReady(
+                    translation_key="error", translation_domain="comp"
+                )
+            ),
+            config_entries.ConfigEntryState.SETUP_RETRY,
+            "Config entry migration 'Mock Title' for comp integration not ready yet",
+            True,
+            "error",
+            "comp",
+            id="ConfigEntryNotReady",
+        ),
+        pytest.param(
+            AsyncMock(side_effect=Exception()),
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            "Error migrating entry Mock Title for comp",
+            True,
+            None,
+            None,
+            id="Other exceptions",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=OAuth2TokenRequestReauthError(
+                    domain="comp",
+                    request_info=RequestInfo(
+                        url="https://example.com",
+                        method="GET",
+                        headers={},
+                        real_url="https://example.com",
+                    ),
+                )
+            ),
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            "Config entry 'Mock Title' for comp integration could not authenticate",
+            True,
+            "oauth2_helper_reauth_required",
+            "homeassistant",
+            id="OAuth reauth error",
+        ),
+    ],
+)
+async def test_migrate_handle_exceptions(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mock_migrate_entry: AsyncMock,
+    state: config_entries.ConfigEntryState,
+    log_message: str,
+    logs: bool,
+    translation_key: str | None,
+    translation_domain: str | None,
+) -> None:
+    """Test migration handles exceptions correctly."""
+    entry = MockConfigEntry(domain="comp", version=1, minor_version=1)
+    entry.add_to_hass(hass)
     assert not entry.supports_unload
+
+    mock_setup_entry = AsyncMock(return_value=None)
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=mock_setup_entry,
+            async_migrate_entry=mock_migrate_entry,
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+        MINOR_VERSION = 1
+
+        async def async_step_user(self, user_input=None):
+            """Test user step."""
+            return self.async_create_entry(title="title", data={})
+
+    with mock_config_flow("comp", TestFlow):
+        result = await async_setup_component(hass, "comp", {})
+    assert result
+    assert len(mock_setup_entry.mock_calls) == 0
+    assert entry.state is state
+    assert entry.error_reason_translation_domain == translation_domain
+    assert entry.error_reason_translation_key == translation_key
+    assert (log_message in caplog.text) is logs
+
+    assert hass.config_entries.flow.async_progress_by_handler("comp") == []
+
+
+async def test_migrate_raise_configentrynotready(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test migration can retry later when raise ConfigEntryNotReady."""
+    entry = MockConfigEntry(domain="comp", version=1, minor_version=1)
+    entry.add_to_hass(hass)
+    assert not entry.supports_unload
+
+    mock_setup_entry = AsyncMock(return_value=None)
+
+    mock_migrate_entry = AsyncMock(
+        side_effect=[ConfigEntryNotReady("Migration not ready yet"), None]
+    )
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=mock_setup_entry,
+            async_migrate_entry=mock_migrate_entry,
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+        MINOR_VERSION = 1
+
+        async def async_step_user(self, user_input=None):
+            """Test user step."""
+            return self.async_create_entry(title="title", data={})
+
+    with mock_config_flow("comp", TestFlow):
+        result = await async_setup_component(hass, "comp", {})
+    assert result
+    assert len(mock_setup_entry.mock_calls) == 0
+    assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+    assert (
+        "Config entry migration 'Mock Title' for comp integration not ready yet"
+        in caplog.text
+    )
+
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert len(mock_setup_entry.mock_calls) == 1
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    ("exception", "state"),
+    [
+        pytest.param(
+            ConfigEntryAuthFailed,
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            id="auth_failed",
+        ),
+        pytest.param(
+            ConfigEntryNotReady,
+            config_entries.ConfigEntryState.SETUP_RETRY,
+            id="not_ready",
+        ),
+    ],
+)
+async def test_migrate_does_not_start_reauth(
+    hass: HomeAssistant,
+    exception: type[Exception],
+    state: config_entries.ConfigEntryState,
+) -> None:
+    """Test a reauth flow is not started for an entry which is not migrated."""
+    entry = MockConfigEntry(domain="comp", version=1, minor_version=1)
+    entry.add_to_hass(hass)
+
+    async def mock_migrate_entry(
+        hass: HomeAssistant, entry: config_entries.ConfigEntry
+    ) -> None:
+        """Start a reauth flow and fail the migration."""
+        entry.async_start_reauth(hass)
+        raise exception
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_migrate_entry=mock_migrate_entry,
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+
+        async def async_step_reauth(
+            self, entry_data: Mapping[str, Any]
+        ) -> config_entries.ConfigFlowResult:
+            """Test reauth step."""
+            return self.async_show_form(step_id="reauth")
+
+    with mock_config_flow("comp", TestFlow):
+        assert await async_setup_component(hass, "comp", {})
+        await hass.async_block_till_done()
+        assert entry.state is state
+        assert hass.config_entries.flow.async_progress() == []
+
+        # The entry is still not migrated after the failed migration
+        entry.async_start_reauth(hass)
+        await hass.async_block_till_done()
+        assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_reauth_starts_after_migration_retry(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a reauth flow can be started once a retried migration succeeds."""
+    entry = MockConfigEntry(domain="comp", version=1, minor_version=1)
+    entry.add_to_hass(hass)
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_migrate_entry=AsyncMock(side_effect=[ConfigEntryNotReady, None]),
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+
+        async def async_step_reauth(
+            self, entry_data: Mapping[str, Any]
+        ) -> config_entries.ConfigFlowResult:
+            """Test reauth step."""
+            return self.async_show_form(step_id="reauth")
+
+    with mock_config_flow("comp", TestFlow):
+        assert await async_setup_component(hass, "comp", {})
+        await hass.async_block_till_done()
+        assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+
+        entry.async_start_reauth(hass)
+        await hass.async_block_till_done()
+        assert hass.config_entries.flow.async_progress() == []
+
+        freezer.tick(timedelta(seconds=60))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert entry.state is config_entries.ConfigEntryState.LOADED
+
+        entry.async_start_reauth(hass)
+        await hass.async_block_till_done()
+        assert len(hass.config_entries.flow.async_progress()) == 1
 
 
 @pytest.mark.parametrize(("major_version", "minor_version"), [(2, 1), (2, 2)])
@@ -422,7 +772,7 @@ async def test_call_async_migrate_entry_failure_not_supported(
     entry.add_to_hass(hass)
     assert not entry.supports_unload
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -445,7 +795,7 @@ async def test_call_async_migrate_entry_not_supported_minor_version(
     entry.add_to_hass(hass)
     assert not entry.supports_unload
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -466,18 +816,15 @@ async def test_remove_entry(
 
     async def mock_setup_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock setting up entry."""
         await hass.config_entries.async_forward_entry_setups(entry, ["light"])
-        return True
 
     async def mock_unload_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock unloading an entry."""
-        result = await hass.config_entries.async_unload_platforms(entry, ["light"])
-        assert result
-        return result
+        await hass.config_entries.async_unload_platforms_or_raise(entry, ["light"])
 
     remove_entry_calls = []
 
@@ -572,10 +919,9 @@ async def test_remove_subentry(
 
     async def mock_setup_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock setting up entry."""
         await hass.config_entries.async_forward_entry_setups(entry, ["light"])
-        return True
 
     mock_remove_entry = AsyncMock(return_value=None)
 
@@ -765,7 +1111,7 @@ async def test_reload_entry_cancels_reauth(
     issue_id = f"config_entry_reauth_test_{entry.entry_id}"
     assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id)
 
-    mock_setup_entry.return_value = True
+    mock_setup_entry.return_value = None
     mock_setup_entry.side_effect = None
     await manager.async_reload(entry.entry_id)
 
@@ -778,8 +1124,8 @@ async def test_remove_entry_handles_callback_error(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
     """Test that exceptions in the remove callback are handled."""
-    mock_setup_entry = AsyncMock(return_value=True)
-    mock_unload_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
+    mock_unload_entry = AsyncMock(return_value=None)
     mock_remove_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
@@ -814,7 +1160,7 @@ async def test_remove_entry_raises(
 ) -> None:
     """Test if a component raises while removing entry."""
 
-    async def mock_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def mock_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock unload entry function."""
         raise Exception("BROKEN")  # noqa: TRY002
 
@@ -842,7 +1188,7 @@ async def test_remove_entry_if_not_loaded(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
     """Test that we can remove an entry that is not loaded."""
-    mock_unload_entry = AsyncMock(return_value=True)
+    mock_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_unload_entry=mock_unload_entry))
 
@@ -868,7 +1214,7 @@ async def test_remove_entry_if_integration_deleted(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
     """Test that we can remove an entry when the integration is deleted."""
-    mock_unload_entry = AsyncMock(return_value=True)
+    mock_unload_entry = AsyncMock(return_value=None)
 
     MockConfigEntry(domain="test", entry_id="test1").add_to_manager(manager)
     MockConfigEntry(domain="comp", entry_id="test2").add_to_manager(manager)
@@ -892,7 +1238,7 @@ async def test_add_entry_calls_setup_entry(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
     """Test we call setup_config_entry."""
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -1083,7 +1429,7 @@ async def test_saving_and_loading(
     """Test that we're saving and loading correctly."""
     mock_integration(
         hass,
-        MockModule("test", async_setup_entry=AsyncMock(return_value=True)),
+        MockModule("test", async_setup_entry=AsyncMock(return_value=None)),
     )
     mock_platform(hass, "test.config_flow", None)
 
@@ -1297,6 +1643,7 @@ async def test_as_dict(snapshot: SnapshotAssertion) -> None:
         "_setup_lock",
         "update_listeners",
         "reason",
+        "error_reason_translation_domain",
         "error_reason_translation_key",
         "error_reason_translation_placeholders",
         "_async_cancel_retry_setup",
@@ -1337,12 +1684,12 @@ async def test_forward_entry_sets_up_component(hass: HomeAssistant) -> None:
         domain="original", state=config_entries.ConfigEntryState.LOADED
     )
 
-    mock_original_setup_entry = AsyncMock(return_value=True)
+    mock_original_setup_entry = AsyncMock(return_value=None)
     integration = mock_integration(
         hass, MockModule("original", async_setup_entry=mock_original_setup_entry)
     )
 
-    mock_forwarded_setup_entry = AsyncMock(return_value=True)
+    mock_forwarded_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass, MockModule("forwarded", async_setup_entry=mock_forwarded_setup_entry)
     )
@@ -1363,7 +1710,7 @@ async def test_forward_entry_does_not_setup_entry_if_setup_fails(
         domain="original", state=config_entries.ConfigEntryState.LOADED
     )
 
-    mock_original_setup_entry = AsyncMock(return_value=True)
+    mock_original_setup_entry = AsyncMock(return_value=None)
     integration = mock_integration(
         hass, MockModule("original", async_setup_entry=mock_original_setup_entry)
     )
@@ -1414,6 +1761,248 @@ async def test_reauth_issue_flow_aborted(
     assert len(issue_registry.issues) == 0
 
 
+async def test_reauth_issue_removed_with_entry(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the reauth issue is deleted when its config entry is removed."""
+    issue = await _test_reauth_issue(hass, manager, issue_registry)
+
+    await manager.async_remove(issue.config_entry_id)
+    assert len(issue_registry.issues) == 0
+
+
+async def _async_ignored_reauth_issue(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+    module: MockModule,
+) -> ir.IssueEntry:
+    """Set up an entry failing auth and ignore its reauth issue."""
+    entry = MockConfigEntry(title="test_title", domain="test")
+    mock_integration(hass, module)
+    mock_platform(hass, "test.config_flow", None)
+    entry.add_to_hass(hass)
+    await manager.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_ignore(
+        HOMEASSISTANT_DOMAIN, f"config_entry_reauth_test_{entry.entry_id}", True
+    )
+    assert issue.data == {
+        "flow_id": manager.flow.async_progress_by_handler("test")[0]["flow_id"]
+    }
+    assert issue.dismissed_version is not None
+    return issue
+
+
+async def test_reauth_issue_ignore_kept_on_reload_with_auth_failed(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an ignored reauth issue survives a reload which fails auth again."""
+    mock_setup_entry = AsyncMock(return_value=None, side_effect=ConfigEntryAuthFailed())
+    issue = await _async_ignored_reauth_issue(
+        hass,
+        manager,
+        issue_registry,
+        MockModule("test", async_setup_entry=mock_setup_entry),
+    )
+    old_flow_id = issue.data["flow_id"]
+
+    assert not await manager.async_reload(issue.config_entry_id)
+    await hass.async_block_till_done()
+
+    flows = manager.flow.async_progress_by_handler("test")
+    assert len(flows) == 1
+    assert flows[0]["flow_id"] != old_flow_id
+    reloaded_issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, issue.issue_id
+    )
+    assert reloaded_issue == dataclasses.replace(
+        issue, data={"flow_id": flows[0]["flow_id"]}
+    )
+
+    # Completing the new reauth flow resolves the issue
+    result = await manager.flow.async_configure(flows[0]["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert len(issue_registry.issues) == 0
+
+
+@pytest.mark.parametrize(
+    ("setup_side_effect", "expected_state"),
+    [
+        pytest.param(None, config_entries.ConfigEntryState.LOADED, id="loaded"),
+        pytest.param(
+            ConfigEntryNotReady(),
+            config_entries.ConfigEntryState.SETUP_RETRY,
+            id="not_ready",
+        ),
+        pytest.param(
+            ConfigEntryError(),
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            id="error",
+        ),
+    ],
+)
+async def test_reauth_issue_deleted_on_reload_without_reauth(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+    setup_side_effect: Exception | None,
+    expected_state: config_entries.ConfigEntryState,
+) -> None:
+    """Test a reload which does not start a reauth deletes the reauth issue."""
+    mock_setup_entry = AsyncMock(return_value=None, side_effect=ConfigEntryAuthFailed())
+    issue = await _async_ignored_reauth_issue(
+        hass,
+        manager,
+        issue_registry,
+        MockModule("test", async_setup_entry=mock_setup_entry),
+    )
+    entry = manager.async_get_known_entry(issue.config_entry_id)
+
+    mock_setup_entry.side_effect = setup_side_effect
+    await manager.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is expected_state
+    assert manager.flow.async_progress_by_handler("test") == []
+    assert len(issue_registry.issues) == 0
+
+
+async def test_reauth_issue_kept_on_reload_with_reauth_started_during_reload(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a reauth started during a successful reload keeps the reauth issue."""
+    mock_setup_entry = AsyncMock(return_value=None, side_effect=ConfigEntryAuthFailed())
+    issue = await _async_ignored_reauth_issue(
+        hass,
+        manager,
+        issue_registry,
+        MockModule("test", async_setup_entry=mock_setup_entry),
+    )
+    entry = manager.async_get_known_entry(issue.config_entry_id)
+
+    async def mock_setup_entry_start_reauth(
+        hass: HomeAssistant, entry: ConfigEntry
+    ) -> None:
+        # Like a coordinator starting a reauth without failing the setup
+        entry.async_start_reauth(hass)
+
+    mock_setup_entry.side_effect = mock_setup_entry_start_reauth
+    assert await manager.async_reload(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    await hass.async_block_till_done()
+
+    flows = manager.flow.async_progress_by_handler("test")
+    assert len(flows) == 1
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, issue.issue_id
+    ) == dataclasses.replace(issue, data={"flow_id": flows[0]["flow_id"]})
+
+
+async def test_reauth_issue_kept_on_reload_with_reauth_starting(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a reauth flow still initializing after a reload keeps the issue."""
+    mock_setup_entry = AsyncMock(return_value=None, side_effect=ConfigEntryAuthFailed())
+    issue = await _async_ignored_reauth_issue(
+        hass,
+        manager,
+        issue_registry,
+        MockModule("test", async_setup_entry=mock_setup_entry),
+    )
+    entry = manager.async_get_known_entry(issue.config_entry_id)
+
+    release_init = asyncio.Event()
+    original_async_init = manager.flow.async_init
+
+    async def delayed_async_init(
+        *args: Any, **kwargs: Any
+    ) -> config_entries.ConfigFlowResult:
+        await release_init.wait()
+        return await original_async_init(*args, **kwargs)
+
+    with patch.object(manager.flow, "async_init", delayed_async_init):
+        assert not await manager.async_reload(entry.entry_id)
+        assert manager.flow.async_progress_by_handler("test") == []
+        assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue.issue_id)
+
+        release_init.set()
+        await hass.async_block_till_done()
+
+    flows = manager.flow.async_progress_by_handler("test")
+    assert len(flows) == 1
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, issue.issue_id
+    ) == dataclasses.replace(issue, data={"flow_id": flows[0]["flow_id"]})
+
+
+async def test_reauth_issue_ignore_kept_on_disable_and_enable(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an ignored reauth issue survives disabling and enabling its entry."""
+    mock_setup_entry = AsyncMock(return_value=None, side_effect=ConfigEntryAuthFailed())
+    issue = await _async_ignored_reauth_issue(
+        hass,
+        manager,
+        issue_registry,
+        MockModule("test", async_setup_entry=mock_setup_entry),
+    )
+    entry = manager.async_get_known_entry(issue.config_entry_id)
+
+    await manager.async_set_disabled_by(
+        entry.entry_id, config_entries.ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert manager.flow.async_progress_by_handler("test") == []
+    hidden_issue = issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue.issue_id)
+    assert hidden_issue == issue
+    assert issue_registry.async_is_hidden(hidden_issue)
+
+    await manager.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+
+    flows = manager.flow.async_progress_by_handler("test")
+    assert len(flows) == 1
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, issue.issue_id
+    ) == dataclasses.replace(issue, data={"flow_id": flows[0]["flow_id"]})
+
+
+async def test_ignored_reauth_issue_removed_with_entry(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an ignored reauth issue kept by a reload is deleted with its entry."""
+    mock_setup_entry = AsyncMock(return_value=None, side_effect=ConfigEntryAuthFailed())
+    issue = await _async_ignored_reauth_issue(
+        hass,
+        manager,
+        issue_registry,
+        MockModule("test", async_setup_entry=mock_setup_entry),
+    )
+    assert not await manager.async_reload(issue.config_entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue.issue_id)
+
+    await manager.async_remove(issue.config_entry_id)
+
+    assert manager.flow.async_progress_by_handler("test") == []
+    assert len(issue_registry.issues) == 0
+
+
 async def _test_reauth_issue(
     hass: HomeAssistant,
     manager: config_entries.ConfigEntries,
@@ -1441,6 +2030,8 @@ async def _test_reauth_issue(
     assert issue == ir.IssueEntry(
         active=True,
         breaks_in_ha_version=None,
+        config_entry_id=entry.entry_id,
+        config_subentry_id=None,
         created=ANY,
         data={"flow_id": flows[0]["flow_id"]},
         dismissed_version=None,
@@ -1696,12 +2287,126 @@ async def test_setup_raise_not_ready(
     assert entry.reason == "The internet connection is offline"
 
     mock_setup_entry.side_effect = None
-    mock_setup_entry.return_value = True
+    mock_setup_entry.return_value = None
 
     hass.async_run_hass_job(p_setup, None)
     await hass.async_block_till_done()
     assert entry.state is config_entries.ConfigEntryState.LOADED
     assert entry.reason is None
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_state"),
+    [
+        (ConfigEntryError, config_entries.ConfigEntryState.SETUP_ERROR),
+        (ConfigEntryAuthFailed, config_entries.ConfigEntryState.SETUP_ERROR),
+        (ConfigEntryNotReady, config_entries.ConfigEntryState.SETUP_RETRY),
+    ],
+    ids=["error", "auth_failed", "not_ready"],
+)
+async def test_setup_error_foreign_translation_domain(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    exc: type[Exception],
+    expected_state: config_entries.ConfigEntryState,
+) -> None:
+    """Test a setup error translated by another integration."""
+    entry = MockConfigEntry(title="test_title", domain="test")
+    entry.add_to_manager(manager)
+
+    mock_setup_entry = AsyncMock(
+        side_effect=exc(
+            translation_domain="other_domain",
+            translation_key="test_key",
+            translation_placeholders={"item": "42"},
+        )
+    )
+    mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
+    mock_platform(hass, "test.config_flow", None)
+
+    with patch("homeassistant.config_entries.async_call_later"):
+        await manager.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is expected_state
+    assert entry.error_reason_translation_domain == "other_domain"
+    assert entry.error_reason_translation_key == "test_key"
+    assert entry.error_reason_translation_placeholders == {"item": "42"}
+
+    loaded = json_loads(json_dumps(entry.as_json_fragment))
+    assert loaded["error_reason_translation_domain"] == "other_domain"
+    assert loaded["error_reason_translation_key"] == "test_key"
+    assert loaded["error_reason_translation_placeholders"] == {"item": "42"}
+
+
+async def test_setup_not_ready_exponential_backoff(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test setup retry uses exponential backoff capped at 10 minutes."""
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+
+    attempts = 0
+
+    async def _mock_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise ConfigEntryNotReady
+
+    mock_integration(hass, MockModule("test", async_setup_entry=_mock_setup_entry))
+    mock_platform(hass, "test.config_flow", None)
+
+    await manager.async_setup(entry.entry_id)
+    assert attempts == 1
+
+    expected_waits = [5, 10, 20, 40, 80, 160, 320, 600, 600]
+    for i, wait in enumerate(expected_waits):
+        # Advance to just before the retry should fire
+        freezer.tick(wait - 1)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert attempts == i + 1, f"Retry {i + 1} fired too early"
+
+        # Advance past the retry point (+ 1s for jitter)
+        freezer.tick(2)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert attempts == i + 2, f"Retry {i + 1} did not fire"
+        assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected_wait"),
+    [
+        pytest.param(3600, 3600, id="honored"),
+        pytest.param(1, 5, id="backoff_is_floor"),
+        pytest.param(-60, 5, id="already_passed"),
+        pytest.param(10**9, 86400, id="capped_at_one_day"),
+    ],
+)
+async def test_setup_not_ready_retry_after(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    retry_after: float,
+    expected_wait: int,
+) -> None:
+    """Test setup retry honors retry_after between the backoff and one day."""
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+
+    mock_setup_entry = AsyncMock(
+        side_effect=ConfigEntryNotReady(retry_after=retry_after)
+    )
+    mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
+    mock_platform(hass, "test.config_flow", None)
+
+    with patch("homeassistant.config_entries.async_call_later") as mock_call:
+        await manager.async_setup(entry.entry_id)
+
+    assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+    assert int(mock_call.call_args.args[1]) == expected_wait
 
 
 async def test_setup_raise_not_ready_from_exception(
@@ -1815,7 +2520,7 @@ async def test_reload_during_setup_retrying_waits(hass: HomeAssistant) -> None:
     load_attempts = []
     sleep_duration = 0
 
-    async def _mock_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def _mock_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setup entry."""
         nonlocal sleep_duration
         await asyncio.sleep(sleep_duration)
@@ -1864,7 +2569,7 @@ async def test_create_entry_next_flow(
         """Mock setup."""
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -1978,7 +2683,7 @@ async def test_create_entry_next_flow_invalid(
         """Mock setup."""
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -2042,7 +2747,7 @@ async def test_create_entry_options(
         )
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -2087,7 +2792,7 @@ async def test_on_create_entry_with_subentry_flow(
         """Mock setup."""
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -2211,7 +2916,7 @@ async def test_on_create_entry_with_options_flow(
         """Mock setup."""
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -2345,7 +3050,7 @@ async def test_next_flow_with_unsupported_flow_type(
         """Mock setup."""
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -2410,7 +3115,7 @@ async def test_invalid_on_create_entry(
         """Mock setup."""
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -2582,7 +3287,7 @@ async def test_create_entry_subentries(
         )
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -2716,7 +3421,7 @@ async def test_subentry_flow(
         result = await manager.subentries.async_init(
             (entry.entry_id, "test"), context={"source": "user"}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+        assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
 
         assert entry.data == {"first": True}
         assert entry.options == {}
@@ -3013,7 +3718,8 @@ async def test_entry_subentry_unsupported(
 
 
 async def test_entry_setup_succeed(
-    hass: HomeAssistant, manager: config_entries.ConfigEntries
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
 ) -> None:
     """Test that we can setup an entry."""
     entry = MockConfigEntry(
@@ -3022,7 +3728,7 @@ async def test_entry_setup_succeed(
     entry.add_to_hass(hass)
 
     mock_setup = AsyncMock(return_value=True)
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3034,6 +3740,320 @@ async def test_entry_setup_succeed(
     assert len(mock_setup.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 1
     assert entry.state is config_entries.ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    (
+        "built_in",
+        "setup_result",
+        "state",
+        "translation_key",
+        "reported",
+        "unsupported_logs",
+    ),
+    [
+        pytest.param(
+            True,
+            True,
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            None,
+            True,
+            [],
+            id="core_true",
+        ),
+        pytest.param(
+            True,
+            False,
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            None,
+            True,
+            [],
+            id="core_false",
+        ),
+        pytest.param(
+            True,
+            "foo",
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            "async_setup_entry_failed",
+            False,
+            ["comp.async_setup_entry returned 'foo', which is not supported"],
+            id="core_not_bool",
+        ),
+        pytest.param(
+            False,
+            True,
+            config_entries.ConfigEntryState.LOADED,
+            None,
+            False,
+            [],
+            id="custom_true",
+        ),
+        pytest.param(
+            False,
+            False,
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            "async_setup_entry_failed",
+            False,
+            [],
+            id="custom_false",
+        ),
+        pytest.param(
+            False,
+            "foo",
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            "async_setup_entry_failed",
+            False,
+            ["comp.async_setup_entry returned 'foo', which is not supported"],
+            id="custom_not_bool",
+        ),
+    ],
+)
+async def test_entry_setup_return_value(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    caplog: pytest.LogCaptureFixture,
+    built_in: bool,
+    setup_result: Any,
+    state: config_entries.ConfigEntryState,
+    translation_key: str | None,
+    reported: bool,
+    unsupported_logs: list[str],
+) -> None:
+    """Test how the return value of async_setup_entry is handled."""
+    entry = MockConfigEntry(
+        domain="comp", state=config_entries.ConfigEntryState.NOT_LOADED
+    )
+    entry.add_to_hass(hass)
+
+    mock_setup_entry = AsyncMock(return_value=setup_result)
+    mock_integration(
+        hass, MockModule("comp", async_setup_entry=mock_setup_entry), built_in=built_in
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    await manager.async_setup(entry.entry_id)
+    assert len(mock_setup_entry.mock_calls) == 1
+    assert entry.state is state
+    assert entry.error_reason_translation_key == translation_key
+    assert (
+        "returns a boolean from async_setup_entry, which should return None"
+        in caplog.text
+    ) is reported
+    for message in unsupported_logs:
+        assert message in caplog.text
+
+
+@pytest.mark.parametrize(
+    (
+        "built_in",
+        "unload_result",
+        "state",
+        "translation_key",
+        "reported",
+        "unsupported_logs",
+    ),
+    [
+        pytest.param(
+            True,
+            True,
+            config_entries.ConfigEntryState.FAILED_UNLOAD,
+            None,
+            True,
+            [],
+            id="core_true",
+        ),
+        pytest.param(
+            True,
+            False,
+            config_entries.ConfigEntryState.FAILED_UNLOAD,
+            None,
+            True,
+            [],
+            id="core_false",
+        ),
+        pytest.param(
+            True,
+            "foo",
+            config_entries.ConfigEntryState.FAILED_UNLOAD,
+            "async_unload_entry_failed",
+            False,
+            ["comp.async_unload_entry returned 'foo', which is not supported"],
+            id="core_not_bool",
+        ),
+        pytest.param(
+            False,
+            True,
+            config_entries.ConfigEntryState.NOT_LOADED,
+            None,
+            False,
+            [],
+            id="custom_true",
+        ),
+        pytest.param(
+            False,
+            False,
+            config_entries.ConfigEntryState.FAILED_UNLOAD,
+            "async_unload_entry_failed",
+            False,
+            [],
+            id="custom_false",
+        ),
+        pytest.param(
+            False,
+            "foo",
+            config_entries.ConfigEntryState.FAILED_UNLOAD,
+            "async_unload_entry_failed",
+            False,
+            ["comp.async_unload_entry returned 'foo', which is not supported"],
+            id="custom_not_bool",
+        ),
+    ],
+)
+async def test_entry_unload_return_value(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    caplog: pytest.LogCaptureFixture,
+    built_in: bool,
+    unload_result: Any,
+    state: config_entries.ConfigEntryState,
+    translation_key: str | None,
+    reported: bool,
+    unsupported_logs: list[str],
+) -> None:
+    """Test how the return value of async_unload_entry is handled."""
+    entry = MockConfigEntry(domain="comp", state=config_entries.ConfigEntryState.LOADED)
+    entry.add_to_hass(hass)
+
+    mock_unload_entry = AsyncMock(return_value=unload_result)
+    mock_integration(
+        hass,
+        MockModule("comp", async_unload_entry=mock_unload_entry),
+        built_in=built_in,
+    )
+
+    assert await manager.async_unload(entry.entry_id) is (
+        state is config_entries.ConfigEntryState.NOT_LOADED
+    )
+    assert len(mock_unload_entry.mock_calls) == 1
+    assert entry.state is state
+    assert entry.error_reason_translation_key == translation_key
+    assert (
+        "returns a boolean from async_unload_entry, which should return None"
+        in caplog.text
+    ) is reported
+    for message in unsupported_logs:
+        assert message in caplog.text
+
+
+@pytest.mark.parametrize(
+    (
+        "built_in",
+        "migrate_result",
+        "state",
+        "translation_key",
+        "reported",
+        "unsupported_logs",
+    ),
+    [
+        pytest.param(
+            True,
+            True,
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            None,
+            True,
+            [],
+            id="core_true",
+        ),
+        pytest.param(
+            True,
+            False,
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            None,
+            True,
+            [],
+            id="core_false",
+        ),
+        pytest.param(
+            True,
+            "foo",
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            "async_migrate_entry_failed",
+            False,
+            ["comp.async_migrate_entry returned 'foo', which is not supported"],
+            id="core_not_bool",
+        ),
+        pytest.param(
+            False,
+            True,
+            config_entries.ConfigEntryState.LOADED,
+            None,
+            False,
+            [],
+            id="custom_true",
+        ),
+        pytest.param(
+            False,
+            False,
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            "async_migrate_entry_failed",
+            False,
+            [],
+            id="custom_false",
+        ),
+        pytest.param(
+            False,
+            "foo",
+            config_entries.ConfigEntryState.MIGRATION_ERROR,
+            "async_migrate_entry_failed",
+            False,
+            ["comp.async_migrate_entry returned 'foo', which is not supported"],
+            id="custom_not_bool",
+        ),
+    ],
+)
+async def test_entry_migrate_return_value(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    caplog: pytest.LogCaptureFixture,
+    built_in: bool,
+    migrate_result: Any,
+    state: config_entries.ConfigEntryState,
+    translation_key: str | None,
+    reported: bool,
+    unsupported_logs: list[str],
+) -> None:
+    """Test how the return value of async_migrate_entry is handled."""
+    entry = MockConfigEntry(domain="comp", version=1)
+    entry.add_to_hass(hass)
+
+    mock_migrate_entry = AsyncMock(return_value=migrate_result)
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_migrate_entry=mock_migrate_entry,
+        ),
+        built_in=built_in,
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+
+    with mock_config_flow("comp", TestFlow):
+        await manager.async_setup(entry.entry_id)
+    assert len(mock_migrate_entry.mock_calls) == 1
+    assert entry.state is state
+    assert entry.error_reason_translation_key == translation_key
+    assert (
+        "returns a boolean from async_migrate_entry, which should return None"
+        in caplog.text
+    ) is reported
+    for message in unsupported_logs:
+        assert message in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -3056,7 +4076,7 @@ async def test_entry_setup_invalid_state(
     entry.add_to_hass(hass)
 
     mock_setup = AsyncMock(return_value=True)
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3072,16 +4092,21 @@ async def test_entry_setup_invalid_state(
 
 
 @pytest.mark.parametrize(
-    ("unload_result", "expected_result", "expected_state", "has_runtime_data"),
+    ("unload_error", "expected_result", "expected_state", "has_runtime_data"),
     [
-        (True, True, config_entries.ConfigEntryState.NOT_LOADED, False),
-        (False, False, config_entries.ConfigEntryState.FAILED_UNLOAD, True),
+        (None, True, config_entries.ConfigEntryState.NOT_LOADED, False),
+        (
+            ConfigEntryError("Unload failed"),
+            False,
+            config_entries.ConfigEntryState.FAILED_UNLOAD,
+            True,
+        ),
     ],
 )
 async def test_entry_unload(
     hass: HomeAssistant,
     manager: config_entries.ConfigEntries,
-    unload_result: bool,
+    unload_error: ConfigEntryError | None,
     expected_result: bool,
     expected_state: config_entries.ConfigEntryState,
     has_runtime_data: bool,
@@ -3096,12 +4121,13 @@ async def test_entry_unload(
 
     async def async_unload_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock unload entry."""
         unload_entry_calls.append(None)
         verify_runtime_data()
         assert entry.state is config_entries.ConfigEntryState.UNLOAD_IN_PROGRESS
-        return unload_result
+        if unload_error:
+            raise unload_error
 
     entry = MockConfigEntry(domain="comp", state=config_entries.ConfigEntryState.LOADED)
     entry.add_to_hass(hass)
@@ -3114,6 +4140,60 @@ async def test_entry_unload(
     assert len(unload_entry_calls) == 1
     assert entry.state is expected_state
     assert hasattr(entry, "runtime_data") == has_runtime_data
+
+
+@pytest.mark.parametrize(
+    (
+        "exc",
+        "reason",
+        "translation_key",
+        "translation_placeholders",
+        "translation_domain",
+    ),
+    [
+        pytest.param(Exception(), "Unknown error", None, None, None, id="exception"),
+        pytest.param(
+            Exception("Some error"), "Some error", None, None, None, id="message"
+        ),
+        pytest.param(
+            ConfigEntryError(
+                translation_domain="comp",
+                translation_key="unload_failed",
+                translation_placeholders={"host": "localhost"},
+            ),
+            "unload_failed",
+            "unload_failed",
+            {"host": "localhost"},
+            "comp",
+            id="translated_config_entry_error",
+        ),
+    ],
+)
+async def test_entry_unload_raises(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    caplog: pytest.LogCaptureFixture,
+    exc: Exception,
+    reason: str,
+    translation_key: str | None,
+    translation_placeholders: dict[str, str] | None,
+    translation_domain: str | None,
+) -> None:
+    """Test an exception from unload sets the failed unload reason."""
+    entry = MockConfigEntry(domain="comp", state=config_entries.ConfigEntryState.LOADED)
+    entry.add_to_hass(hass)
+
+    mock_integration(
+        hass, MockModule("comp", async_unload_entry=AsyncMock(side_effect=exc))
+    )
+
+    assert not await manager.async_unload(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.FAILED_UNLOAD
+    assert entry.reason == reason
+    assert entry.error_reason_translation_key == translation_key
+    assert entry.error_reason_translation_placeholders == translation_placeholders
+    assert entry.error_reason_translation_domain == translation_domain
+    assert "Error unloading entry" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -3133,7 +4213,7 @@ async def test_entry_unload_failed_to_load(
     entry = MockConfigEntry(domain="comp", state=state)
     entry.add_to_hass(hass)
 
-    async_unload_entry = AsyncMock(return_value=True)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_unload_entry=async_unload_entry))
 
@@ -3158,7 +4238,7 @@ async def test_entry_unload_invalid_state(
     entry = MockConfigEntry(domain="comp", state=state)
     entry.add_to_hass(hass)
 
-    async_unload_entry = AsyncMock(return_value=True)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_unload_entry=async_unload_entry))
 
@@ -3179,8 +4259,8 @@ async def test_entry_reload_succeed(
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3214,8 +4294,8 @@ async def test_entry_cannot_be_loaded_twice(
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3243,8 +4323,8 @@ async def test_entry_setup_without_lock_raises(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3273,8 +4353,8 @@ async def test_entry_unload_without_lock_raises(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3303,8 +4383,8 @@ async def test_entry_remove_without_lock_raises(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3345,8 +4425,8 @@ async def test_entry_reload_not_loaded(
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3363,6 +4443,172 @@ async def test_entry_reload_not_loaded(
     assert len(async_unload_entry.mock_calls) == 0
     assert len(async_setup.mock_calls) == 1
     assert len(async_setup_entry.mock_calls) == 1
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+
+
+async def test_async_retry_migration(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+) -> None:
+    """Test that we can recover from a migration error."""
+    entry = MockConfigEntry(domain="comp")
+    entry.add_to_hass(hass)
+
+    async_setup = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
+    async_migrate_entry = AsyncMock(
+        side_effect=[ConfigEntryError, ConfigEntryError, None]
+    )
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup=async_setup,
+            async_setup_entry=async_setup_entry,
+            async_unload_entry=async_unload_entry,
+            async_migrate_entry=async_migrate_entry,
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+        MINOR_VERSION = 1
+
+        async def async_step_user(
+            self, user_input: dict[str, Any] | None = None
+        ) -> FlowResult:
+            """Test user step."""
+            return self.async_create_entry(title="title", data={})
+
+    with mock_config_flow("comp", TestFlow):
+        result = await async_setup_component(hass, "comp", {})
+        await hass.async_block_till_done()
+
+    assert result is True
+    assert entry.state is config_entries.ConfigEntryState.MIGRATION_ERROR
+
+    with mock_config_flow("comp", TestFlow):
+        await manager.async_retry_migration(entry.entry_id)
+
+    assert len(async_unload_entry.mock_calls) == 0
+    assert len(async_setup.mock_calls) == 1
+    assert len(async_setup_entry.mock_calls) == 0
+    assert len(async_migrate_entry.mock_calls) == 2
+    assert entry.version == 1
+    assert entry.state is config_entries.ConfigEntryState.MIGRATION_ERROR
+
+    with mock_config_flow("comp", TestFlow):
+        await manager.async_retry_migration(entry.entry_id)
+
+    assert len(async_unload_entry.mock_calls) == 0
+    assert len(async_setup.mock_calls) == 1
+    assert len(async_setup_entry.mock_calls) == 1
+    assert len(async_migrate_entry.mock_calls) == 3
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        config_entries.ConfigEntryState.NOT_LOADED,
+        config_entries.ConfigEntryState.LOADED,
+        config_entries.ConfigEntryState.SETUP_ERROR,
+        config_entries.ConfigEntryState.FAILED_UNLOAD,
+    ],
+)
+async def test_async_retry_migration_fails(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    state: config_entries.ConfigEntryState,
+) -> None:
+    """Test we can't use async_retry_migration.
+
+    With other states than `MIGRATION_ERROR`.
+    """
+    entry = MockConfigEntry(domain="comp", state=state)
+    entry.add_to_hass(hass)
+
+    with pytest.raises(config_entries.OperationNotAllowed, match=str(state)):
+        await manager.async_retry_migration(entry.entry_id)
+
+    assert entry.state is state
+
+
+async def test_async_retry_migration_on_disabled_entry(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+) -> None:
+    """Test we can't use async_retry_migration.
+
+    On a disabled entry that is in `MIGRATION_ERROR` state.
+    """
+    entry = MockConfigEntry(domain="comp")
+    entry.add_to_hass(hass)
+
+    async_setup = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
+    async_migrate_entry = AsyncMock(side_effect=[ConfigEntryError, None])
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup=async_setup,
+            async_setup_entry=async_setup_entry,
+            async_unload_entry=async_unload_entry,
+            async_migrate_entry=async_migrate_entry,
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 2
+        MINOR_VERSION = 1
+
+        async def async_step_user(
+            self, user_input: dict[str, Any] | None = None
+        ) -> FlowResult:
+            """Test user step."""
+            return self.async_create_entry(title="title", data={})
+
+    with mock_config_flow("comp", TestFlow):
+        result = await async_setup_component(hass, "comp", {})
+        await hass.async_block_till_done()
+
+    assert result is True
+    assert entry.state is config_entries.ConfigEntryState.MIGRATION_ERROR
+
+    with pytest.raises(config_entries.OperationNotAllowed):
+        await manager.async_set_disabled_by(
+            entry.entry_id, disabled_by=config_entries.ConfigEntryDisabler.USER
+        )
+    # Disabled by user is set even if it's not allowed to reload after
+    assert entry.disabled_by is config_entries.ConfigEntryDisabler.USER
+
+    with pytest.raises(
+        config_entries.OperationNotAllowed,
+        match=(
+            " cannot retry the migration as it is disabled by user."
+            " Please enable the config entry and retry."
+        ),
+    ):
+        await manager.async_retry_migration(entry.entry_id)
+
+    with pytest.raises(config_entries.OperationNotAllowed):
+        await manager.async_set_disabled_by(entry.entry_id, disabled_by=None)
+    assert entry.disabled_by is None
+
+    with mock_config_flow("comp", TestFlow):
+        await manager.async_retry_migration(entry.entry_id)
+
     assert entry.state is config_entries.ConfigEntryState.LOADED
 
 
@@ -3383,8 +4629,8 @@ async def test_entry_reload_error(
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3405,7 +4651,7 @@ async def test_entry_reload_error(
     assert len(async_setup.mock_calls) == 0
     assert len(async_setup_entry.mock_calls) == 0
 
-    assert entry.state == state
+    assert entry.state is state
 
 
 async def test_entry_disable_succeed(
@@ -3416,8 +4662,8 @@ async def test_entry_disable_succeed(
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3450,6 +4696,145 @@ async def test_entry_disable_succeed(
     assert entry.state is config_entries.ConfigEntryState.LOADED
 
 
+async def test_entry_disable_hides_issues(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test disabling an entry hides its issues without removing them."""
+    entry = MockConfigEntry(domain="comp", state=config_entries.ConfigEntryState.LOADED)
+    entry.add_to_hass(hass)
+    other_entry = MockConfigEntry(domain="comp")
+    other_entry.add_to_hass(hass)
+    events = async_capture_events(hass, ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED)
+    events_on_unload: list[int] = []
+
+    async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        events_on_unload.append(len(events))
+
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=async_unload_entry,
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+    hass.config.components.add("comp")
+
+    for issue_id, config_entry_id in (
+        ("entry_issue", entry.entry_id),
+        ("other_entry_issue", other_entry.entry_id),
+    ):
+        ir.async_create_issue(
+            hass,
+            "comp",
+            issue_id,
+            config_entry_id=config_entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="abc",
+        )
+    issue_registry.async_ignore("comp", "entry_issue", True)
+    issue = issue_registry.async_get_issue("comp", "entry_issue")
+    other_issue = issue_registry.async_get_issue("comp", "other_entry_issue")
+    assert not issue_registry.async_is_hidden(issue)
+    events.clear()
+
+    assert await manager.async_set_disabled_by(
+        entry.entry_id, config_entries.ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert [event.data for event in events] == [
+        {"action": "update", "domain": "comp", "issue_id": "entry_issue"}
+    ]
+    # The frontend is told to refresh before the entry is unloaded
+    assert events_on_unload == [1]
+    assert issue_registry.async_get_issue("comp", "entry_issue") == issue
+    assert issue_registry.async_is_hidden(issue)
+    assert not issue_registry.async_is_hidden(other_issue)
+
+    events.clear()
+    assert await manager.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert [event.data for event in events] == [
+        {"action": "update", "domain": "comp", "issue_id": "entry_issue"}
+    ]
+    assert issue_registry.async_get_issue("comp", "entry_issue") == issue
+    assert not issue_registry.async_is_hidden(issue)
+
+
+async def test_entry_disable_entity_state(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test entity state is removed while an entry is disabled."""
+
+    async def mock_setup_entry(
+        hass: HomeAssistant, entry: config_entries.ConfigEntry
+    ) -> None:
+        """Mock setting up entry."""
+        await hass.config_entries.async_forward_entry_setups(entry, ["light"])
+
+    async def mock_unload_entry(
+        hass: HomeAssistant, entry: config_entries.ConfigEntry
+    ) -> None:
+        """Mock unloading an entry."""
+        await hass.config_entries.async_unload_platforms_or_raise(entry, ["light"])
+
+    async def mock_setup_entry_platform(
+        hass: HomeAssistant,
+        entry: config_entries.ConfigEntry,
+        async_add_entities: AddConfigEntryEntitiesCallback,
+    ) -> None:
+        """Mock setting up platform."""
+        async_add_entities([MockEntity(unique_id="1234", name="Test Entity")])
+
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=mock_setup_entry,
+            async_unload_entry=mock_unload_entry,
+        ),
+    )
+    mock_platform(
+        hass, "test.light", MockPlatform(async_setup_entry=mock_setup_entry_platform)
+    )
+    mock_platform(hass, "test.config_flow", None)
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_manager(manager)
+    await manager.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id("light", "test", "1234")
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
+    assert await manager.async_set_disabled_by(
+        entry.entry_id, config_entries.ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry is not None
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY
+    assert hass.states.get(entity_id) is None
+
+    assert await manager.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry is not None
+    assert entity_entry.disabled_by is None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
+
 async def test_entry_disable_without_reload_support(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
@@ -3458,7 +4843,7 @@ async def test_entry_disable_without_reload_support(
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3500,7 +4885,7 @@ async def test_entry_enable_without_reload_support(
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -3604,8 +4989,8 @@ async def test_reload_entry_entity_registry_works(
     )
     config_entry.supports_unload = True
     config_entry.add_to_hass(hass)
-    mock_setup_entry = AsyncMock(return_value=True)
-    mock_unload_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
+    mock_unload_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -3649,11 +5034,103 @@ async def test_reload_entry_entity_registry_works(
     assert len(mock_unload_entry.mock_calls) == 1
 
 
+async def test_reload_entry_entity_registry_removed_entry(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a config entry removed while its reload is scheduled is skipped.
+
+    Reloads are debounced by RELOAD_AFTER_UPDATE_DELAY seconds. An entry removed
+    inside that window is still in the batch when the timer fires, and must not
+    stop the other entries in the batch from being reloaded.
+    """
+    handler = config_entries.EntityRegistryDisabledHandler(hass)
+    handler.async_setup()
+
+    unload_entry_mocks: dict[str, AsyncMock] = {}
+    entries: dict[str, MockConfigEntry] = {}
+    entity_ids: dict[str, str] = {}
+    for domain in ("comp_removed", "comp_kept"):
+        config_entry = MockConfigEntry(
+            domain=domain, state=config_entries.ConfigEntryState.LOADED
+        )
+        config_entry.supports_unload = True
+        config_entry.add_to_hass(hass)
+        unload_entry_mocks[domain] = AsyncMock(return_value=None)
+        mock_integration(
+            hass,
+            MockModule(
+                domain,
+                async_setup_entry=AsyncMock(return_value=None),
+                async_unload_entry=unload_entry_mocks[domain],
+            ),
+        )
+        mock_platform(hass, f"{domain}.config_flow", None)
+        entries[domain] = config_entry
+
+        # Disabling and re-enabling an entity schedules a reload of its entry
+        entity_entry = entity_registry.async_get_or_create(
+            "light", domain, "123", config_entry=config_entry
+        )
+        entity_ids[domain] = entity_entry.entity_id
+        entity_registry.async_update_entity(
+            entity_entry.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
+        await hass.async_block_till_done()
+        entity_registry.async_update_entity(entity_entry.entity_id, disabled_by=None)
+        await hass.async_block_till_done()
+
+    assert handler.changed == {
+        entries["comp_removed"].entry_id,
+        entries["comp_kept"].entry_id,
+    }
+    assert handler._remove_call_later is not None
+
+    # The entry is removed before the debounce timer fires
+    await hass.config_entries.async_remove(entries["comp_removed"].entry_id)
+    await hass.async_block_till_done()
+    unload_entry_mocks["comp_removed"].reset_mock()
+
+    freezer.tick(timedelta(seconds=config_entries.RELOAD_AFTER_UPDATE_DELAY + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert "UnknownEntry" not in caplog.text
+    # The entry that still exists is reloaded
+    assert len(unload_entry_mocks["comp_kept"].mock_calls) == 1
+    assert len(unload_entry_mocks["comp_removed"].mock_calls) == 0
+
+    # Nothing is reloaded or logged when every pending entry has been removed
+    entity_registry.async_update_entity(
+        entity_ids["comp_kept"], disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity(entity_ids["comp_kept"], disabled_by=None)
+    await hass.async_block_till_done()
+    assert handler.changed == {entries["comp_kept"].entry_id}
+
+    await hass.config_entries.async_remove(entries["comp_kept"].entry_id)
+    await hass.async_block_till_done()
+    unload_entry_mocks["comp_kept"].reset_mock()
+    caplog.clear()
+
+    freezer.tick(timedelta(seconds=config_entries.RELOAD_AFTER_UPDATE_DELAY + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert "UnknownEntry" not in caplog.text
+    assert "Reloading configuration entries" not in caplog.text
+    assert len(unload_entry_mocks["comp_kept"].mock_calls) == 0
+    assert not handler.changed
+
+
 async def test_unique_id_persisted(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
     """Test that a unique ID is stored in the config entry."""
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -3691,8 +5168,8 @@ async def test_unique_id_existing_entry(
         unique_id="mock-unique-id",
     ).add_to_hass(hass)
 
-    async_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
     async_remove_entry = AsyncMock(return_value=True)
 
     mock_integration(
@@ -3724,7 +5201,7 @@ async def test_unique_id_existing_entry(
             "comp", context={"source": config_entries.SOURCE_USER}
         )
 
-    assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
 
     entries = hass.config_entries.async_entries("comp")
     assert len(entries) == 1
@@ -3831,7 +5308,7 @@ async def test_unique_id_update_existing_entry_without_reload(
 async def test_unique_id_update_existing_entry_with_reload(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test that we update an entry if there already is an entry with unique ID and we reload on changes."""
+    """Test we update an entry with existing unique ID and reload."""
     hass.config.components.add("comp")
     entry = MockConfigEntry(
         domain="comp",
@@ -4028,6 +5505,7 @@ async def test_unique_id_not_update_existing_entry(
 ABORT_IN_PROGRESS = {
     "type": data_entry_flow.FlowResultType.ABORT,
     "reason": "already_in_progress",
+    "translation_domain": HOMEASSISTANT_DOMAIN,
 }
 
 
@@ -4108,7 +5586,7 @@ async def test_unique_id_in_progress(
         result = await manager.flow.async_init(
             "comp", context={"source": existing_flow_source, "entry_id": entry.entry_id}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         result2 = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_USER}
@@ -4121,10 +5599,10 @@ async def test_unique_id_in_progress(
 async def test_finish_flow_aborts_progress(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test that when finishing a flow, we abort other flows in progress with unique ID."""
+    """Test finishing a flow aborts other in-progress flows."""
     mock_integration(
         hass,
-        MockModule("comp", async_setup_entry=AsyncMock(return_value=True)),
+        MockModule("comp", async_setup_entry=AsyncMock(return_value=None)),
     )
     mock_platform(hass, "comp.config_flow", None)
 
@@ -4138,7 +5616,7 @@ async def test_finish_flow_aborts_progress(
             await self.async_set_unique_id("mock-unique-id", raise_on_progress=False)
 
             if user_input is None:
-                return self.async_show_form(step_id="discovery")
+                return self.async_show_form(step_id="user")
 
             return self.async_create_entry(title="yo", data={})
 
@@ -4147,14 +5625,17 @@ async def test_finish_flow_aborts_progress(
         result = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_USER}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
+
+        result2 = await manager.flow.async_init(
+            "comp", context={"source": config_entries.SOURCE_USER}
+        )
+        assert result2["type"] is data_entry_flow.FlowResultType.FORM
 
         # Will finish and cancel other one.
-        result2 = await manager.flow.async_init(
-            "comp", context={"source": config_entries.SOURCE_USER}, data={}
-        )
+        result2 = await manager.flow.async_configure(result2["flow_id"], {})
 
-    assert result2["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert result2["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
 
     assert len(hass.config_entries.flow.async_progress()) == 0
 
@@ -4179,7 +5660,7 @@ async def test_unique_id_ignore(
     expected_entry_discovery_keys: dict,
 ) -> None:
     """Test that we can ignore flows that are in progress and have a unique ID."""
-    async_setup_entry = AsyncMock(return_value=False)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("comp", async_setup_entry=async_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
 
@@ -4198,7 +5679,7 @@ async def test_unique_id_ignore(
         result = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_USER}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         result2 = await manager.flow.async_init(
             "comp",
@@ -4206,12 +5687,13 @@ async def test_unique_id_ignore(
             data={"unique_id": "mock-unique-id", "title": "Ignored Title"},
         )
 
-    assert result2["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert result2["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
 
     # assert len(hass.config_entries.flow.async_progress()) == 0
 
     # We should never set up an ignored entry.
     assert len(async_setup_entry.mock_calls) == 0
+    assert "comp" not in hass.config.components
 
     entry = hass.config_entries.async_entries("comp")[0]
 
@@ -4220,6 +5702,73 @@ async def test_unique_id_ignore(
     assert entry.title == "Ignored Title"
     assert entry.data == {}
     assert entry.discovery_keys == expected_entry_discovery_keys
+
+
+@pytest.mark.parametrize(
+    ("source", "data", "setup_calls", "component_loaded", "expected_state"),
+    [
+        pytest.param(
+            config_entries.SOURCE_IGNORE,
+            {"unique_id": "mock-unique-id", "title": "Ignored Title"},
+            0,
+            False,
+            config_entries.ConfigEntryState.NOT_LOADED,
+            id="ignore",
+        ),
+        pytest.param(
+            config_entries.SOURCE_USER,
+            None,
+            1,
+            True,
+            config_entries.ConfigEntryState.LOADED,
+            id="user",
+        ),
+    ],
+)
+async def test_ignore_flow_does_not_set_up_component(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    source: str,
+    data: dict[str, str] | None,
+    setup_calls: int,
+    component_loaded: bool,
+    expected_state: config_entries.ConfigEntryState,
+) -> None:
+    """Test an ignore flow does not set up the integration, unlike a user flow."""
+    async_setup = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
+    mock_integration(
+        hass,
+        MockModule(
+            "comp", async_setup=async_setup, async_setup_entry=async_setup_entry
+        ),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 1
+
+        async def async_step_user(self, user_input=None):
+            """Test user flow."""
+            await self.async_set_unique_id("mock-unique-id")
+            return self.async_create_entry(title="User Title", data={})
+
+    with mock_config_flow("comp", TestFlow):
+        result = await manager.flow.async_init(
+            "comp", context={"source": source}, data=data
+        )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert len(async_setup.mock_calls) == setup_calls
+    assert len(async_setup_entry.mock_calls) == setup_calls
+    assert ("comp" in hass.config.components) is component_loaded
+
+    entry = result["result"]
+    assert entry.source == source
+    assert entry.state is expected_state
+    assert hass.config_entries.async_entries("comp") == [entry]
 
 
 async def test_manual_add_overrides_ignored_entry(
@@ -4269,7 +5818,7 @@ async def test_manual_add_overrides_ignored_entry(
         )
         await hass.async_block_till_done()
 
-    assert result["type"] == data_entry_flow.FlowResultType.FORM
+    assert result["type"] is data_entry_flow.FlowResultType.FORM
     assert entry.data["host"] == "1.1.1.1"
     assert entry.data["additional"] == "data"
     assert len(async_reload.mock_calls) == 0
@@ -4287,7 +5836,7 @@ async def test_manual_add_overrides_ignored_entry_singleton(
     )
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -4475,7 +6024,7 @@ async def test_update_discovery_keys(
         )
         await hass.async_block_till_done()
 
-    assert result["type"] == flow_result
+    assert result["type"] is flow_result
     assert entry.data == {}
     assert entry.discovery_keys == updated_discovery_keys
     assert len(async_reload.mock_calls) == 0
@@ -4558,7 +6107,7 @@ async def test_update_discovery_keys_2(
         )
         await hass.async_block_till_done()
 
-    assert result["type"] == flow_result
+    assert result["type"] is flow_result
     assert entry.data == {}
     assert entry.discovery_keys == updated_discovery_keys
     assert len(async_reload.mock_calls) == 0
@@ -4567,7 +6116,7 @@ async def test_update_discovery_keys_2(
 async def test_async_current_entries_does_not_skip_ignore_non_user(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test that _async_current_entries does not skip ignore by default for non user step."""
+    """Test _async_current_entries does not skip ignore for non user."""
     hass.config.components.add("comp")
     entry = MockConfigEntry(
         domain="comp",
@@ -4576,7 +6125,7 @@ async def test_async_current_entries_does_not_skip_ignore_non_user(
     )
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -4613,7 +6162,7 @@ async def test_async_current_entries_explicit_skip_ignore(
     )
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -4654,7 +6203,7 @@ async def test_async_current_entries_explicit_include_ignore(
     )
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -4682,18 +6231,20 @@ async def test_async_current_entries_explicit_include_ignore(
 async def test_partial_flows_hidden(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test that flows that don't have a cur_step and haven't finished initing are hidden."""
-    async_setup_entry = AsyncMock(return_value=True)
+    """Test flows without cur_step that haven't finished init."""
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("comp", async_setup_entry=async_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
 
-    # A flag to test our assertion that `async_step_discovery` was called and is in its blocked state
+    # A flag to test our assertion that `async_step_discovery`
+    # was called and is in its blocked state
     # This simulates if the step was e.g. doing network i/o
     discovery_started = asyncio.Event()
 
-    # A flag to allow `async_step_discovery` to resume after we have verified the uninited flow is not
-    # visible and has not triggered a discovery alert. This lets us control when the mocked network
-    # i/o is complete.
+    # A flag to allow `async_step_discovery` to resume after we
+    # have verified the uninited flow is not visible and has not
+    # triggered a discovery alert. This lets us control when
+    # the mocked network i/o is complete.
     pause_discovery = asyncio.Event()
 
     class TestFlow(config_entries.ConfigFlow):
@@ -4727,10 +6278,11 @@ async def test_partial_flows_hidden(
         # Let the flow init complete
         pause_discovery.set()
 
-        # When it's complete it should now be visible in async_progress and have triggered
+        # When it's complete it should now be visible in
+        # async_progress and have triggered
         # discovery notifications
         result = await init_task
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
         assert len(hass.config_entries.flow.async_progress()) == 1
 
 
@@ -4750,7 +6302,7 @@ async def test_async_setup_init_entry(
         )
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -4783,7 +6335,7 @@ async def test_async_setup_init_entry(
 async def test_async_setup_init_entry_completes_before_loaded_event_fires(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test a config entry being initialized during integration setup before the loaded event fires."""
+    """Test config entry init during setup before loaded event."""
     load_events = async_capture_events(hass, EVENT_COMPONENT_LOADED)
 
     async def mock_async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -4797,7 +6349,7 @@ async def test_async_setup_init_entry_completes_before_loaded_event_fires(
         )
         return True
 
-    async_setup_entry = AsyncMock(return_value=True)
+    async_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule(
@@ -4855,10 +6407,9 @@ async def test_async_setup_update_entry(hass: HomeAssistant) -> None:
         )
         return True
 
-    async def mock_async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def mock_async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setting up an entry."""
         assert entry.data["value"] == "updated"
-        return True
 
     mock_integration(
         hass,
@@ -4915,10 +6466,10 @@ async def test_flow_with_default_discovery(
     manager: config_entries.ConfigEntries,
     discovery_source: tuple[str, dict | BaseServiceInfo],
 ) -> None:
-    """Test that finishing a default discovery flow removes the unique ID in the entry."""
+    """Test finishing a discovery flow removes the unique ID."""
     mock_integration(
         hass,
-        MockModule("comp", async_setup_entry=AsyncMock(return_value=True)),
+        MockModule("comp", async_setup_entry=AsyncMock(return_value=None)),
     )
     mock_platform(hass, "comp.config_flow", None)
 
@@ -4939,7 +6490,7 @@ async def test_flow_with_default_discovery(
         result = await manager.flow.async_init(
             "comp", context={"source": discovery_source[0]}, data=discovery_source[1]
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         flows = hass.config_entries.flow.async_progress()
         assert len(flows) == 1
@@ -4952,7 +6503,7 @@ async def test_flow_with_default_discovery(
         result2 = await manager.flow.async_configure(
             result["flow_id"], user_input={"fake": "data"}
         )
-        assert result2["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+        assert result2["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
 
     assert len(hass.config_entries.flow.async_progress()) == 0
 
@@ -4965,7 +6516,7 @@ async def test_flow_with_default_discovery(
 async def test_flow_with_default_discovery_with_unique_id(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test discovery flow using the default discovery is ignored when unique ID is set."""
+    """Test discovery flow is ignored when unique ID is set."""
     mock_integration(hass, MockModule("comp"))
     mock_platform(hass, "comp.config_flow", None)
 
@@ -4988,7 +6539,7 @@ async def test_flow_with_default_discovery_with_unique_id(
         result = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_DISCOVERY}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
@@ -4998,7 +6549,7 @@ async def test_flow_with_default_discovery_with_unique_id(
 async def test_default_discovery_abort_existing_entries(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test that a flow without discovery implementation aborts when a config entry exists."""
+    """Test a flow without discovery aborts when entry exists."""
     hass.config.components.add("comp")
     entry = MockConfigEntry(domain="comp", data={}, unique_id="mock-unique-id")
     entry.add_to_hass(hass)
@@ -5015,7 +6566,7 @@ async def test_default_discovery_abort_existing_entries(
         result = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_DISCOVERY}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.ABORT
+        assert result["type"] is data_entry_flow.FlowResultType.ABORT
         assert result["reason"] == "already_configured"
 
 
@@ -5046,13 +6597,15 @@ async def test_default_discovery_in_progress(
             context={"source": config_entries.SOURCE_DISCOVERY},
             data={"unique_id": "mock-unique-id"},
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         # Second discovery without a unique ID
         result2 = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_DISCOVERY}, data={}
         )
-        assert result2["type"] == data_entry_flow.FlowResultType.ABORT
+        assert result2["type"] is data_entry_flow.FlowResultType.ABORT
+        assert result2["reason"] == "already_in_progress"
+        assert result2["translation_domain"] == HOMEASSISTANT_DOMAIN
 
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
@@ -5062,7 +6615,7 @@ async def test_default_discovery_in_progress(
 async def test_default_discovery_abort_on_new_unique_flow(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test that a flow using default discovery is aborted when a second flow with unique ID is created."""
+    """Test default discovery flow aborted on second unique ID flow."""
     mock_integration(hass, MockModule("comp"))
     mock_platform(hass, "comp.config_flow", None)
 
@@ -5085,7 +6638,7 @@ async def test_default_discovery_abort_on_new_unique_flow(
         result2 = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_DISCOVERY}, data={}
         )
-        assert result2["type"] == data_entry_flow.FlowResultType.FORM
+        assert result2["type"] is data_entry_flow.FlowResultType.FORM
 
         # Second discovery brings in a unique ID
         result = await manager.flow.async_init(
@@ -5093,7 +6646,7 @@ async def test_default_discovery_abort_on_new_unique_flow(
             context={"source": config_entries.SOURCE_DISCOVERY},
             data={"unique_id": "mock-unique-id"},
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
     # Ensure the first one is cancelled and we end up with just the last one
     flows = hass.config_entries.flow.async_progress()
@@ -5104,7 +6657,7 @@ async def test_default_discovery_abort_on_new_unique_flow(
 async def test_default_discovery_abort_on_user_flow_complete(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test that a flow using default discovery is aborted when a second flow completes."""
+    """Test default discovery flow aborted on second flow done."""
     mock_integration(hass, MockModule("comp"))
     mock_platform(hass, "comp.config_flow", None)
 
@@ -5132,7 +6685,7 @@ async def test_default_discovery_abort_on_user_flow_complete(
         flow1 = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_DISCOVERY}, data={}
         )
-        assert flow1["type"] == data_entry_flow.FlowResultType.FORM
+        assert flow1["type"] is data_entry_flow.FlowResultType.FORM
 
         flows = hass.config_entries.flow.async_progress()
         assert len(flows) == 1
@@ -5141,14 +6694,14 @@ async def test_default_discovery_abort_on_user_flow_complete(
         flow2 = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_USER}
         )
-        assert flow2["type"] == data_entry_flow.FlowResultType.FORM
+        assert flow2["type"] is data_entry_flow.FlowResultType.FORM
 
         flows = hass.config_entries.flow.async_progress()
         assert len(flows) == 2
 
         # Complete the manual flow
         result = await hass.config_entries.flow.async_configure(flow2["flow_id"], {})
-        assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+        assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
 
     # Ensure the first flow is gone now
     flows = hass.config_entries.flow.async_progress()
@@ -5161,7 +6714,7 @@ async def test_flow_same_device_multiple_sources(
     """Test discovery of the same devices from multiple discovery sources."""
     mock_integration(
         hass,
-        MockModule("comp", async_setup_entry=AsyncMock(return_value=True)),
+        MockModule("comp", async_setup_entry=AsyncMock(return_value=None)),
     )
     mock_platform(hass, "comp.config_flow", None)
 
@@ -5212,7 +6765,7 @@ async def test_flow_same_device_multiple_sources(
         result2 = await manager.flow.async_configure(
             flows[0]["flow_id"], user_input={"fake": "data"}
         )
-        assert result2["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+        assert result2["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
 
     assert len(hass.config_entries.flow.async_progress()) == 0
 
@@ -5273,8 +6826,8 @@ async def test_entry_reload_calls_on_unload_listeners(
     entry.add_to_hass(hass)
 
     async_setup = AsyncMock(return_value=True)
-    mock_setup_entry = AsyncMock(return_value=True)
-    async_unload_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
+    async_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -5347,8 +6900,8 @@ async def test_entry_state_change_calls_listener(
         MockModule(
             "comp",
             async_setup=AsyncMock(return_value=True),
-            async_setup_entry=AsyncMock(return_value=True),
-            async_unload_entry=AsyncMock(return_value=True),
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
         ),
     )
     mock_platform(hass, "comp.config_flow", None)
@@ -5409,8 +6962,8 @@ async def test_entry_state_change_wrapped_in_on_unload(
         MockModule(
             "comp",
             async_setup=AsyncMock(return_value=True),
-            async_setup_entry=AsyncMock(return_value=True),
-            async_unload_entry=AsyncMock(return_value=True),
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
         ),
     )
     mock_platform(hass, "comp.config_flow", None)
@@ -5441,8 +6994,8 @@ async def test_entry_state_change_listener_removed(
         MockModule(
             "comp",
             async_setup=AsyncMock(return_value=True),
-            async_setup_entry=AsyncMock(return_value=True),
-            async_unload_entry=AsyncMock(return_value=True),
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
         ),
     )
     mock_platform(hass, "comp.config_flow", None)
@@ -5470,7 +7023,7 @@ async def test_entry_state_change_error_does_not_block_transition(
     manager: config_entries.ConfigEntries,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test we transition states normally even if the callback throws in on_state_change."""
+    """Test state transitions when on_state_change callback throws."""
     entry = MockConfigEntry(
         title="test", domain="comp", state=config_entries.ConfigEntryState.NOT_LOADED
     )
@@ -5481,8 +7034,8 @@ async def test_entry_state_change_error_does_not_block_transition(
         MockModule(
             "comp",
             async_setup=AsyncMock(return_value=True),
-            async_setup_entry=AsyncMock(return_value=True),
-            async_unload_entry=AsyncMock(return_value=True),
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
         ),
     )
     mock_platform(hass, "comp.config_flow", None)
@@ -5534,7 +7087,7 @@ async def test_setup_raise_entry_error_from_first_coordinator_update(
     entry = MockConfigEntry(title="test_title", domain="test")
     entry.add_to_hass(hass)
 
-    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setup entry with a simple coordinator."""
 
         async def _async_update_data():
@@ -5550,7 +7103,6 @@ async def test_setup_raise_entry_error_from_first_coordinator_update(
         )
 
         await coordinator.async_config_entry_first_refresh()
-        return True
 
     mock_integration(hass, MockModule("test", async_setup_entry=async_setup_entry))
     mock_platform(hass, "test.config_flow", None)
@@ -5575,7 +7127,7 @@ async def test_setup_not_raise_entry_error_from_future_coordinator_update(
     entry = MockConfigEntry(title="test_title", domain="test")
     entry.add_to_hass(hass)
 
-    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setup entry with a simple coordinator."""
 
         async def _async_update_data():
@@ -5591,7 +7143,6 @@ async def test_setup_not_raise_entry_error_from_future_coordinator_update(
         )
 
         await coordinator.async_refresh()
-        return True
 
     mock_integration(hass, MockModule("test", async_setup_entry=async_setup_entry))
     mock_platform(hass, "test.config_flow", None)
@@ -5655,7 +7206,7 @@ async def test_setup_raise_auth_failed_from_first_coordinator_update(
     entry = MockConfigEntry(title="test_title", domain="test")
     entry.add_to_hass(hass)
 
-    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setup entry with a simple coordinator."""
 
         async def _async_update_data():
@@ -5671,7 +7222,6 @@ async def test_setup_raise_auth_failed_from_first_coordinator_update(
         )
 
         await coordinator.async_config_entry_first_refresh()
-        return True
 
     mock_integration(hass, MockModule("test", async_setup_entry=async_setup_entry))
     mock_platform(hass, "test.config_flow", None)
@@ -5708,7 +7258,7 @@ async def test_setup_raise_auth_failed_from_future_coordinator_update(
     entry = MockConfigEntry(title="test_title", domain="test")
     entry.add_to_hass(hass)
 
-    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setup entry with a simple coordinator."""
 
         async def _async_update_data():
@@ -5724,7 +7274,6 @@ async def test_setup_raise_auth_failed_from_future_coordinator_update(
         )
 
         await coordinator.async_refresh()
-        return True
 
     mock_integration(hass, MockModule("test", async_setup_entry=async_setup_entry))
     mock_platform(hass, "test.config_flow", None)
@@ -5752,6 +7301,36 @@ async def test_setup_raise_auth_failed_from_future_coordinator_update(
     assert entry.state is config_entries.ConfigEntryState.LOADED
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
+
+
+async def test_setup_raise_auth_failed_without_reauth_flow(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test ConfigEntryAuthFailed when the integration has no reauth flow."""
+    entry = MockConfigEntry(title="test_title", domain="test")
+    entry.add_to_hass(hass)
+
+    mock_setup_entry = AsyncMock(
+        side_effect=ConfigEntryAuthFailed("The password is no longer valid")
+    )
+    mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
+    mock_platform(hass, "test.config_flow", None)
+
+    class NoReauthFlow(config_entries.ConfigFlow):
+        """Config flow without reauth support."""
+
+        VERSION = 1
+
+    with mock_config_flow("test", NoReauthFlow):
+        await manager.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert "could not authenticate: The password is no longer valid" in caplog.text
+    assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    assert entry.reason == "The password is no longer valid"
+    assert len(hass.config_entries.flow.async_progress()) == 0
 
 
 async def test_initialize_and_shutdown(hass: HomeAssistant) -> None:
@@ -5818,7 +7397,7 @@ async def test_scheduling_reload_cancels_setup_retry(
     assert len(cancel_mock.mock_calls) == 0
 
     mock_setup_entry.side_effect = None
-    mock_setup_entry.return_value = True
+    mock_setup_entry.return_value = None
     hass.config_entries.async_schedule_reload(entry.entry_id)
 
     assert len(cancel_mock.mock_calls) == 1
@@ -5890,7 +7469,7 @@ async def test_async_abort_entries_match(
         options={"vendor": "options"},
     ).add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
@@ -5946,7 +7525,7 @@ async def test_async_abort_entries_match_context(
     )
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("comp", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "comp.config_flow", None)
 
@@ -6035,7 +7614,7 @@ async def test_async_abort_entries_match_options_flow(
     original_entry = MockConfigEntry(domain="test_abort", data={})
     original_entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("test_abort", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test_abort.config_flow", None)
@@ -6102,6 +7681,57 @@ async def test_loading_old_data(
     assert entry.pref_disable_new_entities is True
 
 
+async def test_async_initialize_sets_event_with_empty_store(
+    hass: HomeAssistant,
+) -> None:
+    """The initialized event is set when there is no stored data to load.
+
+    The device registry waits on this event during its own load.
+    """
+    manager = config_entries.ConfigEntries(hass, {})
+    assert not manager._initialized.is_set()
+
+    with patch.object(manager._store, "async_load", return_value=None):
+        await manager.async_initialize()
+
+    assert manager._initialized.is_set()
+    await manager.async_wait_initialized()
+    assert manager.async_entries() == []
+
+
+async def test_async_initialize_sets_event_with_existing_store(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """The initialized event is set when loading an existing store.
+
+    The device registry waits on this event during its own load.
+    """
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": 1,
+        "data": {
+            "entries": [
+                {
+                    "version": 5,
+                    "domain": "my_domain",
+                    "entry_id": "mock-id",
+                    "data": {"my": "data"},
+                    "source": "user",
+                    "title": "Mock title",
+                    "system_options": {"disable_new_entities": True},
+                }
+            ]
+        },
+    }
+    manager = config_entries.ConfigEntries(hass, {})
+    assert not manager._initialized.is_set()
+
+    await manager.async_initialize()
+
+    assert manager._initialized.is_set()
+    await manager.async_wait_initialized()
+    assert len(manager.async_entries()) == 1
+
+
 async def test_deprecated_disabled_by_str_ctor() -> None:
     """Test deprecated str disabled_by constructor enumizes and logs a warning."""
     with pytest.raises(
@@ -6136,17 +7766,19 @@ async def test_entry_reload_concurrency(
     async_setup = AsyncMock(return_value=True)
     loaded = 1
 
-    async def _async_setup_entry(*args, **kwargs):
+    async def _async_setup_entry(*args: Any, **kwargs: Any) -> None:
         await asyncio.sleep(0)
         nonlocal loaded
         loaded += 1
-        return loaded == 1
+        if loaded != 1:
+            raise ConfigEntryError
 
-    async def _async_unload_entry(*args, **kwargs):
+    async def _async_unload_entry(*args: Any, **kwargs: Any) -> None:
         await asyncio.sleep(0)
         nonlocal loaded
         loaded -= 1
-        return loaded == 0
+        if loaded != 0:
+            raise ConfigEntryError
 
     mock_integration(
         hass,
@@ -6179,17 +7811,19 @@ async def test_entry_reload_concurrency_not_setup_setup(
     async_setup = AsyncMock(return_value=True)
     loaded = 0
 
-    async def _async_setup_entry(*args, **kwargs):
+    async def _async_setup_entry(*args: Any, **kwargs: Any) -> None:
         await asyncio.sleep(0)
         nonlocal loaded
         loaded += 1
-        return loaded == 1
+        if loaded != 1:
+            raise ConfigEntryError
 
-    async def _async_unload_entry(*args, **kwargs):
+    async def _async_unload_entry(*args: Any, **kwargs: Any) -> None:
         await asyncio.sleep(0)
         nonlocal loaded
         loaded -= 1
-        return loaded == 0
+        if loaded != 0:
+            raise ConfigEntryError
 
     mock_integration(
         hass,
@@ -6212,16 +7846,14 @@ async def test_entry_reload_concurrency_not_setup_setup(
 async def test_unique_id_update_while_setup_in_progress(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
-    """Test we handle the case where the config entry is updated while setup is in progress."""
+    """Test config entry updated while setup is in progress."""
 
-    async def mock_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def mock_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setting up entry."""
         await asyncio.sleep(0.1)
-        return True
 
-    async def mock_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def mock_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock unloading an entry."""
-        return True
 
     hass.config.components.add("comp")
     entry = MockConfigEntry(
@@ -6309,7 +7941,7 @@ async def test_reauth(
     entry2 = MockConfigEntry(title="test_title", domain="test")
     entry2.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
 
@@ -6379,7 +8011,7 @@ async def test_reauth_reconfigure_missing_entry(
     entry = MockConfigEntry(title="test_title", domain="test")
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
 
@@ -6410,7 +8042,7 @@ async def test_reauth_reconfigure_missing_entry_component(
     entry = MockConfigEntry(title="test_title", domain="test")
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
 
@@ -6421,7 +8053,9 @@ async def test_reauth_reconfigure_missing_entry_component(
         patch.object(frame, "_REPORTED_INTEGRATIONS", set()),
         pytest.raises(
             HomeAssistantError,
-            match=f"Cannot initialize a {source} flow without a link to the config entry",
+            match=(
+                f"Cannot initialize a {source} flow without a link to the config entry"
+            ),
         ),
     ):
         await manager.flow.async_init("test", context={"source": source})
@@ -6440,7 +8074,7 @@ async def test_reconfigure(
     entry2 = MockConfigEntry(title="test_title", domain="test")
     entry2.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
 
@@ -6530,7 +8164,7 @@ async def test_get_active_flows(
     """Test the async_get_active_flows helper."""
     entry = MockConfigEntry(title="test_title", domain="test")
     entry.add_to_hass(hass)
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
 
@@ -6563,7 +8197,7 @@ async def test_async_wait_component_dynamic(hass: HomeAssistant) -> None:
     """Test async_wait_component for a config entry which is dynamically loaded."""
     entry = MockConfigEntry(title="test_title", domain="test")
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
 
@@ -6591,7 +8225,7 @@ async def test_async_wait_component_startup(hass: HomeAssistant) -> None:
         await setup_stall.wait()
         return True
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     mock_integration(
         hass,
         MockModule("test", async_setup=mock_setup, async_setup_entry=mock_setup_entry),
@@ -6616,7 +8250,8 @@ async def test_async_wait_component_startup(hass: HomeAssistant) -> None:
     # Allow setup to proceed
     setup_stall.set()
 
-    # The component is scheduled to load, this will block until the config entry is loaded
+    # The component is scheduled to load, this will block
+    # until the config entry is loaded
     assert await hass.config_entries.async_wait_component(entry) is True
 
     # The component has been loaded
@@ -6954,16 +8589,25 @@ def test_raise_trying_to_add_same_config_entry_twice(
     ],
 )
 @pytest.mark.parametrize(
-    ("source", "reason"),
+    ("source", "reason", "translation_domain"),
     [
-        (config_entries.SOURCE_REAUTH, "reauth_successful"),
-        (config_entries.SOURCE_RECONFIGURE, "reconfigure_successful"),
+        (
+            config_entries.SOURCE_REAUTH,
+            "reauth_successful",
+            HOMEASSISTANT_DOMAIN,
+        ),
+        (
+            config_entries.SOURCE_RECONFIGURE,
+            "reconfigure_successful",
+            HOMEASSISTANT_DOMAIN,
+        ),
     ],
 )
 async def test_update_entry_and_reload(
     hass: HomeAssistant,
     source: str,
     reason: str,
+    translation_domain: str | None,
     expected_title: str,
     expected_unique_id: str,
     expected_data: dict[str, Any],
@@ -6984,8 +8628,8 @@ async def test_update_entry_and_reload(
 
     comp = MockModule(
         "comp",
-        async_setup_entry=AsyncMock(return_value=True),
-        async_unload_entry=AsyncMock(return_value=True),
+        async_setup_entry=AsyncMock(return_value=None),
+        async_unload_entry=AsyncMock(return_value=None),
     )
     mock_integration(hass, comp)
     mock_platform(hass, "comp.config_flow", None)
@@ -7021,28 +8665,165 @@ async def test_update_entry_and_reload(
     assert entry.unique_id == expected_unique_id
     assert entry.data == expected_data
     assert entry.options == expected_options
-    assert entry.state == config_entries.ConfigEntryState.LOADED
+    assert entry.state is config_entries.ConfigEntryState.LOADED
     if raises:
         assert isinstance(err, raises)
     else:
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == reason
+        assert result.get("translation_domain") == translation_domain
     # Assert entry was reloaded
     assert len(comp.async_setup_entry.mock_calls) == calls_entry_load_unload[0]
     assert len(comp.async_unload_entry.mock_calls) == calls_entry_load_unload[1]
 
 
+def test_all() -> None:
+    """Test module.__all__ is correctly set."""
+    help_test_all(config_entries)
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "value"),
+    [
+        ("CONN_CLASS_CLOUD_PUSH", "cloud_push"),
+        ("CONN_CLASS_CLOUD_POLL", "cloud_poll"),
+        ("CONN_CLASS_LOCAL_PUSH", "local_push"),
+        ("CONN_CLASS_LOCAL_POLL", "local_poll"),
+        ("CONN_CLASS_ASSUMED", "assumed"),
+        ("CONN_CLASS_UNKNOWN", "unknown"),
+    ],
+)
+def test_deprecated_connection_class_constants(
+    caplog: pytest.LogCaptureFixture, constant_name: str, value: str
+) -> None:
+    """Test deprecated connection class constants."""
+    import_and_test_deprecated_constant(
+        caplog, config_entries, constant_name, None, value, "2027.5.0"
+    )
+
+
+class _ListenerReloadFlow(config_entries.ConfigFlow):
+    """Test flow reloading an entry from reauth and reconfigure."""
+
+    VERSION = 1
+
+    async def async_step_reauth(self, data):
+        """Mock Reauth."""
+        await self.async_set_unique_id("1234")
+        self._abort_if_unique_id_configured(updates={"vendor": "data2"})
+
+    async def async_step_reconfigure(self, data):
+        """Mock Reconfigure."""
+        return self.async_update_reload_and_abort(
+            self._get_reconfigure_entry(), data={"vendor": "data3"}
+        )
+
+
+async def _setup_entry_with_update_listener(
+    hass: HomeAssistant, built_in: bool
+) -> tuple[MockConfigEntry, AsyncMock]:
+    """Set up a loaded entry with an update listener."""
+    entry = MockConfigEntry(
+        domain="comp",
+        unique_id="1234",
+        title="Test",
+        data={"vendor": "data"},
+    )
+    entry.add_to_hass(hass)
+    entry.add_update_listener(AsyncMock())
+
+    mock_setup_entry = AsyncMock(return_value=None)
+    mock_integration(
+        hass,
+        MockModule(
+            "comp",
+            async_setup_entry=mock_setup_entry,
+            async_unload_entry=AsyncMock(return_value=None),
+        ),
+        built_in=built_in,
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    return entry, mock_setup_entry
+
+
+@pytest.mark.parametrize(
+    "source", [config_entries.SOURCE_REAUTH, config_entries.SOURCE_RECONFIGURE]
+)
+async def test_update_entry_and_reload_with_listener_core_integration(
+    hass: HomeAssistant, source: str
+) -> None:
+    """Test updating and reloading an entry with update listener raises for core."""
+    entry, _ = await _setup_entry_with_update_listener(hass, built_in=True)
+
+    with (
+        mock_config_flow("comp", _ListenerReloadFlow),
+        pytest.raises(
+            RuntimeError,
+            match="has an update listener and should use it for scheduling a reload",
+        ),
+    ):
+        await hass.config_entries.flow.async_init(
+            "comp", context={"source": source, "entry_id": entry.entry_id}
+        )
+
+
 @pytest.mark.parametrize(
     ("source", "reason"),
     [
-        (config_entries.SOURCE_REAUTH, "reauth_successful"),
+        (config_entries.SOURCE_REAUTH, "already_configured"),
         (config_entries.SOURCE_RECONFIGURE, "reconfigure_successful"),
+    ],
+)
+async def test_update_entry_and_reload_with_listener_custom_integration(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, source: str, reason: str
+) -> None:
+    """Test updating and reloading an entry with update listener logs for custom."""
+    entry, mock_setup_entry = await _setup_entry_with_update_listener(
+        hass, built_in=False
+    )
+
+    with (
+        mock_config_flow("comp", _ListenerReloadFlow),
+        patch.object(frame, "_REPORTED_INTEGRATIONS", set()),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            "comp", context={"source": source, "entry_id": entry.entry_id}
+        )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert (
+        "Detected that custom integration 'comp' has an update listener and should"
+        " use it for scheduling a reload"
+    ) in caplog.text
+    assert len(mock_setup_entry.mock_calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("source", "reason", "translation_domain"),
+    [
+        (
+            config_entries.SOURCE_REAUTH,
+            "reauth_successful",
+            HOMEASSISTANT_DOMAIN,
+        ),
+        (
+            config_entries.SOURCE_RECONFIGURE,
+            "reconfigure_successful",
+            HOMEASSISTANT_DOMAIN,
+        ),
     ],
 )
 async def test_update_entry_without_reload(
     hass: HomeAssistant,
     source: str,
     reason: str,
+    translation_domain: str | None,
 ) -> None:
     """Test updating an entry without reloading."""
     entry = MockConfigEntry(
@@ -7056,8 +8837,8 @@ async def test_update_entry_without_reload(
 
     comp = MockModule(
         "comp",
-        async_setup_entry=AsyncMock(return_value=True),
-        async_unload_entry=AsyncMock(return_value=True),
+        async_setup_entry=AsyncMock(return_value=None),
+        async_unload_entry=AsyncMock(return_value=None),
     )
     mock_integration(hass, comp)
     mock_platform(hass, "comp.config_flow", None)
@@ -7101,12 +8882,74 @@ async def test_update_entry_without_reload(
     assert entry.unique_id == "5678"
     assert entry.data == {"vendor": "data2"}
     assert entry.options == {"vendor": "options2"}
-    assert entry.state == config_entries.ConfigEntryState.LOADED
+    assert entry.state is config_entries.ConfigEntryState.LOADED
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
+    assert result.get("translation_domain") == translation_domain
     # Assert entry is not reloaded
     assert len(comp.async_setup_entry.mock_calls) == 1
     assert len(comp.async_unload_entry.mock_calls) == 0
+
+
+@pytest.mark.parametrize(
+    "helper",
+    [
+        pytest.param("async_update_and_abort", id="without_reload"),
+        pytest.param("async_update_reload_and_abort", id="with_reload"),
+    ],
+)
+@pytest.mark.parametrize(
+    "start_flow",
+    [
+        pytest.param("start_reauth_flow", id="reauth"),
+        pytest.param("start_reconfigure_flow", id="reconfigure"),
+    ],
+)
+async def test_update_entry_and_abort_with_custom_reason(
+    hass: HomeAssistant,
+    helper: str,
+    start_flow: str,
+) -> None:
+    """Test a custom abort reason is not translated in the homeassistant domain."""
+    entry = MockConfigEntry(domain="comp", data={"vendor": "data"})
+    entry.add_to_hass(hass)
+
+    comp = MockModule(
+        "comp",
+        async_setup_entry=AsyncMock(return_value=None),
+        async_unload_entry=AsyncMock(return_value=None),
+    )
+    mock_integration(hass, comp)
+    mock_platform(hass, "comp.config_flow", None)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    class MockFlowHandler(config_entries.ConfigFlow):
+        """Define a mock flow handler."""
+
+        VERSION = 1
+
+        async def async_step_reauth(self, data):
+            """Mock Reauth."""
+            return getattr(self, helper)(
+                entry, data_updates={"buyer": "me"}, reason="custom_reason"
+            )
+
+        async def async_step_reconfigure(self, data):
+            """Mock Reconfigure."""
+            return getattr(self, helper)(
+                entry, data_updates={"buyer": "me"}, reason="custom_reason"
+            )
+
+    with mock_config_flow("comp", MockFlowHandler):
+        result = await getattr(entry, start_flow)(hass)
+
+    await hass.async_block_till_done()
+
+    assert entry.data == {"vendor": "data", "buyer": "me"}
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "custom_reason"
+    assert "translation_domain" not in result
 
 
 @pytest.mark.parametrize(
@@ -7251,6 +9094,62 @@ async def test_update_subentry_and_abort(
     else:
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "reconfigure_successful"
+        assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+
+
+@pytest.mark.parametrize(
+    "update_and_abort",
+    ["async_update_and_abort", "async_update_reload_and_abort"],
+)
+async def test_update_subentry_custom_reason_stays_local(
+    hass: HomeAssistant, update_and_abort: str
+) -> None:
+    """Test a caller supplied reason resolves against the integration itself."""
+    subentry_id = "blabla"
+    entry = MockConfigEntry(
+        domain="comp",
+        unique_id="entry_unique_id",
+        title="entry_title",
+        data={},
+        subentries_data=[
+            config_entries.ConfigSubentryData(
+                data={"vendor": "data"},
+                subentry_id=subentry_id,
+                subentry_type="test",
+                unique_id="1234",
+                title="Test",
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+
+    mock_integration(hass, MockModule("comp"))
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        class SubentryFlowHandler(config_entries.ConfigSubentryFlow):
+            async def async_step_reconfigure(self, user_input=None):
+                return getattr(self, update_and_abort)(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    reason="custom_reason",
+                )
+
+        @classmethod
+        @callback
+        def async_get_supported_subentry_types(
+            cls, config_entry: config_entries.ConfigEntry
+        ) -> dict[str, type[config_entries.ConfigSubentryFlow]]:
+            return {"test": TestFlow.SubentryFlowHandler}
+
+    with mock_config_flow("comp", TestFlow):
+        result = await entry.start_subentry_reconfigure_flow(hass, subentry_id)
+
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "custom_reason"
+    assert "translation_domain" not in result
 
 
 @pytest.mark.parametrize(
@@ -7280,6 +9179,7 @@ async def test_update_subentry_and_abort(
             {
                 "type": FlowResultType.ABORT,
                 "reason": "reconfigure_successful",
+                "translation_domain": HOMEASSISTANT_DOMAIN,
                 "description_placeholders": None,
             },
         ),
@@ -7298,6 +9198,7 @@ async def test_update_subentry_and_abort(
             {
                 "type": FlowResultType.ABORT,
                 "reason": "reconfigure_successful",
+                "translation_domain": HOMEASSISTANT_DOMAIN,
                 "description_placeholders": None,
             },
         ),
@@ -7316,6 +9217,7 @@ async def test_update_subentry_and_abort(
             {
                 "type": FlowResultType.ABORT,
                 "reason": "reconfigure_successful",
+                "translation_domain": HOMEASSISTANT_DOMAIN,
                 "description_placeholders": None,
             },
         ),
@@ -7330,6 +9232,7 @@ async def test_update_subentry_and_abort(
             {
                 "type": FlowResultType.ABORT,
                 "reason": "reconfigure_successful",
+                "translation_domain": HOMEASSISTANT_DOMAIN,
                 "description_placeholders": None,
             },
         ),
@@ -7346,6 +9249,7 @@ async def test_update_subentry_and_abort(
             {
                 "type": FlowResultType.ABORT,
                 "reason": "reconfigure_successful",
+                "translation_domain": HOMEASSISTANT_DOMAIN,
                 "description_placeholders": None,
             },
         ),
@@ -7360,6 +9264,7 @@ async def test_update_subentry_and_abort(
             {
                 "type": FlowResultType.ABORT,
                 "reason": "reconfigure_successful",
+                "translation_domain": HOMEASSISTANT_DOMAIN,
                 "description_placeholders": None,
             },
         ),
@@ -7420,12 +9325,12 @@ async def test_update_subentry_reload_and_abort(
     entry.add_to_hass(hass)
     subentry = entry.subentries[subentry_id]
 
-    setup_entry = AsyncMock(return_value=True)
+    setup_entry = AsyncMock(return_value=None)
 
     comp = MockModule(
         "comp",
         async_setup_entry=setup_entry,
-        async_unload_entry=AsyncMock(return_value=True),
+        async_unload_entry=AsyncMock(return_value=None),
     )
     mock_integration(hass, comp)
     mock_platform(hass, "comp.config_flow", None)
@@ -7484,12 +9389,12 @@ async def test_update_subentry_reload_with_listener(hass: HomeAssistant) -> None
     entry.add_to_hass(hass)
     entry.add_update_listener(AsyncMock())
 
-    setup_entry = AsyncMock(return_value=True)
+    setup_entry = AsyncMock(return_value=None)
 
     comp = MockModule(
         "comp",
         async_setup_entry=setup_entry,
-        async_unload_entry=AsyncMock(return_value=True),
+        async_unload_entry=AsyncMock(return_value=None),
     )
     mock_integration(hass, comp)
     mock_platform(hass, "comp.config_flow", None)
@@ -7962,7 +9867,7 @@ async def test_avoid_adding_second_config_entry_on_single_config_entry(
         result = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_USER}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         # Add a config entry
         entry = MockConfigEntry(
@@ -7978,7 +9883,7 @@ async def test_avoid_adding_second_config_entry_on_single_config_entry(
         result = await manager.flow.async_configure(
             result["flow_id"], user_input={"host": "127.0.0.1"}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.ABORT
+        assert result["type"] is data_entry_flow.FlowResultType.ABORT
         assert result["reason"] == "single_instance_allowed"
         assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
 
@@ -7998,7 +9903,7 @@ async def test_in_progress_get_canceled_when_entry_is_created(
     flow_1_unique_id: str | None,
     flow_2_unique_id: str | None,
 ) -> None:
-    """Test that we abort all in progress flows when a new entry is created on a single instance only integration."""
+    """Test we abort in-progress flows on single instance integration."""
     integration = loader.Integration(
         hass,
         "components.comp",
@@ -8046,18 +9951,18 @@ async def test_in_progress_get_canceled_when_entry_is_created(
         result = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_USER}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         # Will be canceled
         result2 = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_USER}
         )
-        assert result2["type"] == data_entry_flow.FlowResultType.FORM
+        assert result2["type"] is data_entry_flow.FlowResultType.FORM
 
         result = await manager.flow.async_configure(
             result["flow_id"], user_input={"host": "127.0.0.1"}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+        assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
 
     assert len(manager.flow.async_progress()) == 0
     assert len(manager.async_entries()) == 1
@@ -8192,7 +10097,7 @@ async def test_reload_during_setup(hass: HomeAssistant) -> None:
     in_setup = False
     setup_calls = 0
 
-    async def mock_async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def mock_async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setting up an entry."""
         nonlocal in_setup
         nonlocal setup_calls
@@ -8202,14 +10107,13 @@ async def test_reload_during_setup(hass: HomeAssistant) -> None:
         setup_start_future.set_result(None)
         await setup_finish_future
         in_setup = False
-        return True
 
     mock_integration(
         hass,
         MockModule(
             "comp",
             async_setup_entry=mock_async_setup_entry,
-            async_unload_entry=AsyncMock(return_value=True),
+            async_unload_entry=AsyncMock(return_value=None),
         ),
     )
     mock_platform(hass, "comp.config_flow", None)
@@ -8245,18 +10149,15 @@ async def test_raise_wrong_exception_in_forwarded_platform(
 
     async def mock_setup_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock setting up entry."""
         await hass.config_entries.async_forward_entry_setups(entry, ["light"])
-        return True
 
     async def mock_unload_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock unloading an entry."""
-        result = await hass.config_entries.async_unload_platforms(entry, ["light"])
-        assert result
-        return result
+        await hass.config_entries.async_unload_platforms_or_raise(entry, ["light"])
 
     mock_remove_entry = AsyncMock(return_value=None)
 
@@ -8310,7 +10211,7 @@ async def test_config_entry_unloaded_during_platform_setups(
 
     async def mock_setup_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock setting up entry."""
 
         # Call async_forward_entry_setups in a non-tracked task
@@ -8322,15 +10223,12 @@ async def test_config_entry_unloaded_during_platform_setups(
             )
 
         hass.loop.call_soon(_late_setup)
-        return True
 
     async def mock_unload_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock unloading an entry."""
-        result = await hass.config_entries.async_unload_platforms(entry, ["light"])
-        assert result
-        return result
+        await hass.config_entries.async_unload_platforms_or_raise(entry, ["light"])
 
     mock_remove_entry = AsyncMock(return_value=None)
 
@@ -8386,7 +10284,7 @@ async def test_non_awaited_async_forward_entry_setups(
 
     async def mock_setup_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock setting up entry."""
         # Call async_forward_entry_setups without awaiting it
         # This is not allowed and will raise a warning
@@ -8394,15 +10292,12 @@ async def test_non_awaited_async_forward_entry_setups(
         task = create_eager_task(
             hass.config_entries.async_forward_entry_setups(entry, ["light"])
         )
-        return True
 
     async def mock_unload_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock unloading an entry."""
-        result = await hass.config_entries.async_unload_platforms(entry, ["light"])
-        assert result
-        return result
+        await hass.config_entries.async_unload_platforms_or_raise(entry, ["light"])
 
     mock_remove_entry = AsyncMock(return_value=None)
 
@@ -8436,15 +10331,62 @@ async def test_non_awaited_async_forward_entry_setups(
     await hass.async_block_till_done()
     forward_event.set()
     await hass.async_block_till_done()
-    await task
 
-    assert (
-        "Detected code that calls async_forward_entry_setups for integration "
-        "test with title: Mock Title and entry_id: test2, during setup without "
+    message = (
+        "Detected code that calls async_forward_entry_setups during setup for "
+        "integration test with title: Mock Title and entry_id: test2, without "
         "awaiting async_forward_entry_setups, which can cause the setup lock "
-        "to be released before the setup is done. This will stop working in "
-        "Home Assistant 2025.1, please report this issue"
-    ) in caplog.text
+        "to be released before the setup is done"
+    )
+    with pytest.raises(HomeAssistantError, match=message):
+        await task
+
+
+async def test_concurrent_async_forward_entry_setups_after_setup(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+) -> None:
+    """Test concurrent async_forward_entry_setups calls after setup."""
+    forward_event = asyncio.Event()
+
+    async def mock_setup_entry_platform(
+        hass: HomeAssistant,
+        entry: config_entries.ConfigEntry,
+        async_add_entities: AddConfigEntryEntitiesCallback,
+    ) -> None:
+        """Mock setting up platform."""
+        await forward_event.wait()
+
+    mock_integration(
+        hass, MockModule("test", async_setup_entry=AsyncMock(return_value=None))
+    )
+    mock_platform(
+        hass, "test.light", MockPlatform(async_setup_entry=mock_setup_entry_platform)
+    )
+    mock_platform(
+        hass, "test.switch", MockPlatform(async_setup_entry=mock_setup_entry_platform)
+    )
+    mock_platform(hass, "test.config_flow", None)
+
+    entry = MockConfigEntry(domain="test", entry_id="test2")
+    entry.add_to_manager(manager)
+
+    await manager.async_setup(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+
+    # The second forward finds the setup lock held by the first one
+    light_task = create_eager_task(
+        hass.config_entries.async_forward_entry_setups(entry, ["light"])
+    )
+    switch_task = create_eager_task(
+        hass.config_entries.async_forward_entry_setups(entry, ["switch"])
+    )
+    await hass.async_block_till_done()
+    forward_event.set()
+
+    await light_task
+    await switch_task
+    assert hass.config.components >= {"test.light", "test.switch"}
 
 
 async def test_config_entry_unloaded_during_platform_setup(
@@ -8457,7 +10399,7 @@ async def test_config_entry_unloaded_during_platform_setup(
 
     async def mock_setup_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock setting up entry."""
 
         # Call async_forward_entry_setup in a non-tracked task
@@ -8469,15 +10411,12 @@ async def test_config_entry_unloaded_during_platform_setup(
             )
 
         hass.loop.call_soon(_late_setup)
-        return True
 
     async def mock_unload_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock unloading an entry."""
-        result = await hass.config_entries.async_unload_platforms(entry, ["light"])
-        assert result
-        return result
+        await hass.config_entries.async_unload_platforms_or_raise(entry, ["light"])
 
     mock_remove_entry = AsyncMock(return_value=None)
 
@@ -8532,7 +10471,7 @@ async def test_config_entry_late_platform_setup(
 
     async def mock_setup_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock setting up entry."""
 
         # Call async_forward_entry_setup in a non-tracked task
@@ -8544,15 +10483,12 @@ async def test_config_entry_late_platform_setup(
             )
 
         hass.loop.call_soon(_late_setup)
-        return True
 
     async def mock_unload_entry(
         hass: HomeAssistant, entry: config_entries.ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Mock unloading an entry."""
-        result = await hass.config_entries.async_unload_platforms(entry, ["light"])
-        assert result
-        return result
+        await hass.config_entries.async_unload_platforms_or_raise(entry, ["light"])
 
     mock_remove_entry = AsyncMock(return_value=None)
 
@@ -8661,6 +10597,145 @@ async def test_migration_from_1_2(
     }
 
 
+@pytest.mark.parametrize("load_registries", [False])
+async def test_migrated_custom_integration_domain(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test entries of a taken over custom integration load as the built-in one."""
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {
+            "entries": [
+                {
+                    "created_at": "1970-01-01T00:00:00+00:00",
+                    "data": {"token": "abc123"},
+                    "disabled_by": None,
+                    "discovery_keys": {},
+                    "domain": "hacs",
+                    "entry_id": "0a8bd02d0d58c7debf5daf7941c9afe2",
+                    "minor_version": 1,
+                    "modified_at": "1970-01-01T00:00:00+00:00",
+                    "options": {"country": "ALL"},
+                    "pref_disable_new_entities": False,
+                    "pref_disable_polling": False,
+                    "source": "user",
+                    "subentries": {},
+                    "title": "HACS",
+                    "unique_id": "12345",
+                    "version": 1,
+                },
+            ]
+        },
+    }
+
+    manager = config_entries.ConfigEntries(hass, {})
+    await manager.async_initialize()
+
+    entry = manager.async_get_entry("0a8bd02d0d58c7debf5daf7941c9afe2")
+    assert entry is not None
+    assert entry.domain == "marketplace"
+    assert entry.data == {"token": "abc123"}
+    assert entry.options == {"country": "ALL"}
+    assert entry.title == "HACS"
+    assert entry.unique_id == "12345"
+    assert manager.async_domains() == ["marketplace"]
+
+    assert "Migrated config entries of 'hacs' to 'marketplace'" in caplog.text
+
+    await flush_store(manager._store)
+    assert hass_storage[config_entries.STORAGE_KEY]["data"]["entries"][0]["domain"] == (
+        "marketplace"
+    )
+
+
+@pytest.mark.parametrize("load_registries", [False])
+@pytest.mark.parametrize("mode", ["recovery_mode", "safe_mode"])
+async def test_migrated_custom_integration_domain_recovery_mode(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    mode: str,
+) -> None:
+    """Test recovery and safe mode leave the entries of a taken over integration."""
+    setattr(hass.config, mode, True)
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {
+            "entries": [
+                {
+                    "created_at": "1970-01-01T00:00:00+00:00",
+                    "data": {"token": "abc123"},
+                    "disabled_by": None,
+                    "discovery_keys": {},
+                    "domain": "hacs",
+                    "entry_id": "0a8bd02d0d58c7debf5daf7941c9afe2",
+                    "minor_version": 1,
+                    "modified_at": "1970-01-01T00:00:00+00:00",
+                    "options": {},
+                    "pref_disable_new_entities": False,
+                    "pref_disable_polling": False,
+                    "source": "user",
+                    "subentries": {},
+                    "title": "HACS",
+                    "unique_id": "12345",
+                    "version": 1,
+                },
+            ]
+        },
+    }
+
+    manager = config_entries.ConfigEntries(hass, {})
+    await manager.async_initialize()
+
+    assert manager.async_domains() == ["hacs"]
+    assert "Migrated config entries" not in caplog.text
+
+
+@pytest.mark.parametrize("load_registries", [False])
+async def test_domain_not_migrated(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test entries of an integration that was not taken over are untouched."""
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {
+            "entries": [
+                {
+                    "created_at": "1970-01-01T00:00:00+00:00",
+                    "data": {},
+                    "disabled_by": None,
+                    "discovery_keys": {},
+                    "domain": "sun",
+                    "entry_id": "0a8bd02d0d58c7debf5daf7941c9afe2",
+                    "minor_version": 1,
+                    "modified_at": "1970-01-01T00:00:00+00:00",
+                    "options": {},
+                    "pref_disable_new_entities": False,
+                    "pref_disable_polling": False,
+                    "source": "import",
+                    "subentries": {},
+                    "title": "Sun",
+                    "unique_id": None,
+                    "version": 1,
+                },
+            ]
+        },
+    }
+
+    manager = config_entries.ConfigEntries(hass, {})
+    await manager.async_initialize()
+
+    assert manager.async_domains() == ["sun"]
+    assert "Migrated config entries" not in caplog.text
+
+
 async def test_async_loaded_entries(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
@@ -8675,8 +10750,8 @@ async def test_async_loaded_entries(
     entry3.add_to_hass(hass)
 
     mock_setup = AsyncMock(return_value=True)
-    mock_setup_entry = AsyncMock(return_value=True)
-    mock_unload_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
+    mock_unload_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -8736,7 +10811,7 @@ async def test_async_has_matching_discovery_flow(
             context={"source": config_entries.SOURCE_HOMEKIT},
             data={"properties": {"id": "aa:bb:cc:dd:ee:ff"}},
         )
-    assert result["type"] == data_entry_flow.FlowResultType.SHOW_PROGRESS
+    assert result["type"] is data_entry_flow.FlowResultType.SHOW_PROGRESS
     assert result["progress_action"] == "task_one"
     assert len(manager.flow.async_progress()) == 1
     assert len(manager.flow.async_progress_by_handler("test")) == 1
@@ -9244,7 +11319,7 @@ async def test_abort_if_unique_id_mismatch(
     )
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
@@ -9356,7 +11431,7 @@ async def test_create_entry_reauth_reconfigure_fails(
     )
     entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
@@ -9441,7 +11516,7 @@ async def test_unique_id_collision_issues(
     """Test issue registry issues are created and remove on unique id collision."""
     assert len(issue_registry.issues) == 0
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
     for i in range(3):
         mock_integration(
             hass, MockModule(f"test{i + 1}", async_setup_entry=mock_setup_entry)
@@ -9517,6 +11592,455 @@ async def test_unique_id_collision_issues(
     assert not issue_registry.issues
 
 
+async def test_unique_id_collision_issue_keeps_ignore(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an ignored unique id collision issue is kept while the collision persists."""
+    issue_id = "config_entry_unique_id_collision_test1_not_unique"
+    mock_integration(
+        hass, MockModule("test1", async_setup_entry=AsyncMock(return_value=None))
+    )
+    mock_platform(hass, "test1.config_flow", None)
+    entries = [
+        MockConfigEntry(domain="test1", unique_id="not_unique") for _ in range(3)
+    ]
+    for entry in entries:
+        await manager.async_add(entry)
+    ir.async_ignore_issue(hass, HOMEASSISTANT_DOMAIN, issue_id, True)
+    events = async_capture_events(hass, ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED)
+
+    await manager.async_remove(entries[0].entry_id)
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.dismissed_version is not None
+    # The issue is updated with the new entry count, not removed and created again
+    assert [event.data["action"] for event in events] == ["update"]
+
+    await manager.async_remove(entries[1].entry_id)
+
+    assert not issue_registry.issues
+
+
+def _stored_entry(
+    entry_id: str,
+    domain: str,
+    unique_id: str | None,
+    *,
+    disabled_by: str | None = None,
+    modified_at: str = "1970-01-01T00:00:00+00:00",
+    source: str = "user",
+) -> dict[str, Any]:
+    """Return a config entry as it is stored."""
+    return {
+        "created_at": "1970-01-01T00:00:00+00:00",
+        "data": {"host": entry_id},
+        "disabled_by": disabled_by,
+        "discovery_keys": {},
+        "domain": domain,
+        "entry_id": entry_id,
+        "minor_version": 1,
+        "modified_at": modified_at,
+        "options": {},
+        "pref_disable_new_entities": False,
+        "pref_disable_polling": False,
+        "source": source,
+        "subentries": {},
+        "title": f"Title {entry_id}",
+        "unique_id": unique_id,
+        "version": 1,
+    }
+
+
+def _removed_entries(remove_entry: AsyncMock) -> list[tuple[str, str, dict[str, Any]]]:
+    """Return entry_id, domain and data of entries passed to async_remove_entry."""
+    return [
+        (call.args[1].entry_id, call.args[1].domain, dict(call.args[1].data))
+        for call in remove_entry.call_args_list
+    ]
+
+
+@pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
+async def test_load_unique_id_collisions(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test only the highest ranked stored entry with a unique_id is loaded."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    remove_entry = AsyncMock()
+    failing_remove_entry = AsyncMock(side_effect=Exception("Boom"))
+    for domain in ("test", "test2", "test3", "test5", "marketplace"):
+        mock_integration(hass, MockModule(domain, async_remove_entry=remove_entry))
+    mock_integration(hass, MockModule("test4", async_remove_entry=failing_remove_entry))
+    ignore = config_entries.SOURCE_IGNORE
+    stored_entries = [
+        _stored_entry("a1", "test", "uid"),
+        _stored_entry("b1", "test", None),
+        # Equally ranked, the last stored entry is kept
+        _stored_entry("a2", "test", "uid"),
+        _stored_entry("b2", "test", None),
+        # Same unique_id in another domain is not a collision
+        _stored_entry("c1", "test2", "uid"),
+        _stored_entry("a3", "test", "uid", source=ignore),
+        _stored_entry("d1", "test3", "uid", source=ignore),
+        _stored_entry("d2", "test3", "uid", source=ignore),
+        # An entry which is not ignored replaces an ignored entry stored before it
+        _stored_entry("d3", "test3", "uid"),
+        _stored_entry("d4", "test3", "uid"),
+        # An enabled entry replaces a disabled entry
+        _stored_entry("f1", "test4", "uid", disabled_by="user"),
+        _stored_entry("f2", "test4", "uid"),
+        # A more recently modified entry replaces an older entry
+        _stored_entry("g1", "test5", "uid"),
+        _stored_entry("g2", "test5", "uid", modified_at="2026-01-01T00:00:00+00:00"),
+        # An entry of a taken over custom integration collides after migration
+        _stored_entry(
+            "e1", "marketplace", "12345", modified_at="2026-01-01T00:00:00+00:00"
+        ),
+        _stored_entry("e2", "hacs", "12345"),
+    ]
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {"entries": deepcopy(stored_entries)},
+    }
+
+    manager = config_entries.ConfigEntries(hass, {})
+    await manager.async_initialize()
+    await hass.async_block_till_done()
+
+    loaded_entry_ids = ["b1", "a2", "b2", "c1", "d4", "f2", "g2", "e1"]
+    assert manager.async_entry_ids() == loaded_entry_ids
+    for domain, unique_id, entry_id in (
+        ("test", "uid", "a2"),
+        ("test3", "uid", "d4"),
+        ("test4", "uid", "f2"),
+        ("test5", "uid", "g2"),
+        ("marketplace", "12345", "e1"),
+    ):
+        entry = manager.async_entry_for_domain_unique_id(domain, unique_id)
+        assert entry.entry_id == entry_id
+
+    backup_path = (
+        tmp_path / ".storage" / "core.config_entries.unique_id_collisions."
+        "20261103123456.json"
+    )
+    removed = [
+        ("a1", "a2", "test", "uid"),
+        ("a3", "a2", "test", "uid"),
+        # The entry finally kept is named
+        ("d1", "d4", "test3", "uid"),
+        ("d2", "d4", "test3", "uid"),
+        ("d3", "d4", "test3", "uid"),
+        ("f1", "f2", "test4", "uid"),
+        ("g1", "g2", "test5", "uid"),
+        ("e2", "e1", "marketplace", "12345"),
+    ]
+    stored_by_id = {entry["entry_id"]: entry for entry in stored_entries}
+    assert json_loads(backup_path.read_text()) == {
+        "entries": [stored_by_id[entry_id] for entry_id, *_ in removed]
+    }
+    assert backup_path.stat().st_mode & 0o777 == 0o600
+
+    # The integration removes discarded entries which are not ignored, an
+    # exception is logged and does not stop the removal
+    assert _removed_entries(remove_entry) == [
+        ("a1", "test", {"host": "a1"}),
+        ("d3", "test3", {"host": "d3"}),
+        ("g1", "test5", {"host": "g1"}),
+        ("e2", "marketplace", {"host": "e2"}),
+    ]
+    assert _removed_entries(failing_remove_entry) == [("f1", "test4", {"host": "f1"})]
+    assert "Error calling entry remove callback Title f1 for test4" in caplog.text
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if "has the same unique id" in record.message
+    ] == [
+        f"Config entry 'Title {entry_id}' ({entry_id}) of integration {domain} was "
+        f"removed because config entry 'Title {kept}' ({kept}) has the same unique "
+        f"id '{unique_id}'. It was backed up to {backup_path}"
+        for entry_id, kept, domain, unique_id in removed
+    ]
+
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, "config_entry_unique_id_collisions_removed_20261103123456"
+    )
+    assert issue is not None
+    assert issue.is_fixable
+    assert issue.is_persistent
+    assert issue.translation_key == "config_entry_unique_id_collisions_removed"
+    assert issue.translation_placeholders == {
+        "backup_path": str(backup_path),
+        "entries": "\n".join(
+            f"- 'Title {entry_id}' ({domain})" for entry_id, _, domain, _ in removed
+        ),
+    }
+
+    await flush_store(manager._store)
+    assert [
+        entry["entry_id"]
+        for entry in hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    ] == loaded_entry_ids
+
+
+async def test_load_unique_id_collisions_backup_fails(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test colliding entries are kept in storage when they can't be backed up."""
+    # There is no .storage directory to write the backup to
+    hass.config.config_dir = str(tmp_path)
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    stored_entries = [
+        _stored_entry("a1", "test", "uid"),
+        _stored_entry("a2", "test", "uid"),
+    ]
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {"entries": deepcopy(stored_entries)},
+    }
+
+    manager = config_entries.ConfigEntries(hass, {})
+    await manager.async_initialize()
+    await hass.async_block_till_done()
+
+    assert manager.async_entry_ids() == ["a2"]
+    assert (
+        "Config entry 'Title a1' (a1) of integration test was not loaded because "
+        "config entry 'Title a2' (a2) has the same unique id 'uid'. It could not be "
+        "backed up to"
+    ) in caplog.text
+    # The log tells why the backup failed
+    assert "and is kept in storage: Saving file " in caplog.text
+    assert not issue_registry.issues
+    remove_entry.assert_not_called()
+
+    # A later save keeps the entry which was not loaded
+    manager.async_update_entry(manager.async_get_entry("a2"), title="New title")
+    await flush_store(manager._store)
+    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a1", "a2"]
+    assert saved_entries[0] == stored_entries[0]
+    assert saved_entries[1]["title"] == "New title"
+
+    # The same entry is kept when the removal is retried
+    restarted_manager = config_entries.ConfigEntries(hass, {})
+    await restarted_manager.async_initialize()
+    await hass.async_block_till_done()
+    assert restarted_manager.async_entry_ids() == ["a2"]
+
+
+@pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
+async def test_load_unique_id_collisions_finish_at_started(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test colliding entries are backed up and removed once started."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    # Registry entries are created through config entries known to hass
+    registry_entries = {}
+    for entry_id in ("a1", "a2"):
+        mock_entry = MockConfigEntry(domain="test", entry_id=entry_id)
+        mock_entry.add_to_hass(hass)
+        device = device_registry.async_get_or_create(
+            config_entry_id=entry_id, identifiers={("test", entry_id)}
+        )
+        registry_entries[entry_id] = (
+            device.id,
+            entity_registry.async_get_or_create(
+                "sensor",
+                "test",
+                f"{entry_id}_device",
+                config_entry=mock_entry,
+                device_id=device.id,
+            ).entity_id,
+            entity_registry.async_get_or_create(
+                "sensor", "test", f"{entry_id}_no_device", config_entry=mock_entry
+            ).entity_id,
+        )
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {
+            "entries": [
+                _stored_entry("a1", "test", "uid"),
+                _stored_entry("a2", "test", "uid"),
+            ]
+        },
+    }
+    issue_id = "config_entry_unique_id_collisions_removed_20261103123456"
+
+    backup_path = (
+        tmp_path / ".storage" / "core.config_entries.unique_id_collisions."
+        "20261103123456.json"
+    )
+
+    hass.set_state(CoreState.not_running)
+    manager = config_entries.ConfigEntries(hass, {})
+    await manager.async_initialize()
+    await hass.async_block_till_done()
+
+    # Loading without starting, like the check_config script, changes nothing
+    assert manager.async_entry_ids() == ["a2"]
+    assert not backup_path.exists()
+    assert "has the same unique id" not in caplog.text
+    assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id) is None
+    remove_entry.assert_not_called()
+    for device_id, *entity_ids in registry_entries.values():
+        assert device_registry.async_get(device_id) is not None
+        for entity_id in entity_ids:
+            assert entity_registry.async_get(entity_id) is not None
+
+    # A save before start keeps the removed entry in the store
+    manager.async_update_entry(manager.async_get_entry("a2"), title="New title")
+    await flush_store(manager._store)
+    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a1", "a2"]
+    assert saved_entries[0] == _stored_entry("a1", "test", "uid")
+
+    # Nothing is removed while starting
+    hass.set_state(CoreState.starting)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    await hass.async_block_till_done()
+    assert not backup_path.exists()
+    assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id) is None
+    remove_entry.assert_not_called()
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    assert json_loads(backup_path.read_text()) == {
+        "entries": [_stored_entry("a1", "test", "uid")]
+    }
+    assert "Config entry 'Title a1' (a1) of integration test was removed" in (
+        caplog.text
+    )
+    assert _removed_entries(remove_entry) == [("a1", "test", {"host": "a1"})]
+    assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id)
+    device_id, *entity_ids = registry_entries["a2"]
+    assert device_registry.async_get(device_id) is not None
+    for entity_id in entity_ids:
+        assert entity_registry.async_get(entity_id) is not None
+    device_id, *entity_ids = registry_entries["a1"]
+    assert device_registry.async_get(device_id) is None
+    for entity_id in entity_ids:
+        assert entity_registry.async_get(entity_id) is None
+
+    await flush_store(manager._store)
+    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a2"]
+
+
+@pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
+async def test_load_unique_id_collisions_integration_import_fails(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test colliding entries are removed when an integration can't be imported."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    broken_integration = mock_integration(hass, MockModule("broken"))
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {
+            "entries": [
+                _stored_entry("a1", "broken", "uid"),
+                _stored_entry("a2", "broken", "uid"),
+                _stored_entry("b1", "test", "uid"),
+                _stored_entry("b2", "test", "uid"),
+            ]
+        },
+    }
+
+    manager = config_entries.ConfigEntries(hass, {})
+    with patch.object(
+        broken_integration, "async_get_component", side_effect=ImportError("Boom")
+    ):
+        await manager.async_initialize()
+        await hass.async_block_till_done()
+
+    assert (
+        "Error removing config entry 'Title a1' (a1) of integration broken"
+    ) in caplog.text
+    assert _removed_entries(remove_entry) == [("b1", "test", {"host": "b1"})]
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, "config_entry_unique_id_collisions_removed_20261103123456"
+    )
+    await flush_store(manager._store)
+    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a2", "b2"]
+
+
+@pytest.mark.parametrize("mode", ["recovery_mode", "safe_mode"])
+async def test_load_unique_id_collisions_recovery_mode(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+    mode: str,
+) -> None:
+    """Test recovery and safe mode load colliding entries and leave the store."""
+    setattr(hass.config, mode, True)
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {
+            "entries": [
+                _stored_entry("a1", "test", "uid"),
+                _stored_entry("a2", "test", "uid"),
+            ]
+        },
+    }
+
+    manager = config_entries.ConfigEntries(hass, {})
+    await manager.async_initialize()
+    await hass.async_block_till_done()
+
+    assert manager.async_entry_ids() == ["a1", "a2"]
+    assert not list((tmp_path / ".storage").iterdir())
+    assert "has the same unique id" not in caplog.text
+    assert not [
+        issue_id
+        for _, issue_id in issue_registry.issues
+        if issue_id.startswith("config_entry_unique_id_collisions_removed")
+    ]
+    remove_entry.assert_not_called()
+
+
 async def test_context_no_leak(hass: HomeAssistant) -> None:
     """Test ensure that config entry context does not leak.
 
@@ -9526,7 +12050,7 @@ async def test_context_no_leak(hass: HomeAssistant) -> None:
     connected_future = asyncio.Future()
     bg_tasks = []
 
-    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setup entry."""
 
         async def _async_set_runtime_data():
@@ -9536,11 +12060,8 @@ async def test_context_no_leak(hass: HomeAssistant) -> None:
 
         bg_tasks.append(hass.loop.create_task(_async_set_runtime_data()))
 
-        return True
-
-    async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock unload entry."""
-        return True
 
     mock_integration(
         hass,
@@ -9593,7 +12114,7 @@ async def test_options_flow_config_entry(
     original_entry = MockConfigEntry(domain="test", data={})
     original_entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule("test", async_setup_entry=mock_setup_entry))
     mock_platform(hass, "test.config_flow", None)
@@ -9698,7 +12219,10 @@ async def test_options_flow_config_entry(
             1,
             pytest.raises(
                 ValueError,
-                match="Config entry update listeners should not be used with OptionsFlowWithReload",
+                match=(
+                    "Config entry update listeners should not"
+                    " be used with OptionsFlowWithReload"
+                ),
             ),
             0,
         ),
@@ -9718,13 +12242,12 @@ async def test_options_flow_automatic_reload(
     )
     original_entry.add_to_hass(hass)
 
-    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Mock setup entry."""
         for _ in range(number_of_update_listeners):
             entry.add_update_listener(Mock())
-        return True
 
-    unload_entry_mock = AsyncMock(return_value=True)
+    unload_entry_mock = AsyncMock(return_value=None)
 
     mock_integration(
         hass,
@@ -9755,7 +12278,7 @@ async def test_options_flow_automatic_reload(
                     if user_input is not None:
                         return self.async_create_entry(data=user_input)
                     return self.async_show_form(
-                        step_id="init", data_schema=vol.Schema({"test": str})
+                        step_id="init", data_schema=probatio.Schema({"test": str})
                     )
 
             return _OptionsFlow()
@@ -9782,7 +12305,7 @@ async def test_options_flow_set_config_entry_fails(
     original_entry = MockConfigEntry(domain="my_integration", data={})
     original_entry.add_to_hass(hass)
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(
         hass, MockModule("my_integration", async_setup_entry=mock_setup_entry)
@@ -9838,7 +12361,7 @@ async def test_add_description_placeholder_automatically(
     hass: HomeAssistant,
     manager: config_entries.ConfigEntries,
 ) -> None:
-    """Test entry title is added automatically to reauth flows description placeholder."""
+    """Test entry title is added to reauth flow placeholders."""
 
     entry = MockConfigEntry(title="test_title", domain="test")
 
@@ -9862,7 +12385,7 @@ async def test_add_description_placeholder_automatically_not_overwrites(
     hass: HomeAssistant,
     manager: config_entries.ConfigEntries,
 ) -> None:
-    """Test entry title is not added automatically to reauth flows when custom name exist."""
+    """Test entry title not added to reauth when custom name exist."""
 
     entry = MockConfigEntry(title="test_title", domain="test2")
 
@@ -9887,7 +12410,6 @@ async def test_add_description_placeholder_automatically_not_overwrites(
     [
         ("some_integration", config_entries.SOURCE_USER, True),
         ("some_integration", config_entries.SOURCE_IGNORE, False),
-        ("mobile_app", config_entries.SOURCE_USER, False),
     ],
 )
 async def test_create_entry_existing_unique_id(
@@ -9910,7 +12432,7 @@ async def test_create_entry_existing_unique_id(
 
     assert len(hass.config_entries.async_entries(domain)) == 1
 
-    mock_setup_entry = AsyncMock(return_value=True)
+    mock_setup_entry = AsyncMock(return_value=None)
 
     mock_integration(hass, MockModule(domain, async_setup_entry=mock_setup_entry))
     mock_platform(hass, f"{domain}.config_flow", None)
@@ -9943,6 +12465,52 @@ async def test_create_entry_existing_unique_id(
         "working in Home Assistant 2026.3, please create a bug report at https:"
     )
     assert (log_text in caplog.text) == expected_log
+
+
+class _ConfirmOnlyFlow(config_entries.ConfigFlow):
+    """Test flow calling the deprecated _set_confirm_only."""
+
+    VERSION = 1
+
+    async def async_step_user(self, user_input=None):
+        """Test user step."""
+        self._set_confirm_only()
+        return self.async_show_form(step_id="user")
+
+
+async def test_set_confirm_only_core_integration(hass: HomeAssistant) -> None:
+    """Test _set_confirm_only raises for core integrations."""
+    mock_integration(hass, MockModule("comp"))
+    mock_platform(hass, "comp.config_flow", None)
+
+    with (
+        mock_config_flow("comp", _ConfirmOnlyFlow),
+        pytest.raises(
+            RuntimeError,
+            match="calls _set_confirm_only, which is deprecated and has no effect",
+        ),
+    ):
+        await hass.config_entries.flow.async_init(
+            "comp", context={"source": config_entries.SOURCE_USER}
+        )
+
+
+async def test_set_confirm_only_custom_integration(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test _set_confirm_only is a silent no-op for custom integrations."""
+    mock_integration(hass, MockModule("comp"), built_in=False)
+    mock_platform(hass, "comp.config_flow", None)
+
+    with mock_config_flow("comp", _ConfirmOnlyFlow):
+        result = await hass.config_entries.flow.async_init(
+            "comp", context={"source": config_entries.SOURCE_USER}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    flow = hass.config_entries.flow.async_get(result["flow_id"])
+    assert "confirm_only" not in flow["context"]
+    assert "_set_confirm_only" not in caplog.text
 
 
 async def test_async_update_title_placeholders(hass: HomeAssistant) -> None:
@@ -10016,6 +12584,32 @@ async def test_async_update_title_placeholders(hass: HomeAssistant) -> None:
         assert len(events) == 2
 
 
+async def test_flow_first_step_exception_removes_flow_from_in_progress(
+    hass: HomeAssistant,
+) -> None:
+    """Test an exception in the first step removes the flow from in progress."""
+    mock_integration(hass, MockModule("comp"))
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 1
+
+        async def async_step_user(
+            self, user_input: dict[str, Any] | None = None
+        ) -> config_entries.ConfigFlowResult:
+            """Fail in the first step."""
+            raise ValueError("Boom")
+
+    with mock_config_flow("comp", TestFlow), pytest.raises(ValueError, match="Boom"):
+        await hass.config_entries.flow.async_init(
+            "comp", context={"source": config_entries.SOURCE_USER}
+        )
+
+    assert hass.config_entries.flow.async_progress(include_uninitialized=True) == []
+
+
 async def test_config_flow_abort_with_next_flow(hass: HomeAssistant) -> None:
     """Test that ConfigFlow.async_abort() can include next_flow parameter."""
 
@@ -10059,7 +12653,7 @@ async def test_config_flow_abort_with_next_flow(hass: HomeAssistant) -> None:
             "test", context={"source": config_entries.SOURCE_USER}
         )
 
-    assert result["type"] == data_entry_flow.FlowResultType.ABORT
+    assert result["type"] is data_entry_flow.FlowResultType.ABORT
     assert result["reason"] == "provision_successful"
     assert "next_flow" in result
     assert result["next_flow"][0] == config_entries.FlowType.CONFIG_FLOW
@@ -10163,7 +12757,7 @@ async def test_config_flow_create_entry_with_next_flow(hass: HomeAssistant) -> N
             )
 
     mock_integration(
-        hass, MockModule("test", async_setup_entry=AsyncMock(return_value=True))
+        hass, MockModule("test", async_setup_entry=AsyncMock(return_value=None))
     )
     mock_platform(hass, "test.config_flow", None)
     mock_integration(hass, MockModule("test2"))
@@ -10177,7 +12771,7 @@ async def test_config_flow_create_entry_with_next_flow(hass: HomeAssistant) -> N
             "test", context={"source": config_entries.SOURCE_USER}
         )
 
-    assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
     assert result["title"] == "Test Entry"
     assert "next_flow" in result
     assert result["next_flow"][0] == config_entries.FlowType.CONFIG_FLOW
@@ -10193,10 +12787,9 @@ async def test_canceled_exceptions_are_propagated(
     start = asyncio.Event()
     abort = asyncio.Event()
 
-    async def _setup(_: HomeAssistant, __: ConfigEntry) -> bool:
+    async def _setup(_: HomeAssistant, __: ConfigEntry) -> None:
         start.set()
         await abort.wait()
-        return True
 
     mock_integration(hass, MockModule("test", async_setup_entry=_setup))
     mock_platform(hass, "test.config_flow", None)
@@ -10220,7 +12813,7 @@ async def test_discovery_flow_dismiss_protected_on_configure(
     """Test that discovery flows are marked dismiss protected when user configures."""
     mock_integration(
         hass,
-        MockModule("comp", async_setup_entry=AsyncMock(return_value=True)),
+        MockModule("comp", async_setup_entry=AsyncMock(return_value=None)),
     )
     mock_platform(hass, "comp.config_flow", None)
 
@@ -10253,7 +12846,7 @@ async def test_discovery_flow_dismiss_protected_on_configure(
                 type="_tcp.local.",
             ),
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
         assert result["step_id"] == "confirm"
 
         # Before user interaction, dismiss_protected should not be set
@@ -10262,7 +12855,7 @@ async def test_discovery_flow_dismiss_protected_on_configure(
 
         # User configures the flow
         result = await manager.flow.async_configure(result["flow_id"])
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         # After user interaction, dismiss_protected should be set
         context = _get_flow_context(manager, result["flow_id"])
@@ -10272,7 +12865,74 @@ async def test_discovery_flow_dismiss_protected_on_configure(
         result = await manager.flow.async_configure(
             result["flow_id"], user_input={"fake": "data"}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+        assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+
+
+async def test_async_dismiss_discovery_flows(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+) -> None:
+    """Test dismissing discovery flows skips the ones the user is working through."""
+    mock_integration(
+        hass,
+        MockModule("comp", async_setup_entry=AsyncMock(return_value=None)),
+    )
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        VERSION = 1
+
+        async def async_step_zeroconf(self, discovery_info):
+            """Test zeroconf step."""
+            return self.async_show_form(step_id="confirm")
+
+        async def async_step_confirm(self, user_input=None):
+            """Test confirm step."""
+            return self.async_show_form(step_id="confirm")
+
+    def _service_info(name: str) -> ZeroconfServiceInfo:
+        return ZeroconfServiceInfo(
+            ip_address=ip_address("192.168.1.1"),
+            ip_addresses=[ip_address("192.168.1.1")],
+            hostname="test.local.",
+            name=name,
+            port=80,
+            properties={},
+            type="_tcp.local.",
+        )
+
+    with mock_config_flow("comp", TestFlow):
+        untouched = await manager.flow.async_init(
+            "comp",
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=_service_info("other._tcp.local."),
+        )
+        # Matches, and the user has not touched it, so this is the one dismissed
+        await manager.flow.async_init(
+            "comp",
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=_service_info("test._tcp.local."),
+        )
+        pairing = await manager.flow.async_init(
+            "comp",
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=_service_info("test._tcp.local."),
+        )
+        # Interacting with a flow protects it from being dismissed
+        await manager.flow.async_configure(pairing["flow_id"])
+        assert _get_flow_context(manager, pairing["flow_id"])["dismiss_protected"]
+
+        manager.flow.async_dismiss_discovery_flows(
+            ZeroconfServiceInfo,
+            lambda service_info: service_info.name == "test._tcp.local.",
+        )
+
+    assert {flow["flow_id"] for flow in manager.flow.async_progress()} == {
+        untouched["flow_id"],
+        pairing["flow_id"],
+    }
 
 
 async def test_user_flow_not_dismiss_protected_on_configure(
@@ -10282,7 +12942,7 @@ async def test_user_flow_not_dismiss_protected_on_configure(
     """Test that user flows are not marked dismiss protected when configured."""
     mock_integration(
         hass,
-        MockModule("comp", async_setup_entry=AsyncMock(return_value=True)),
+        MockModule("comp", async_setup_entry=AsyncMock(return_value=None)),
     )
     mock_platform(hass, "comp.config_flow", None)
 
@@ -10307,13 +12967,13 @@ async def test_user_flow_not_dismiss_protected_on_configure(
         result = await manager.flow.async_init(
             "comp", context={"source": config_entries.SOURCE_USER}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         # User configures the flow
         result = await manager.flow.async_configure(
             result["flow_id"], user_input={"fake": "data"}
         )
-        assert result["type"] == data_entry_flow.FlowResultType.FORM
+        assert result["type"] is data_entry_flow.FlowResultType.FORM
 
         # User flows should not be marked as dismiss protected
         context = _get_flow_context(manager, result["flow_id"])
@@ -10325,7 +12985,7 @@ async def test_orphaned_ignored_entries(
     manager: config_entries.ConfigEntries,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test orphaned ignored entries scanner creates a repair issue for missing (custom) integration."""
+    """Test orphaned ignored entries creates repair for missing integration."""
     await hass.config_entries.async_initialize()
     entry = MockConfigEntry(
         domain="ghost_orphan_domain", source=config_entries.SOURCE_IGNORE
@@ -10353,6 +13013,19 @@ async def test_orphaned_ignored_entries(
         "domain": "ghost_orphan_domain",
         "entry_id": entry.entry_id,
     }
+    assert issue.config_entry_id == entry.entry_id
+
+    # The issue is removed with the entry, also when it has been ignored
+    issue_registry.async_ignore(
+        HOMEASSISTANT_DOMAIN, f"orphaned_ignored_entry.{entry.entry_id}", True
+    )
+    await manager.async_remove(entry.entry_id)
+    assert (
+        issue_registry.async_get_issue(
+            HOMEASSISTANT_DOMAIN, f"orphaned_ignored_entry.{entry.entry_id}"
+        )
+        is None
+    )
 
 
 async def test_orphaned_ignored_entries_existing_integration(
@@ -10360,7 +13033,7 @@ async def test_orphaned_ignored_entries_existing_integration(
     manager: config_entries.ConfigEntries,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Just to be very thorough: test no repair issue is created for ignored entry with existing (custom) integration."""
+    """Test no repair issue for ignored entry with existing integration."""
     await hass.config_entries.async_initialize()
 
     # This time we mock we have an actual existing integration
@@ -10448,3 +13121,390 @@ async def test_orphaned_ignored_entries_safe_recovery_mode(
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("unload_result", "state", "translation_domain", "translation_key"),
+    [
+        pytest.param(
+            True, config_entries.ConfigEntryState.NOT_LOADED, None, None, id="ok"
+        ),
+        pytest.param(
+            False,
+            config_entries.ConfigEntryState.FAILED_UNLOAD,
+            HOMEASSISTANT_DOMAIN,
+            "unload_platforms_failed",
+            id="failed",
+        ),
+    ],
+)
+async def test_unload_platforms_or_raise(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    unload_result: bool,
+    state: config_entries.ConfigEntryState,
+    translation_domain: str | None,
+    translation_key: str | None,
+) -> None:
+    """Test async_unload_platforms_or_raise sets the unload state."""
+
+    async def mock_unload_entry(
+        hass: HomeAssistant, entry: config_entries.ConfigEntry
+    ) -> None:
+        """Mock unloading an entry."""
+        await hass.config_entries.async_unload_platforms_or_raise(entry, ["light"])
+
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=mock_unload_entry,
+        ),
+    )
+    mock_platform(hass, "test.config_flow", None)
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    await manager.async_setup(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+
+    with patch.object(
+        manager, "async_forward_entry_unload", return_value=unload_result
+    ) as mock_forward_unload:
+        await manager.async_unload(entry.entry_id)
+
+    mock_forward_unload.assert_called_once_with(entry, "light")
+    assert entry.state is state
+    assert entry.error_reason_translation_domain == translation_domain
+    assert entry.error_reason_translation_key == translation_key
+
+
+async def test_remove_subentry_cleans_registries_before_update_listener(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Update listeners see registry cleanup when a subentry is removed."""
+    entry = MockConfigEntry(
+        domain="test",
+        subentries_data=[
+            config_entries.ConfigSubentryDataWithId(
+                data={},
+                subentry_id="removed",
+                subentry_type="test",
+                title="Removed",
+                unique_id="removed",
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id="removed",
+        identifiers={("test", "removed")},
+    )
+    entity = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "removed",
+        config_entry=entry,
+        config_subentry_id="removed",
+        device_id=device.id,
+    )
+    observed: list[tuple[bool, bool, bool]] = []
+
+    async def listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Capture registry state before the listener yields."""
+        observed.append(
+            (
+                "removed" in entry.subentries,
+                device_registry.async_get(device.id) is not None,
+                entity_registry.async_get(entity.entity_id) is not None,
+            )
+        )
+
+    entry.add_update_listener(listener)
+    assert hass.config_entries.async_remove_subentry(entry, "removed")
+    await hass.async_block_till_done()
+    assert observed == [(False, False, False)]
+
+
+class _Unserializable:
+    """Object which can't be serialized to JSON."""
+
+    def __repr__(self) -> str:
+        return "<Unserializable>"
+
+
+def _add_unserializable_entries(
+    hass: HomeAssistant,
+) -> tuple[MockConfigEntry, MockConfigEntry]:
+    """Add a serializable and an unserializable entry."""
+    good_entry = MockConfigEntry(domain="test", entry_id="good_entry_id")
+    good_entry.add_to_hass(hass)
+    bad_entry = MockConfigEntry(
+        domain="test",
+        entry_id="bad_entry_id",
+        title="Bad entry",
+        data={
+            "password": "very_secret",
+            "delay": timedelta(seconds=5),
+            "nested": [{"value": _Unserializable()}],
+        },
+    )
+    bad_entry.add_to_hass(hass)
+    return good_entry, bad_entry
+
+
+def _stored_entry_ids(hass_storage: dict[str, Any]) -> list[str]:
+    """Return the ids of the stored config entries."""
+    return [
+        entry["entry_id"]
+        for entry in hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    ]
+
+
+UNSERIALIZABLE_BACKUP_NAME = (
+    "core.config_entries.unserializable.20261103123456000000.json"
+)
+UNSERIALIZABLE_ISSUE_ID = "config_entry_unserializable_removed_20261103123456000000"
+
+
+def _expected_unserializable_backup(bad_entry_dict: dict[str, Any]) -> dict[str, Any]:
+    """Return the expected backup of the unserializable entry."""
+    return {
+        "entries": [
+            bad_entry_dict
+            | {
+                "data": {
+                    "password": "very_secret",
+                    "delay": "datetime.timedelta(seconds=5)",
+                    "nested": [{"value": "<Unserializable>"}],
+                }
+            }
+        ]
+    }
+
+
+@pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
+async def test_unserializable_entry_removed(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test an entry which can't be serialized is backed up and removed."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    _, bad_entry = _add_unserializable_entries(hass)
+    bad_entry_dict = bad_entry.as_dict()
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert _removed_entries(remove_entry) == [
+        ("bad_entry_id", "test", dict(bad_entry.data))
+    ]
+
+    backup_path = tmp_path / ".storage" / UNSERIALIZABLE_BACKUP_NAME
+    assert json_loads(backup_path.read_text()) == _expected_unserializable_backup(
+        bad_entry_dict
+    )
+    assert backup_path.stat().st_mode & 0o777 == 0o600
+
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, UNSERIALIZABLE_ISSUE_ID
+    )
+    assert issue is not None
+    assert issue.is_fixable
+    assert issue.is_persistent
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.translation_key == "config_entry_unserializable_removed"
+    assert issue.translation_placeholders == {
+        "backup_path": str(backup_path),
+        "entries": "- 'Bad entry' (test)",
+    }
+
+    assert [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if "Bad entry" in record.getMessage()
+    ] == [
+        (
+            logging.WARNING,
+            "Config entry 'Bad entry' (bad_entry_id) of integration test contains"
+            " data which can't be serialized to JSON: $.data.delay (timedelta),"
+            " $.data.nested[0].value (_Unserializable). It is not saved, it is"
+            f" backed up to {backup_path} and will be removed when Home Assistant"
+            " has started, please create a bug report at https://github.com/"
+            "home-assistant/core/issues?q=is%3Aopen+is%3Aissue+label%3A%22"
+            "integration%3A+test%22",
+        )
+    ]
+    assert "very_secret" not in caplog.text
+
+    await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+
+
+@pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
+async def test_unserializable_entry_removed_when_started(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test an entry left out while starting is backed up at once, removed on started."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    hass.set_state(CoreState.starting)
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    _, bad_entry = _add_unserializable_entries(hass)
+    bad_entry_dict = bad_entry.as_dict()
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+    backup_path = tmp_path / ".storage" / UNSERIALIZABLE_BACKUP_NAME
+    assert json_loads(backup_path.read_text()) == _expected_unserializable_backup(
+        bad_entry_dict
+    )
+    assert hass.config_entries.async_get_entry("bad_entry_id") is bad_entry
+    remove_entry.assert_not_called()
+    assert not issue_registry.issues
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert _removed_entries(remove_entry) == [
+        ("bad_entry_id", "test", dict(bad_entry.data))
+    ]
+    assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, UNSERIALIZABLE_ISSUE_ID)
+
+
+async def test_unserializable_entry_backup_fails(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test an entry which can't be serialized is removed when the backup fails."""
+    # There is no .storage directory to write the backup to
+    hass.config.config_dir = str(tmp_path)
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    _, bad_entry = _add_unserializable_entries(hass)
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert _removed_entries(remove_entry) == [
+        ("bad_entry_id", "test", dict(bad_entry.data))
+    ]
+    assert not issue_registry.issues
+    assert [
+        record.levelno
+        for record in caplog.records
+        if "could not be backed up" in record.getMessage()
+    ] == [logging.ERROR]
+    assert (
+        "Config entry 'Bad entry' (bad_entry_id) of integration test could not be"
+        f" backed up to {tmp_path}/.storage/core.config_entries.unserializable."
+    ) in caplog.text
+    assert ": Saving file " in caplog.text
+    assert "very_secret" not in caplog.text
+
+    await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+
+
+async def test_unserializable_entry_removed_before_started(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test an entry removed before Home Assistant has started is not removed again."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    hass.set_state(CoreState.starting)
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    _add_unserializable_entries(hass)
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+    assert len(list((tmp_path / ".storage").iterdir())) == 1
+
+    await hass.config_entries.async_remove("bad_entry_id")
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert remove_entry.call_count == 1
+    assert not issue_registry.issues
+    await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+
+
+async def test_unserializable_entry_saved_during_removal(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    """Test a save while the entry is being removed doesn't remove it again."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    unload_started = asyncio.Event()
+    finish_unload = asyncio.Event()
+
+    async def _async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        unload_started.set()
+        await finish_unload.wait()
+
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=_async_unload_entry,
+        ),
+    )
+    mock_platform(hass, "test.config_flow", None)
+    _, bad_entry = _add_unserializable_entries(hass)
+    assert await hass.config_entries.async_setup(bad_entry.entry_id)
+
+    with patch.object(
+        hass.config_entries,
+        "_async_remove_unserializable_entries",
+        wraps=hass.config_entries._async_remove_unserializable_entries,
+    ) as remove_unserializable:
+        hass.config_entries._async_schedule_save()
+        await flush_store(hass.config_entries._store)
+        await unload_started.wait()
+
+        hass.config_entries._async_schedule_save()
+        await flush_store(hass.config_entries._store)
+        finish_unload.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert remove_unserializable.call_count == 1
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert caplog.text.count("can't be serialized") == 1
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]

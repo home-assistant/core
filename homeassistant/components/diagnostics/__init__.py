@@ -1,8 +1,6 @@
 """The Diagnostics integration."""
 
-from __future__ import annotations
-
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from http import HTTPStatus
 import json
@@ -10,7 +8,7 @@ import logging
 from typing import Any, Protocol
 
 from aiohttp import web
-import voluptuous as vol
+import probatio
 
 from homeassistant.components import http, websocket_api
 from homeassistant.config_entries import ConfigEntry
@@ -21,7 +19,6 @@ from homeassistant.helpers import (
     integration_platform,
     issue_registry as ir,
 )
-from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.helpers.json import (
     ExtendedJSONEncoder,
     find_paths_unserializable_data,
@@ -38,9 +35,15 @@ from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.json import format_unserializable_data
 
 from .const import DOMAIN, REDACTED, DiagnosticsSubType, DiagnosticsType
-from .util import async_redact_data, entity_entry_as_dict
+from .util import async_redact_data, device_entry_as_dict, entity_entry_as_dict
 
-__all__ = ["REDACTED", "async_redact_data", "entity_entry_as_dict"]
+__all__ = [
+    "DOMAIN",
+    "REDACTED",
+    "async_redact_data",
+    "device_entry_as_dict",
+    "entity_entry_as_dict",
+]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,11 +62,12 @@ class DiagnosticsPlatformData:
     )
     device_diagnostics: (
         Callable[
-            [HomeAssistant, ConfigEntry, DeviceEntry],
+            [HomeAssistant, ConfigEntry, dr.AnyDeviceEntry],
             Coroutine[Any, Any, Mapping[str, Any]],
         ]
         | None
     )
+    issue_keys_to_redact: Iterable[str] | None
 
 
 @dataclass(slots=True)
@@ -91,15 +95,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 class DiagnosticsProtocol(Protocol):
     """Define the format that diagnostics platforms can have."""
 
+    # Keys to redact in the data and translation placeholders of exported issues
+    ISSUE_KEYS_TO_REDACT: Iterable[str]
+
     async def async_get_config_entry_diagnostics(
         self, hass: HomeAssistant, config_entry: ConfigEntry
     ) -> Mapping[str, Any]:
         """Return diagnostics for a config entry."""
 
     async def async_get_device_diagnostics(
-        self, hass: HomeAssistant, config_entry: ConfigEntry, device: DeviceEntry
+        self, hass: HomeAssistant, config_entry: ConfigEntry, device: dr.AnyDeviceEntry
     ) -> Mapping[str, Any]:
-        """Return diagnostics for a device."""
+        """Return diagnostics for a device.
+
+        Only integrations that register child devices can receive a child device.
+        """
 
 
 @callback
@@ -111,11 +121,12 @@ def _register_diagnostics_platform(
     diagnostics_data.platforms[integration_domain] = DiagnosticsPlatformData(
         getattr(platform, "async_get_config_entry_diagnostics", None),
         getattr(platform, "async_get_device_diagnostics", None),
+        getattr(platform, "ISSUE_KEYS_TO_REDACT", None),
     )
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): "diagnostics/list"})
+@websocket_api.websocket_command({probatio.Required("type"): "diagnostics/list"})
 @callback
 def handle_info(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
@@ -138,8 +149,8 @@ def handle_info(
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "diagnostics/get",
-        vol.Required("domain"): str,
+        probatio.Required("type"): "diagnostics/get",
+        probatio.Required("domain"): str,
     }
 )
 @callback
@@ -183,6 +194,30 @@ def async_format_manifest(manifest: Manifest) -> Manifest:
             codeowner.lstrip("@") for codeowner in manifest_copy["codeowners"]
         ]
     return manifest_copy
+
+
+@callback
+def _async_get_issues(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    issue_keys_to_redact: Iterable[str] | None,
+) -> list[dict[str, Any]]:
+    """Return the issues of a config entry, redacted by its diagnostics platform."""
+    data_issues: list[dict[str, Any]] = []
+    for (issue_domain, _), issue in ir.async_get(hass).issues.items():
+        if issue_domain != config_entry.domain:
+            continue
+        if issue.config_entry_id not in (None, config_entry.entry_id):
+            continue
+        issue_data = issue.to_json()
+        if issue_keys_to_redact is not None:
+            for key in ("data", "translation_placeholders"):
+                if key in issue_data:
+                    issue_data[key] = async_redact_data(
+                        issue_data[key], issue_keys_to_redact
+                    )
+        data_issues.append(issue_data)
+    return data_issues
 
 
 async def _async_get_json_file_response(
@@ -245,6 +280,7 @@ class DownloadDiagnosticsView(http.HomeAssistantView):
     extra_urls = ["/api/diagnostics/{d_type}/{d_id}/{sub_type}/{sub_id}"]
     name = "api:diagnostics"
 
+    @http.require_admin
     async def get(
         self,
         request: web.Request,
@@ -279,13 +315,7 @@ class DownloadDiagnosticsView(http.HomeAssistantView):
 
         filename = f"{config_entry.domain}-{config_entry.entry_id}"
 
-        issue_registry = ir.async_get(hass)
-        issues = issue_registry.issues
-        data_issues = [
-            issue_reg.to_json()
-            for issue_id, issue_reg in issues.items()
-            if issue_id[0] == config_entry.domain
-        ]
+        data_issues = _async_get_issues(hass, config_entry, info.issue_keys_to_redact)
 
         if not device_diagnostics:
             # Config entry diagnostics
@@ -302,7 +332,16 @@ class DownloadDiagnosticsView(http.HomeAssistantView):
         if sub_id is None:
             return web.Response(status=HTTPStatus.BAD_REQUEST)
 
-        if (device := dev_reg.async_get(sub_id)) is None:
+        # Reject unknown and composite device which spans multiple config entries and
+        # has no single owner; not supported.
+        if (
+            device := dev_reg.async_get(sub_id, include_composite_devices=False)
+        ) is None:
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+
+        # Reject a device not owned by this config entry; without this a foreign
+        # (possibly child) device would be handed to the integration's handler.
+        if device.config_entry_id != config_entry.entry_id:
             return web.Response(status=HTTPStatus.NOT_FOUND)
 
         filename += f"-{device.name}-{device.id}"
