@@ -6,7 +6,8 @@ from homeassistant.const import Platform
 
 DEVICE_SCAN_INTERVAL = timedelta(hours=1)
 
-# Repeated logins can extend Growatt's lockout, which lasts about 24 hours
+# A 507 can mean a lockout of up to 24 hours, which frequent logins may extend.
+# Growatt doesn't say when it ends, so hourly retries limit logins but still recover.
 RATE_LIMIT_RETRY_AFTER = timedelta(hours=1)
 
 CONF_PLANT_ID = "plant_id"
