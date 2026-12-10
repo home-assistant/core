@@ -707,7 +707,7 @@ class AppleHomeManager:
         # Home Assistant took over before it converted, so Apple Home's rules
         # keep what it shares and picks, as taking over does for the others;
         # what it had paired stays, and what went to another bridge
-        # meanwhile stays there; what the user turned off since stays off
+        # meanwhile stays there; what else Apple Home never shares stays off
         if data.management == MANAGEMENT_AUTO:
             elsewhere = {
                 entity_id
@@ -719,8 +719,11 @@ class AppleHomeManager:
             shared = [
                 entity_id
                 for entity_id in shared
-                if not data.rules.never_matches(entity_id)
-                and (entity_id in paired_set or entity_id not in elsewhere)
+                if entity_id in paired_set
+                or (
+                    entity_id not in elsewhere
+                    and not data.rules.never_shares(entity_id)
+                )
             ]
             data.rules = data.rules.with_always(
                 entity_id
@@ -731,7 +734,7 @@ class AppleHomeManager:
                     {entry.entry_id: shared},
                     self.accessory_entries(),
                 )
-                if not data.rules.never_matches(entity_id)
+                if entity_id in paired_set or not data.rules.never_shares(entity_id)
             )
         data.bridges[entry.entry_id] = shared
         # Saved before the rules, which mark it converted

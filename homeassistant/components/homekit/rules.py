@@ -208,6 +208,15 @@ class Rules:
         """Return if an exception never shares the entity."""
         return self._exceptions.explicitly_excluded(entity_id)
 
+    def never_shares(self, entity_id: str) -> bool:
+        """Return if the exceptions keep the entity off, as the matcher weighs them.
+
+        A named exception wins over a pattern.
+        """
+        return self.names_never(entity_id) or (
+            not self.names_always(entity_id) and self.never_matches(entity_id)
+        )
+
 
 @callback
 def async_state_is_bridgeable(state: State) -> bool:
