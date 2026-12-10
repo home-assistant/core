@@ -21,7 +21,6 @@ from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
     ConfigEntryChange,
-    ConfigEntryState,
     UnknownEntry,
 )
 from homeassistant.const import (
@@ -86,6 +85,7 @@ from .const import (
 from .models import (
     EntryNotCreated,
     HomeKitConfigEntry,
+    HomeKitEntryData,
     entry_config,
     entry_is_accessory,
     loaded_entry_data,
@@ -1127,6 +1127,7 @@ class AppleHomeManager:
             for entry_id in data.bridges
             if hass.config_entries.async_get_entry(entry_id) is None
         ]:
+            _LOGGER.info("Dropping HomeKit bridge %s, as its entry is gone", entry_id)
             self.async_drop_bridge(entry_id)
 
         states = {state.entity_id: state for state in hass.states.async_all()}
@@ -1715,16 +1716,10 @@ class AppleHomeManager:
 
     async def async_aid_storage(self, entry_id: str) -> AccessoryAidStorage:
         """Return the accessory IDs a bridge stores, the ones it runs with if any."""
-        entry: HomeKitConfigEntry | None = self.hass.config_entries.async_get_entry(
-            entry_id
-        )
-        # Also while it unloads, as it saves them as it stops
-        if (
-            entry is not None
-            and entry.state
-            in (ConfigEntryState.LOADED, ConfigEntryState.UNLOAD_IN_PROGRESS)
-            and (aid_storage := entry.runtime_data.homekit.aid_storage)
-        ):
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        # Whenever its bridge loaded them, as it saves them as it stops
+        entry_data: HomeKitEntryData | None = getattr(entry, "runtime_data", None)
+        if entry_data is not None and (aid_storage := entry_data.homekit.aid_storage):
             return aid_storage
         aid_storage = AccessoryAidStorage(self.hass, entry_id)
         await aid_storage.async_initialize()
