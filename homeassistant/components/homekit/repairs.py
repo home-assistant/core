@@ -397,7 +397,12 @@ class NewAccessoryRepairFlow(RepairsFlow):
             )
             self._not_added_reason = err.reason
             return None
-        await manager.async_wait_running(entry.entry_id)
+        if not await manager.async_wait_running(entry.entry_id):
+            # The repair asks to check the logs
+            _LOGGER.warning(
+                "%s was added to Apple Home, but did not start in time",
+                self._entity_id,
+            )
         return entry.entry_id
 
     async def async_step_added(
