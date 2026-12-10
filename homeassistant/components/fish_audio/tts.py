@@ -2,15 +2,17 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 from enum import StrEnum
 import logging
-import re
 from typing import Any, override
 
-from fishaudio import FlushEvent
 from fishaudio.exceptions import (
+    APIConnectionError,
     APIError,
     AuthenticationError,
+    PaymentRequiredError,
+    PermissionError as FishAudioPermissionError,
     RateLimitError,
     WebSocketError,
 )
@@ -66,125 +68,36 @@ MESSAGE_IDLE_TIMEOUT = 300
 # voice's model invalidates cached audio.
 _CONFIGURED_BACKEND = "configured_backend"
 
-# Fish Audio advises sending complete words, 5 to 10 at a time.
-WORDS_PER_CHUNK = 5
-# Send text without spaces (Chinese, Japanese) once this much is buffered.
-MAX_BUFFER_CHARS = 100
-
-# Whitespace, or the point after CJK end punctuation, which has no space.
-_BOUNDARY = re.compile(r"\s+|(?<=[。！？])")
-# A word ending a sentence, allowing closing quotes or brackets.
-_SENTENCE_END = re.compile(r"[.!?。！？][\"'”’)\]]*$")
-# Initials and dotted abbreviations such as "J." or "U.S.".
-_INITIALS = re.compile(r"(?:\w\.)+")
-# Common abbreviations whose period does not end a sentence.
-_ABBREVIATIONS = frozenset(
-    {"mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "jr.", "sr.", "vs.", "no.", "approx."}
-)
-
-
-_UPGRADE_ERRORS = {
-    401: "Invalid Fish Audio API key",
-    402: "Fish Audio account has insufficient credits",
-    403: "Fish Audio API key is not allowed to use this voice or model",
-    429: "Rate limited by Fish Audio",
+_API_ERRORS: dict[type[APIError], str] = {
+    AuthenticationError: "Invalid Fish Audio API key",
+    PaymentRequiredError: "Fish Audio account has insufficient credits",
+    FishAudioPermissionError: (
+        "Fish Audio API key is not allowed to use this voice or model"
+    ),
+    RateLimitError: "Rate limited by Fish Audio",
 }
 
 
-def _upgrade_status(err: Exception) -> int | None:
-    """Return the HTTP status if Fish Audio refused the WebSocket upgrade."""
-    # httpx-ws raises WebSocketUpgradeError with the refused httpx response.
-    return getattr(getattr(err, "response", None), "status_code", None)
+async def _rest_of_message(iterator: AsyncIterator[str]) -> AsyncGenerator[str]:
+    """Yield the rest of a message, failing if it stops arriving.
 
-
-async def _close_stream(stream: AsyncGenerator[bytes]) -> None:
-    """Close the SDK stream in the task that consumed it."""
-    # Left to garbage collection, httpx-ws closes the WebSocket from another
-    # task and cancels the task that opened it.
-    try:
-        await stream.aclose()
-    except BaseExceptionGroup as group:
-        # httpx-ws wraps the GeneratorExit of our own close in a group.
-        _, rest = group.split(GeneratorExit)
-        if rest is not None:
-            raise rest from None
-
-
-def _ends_sentence(word: str) -> bool:
-    """Return whether a complete word ends a sentence."""
-    if _SENTENCE_END.search(word) is None:
-        return False
-    core = word.lstrip("\"'“‘([").rstrip("\"'”’)]").lower()
-    return not (
-        core.endswith(".")
-        and (core in _ABBREVIATIONS or _INITIALS.fullmatch(core) is not None)
-    )
-
-
-def _next_chunk(buffer: str) -> tuple[str, str, bool] | None:
-    """Split the next chunk off the buffer, or return None to wait for more.
-
-    Returns (chunk, rest, ends_sentence). A chunk ends at the first sentence
-    end or after WORDS_PER_CHUNK whole words.
+    The SDK re-raises errors from the text it reads, so this one reaches the
+    caller.
     """
-    words = 0
-    start = 0
-    for match in _BOUNDARY.finditer(buffer):
-        segment = buffer[start : match.start()]
-        start = match.end()
-        if not segment.strip():
-            continue
-        words += 1
-        ends_sentence = "\n" in match.group() or _ends_sentence(segment)
-        if ends_sentence or words >= WORDS_PER_CHUNK:
-            return buffer[: match.end()], buffer[match.end() :], ends_sentence
-    if len(buffer) >= MAX_BUFFER_CHARS:
-        return buffer, "", False
-    return None
-
-
-async def _buffered_text(
-    source: AsyncIterator[str],
-) -> AsyncGenerator[str | FlushEvent]:
-    """Regroup streamed text into whole words, flushing at sentence ends."""
-    buffer = ""
-    async for text in source:
-        buffer += text
-        while (split := _next_chunk(buffer)) is not None:
-            chunk, buffer, ends_sentence = split
-            yield chunk
-            if ends_sentence:
-                yield FlushEvent()
-    if buffer.strip():
-        yield buffer
-
-
-async def _end_on_error(
-    message_gen: AsyncIterator[str], errors: list[Exception]
-) -> AsyncGenerator[str]:
-    """Yield the message, ending normally if it fails and recording the error.
-
-    The SDK reads the message in its own task: an error there would never
-    reach us, and the SDK would not send "stop", leaving the WebSocket open.
-    After the first text, a message that stops arriving for
-    MESSAGE_IDLE_TIMEOUT seconds ends with a TimeoutError.
-    """
-    iterator = aiter(message_gen)
-    started = False
-    try:
-        while True:
-            try:
-                if started:
-                    async with asyncio.timeout(MESSAGE_IDLE_TIMEOUT):
-                        text = await anext(iterator)
-                else:
-                    text = await anext(iterator)
-            except StopAsyncIteration:
-                return
-            started = True
-            yield text
-    except Exception as err:  # noqa: BLE001
-        errors.append(err)
+    while True:
+        timeout = asyncio.timeout(MESSAGE_IDLE_TIMEOUT)
+        try:
+            async with timeout:
+                text = await anext(iterator)
+        except StopAsyncIteration:
+            return
+        except TimeoutError as err:
+            if timeout.expired():
+                raise HomeAssistantError(
+                    f"No more text received for {MESSAGE_IDLE_TIMEOUT} seconds"
+                ) from err
+            raise
+        yield text
 
 
 async def _prepend[T](first: T, rest: AsyncIterator[T]) -> AsyncGenerator[T]:
@@ -352,37 +265,27 @@ class FishAudioTTSEntity(TextToSpeechEntity):
                     model=backend,
                     format="mp3",
                 )
-        except AuthenticationError as err:
-            self._entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(_UPGRADE_ERRORS[401]) from err
-        except RateLimitError as err:
-            raise HomeAssistantError(f"Rate limited: {err}") from err
-        except APIError as err:
-            raise HomeAssistantError(f"TTS request failed: {err}") from err
         except Exception as err:
-            raise UnexpectedError(err) from err
+            raise self._request_error(err) from err
 
         return "mp3", audio
 
-    def _stream_error(self, err: Exception) -> HomeAssistantError:
-        """Translate a streaming error, starting reauth for a rejected key."""
-        if isinstance(err, RateLimitError):
-            return HomeAssistantError(f"Rate limited: {err}")
+    def _request_error(self, err: Exception) -> HomeAssistantError:
+        """Translate an SDK error, starting reauth for a rejected key."""
+        if isinstance(err, AuthenticationError):
+            self._entry.async_start_reauth(self.hass)
+        for error_type, message in _API_ERRORS.items():
+            if isinstance(err, error_type):
+                return HomeAssistantError(message)
         if isinstance(err, APIError):
             return HomeAssistantError(f"TTS request failed: {err}")
         if isinstance(err, WebSocketError):
             return HomeAssistantError(
                 f"Websocket connection closed unexpectedly: {err}"
             )
-        if (status := _upgrade_status(err)) is None:
-            return UnexpectedError(err)
-        if status == 401:
-            self._entry.async_start_reauth(self.hass)
-        return HomeAssistantError(
-            _UPGRADE_ERRORS.get(
-                status, f"Fish Audio refused the connection (HTTP {status})"
-            )
-        )
+        if isinstance(err, APIConnectionError):
+            return HomeAssistantError(f"Cannot connect to Fish Audio: {err}")
+        return UnexpectedError(err)
 
     @override
     async def async_stream_tts_audio(
@@ -402,22 +305,19 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         message_gen: AsyncIterator[str],
         voice_id: str,
         backend: str,
-        latency: str,
+        latency: LatencyMode,
         speed: float,
     ) -> AsyncGenerator[bytes]:
         """Stream the message over the WebSocket."""
-        message_errors: list[Exception] = []
-        text = _buffered_text(_end_on_error(message_gen, message_errors))
-        # Wait for the first words before taking a request slot, so a slow or
+        iterator = aiter(message_gen)
+        # Wait for the first text before taking a request slot, so a slow or
         # failed conversation doesn't hold one.
-        first = await anext(text, None)
+        first = await anext(iterator, None)
         if first is None:
-            if message_errors:
-                raise self._message_error(message_errors[0])
             return
         async with self._semaphore:
             stream = self.client.tts.stream_websocket(
-                _prepend(first, text),
+                _prepend(first, _rest_of_message(iterator)),
                 reference_id=voice_id,
                 latency=latency,
                 speed=speed,
@@ -425,21 +325,10 @@ class FishAudioTTSEntity(TextToSpeechEntity):
                 format="mp3",
             )
             try:
-                try:
+                async with aclosing(stream):
                     async for chunk in stream:
                         yield chunk
-                finally:
-                    await _close_stream(stream)
+            except HomeAssistantError:
+                raise
             except Exception as err:
-                raise self._stream_error(err) from err
-            if message_errors:
-                raise self._message_error(message_errors[0])
-
-    @staticmethod
-    def _message_error(err: Exception) -> Exception:
-        """Return the error to raise for a failed message stream."""
-        if isinstance(err, TimeoutError):
-            return HomeAssistantError(
-                f"No more text received for {MESSAGE_IDLE_TIMEOUT} seconds"
-            )
-        return err
+                raise self._request_error(err) from err

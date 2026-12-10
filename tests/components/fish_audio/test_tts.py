@@ -4,13 +4,17 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from http import HTTPStatus
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fishaudio import AuthenticationError, FlushEvent, RateLimitError
-from fishaudio.exceptions import ServerError, WebSocketError
-from httpx_ws import WebSocketUpgradeError
+from fishaudio import AuthenticationError, RateLimitError
+from fishaudio.exceptions import (
+    APIConnectionError,
+    PaymentRequiredError,
+    PermissionError as FishAudioPermissionError,
+    ServerError,
+    WebSocketError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -136,7 +140,7 @@ async def test_tts_stream_success(
         item
         async for item in mock_fishaudio_client.tts.stream_websocket.call_args.args[0]
     ]
-    assert sent == ["Hello, World!"]
+    assert sent == ["Hello, ", "World!"]
     mock_fishaudio_client.tts.convert.assert_not_called()
 
 
@@ -549,48 +553,6 @@ async def test_tts_stream_closed_when_abandoned(
     assert closed_in == [asyncio.current_task()]
 
 
-async def test_tts_stream_close_ignores_httpx_ws_echo(
-    tts_entity: tts.TextToSpeechEntity,
-    mock_fishaudio_client: AsyncMock,
-) -> None:
-    """Test the GeneratorExit group httpx-ws raises on close is not propagated."""
-
-    async def stream(*_args: Any, **_kwargs: Any) -> AsyncGenerator[bytes]:
-        try:
-            yield b"chunk"
-        except GeneratorExit as err:
-            raise BaseExceptionGroup("unhandled errors in a TaskGroup", [err]) from None
-
-    mock_fishaudio_client.tts.stream_websocket.side_effect = stream
-
-    response = await _abandon_stream(tts_entity)
-    await response.data_gen.aclose()
-
-
-async def test_tts_stream_close_raises_other_errors(
-    tts_entity: tts.TextToSpeechEntity,
-    mock_fishaudio_client: AsyncMock,
-) -> None:
-    """Test an error raised while closing the SDK stream is not swallowed."""
-
-    async def stream(*_args: Any, **_kwargs: Any) -> AsyncGenerator[bytes]:
-        try:
-            yield b"chunk"
-        except GeneratorExit as err:
-            raise BaseExceptionGroup(
-                "unhandled errors in a TaskGroup", [err, OSError("socket broke")]
-            ) from None
-
-    mock_fishaudio_client.tts.stream_websocket.side_effect = stream
-
-    response = await _abandon_stream(tts_entity)
-    with pytest.raises(UnexpectedError) as exc_info:
-        await response.data_gen.aclose()
-    cause = exc_info.value.__cause__
-    assert isinstance(cause, ExceptionGroup)
-    assert [type(err) for err in cause.exceptions] == [OSError]
-
-
 async def _stream_refused(entity: tts.TextToSpeechEntity) -> None:
     """Read a stream whose WebSocket upgrade is refused."""
 
@@ -603,27 +565,52 @@ async def _stream_refused(entity: tts.TextToSpeechEntity) -> None:
     [chunk async for chunk in response.data_gen]
 
 
-@pytest.mark.parametrize(
-    ("status", "message", "reauth_flows"),
-    [
-        pytest.param(401, "Invalid Fish Audio API key", 1, id="invalid-key"),
-        pytest.param(402, "insufficient credits", 0, id="no-credits"),
-        pytest.param(403, "not allowed to use this voice", 0, id="forbidden"),
-        pytest.param(429, "Rate limited by Fish Audio", 0, id="rate-limited"),
-        pytest.param(500, r"refused the connection \(HTTP 500\)", 0, id="other"),
-    ],
-)
-async def test_tts_stream_upgrade_refused(
+REQUEST_ERRORS = [
+    pytest.param(
+        AuthenticationError(401, "Unauthorized"),
+        "Invalid Fish Audio API key",
+        1,
+        id="invalid-key",
+    ),
+    pytest.param(
+        PaymentRequiredError(402, "Payment required"),
+        "insufficient credits",
+        0,
+        id="no-credits",
+    ),
+    pytest.param(
+        FishAudioPermissionError(403, "Forbidden"),
+        "not allowed to use this voice",
+        0,
+        id="forbidden",
+    ),
+    pytest.param(
+        RateLimitError(429, "Too many requests"),
+        "Rate limited by Fish Audio",
+        0,
+        id="rate-limited",
+    ),
+    pytest.param(ServerError(500, "Server error"), "TTS request failed", 0, id="api"),
+    pytest.param(
+        APIConnectionError("Connection failed"),
+        "Cannot connect to Fish Audio",
+        0,
+        id="cannot-connect",
+    ),
+]
+
+
+@pytest.mark.parametrize(("error", "message", "reauth_flows"), REQUEST_ERRORS)
+async def test_tts_stream_refused(
     hass: HomeAssistant,
     tts_entity: tts.TextToSpeechEntity,
     mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    status: int,
+    error: Exception,
     message: str,
     reauth_flows: int,
 ) -> None:
-    """Test a refused WebSocket upgrade gives a clear error, and reauth on 401."""
-    error = WebSocketUpgradeError(SimpleNamespace(status_code=status))
+    """Test a refused stream gives a clear error, and reauth on 401."""
     mock_fishaudio_client.tts.stream_websocket.side_effect = lambda *_args, **_kwargs: (
         _failing_stream(error)
     )
@@ -637,23 +624,26 @@ async def test_tts_stream_upgrade_refused(
     assert len(list(flows)) == reauth_flows
 
 
-async def test_tts_rest_invalid_key_starts_reauth(
+@pytest.mark.parametrize(("error", "message", "reauth_flows"), REQUEST_ERRORS)
+async def test_tts_rest_refused(
     hass: HomeAssistant,
     tts_entity: tts.TextToSpeechEntity,
     mock_fishaudio_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    error: Exception,
+    message: str,
+    reauth_flows: int,
 ) -> None:
-    """Test a rejected API key over REST starts reauthentication."""
-    mock_fishaudio_client.tts.convert.side_effect = AuthenticationError(
-        401, "Invalid API key"
-    )
+    """Test a refused REST request gives the same errors as a stream."""
+    mock_fishaudio_client.tts.convert.side_effect = error
 
-    with pytest.raises(HomeAssistantError, match="Invalid Fish Audio API key"):
+    with pytest.raises(HomeAssistantError, match=message) as exc_info:
         await tts_entity.async_get_tts_audio(message="Hello", language="en", options={})
+    assert not isinstance(exc_info.value, UnexpectedError)
     await hass.async_block_till_done()
 
     flows = mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})
-    assert len(list(flows)) == 1
+    assert len(list(flows)) == reauth_flows
 
 
 async def test_tts_stream_unknown_error(
@@ -783,105 +773,26 @@ async def test_tts_device_shows_voice_id(
     assert device.model_id == "voice-123"
 
 
-FLUSH = FlushEvent()
-
-
 async def _message(*parts: str) -> AsyncGenerator[str]:
     """Yield message parts like Home Assistant streams text to the entity."""
     for part in parts:
         yield part
 
 
-def _capture_stream(sent: list[str | FlushEvent]) -> Callable[..., Any]:
-    """Return a stream_websocket replacement recording what is sent to Fish."""
+def _reading_stream(sent: list[str]) -> Callable[..., Any]:
+    """Return a stream_websocket replacement that reads text like the SDK.
+
+    It yields audio for each text and raises an error of the text stream.
+    """
 
     async def stream(
-        text_stream: AsyncIterable[str | FlushEvent], **_kwargs: Any
+        text_stream: AsyncIterable[str], **_kwargs: Any
     ) -> AsyncGenerator[bytes]:
-        sent.extend([item async for item in text_stream])
-        yield b"chunk"
+        async for text in text_stream:
+            sent.append(text)
+            yield b"chunk"
 
     return stream
-
-
-@pytest.mark.parametrize(
-    ("parts", "expected"),
-    [
-        pytest.param(
-            ["Sun", "shine ", "rain", "bow"], ["Sunshine rainbow"], id="joins-words"
-        ),
-        pytest.param(
-            ["one two ", "three f", "our five six s", "even"],
-            ["one two three four five ", "six seven"],
-            id="five-words",
-        ),
-        pytest.param(
-            ["Hi there. How ", "are you? Fi", "ne"],
-            ["Hi there. ", FLUSH, "How are you? ", FLUSH, "Fine"],
-            id="flush-each-sentence",
-        ),
-        pytest.param(
-            ["Line one\nLine ", "two"], ["Line one\n", FLUSH, "Line two"], id="newline"
-        ),
-        pytest.param(
-            ['He said "go." ', "Then"],
-            ['He said "go." ', FLUSH, "Then"],
-            id="closing-quote",
-        ),
-        pytest.param(["Pi is 3.", "14 today"], ["Pi is 3.14 today"], id="decimal"),
-        pytest.param(
-            ["你好。今天", "怎么样？"],
-            ["你好。", FLUSH, "今天怎么样？", FLUSH],
-            id="cjk-punctuation",
-        ),
-        pytest.param(["x" * 60, "x" * 60], ["x" * 120], id="no-spaces-capped"),
-        pytest.param(
-            ["  Hello world. ", "Bye"],
-            ["  Hello world. ", FLUSH, "Bye"],
-            id="leading-whitespace",
-        ),
-        pytest.param([], [], id="empty"),
-        pytest.param(
-            ["Dr. Smith will see you. ", "Bye"],
-            ["Dr. Smith will see you. ", FLUSH, "Bye"],
-            id="abbreviation",
-        ),
-        pytest.param(
-            ["J. R. R. Tolkien wrote it. "],
-            ["J. R. R. Tolkien wrote ", "it. ", FLUSH],
-            id="initials",
-        ),
-        pytest.param(
-            ["First sentence.", " Second"],
-            ["First sentence. ", FLUSH, "Second"],
-            id="sentence-end-waits-for-space",
-        ),
-        pytest.param(
-            ["Use homeassistant.", "local now"],
-            ["Use homeassistant.local now"],
-            id="period-inside-word",
-        ),
-        pytest.param(
-            ["See Dr.", " Smith"], ["See Dr. Smith"], id="abbreviation-at-end"
-        ),
-    ],
-)
-async def test_tts_stream_text_buffering(
-    tts_entity: tts.TextToSpeechEntity,
-    mock_fishaudio_client: AsyncMock,
-    parts: list[str],
-    expected: list[str | FlushEvent],
-) -> None:
-    """Test text goes out as whole words, with a flush after each sentence."""
-    sent: list[str | FlushEvent] = []
-    mock_fishaudio_client.tts.stream_websocket.side_effect = _capture_stream(sent)
-
-    response = await tts_entity.async_stream_tts_audio(
-        TTSAudioRequest(language="en", options={}, message_gen=_message(*parts))
-    )
-    [chunk async for chunk in response.data_gen]
-
-    assert sent == expected
 
 
 async def test_tts_stream_sends_text_before_message_ends(
@@ -890,9 +801,7 @@ async def test_tts_stream_sends_text_before_message_ends(
 ) -> None:
     """Test a complete sentence is sent while the message is still being written."""
     more_text = asyncio.Event()
-    first_sent: asyncio.Future[str | FlushEvent] = (
-        asyncio.get_running_loop().create_future()
-    )
+    first_sent: asyncio.Future[str] = asyncio.get_running_loop().create_future()
 
     async def slow_message() -> AsyncGenerator[str]:
         yield "The first sentence is here. "
@@ -900,7 +809,7 @@ async def test_tts_stream_sends_text_before_message_ends(
         yield "The rest."
 
     async def stream(
-        text_stream: AsyncIterable[str | FlushEvent], **_kwargs: Any
+        text_stream: AsyncIterable[str], **_kwargs: Any
     ) -> AsyncGenerator[bytes]:
         async for item in text_stream:
             if not first_sent.done():
@@ -944,9 +853,9 @@ async def test_tts_stream_message_error(
     tts_entity: tts.TextToSpeechEntity,
     mock_fishaudio_client: AsyncMock,
 ) -> None:
-    """Test a failing message still lets Fish finish, then raises the error."""
-    sent: list[str | FlushEvent] = []
-    mock_fishaudio_client.tts.stream_websocket.side_effect = _capture_stream(sent)
+    """Test an error of the message reaches the caller unchanged."""
+    sent: list[str] = []
+    mock_fishaudio_client.tts.stream_websocket.side_effect = _reading_stream(sent)
 
     async def failing_message() -> AsyncGenerator[str]:
         yield "Hello there. "
@@ -959,7 +868,7 @@ async def test_tts_stream_message_error(
     assert await anext(response.data_gen) == b"chunk"
     with pytest.raises(HomeAssistantError, match="Conversation agent failed"):
         await anext(response.data_gen)
-    assert sent == ["Hello there. ", FLUSH]
+    assert sent == ["Hello there. "]
 
 
 async def test_tts_concurrent_requests_capped(
@@ -973,7 +882,7 @@ async def test_tts_concurrent_requests_capped(
     most_open = 0
 
     async def stream(
-        text_stream: AsyncIterable[str | FlushEvent], **_kwargs: Any
+        text_stream: AsyncIterable[str], **_kwargs: Any
     ) -> AsyncGenerator[bytes]:
         nonlocal open_streams, most_open
         open_streams += 1
@@ -1120,8 +1029,8 @@ async def test_tts_stream_message_stops_arriving(
     mock_fishaudio_client: AsyncMock,
 ) -> None:
     """Test a message that stops arriving ends the stream, releasing its slot."""
-    sent: list[str | FlushEvent] = []
-    mock_fishaudio_client.tts.stream_websocket.side_effect = _capture_stream(sent)
+    sent: list[str] = []
+    mock_fishaudio_client.tts.stream_websocket.side_effect = _reading_stream(sent)
 
     async def stalled_message() -> AsyncGenerator[str]:
         yield "Hello there. "
@@ -1137,7 +1046,7 @@ async def test_tts_stream_message_stops_arriving(
     ):
         await _collect(response.data_gen)
 
-    assert sent == ["Hello there. ", FlushEvent()]
+    assert sent == ["Hello there. "]
 
 
 async def test_tts_request_limit_kept_across_reload(
