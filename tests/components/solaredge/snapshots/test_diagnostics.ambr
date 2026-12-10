@@ -157,8 +157,8 @@
 # ---
 # name: test_diagnostics[web_login]
   dict({
-    'oauth_configured': False,
     'modules_last_update_success': True,
+    'oauth_configured': False,
     'services': dict({
     }),
     'web_login_configured': True,
