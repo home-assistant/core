@@ -157,12 +157,14 @@ SENSORS: dict[str | None, SensorEntityDescription] = {
     "μg/m³": SensorEntityDescription(
         key="concentration|microgram_per_cubic_meter",
         translation_key="concentration",
+        device_class=SensorDeviceClass.CONCENTRATION,
         native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     "ppm": SensorEntityDescription(
         key="concentration|microgram_parts_per_million",
         translation_key="concentration",
+        device_class=SensorDeviceClass.CONCENTRATION,
         native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         state_class=SensorStateClass.MEASUREMENT,
     ),
@@ -174,6 +176,12 @@ SENSORS: dict[str | None, SensorEntityDescription] = {
     ),
 }
 
+SENSORS_LOWER: dict[str, SensorEntityDescription] = {
+    unit.lower(): description
+    for unit, description in SENSORS.items()
+    if unit is not None
+}
+
 ATTR_FEEDID = "FeedId"
 ATTR_FEEDNAME = "FeedName"
 ATTR_LASTUPDATETIME = "LastUpdated"
@@ -182,6 +190,25 @@ ATTR_SIZE = "Size"
 ATTR_TAG = "Tag"
 ATTR_USERID = "UserId"
 DECIMALS = 2
+
+
+def _get_sensor_description(
+    unit_of_measurement: str | None, feed_name: str
+) -> SensorEntityDescription | None:
+    """Resolve sensor entity description from unit or feed name."""
+    if unit_of_measurement:
+        if (description := SENSORS.get(unit_of_measurement)) is not None:
+            return description
+        if (description := SENSORS_LOWER.get(unit_of_measurement.lower())) is not None:
+            return description
+        return None
+
+    lower_name = feed_name.lower()
+    if lower_name == "kwh" or lower_name.endswith("_kwh"):
+        return SENSORS["kWh"]
+    if lower_name == "wh" or lower_name.endswith("_wh"):
+        return SENSORS["Wh"]
+    return None
 
 
 async def async_setup_entry(
@@ -244,11 +271,13 @@ class EmonCmsSensor(CoordinatorEntity[EmoncmsCoordinator], SensorEntity):
             "emoncms_details": f"{elem[FEED_TAG]} {elem[FEED_NAME]}",
         }
         self._attr_unique_id = f"{unique_id}-{elem[FEED_ID]}"
-        description = SENSORS.get(unit_of_measurement)
+        normalized_unit = unit_of_measurement.strip() if unit_of_measurement else None
+        description = _get_sensor_description(normalized_unit, elem[FEED_NAME])
         if description is not None:
             self.entity_description = description
         else:
-            self._attr_native_unit_of_measurement = unit_of_measurement
+            self._attr_native_unit_of_measurement = normalized_unit
+            self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_name = f"{name} {elem[FEED_NAME]}"
         self._update_attributes(elem)
 
