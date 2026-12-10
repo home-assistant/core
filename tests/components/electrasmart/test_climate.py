@@ -3935,6 +3935,7 @@ async def test_a_poll_does_not_wait_for_the_read_back_after_a_write(
     mock_api: Mock,
     mock_device: Mock,
     config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """A read-back after a write is a command: a poll does not wait for it.
 
@@ -3988,10 +3989,18 @@ async def test_a_poll_does_not_wait_for_the_read_back_after_a_write(
     await command
     await async_wait_until(readback_started.is_set)
 
+    refreshed = asyncio.Event()
+    config_entry.runtime_data.async_add_listener(refreshed.set)
+
     try:
         # The refresh of the reloaded entry passes over the AC, so it finishes
-        # while the read-back of that AC is still out.
-        await asyncio.wait_for(config_entry.runtime_data.async_refresh(), 5)
+        # while the read-back of that AC is still out. It is waited for through
+        # the notification the coordinator sends when a refresh is done, rather
+        # than through `hass.async_block_till_done()`: the read-back is a task
+        # of its own, so blocking on everything would wait for it too.
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL_SEC + 1))
+        async_fire_time_changed(hass)
+        await async_wait_until(refreshed.is_set)
     finally:
         release_readback.set()
         await hass.async_block_till_done()
