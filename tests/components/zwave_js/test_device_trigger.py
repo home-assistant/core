@@ -2435,3 +2435,34 @@ def test_trigger_schema_coerces_string_values() -> None:
             }
         )
         assert config["command_class"] == CommandClass.DOOR_LOCK.value
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        # A device kept after a node replace only has the hardware identifier.
+        "{node_device_id}-0:0:0",
+        # A SmartStart placeholder.
+        "provision_12345-67890",
+    ],
+)
+async def test_get_triggers_device_without_node(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+    identifier: str,
+) -> None:
+    """Test a device without a node has no Z-Wave JS triggers."""
+    node_device_id = get_device_id(client.driver, lock_schlage_be469)[1]
+    device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={(DOMAIN, identifier.format(node_device_id=node_device_id))},
+    )
+
+    triggers = await async_get_device_automations(
+        hass, DeviceAutomationType.TRIGGER, device.id
+    )
+
+    assert triggers == []
