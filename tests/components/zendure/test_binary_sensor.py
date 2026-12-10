@@ -24,9 +24,7 @@ from .conftest import build_snapshot
 @pytest.fixture(autouse=True)
 def only_binary_sensor_platform() -> Generator[None]:
     """Load only the binary sensor platform so the snapshot covers one platform."""
-    with patch(
-        "homeassistant.components.zendure.PLATFORMS", [Platform.BINARY_SENSOR]
-    ):
+    with patch("homeassistant.components.zendure.PLATFORMS", [Platform.BINARY_SENSOR]):
         yield
 
 
@@ -62,8 +60,7 @@ async def test_on_and_unknown_values(
         == STATE_ON
     )
     assert (
-        hass.states.get("binary_sensor.solarflow_2400_ac_bypass").state
-        == STATE_UNKNOWN
+        hass.states.get("binary_sensor.solarflow_2400_ac_bypass").state == STATE_UNKNOWN
     )
 
 

@@ -24,9 +24,7 @@ from .conftest import build_snapshot
 @pytest.fixture(autouse=True)
 def only_sensor_platform() -> Generator[None]:
     """Load only the sensor platform so the snapshot covers one platform."""
-    with patch(
-        "homeassistant.components.zendure.PLATFORMS", [Platform.SENSOR]
-    ):
+    with patch("homeassistant.components.zendure.PLATFORMS", [Platform.SENSOR]):
         yield
 
 
