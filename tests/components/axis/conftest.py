@@ -142,14 +142,13 @@ def reset_mock_requests(aioclient_mock: AiohttpClientMocker) -> Generator[None]:
 def fixture_request(
     aioclient_mock: AiohttpClientMocker,
     basic_device_info_payload: dict[str, Any],
-    basic_device_info_status_code: int,
     port_management_payload: dict[str, Any],
     param_brand_payload: str,
     param_properties_payload: str,
     param_properties_status_code: int,
-    param_brand_status_code: int,
     param_ports_payload: str,
     mqtt_status_code: int,
+    user_groups_status_code: int,
     basic_auth_challenge: bool,
 ) -> Callable[[str], None]:
     """Mock default Vapix requests responses."""
@@ -177,7 +176,7 @@ def fixture_request(
             nonlocal auth_challenge_sent
             group = (data or {}).get("group")
             if group == "root.Brand":
-                return _text_response(url, param_brand_payload, param_brand_status_code)
+                return _text_response(url, param_brand_payload)
             if group == "root.Image":
                 return _text_response(url, IMAGE_RESPONSE)
             if group == "root.Input":
@@ -210,10 +209,14 @@ def fixture_request(
                 _url_pattern("/axis-cgi/apidiscovery.cgi"),
                 json=API_DISCOVERY_RESPONSE,
             )
+        aioclient_mock.get(
+            _url_pattern("/axis-cgi/usergroup.cgi"),
+            text="root\nadmin operator viewer ptz",
+            status=user_groups_status_code,
+        )
         aioclient_mock.post(
             _url_pattern("/axis-cgi/basicdeviceinfo.cgi"),
             json=basic_device_info_payload,
-            status=basic_device_info_status_code,
         )
         aioclient_mock.post(
             _url_pattern("/axis-cgi/io/portmanagement.cgi"),
@@ -315,18 +318,6 @@ def fixture_param_ports_data() -> str:
     return PORTS_RESPONSE
 
 
-@pytest.fixture(name="basic_device_info_status_code")
-def fixture_basic_device_info_status_code() -> int:
-    """Basic device info status code."""
-    return 200
-
-
-@pytest.fixture(name="param_brand_status_code")
-def fixture_param_brand_status_code() -> int:
-    """Property parameter brand status code."""
-    return 200
-
-
 @pytest.fixture(name="param_properties_status_code")
 def fixture_param_properties_status_code() -> int:
     """Property parameter status code."""
@@ -337,6 +328,12 @@ def fixture_param_properties_status_code() -> int:
 def basic_auth_challenge() -> bool:
     """Whether the VAPIX mock challenges once with Basic authentication."""
     return False
+
+
+@pytest.fixture(name="user_groups_status_code")
+def fixture_user_groups_status_code() -> int:
+    """User groups status code."""
+    return 200
 
 
 @pytest.fixture(name="mqtt_status_code")

@@ -196,18 +196,8 @@ async def test_device_trigger_reauth_flow(
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
 
 
-@pytest.mark.parametrize(
-    (
-        "param_brand_status_code",
-        "param_properties_status_code",
-        "basic_device_info_status_code",
-    ),
-    [
-        pytest.param(401, 401, 200, id="rejected"),
-        pytest.param(403, 401, 200, id="brute_force_protection"),
-        pytest.param(404, 404, 401, id="no_parameter_api"),
-    ],
-)
+@pytest.mark.parametrize("param_properties_status_code", [401])
+@pytest.mark.parametrize("user_groups_status_code", [401, 403])
 @pytest.mark.usefixtures("mock_default_requests")
 async def test_rejected_credentials_trigger_reauth_flow(
     hass: HomeAssistant, config_entry: MockConfigEntry

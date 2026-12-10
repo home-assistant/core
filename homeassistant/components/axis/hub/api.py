@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from typing import Any
 
 import axis
-from axis.models.basic_device_info import GetAllPropertiesRequest
 from axis.models.configuration import Configuration
 
 from homeassistant.const import (
@@ -76,27 +75,16 @@ def has_serial_number(api: axis.AxisDevice) -> bool:
     )
 
 
-async def _request_device_information(api: axis.AxisDevice) -> None:
-    """Request the device information that needs authentication."""
-    try:
-        await api.vapix.request(
-            "post",
-            "/axis-cgi/param.cgi",
-            data={"action": "list", "group": "root.Brand"},
-        )
-    except axis.PathNotFound:
-        await api.vapix.api_request(GetAllPropertiesRequest())
-
-
 async def verify_credentials(api: axis.AxisDevice) -> None:
     """Raise Unauthorized if the device rejects the credentials.
 
     Some devices answer API discovery without authentication, and the
-    library ignores rejected requests to the APIs read after it. Newer
-    devices answer with 403 once failed logins trigger brute force protection.
+    library ignores rejected requests to the APIs read after it. Every
+    account can read its own user groups, and newer devices answer with 403
+    once failed logins trigger brute force protection.
     """
     try:
-        await _request_device_information(api)
+        await api.vapix.user_groups.get_user_groups()
     except axis.PathNotFound:
         return
     except axis.Forbidden as err:
