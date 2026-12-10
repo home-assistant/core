@@ -12,6 +12,7 @@ import pickle
 import re
 import threading
 import time
+import traceback
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1995,6 +1996,43 @@ async def test_serviceregistry_call_from_thread_translated_error(
         await hass.async_add_executor_job(call_service)
         == "Action test_do_not.exist not found"
     )
+
+
+async def test_serviceregistry_call_from_thread_translated_error_chain(
+    hass: HomeAssistant,
+) -> None:
+    """Test a thread calling a service can format a chain of translated errors."""
+
+    async def raise_chained_translated_errors(call: ServiceCall) -> None:
+        cause = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_no_space",
+            translation_placeholders={"path": "/config/cause"},
+        )
+        raise HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_error",
+            translation_placeholders={"path": "/config/error"},
+        ) from cause
+
+    hass.services.async_register(
+        "test_domain", "test_service", raise_chained_translated_errors
+    )
+
+    def call_service() -> str:
+        try:
+            hass.services.call("test_domain", "test_service", {}, blocking=True)
+        except HomeAssistantError as err:
+            return "".join(traceback.format_exception(err))
+        return "no error"
+
+    formatted = await hass.async_add_executor_job(call_service)
+    assert (
+        "HomeAssistantError: Cannot write /config/cause: no space left on the device"
+        in formatted
+    )
+    assert "HomeAssistantError: Cannot write /config/error" in formatted
+    assert "str() failed" not in formatted
 
 
 async def test_serviceregistry_async_service_raise_exception(

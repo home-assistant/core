@@ -2929,10 +2929,19 @@ class ServiceRegistry:
                     target,
                     return_response,
                 )
-            except HomeAssistantError as err:
+            except Exception as err:
                 # A translated message can only be rendered in the event loop,
-                # so render it before the error reaches the calling thread
-                str(err)
+                # so render every one in the error's chain before the error
+                # reaches the calling thread
+                seen: set[int] = set()
+                stack: list[BaseException | None] = [err]
+                while stack:
+                    if (exc := stack.pop()) is None or id(exc) in seen:
+                        continue
+                    seen.add(id(exc))
+                    if isinstance(exc, HomeAssistantError):
+                        str(exc)
+                    stack += (exc.__cause__, exc.__context__)
                 raise
 
         return asyncio.run_coroutine_threadsafe(async_call(), self._hass.loop).result()
