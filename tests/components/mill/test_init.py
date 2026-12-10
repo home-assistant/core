@@ -1,7 +1,7 @@
 """Tests for Mill init."""
 
 import asyncio
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -128,6 +128,33 @@ async def test_setup_with_local_config(
 
     assert len(mock_fetch.mock_calls) == 1
     assert len(mock_connect.mock_calls) == 1
+
+
+async def test_local_unique_id_migration(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Test that a local entry with the IP address as unique ID gets the MAC address."""
+    entry = MockConfigEntry(
+        domain=mill.DOMAIN,
+        data={
+            mill.CONF_IP_ADDRESS: "192.168.1.59",
+            mill.CONNECTION_TYPE: mill.LOCAL,
+        },
+        unique_id="192.168.1.59",
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch("mill_local.Mill.fetch_heater_and_sensor_data", return_value={}),
+        patch("mill_local.Mill.connect", return_value={"status": "ok"}),
+        patch(
+            "mill_local.Mill.mac_address",
+            new_callable=PropertyMock,
+            return_value="AC:EB:E6:C6:E5:28",
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.unique_id == "ac:eb:e6:c6:e5:28"
 
 
 async def test_unload_entry(recorder_mock: Recorder, hass: HomeAssistant) -> None:

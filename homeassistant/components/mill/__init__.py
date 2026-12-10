@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant, async_noop
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL
@@ -61,6 +62,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: MillConfigEntry) -> None
             raise ConfigEntryNotReady
     except TimeoutError as error:
         raise ConfigEntryNotReady from error
+    if (
+        entry.data.get(CONNECTION_TYPE) == LOCAL
+        and (mac := mill_data_connection.mac_address)
+        and entry.unique_id != (mac := format_mac(mac))
+    ):
+        hass.config_entries.async_update_entry(entry, unique_id=mac)
     data_coordinator = MillDataUpdateCoordinator(
         hass, entry, mill_data_connection, update_interval
     )

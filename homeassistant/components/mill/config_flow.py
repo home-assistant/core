@@ -9,6 +9,7 @@ import probatio
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import format_mac
 
 from .const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL
 
@@ -60,8 +61,7 @@ class MillConfigFlow(ConfigFlow, domain=DOMAIN):
             websession=async_get_clientsession(self.hass),
         )
 
-        await self.async_set_unique_id(mill_data_connection.device_ip)
-        self._abort_if_unique_id_configured()
+        self._async_abort_entries_match({CONF_IP_ADDRESS: user_input[CONF_IP_ADDRESS]})
 
         if not await mill_data_connection.connect():
             return self.async_show_form(
@@ -69,6 +69,12 @@ class MillConfigFlow(ConfigFlow, domain=DOMAIN):
                 data_schema=data_schema,
                 errors={"base": "cannot_connect"},
             )
+
+        if mac := mill_data_connection.mac_address:
+            await self.async_set_unique_id(format_mac(mac))
+        else:
+            await self.async_set_unique_id(mill_data_connection.device_ip)
+        self._abort_if_unique_id_configured()
 
         return self.async_create_entry(
             title=user_input[CONF_IP_ADDRESS],

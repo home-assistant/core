@@ -1,6 +1,6 @@
 """Tests for Mill config flow."""
 
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -144,7 +144,19 @@ async def test_connection_error(recorder_mock: Recorder, hass: HomeAssistant) ->
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("mac_address", "unique_id"),
+    [
+        pytest.param("AC:EB:E6:C6:E5:28", "ac:eb:e6:c6:e5:28", id="mac"),
+        pytest.param(None, "192.168.1.59", id="no_mac"),
+    ],
+)
+async def test_local_create_entry(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mac_address: str | None,
+    unique_id: str,
+) -> None:
     """Test create entry from user input."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -164,14 +176,21 @@ async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) 
         CONF_IP_ADDRESS: "192.168.1.59",
     }
 
-    with patch(
-        "mill_local.Mill.connect",
-        return_value={
-            "name": "panel heater gen. 3",
-            "version": "0x210927",
-            "operation_key": "",
-            "status": "ok",
-        },
+    with (
+        patch(
+            "mill_local.Mill.connect",
+            return_value={
+                "name": "panel heater gen. 3",
+                "version": "0x210927",
+                "operation_key": "",
+                "status": "ok",
+            },
+        ),
+        patch(
+            "mill_local.Mill.mac_address",
+            new_callable=PropertyMock,
+            return_value=mac_address,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result2["flow_id"],
@@ -182,22 +201,28 @@ async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == test_data[CONF_IP_ADDRESS]
     assert result["data"] == test_data
-    assert result["result"].unique_id == "192.168.1.59"
+    assert result["result"].unique_id == unique_id
 
 
+@pytest.mark.parametrize(
+    ("entry_ip_address", "entry_unique_id"),
+    [
+        pytest.param("192.168.1.59", "192.168.1.59", id="same_ip"),
+        pytest.param("192.168.1.10", "ac:eb:e6:c6:e5:28", id="same_mac"),
+    ],
+)
 async def test_local_flow_entry_already_exists(
-    recorder_mock: Recorder, hass: HomeAssistant
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entry_ip_address: str,
+    entry_unique_id: str,
 ) -> None:
     """Test user input for config_entry that already exists."""
 
-    test_data = {
-        CONF_IP_ADDRESS: "192.168.1.59",
-    }
-
     first_entry = MockConfigEntry(
         domain="mill",
-        data=test_data,
-        unique_id=test_data[CONF_IP_ADDRESS],
+        data={CONF_IP_ADDRESS: entry_ip_address, CONNECTION_TYPE: LOCAL},
+        unique_id=entry_unique_id,
     )
     first_entry.add_to_hass(hass)
 
@@ -219,14 +244,21 @@ async def test_local_flow_entry_already_exists(
         CONF_IP_ADDRESS: "192.168.1.59",
     }
 
-    with patch(
-        "mill_local.Mill.connect",
-        return_value={
-            "name": "panel heater gen. 3",
-            "version": "0x210927",
-            "operation_key": "",
-            "status": "ok",
-        },
+    with (
+        patch(
+            "mill_local.Mill.connect",
+            return_value={
+                "name": "panel heater gen. 3",
+                "version": "0x210927",
+                "operation_key": "",
+                "status": "ok",
+            },
+        ),
+        patch(
+            "mill_local.Mill.mac_address",
+            new_callable=PropertyMock,
+            return_value="AC:EB:E6:C6:E5:28",
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result2["flow_id"],
