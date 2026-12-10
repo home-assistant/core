@@ -1,12 +1,20 @@
 """The tests for the Input select component."""
 
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockUser, mock_restore_cache
+from pytest_homeassistant.common import (
+    MockUser,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+    mock_restore_cache,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import input_select
 from homeassistant.components.input_select import (
     CONF_INITIAL,
     DOMAIN,
@@ -19,7 +27,7 @@ from homeassistant.components.input_select.const import (
     InputSelectServiceArgument,
 )
 from homeassistant.components.select import SelectEntityCapabilityAttribute
-from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME, EntityStateAttribute
+from homeassistant.const import CONF_NAME, EntityStateAttribute, TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
@@ -90,7 +98,7 @@ async def test_select_option(hass: HomeAssistant) -> None:
         DOMAIN,
         InputSelectService.SELECT_OPTION,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             InputSelectServiceArgument.OPTION: "another option",
         },
         blocking=True,
@@ -106,7 +114,7 @@ async def test_select_option(hass: HomeAssistant) -> None:
             DOMAIN,
             InputSelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 InputSelectServiceArgument.OPTION: "non existing option",
             },
             blocking=True,
@@ -137,7 +145,7 @@ async def test_select_next(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         InputSelectService.SELECT_NEXT,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -146,7 +154,7 @@ async def test_select_next(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         InputSelectService.SELECT_NEXT,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -175,7 +183,7 @@ async def test_select_previous(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         InputSelectService.SELECT_PREVIOUS,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -184,7 +192,7 @@ async def test_select_previous(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         InputSelectService.SELECT_PREVIOUS,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -213,7 +221,7 @@ async def test_select_first_last(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         InputSelectService.SELECT_FIRST,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -223,7 +231,7 @@ async def test_select_first_last(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         InputSelectService.SELECT_LAST,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -298,7 +306,7 @@ async def test_set_options_service(hass: HomeAssistant) -> None:
         InputSelectService.SET_OPTIONS,
         {
             InputSelectServiceArgument.OPTIONS: ["first option", "middle option"],
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
@@ -310,7 +318,7 @@ async def test_set_options_service(hass: HomeAssistant) -> None:
         InputSelectService.SET_OPTIONS,
         {
             InputSelectServiceArgument.OPTIONS: ["test1", "test2"],
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
@@ -325,7 +333,7 @@ async def test_set_options_service(hass: HomeAssistant) -> None:
             DOMAIN,
             InputSelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 InputSelectServiceArgument.OPTION: "first option",
             },
             blocking=True,
@@ -336,7 +344,7 @@ async def test_set_options_service(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         InputSelectService.SELECT_OPTION,
-        {ATTR_ENTITY_ID: entity_id, InputSelectServiceArgument.OPTION: "test2"},
+        {TargetKey.ENTITY_ID: entity_id, InputSelectServiceArgument.OPTION: "test2"},
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -383,7 +391,10 @@ async def test_set_options_service_duplicate(
         await hass.services.async_call(
             DOMAIN,
             InputSelectService.SET_OPTIONS,
-            {InputSelectServiceArgument.OPTIONS: options, ATTR_ENTITY_ID: entity_id},
+            {
+                InputSelectServiceArgument.OPTIONS: options,
+                TargetKey.ENTITY_ID: entity_id,
+            },
             blocking=True,
         )
     state = hass.states.get(entity_id)
@@ -881,3 +892,68 @@ async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -
         )
 
     assert count_start == len(hass.states.async_entity_ids())
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(input_select, id="input_select"),
+        pytest.param(input_select.const, id="input_select.const"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture, module: ModuleType
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, InputSelectService.SET_OPTIONS, "SERVICE_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(InputSelectServiceArgument.OPTION, "ATTR_", id="ATTR_OPTION"),
+        pytest.param(InputSelectService.RELOAD, "SERVICE_", id="SERVICE_RELOAD"),
+        pytest.param(
+            InputSelectService.SELECT_FIRST, "SERVICE_", id="SERVICE_SELECT_FIRST"
+        ),
+        pytest.param(
+            InputSelectService.SELECT_LAST, "SERVICE_", id="SERVICE_SELECT_LAST"
+        ),
+        pytest.param(
+            InputSelectService.SELECT_NEXT, "SERVICE_", id="SERVICE_SELECT_NEXT"
+        ),
+        pytest.param(
+            InputSelectService.SELECT_OPTION, "SERVICE_", id="SERVICE_SELECT_OPTION"
+        ),
+        pytest.param(
+            InputSelectService.SELECT_PREVIOUS,
+            "SERVICE_",
+            id="SERVICE_SELECT_PREVIOUS",
+        ),
+    ],
+)
+def test_deprecated_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test the deprecated re-exports of select and core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, input_select, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog,
+        input_select,
+        "ATTR_OPTIONS",
+        "SelectEntityCapabilityAttribute.OPTIONS or InputSelectServiceArgument.OPTIONS",
+        SelectEntityCapabilityAttribute.OPTIONS,
+        "2028.2.0",
+    )

@@ -11,7 +11,6 @@ from homeassistant.components.wake_on_lan.services import WakeOnLanService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.setup import async_setup_component
 
 
 async def test_unload_entry(hass: HomeAssistant, loaded_entry: MockConfigEntry) -> None:
@@ -23,6 +22,7 @@ async def test_unload_entry(hass: HomeAssistant, loaded_entry: MockConfigEntry) 
     assert loaded_entry.state is ConfigEntryState.NOT_LOADED
 
 
+@pytest.mark.usefixtures("loaded_entry")
 async def test_send_magic_packet(hass: HomeAssistant) -> None:
     """Test of send magic packet service call."""
     with patch(
@@ -32,8 +32,6 @@ async def test_send_magic_packet(hass: HomeAssistant) -> None:
         secureon_password = "00:aa:22:bb:33:cc"
         bc_ip = "192.168.255.255"
         bc_port = 999
-
-        await async_setup_component(hass, DOMAIN, {})
 
         await hass.services.async_call(
             DOMAIN,
@@ -106,13 +104,13 @@ async def test_send_magic_packet(hass: HomeAssistant) -> None:
         assert not mocked_wakeonlan.mock_calls[0][2]
 
 
+@pytest.mark.usefixtures("loaded_entry")
 async def test_send_magic_packet_raise_repair(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
     """Test of send magic packet service call raises a repair."""
     mac = "aa:bb:cc:dd:ee:ff"
     with patch("homeassistant.components.wake_on_lan.services.wakeonlan"):
-        await async_setup_component(hass, DOMAIN, {})
         await hass.services.async_call(
             DOMAIN,
             WakeOnLanService.SEND_MAGIC_PACKET,

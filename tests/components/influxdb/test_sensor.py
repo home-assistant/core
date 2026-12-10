@@ -19,6 +19,7 @@ from homeassistant.components.influxdb.const import (
     DEFAULT_BUCKET,
     DEFAULT_DATABASE,
     DOMAIN,
+    INFLUX_CONF_VALUE_V2,
     TEST_QUERY_V1,
     TEST_QUERY_V2,
 )
@@ -30,7 +31,9 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 INFLUXDB_PATH = "homeassistant.components.influxdb"
-INFLUXDB_CLIENT_PATH = f"{INFLUXDB_PATH}.InfluxDBClient"
+# The V1 client is imported lazily by the integration, so patch it at the source.
+INFLUXDB_CLIENT_PATH = "influxdb.InfluxDBClient"
+INFLUXDB_CLIENT_V2_PATH = f"{INFLUXDB_PATH}.InfluxDBClientV2"
 INFLUXDB_SENSOR_PATH = f"{INFLUXDB_PATH}.sensor"
 
 BASE_V1_CONFIG = {}
@@ -82,7 +85,7 @@ def mock_client_fixture(
 ) -> Generator[MagicMock]:
     """Patch the InfluxDBClient object with mock for version under test."""
     if request.param == API_VERSION_2:
-        client_target = f"{INFLUXDB_CLIENT_PATH}V2"
+        client_target = INFLUXDB_CLIENT_V2_PATH
     else:
         client_target = INFLUXDB_CLIENT_PATH
 
@@ -95,7 +98,7 @@ def mock_client_close():
     """Mock close method of clients at module scope."""
     with (
         patch(f"{INFLUXDB_CLIENT_PATH}.close") as close_v1,
-        patch(f"{INFLUXDB_CLIENT_PATH}V2.close") as close_v2,
+        patch(f"{INFLUXDB_CLIENT_V2_PATH}.close") as close_v2,
     ):
         yield (close_v1, close_v2)
 
@@ -439,6 +442,46 @@ async def test_state_for_no_results(
     assert (
         len([record for record in caplog.records if record.levelname == "WARNING"]) == 1
     )
+
+
+@pytest.mark.parametrize(
+    ("mock_client", "tables"),
+    [
+        pytest.param(API_VERSION_2, [Table([])], id="one_empty_table"),
+        pytest.param(API_VERSION_2, [Table([]), Table([])], id="two_empty_tables"),
+    ],
+    indirect=["mock_client"],
+)
+async def test_state_for_empty_flux_tables(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mock_client,
+    tables,
+) -> None:
+    """Test a Flux query that returns tables without records has no state."""
+    _set_query_mock_v2(mock_client, return_value=tables)
+
+    sensors = await _setup(hass, BASE_V2_CONFIG, BASE_V2_QUERY, ["sensor.test"])
+    assert sensors[0].state == STATE_UNKNOWN
+    assert "Query returned no results" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("mock_client", "set_query_mock"),
+    [(API_VERSION_2, _set_query_mock_v2)],
+    indirect=["mock_client"],
+)
+async def test_state_skips_empty_flux_table(
+    hass: HomeAssistant, mock_client, set_query_mock
+) -> None:
+    """Test the value comes from the first table that has a record."""
+    set_query_mock(
+        mock_client,
+        return_value=[Table([]), Table([Record({INFLUX_CONF_VALUE_V2: 42})])],
+    )
+
+    sensors = await _setup(hass, BASE_V2_CONFIG, BASE_V2_QUERY, ["sensor.test"])
+    assert sensors[0].state == "42"
 
 
 @pytest.mark.parametrize(

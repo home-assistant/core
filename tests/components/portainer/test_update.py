@@ -14,7 +14,11 @@ from pyportainer.exceptions import (
     PortainerNotFoundError,
     PortainerTimeoutError,
 )
-from pyportainer.models.docker import DockerContainer, PortainerImageUpdateStatus
+from pyportainer.models.docker import (
+    DockerContainer,
+    LocalImageInformation,
+    PortainerImageUpdateStatus,
+)
 from pyportainer.models.docker_inspect import DockerInspect
 from pyportainer.models.image_pull import DockerImagePullEvent
 from pyportainer.models.portainer import PortainerSystemVersion
@@ -32,18 +36,16 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.portainer.const import DOMAIN
 from homeassistant.components.portainer.coordinator import DEFAULT_SCAN_INTERVAL
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_URL,
-    ATTR_UPDATE_PERCENTAGE,
+    UpdateEntityFeature,
+    UpdateEntityStateAttribute,
 )
-from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -51,7 +53,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import setup_integration
+from . import CONTAINER_IMAGE_CASES, mock_container_images, setup_integration
 
 ENTITY_ID = "update.funny_chatelet_image_update_available"
 SERVER_UPDATE_ENTITY_ID = "update.portainer_test_update"
@@ -59,6 +61,9 @@ CONTAINER_IMAGE = "docker.io/library/ubuntu:latest"
 CONFIG_IMAGE = "example-image:1.0"
 INSTALLED_DIGEST = (
     "sha256:afcc7f1ac1b49db317a7196c902e61c6c3c4607d63599ee1a82d702d249a0ccb"
+)
+OTHER_REPO_DIGEST = (
+    "sha256:b69959407d21e8a062e0416bf13405bb2b71ed7a84dde4158ebafacfa06f5578"
 )
 RECREATED_CONTAINER_ID = (
     "0011facfb3b3ed4cd362c1e88fc89a53908ad05fb3a4103bca3f9b28292d14bf"
@@ -142,7 +147,9 @@ async def test_update_install_progress(
 
     async def _container_recreate(**kwargs: Any) -> None:
         assert (state := hass.states.get(ENTITY_ID))
-        recreate_percentages.append(state.attributes[ATTR_UPDATE_PERCENTAGE])
+        recreate_percentages.append(
+            state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE]
+        )
 
     mock_portainer_client.image_pull.side_effect = _image_pull
     mock_portainer_client.container_recreate.side_effect = _container_recreate
@@ -165,16 +172,16 @@ async def test_update_install_progress(
 
     # Half of the only layer is downloaded, and the pull is 90% of the install
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 36
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 36
 
     resume.set()
     await install
 
     assert recreate_percentages == [90]
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 @pytest.mark.parametrize(
@@ -279,8 +286,8 @@ async def test_update_install_pull_errors(
 
     mock_portainer_client.container_recreate.assert_not_called()
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 async def test_update_install_pull_timeout(
@@ -406,7 +413,64 @@ async def test_update_installed_version_without_repo_digest(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] is None
+
+
+async def test_update_missing_local_image(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a container whose image is gone has no installed version until it returns."""
+    missing_image = "sha256:missing"
+    missing_inspect = DockerInspect.from_dict(
+        load_json_value_fixture("container_inspect.json", DOMAIN)
+        | {"Image": missing_image}
+    )
+    mock_portainer_client.inspect_container.side_effect = lambda _, container_id: (
+        missing_inspect
+        if container_id == missing_inspect.id
+        else mock_portainer_client.inspect_container.return_value
+    )
+
+    async def _get_image(endpoint_id: int, image: str) -> LocalImageInformation:
+        if image == missing_image:
+            raise PortainerNotFoundError("Image not found")
+        return mock_portainer_client.get_image.return_value
+
+    mock_portainer_client.get_image.side_effect = _get_image
+
+    with patch(
+        "homeassistant.components.portainer._PLATFORMS",
+        [Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] is None
+    state = hass.states.get("update.serene_banach_image_update_available")
+    assert state is not None
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == "sha256:afcc7f1ac1b4"
+    )
+
+    # The missing image isn't cached, so the next poll fetches it again
+    mock_portainer_client.get_image.side_effect = None
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_portainer_client.get_image.assert_called_with(1, missing_image)
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == "sha256:afcc7f1ac1b4"
+    )
 
 
 async def test_update_using_cache(
@@ -520,7 +584,10 @@ async def test_update_recreated_container(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_LATEST_VERSION] == "sha256:afcc7f1ac1b4"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        == "sha256:afcc7f1ac1b4"
+    )
 
     # The result is kept until the watcher runs again, not fetched every poll
     freezer.tick(DEFAULT_SCAN_INTERVAL)
@@ -592,6 +659,25 @@ async def test_update_recreated_container_check_fails(
     assert state is not None
     assert state.state == STATE_UNKNOWN
 
+    # Next scan interval to check if the cached failure is still in effect
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_portainer_client.container_image_status.assert_called_once()
+
+    # A new watcher run invalidates the cached failure
+    mock_portainer_watcher.last_check = dt_util.utcnow().timestamp()
+
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_portainer_client.container_image_status.call_count == 2
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
 
 async def test_server_update_up_to_date(
     hass: HomeAssistant,
@@ -609,9 +695,9 @@ async def test_server_update_up_to_date(
 
     assert (state := hass.states.get(SERVER_UPDATE_ENTITY_ID))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "2.45.1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "2.45.1"
-    assert state.attributes[ATTR_RELEASE_URL] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "2.45.1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "2.45.1"
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] is None
 
 
 async def test_server_update_unavailable(
@@ -628,3 +714,75 @@ async def test_server_update_unavailable(
 
     assert (state := hass.states.get(SERVER_UPDATE_ENTITY_ID))
     assert state.state == STATE_UNAVAILABLE
+
+
+async def test_update_registry_digest_matches_other_repo_digest(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_portainer_watcher: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test no update is shown when the registry digest is not the first repo digest."""
+    mock_portainer_watcher.results = {
+        (
+            1,
+            "aa86eacfb3b3ed4cd362c1e88fc89a53908ad05fb3a4103bca3f9b28292d14bf",
+        ): PortainerImageWatcherResult(
+            endpoint_id=1,
+            container_id="aa86eacfb3b3ed4cd362c1e88fc89a53908ad05fb3a4103bca3f9b28292d14bf",
+            status=PortainerImageUpdateStatus(
+                update_available=False,
+                local_digest=INSTALLED_DIGEST,
+                registry_digest=OTHER_REPO_DIGEST,
+            ),
+        )
+    }
+
+    with patch(
+        "homeassistant.components.portainer._PLATFORMS",
+        [Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_OFF
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == "sha256:b69959407d21"
+    )
+    assert (
+        state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        == "sha256:b69959407d21"
+    )
+
+
+@pytest.mark.parametrize(
+    ("config_image", "container_image", "is_portainer"), CONTAINER_IMAGE_CASES
+)
+async def test_update_portainer_container_not_installable(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    config_image: str | None,
+    container_image: str,
+    is_portainer: bool,
+) -> None:
+    """Test Portainer and its agent can't be updated through Portainer."""
+    mock_container_images(mock_portainer_client, config_image, container_image)
+
+    with patch(
+        "homeassistant.components.portainer._PLATFORMS",
+        [Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == STATE_ON
+    assert (
+        bool(
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & UpdateEntityFeature.INSTALL
+        )
+        is not is_portainer
+    )
