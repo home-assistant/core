@@ -380,6 +380,12 @@ async def async_setup_entry(
                 translation_key="communication_error",
                 translation_placeholders={"error": str(ex)},
             ) from ex
+        except growattServer.GrowattRateLimitError as ex:
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+                translation_placeholders={"error": ex.error_code},
+            ) from ex
     else:
         raise ConfigEntryError(
             translation_domain=DOMAIN,

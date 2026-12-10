@@ -117,8 +117,7 @@ class GrowattServerConfigFlow(ConfigFlow, domain=DOMAIN):
                 except requests.exceptions.RequestException as ex:
                     _LOGGER.debug("Network error during credential update: %s", ex)
                     errors["base"] = ERROR_CANNOT_CONNECT
-                except growattServer.GrowattRateLimitError as ex:
-                    _LOGGER.debug("Rate limited during credential update: %s", ex)
+                except growattServer.GrowattRateLimitError:
                     errors["base"] = ERROR_CANNOT_CONNECT
                 except (ValueError, KeyError, TypeError, AttributeError) as ex:
                     _LOGGER.debug(
@@ -262,8 +261,7 @@ class GrowattServerConfigFlow(ConfigFlow, domain=DOMAIN):
         except requests.exceptions.RequestException as ex:
             _LOGGER.error("Network error during Growatt API login: %s", ex)
             return self._async_show_password_form({"base": ERROR_CANNOT_CONNECT})
-        except growattServer.GrowattRateLimitError as ex:
-            _LOGGER.error("Rate limited during Growatt API login: %s", ex)
+        except growattServer.GrowattRateLimitError:
             return self._async_show_password_form({"base": ERROR_CANNOT_CONNECT})
         except (ValueError, KeyError, TypeError, AttributeError) as ex:
             _LOGGER.error("Invalid response format during login: %s", ex)
@@ -409,8 +407,7 @@ class GrowattServerConfigFlow(ConfigFlow, domain=DOMAIN):
             except requests.exceptions.RequestException as ex:
                 _LOGGER.error("Network error during Growatt API plant list: %s", ex)
                 return self.async_abort(reason=ERROR_CANNOT_CONNECT)
-            except growattServer.GrowattRateLimitError as ex:
-                _LOGGER.error("Rate limited during Growatt API plant list: %s", ex)
+            except growattServer.GrowattRateLimitError:
                 return self.async_abort(reason=ERROR_CANNOT_CONNECT)
 
             # Access plant_info["data"] - validate response structure

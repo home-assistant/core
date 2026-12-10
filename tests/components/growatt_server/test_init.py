@@ -482,17 +482,30 @@ async def test_classic_api_login_failures(
 
 
 @pytest.mark.parametrize(
-    "exception",
+    ("exception", "reason"),
     [
-        requests.exceptions.RequestException("Connection error"),
-        json.decoder.JSONDecodeError("Invalid JSON", "", 0),
+        pytest.param(
+            requests.exceptions.RequestException("Connection error"),
+            "Error communicating with Growatt API: Connection error",
+            id="network_error",
+        ),
+        pytest.param(
+            json.decoder.JSONDecodeError("Invalid JSON", "", 0),
+            "Error communicating with Growatt API: Invalid JSON: line 1 column 1 (char 0)",
+            id="json_error",
+        ),
+        pytest.param(
+            growattServer.GrowattRateLimitError(error_code="507"),
+            "Error communicating with Growatt API: 507",
+            id="rate_limited",
+        ),
     ],
-    ids=["network_error", "json_error"],
 )
 async def test_classic_api_device_list_exceptions(
     hass: HomeAssistant,
     mock_growatt_classic_api,
     exception: Exception,
+    reason: str,
 ) -> None:
     """Test Classic API setup with device_list exceptions."""
     # Create a config entry that won't trigger migration
@@ -514,6 +527,7 @@ async def test_classic_api_device_list_exceptions(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.reason == reason
 
 
 async def test_classic_api_device_list_no_devices(
