@@ -55,6 +55,17 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[GoogleWifiStatus], bool | datetime | float | str | None]
 
 
+# Sentence-style UI labels: capitalize the first word, and initialisms such as IP.
+# The config entry title keeps the product or user-given name.
+_SENSOR_LABELS: dict[str, str] = {
+    ATTR_CURRENT_VERSION: "Current version",
+    ATTR_NEW_VERSION: "New version",
+    ATTR_UPTIME: "Uptime",
+    ATTR_LAST_RESTART: "Last restart",
+    ATTR_LOCAL_IP: "Local IP",
+    ATTR_STATUS: "Status",
+}
+
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     GoogleWifiSensorEntityDescription(
         key=ATTR_CURRENT_VERSION,
@@ -178,8 +189,7 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_name = (
-            f"{coordinator.config_entry.title} "
-            f"{description.key.replace('_', ' ').title()}"
+            f"{coordinator.config_entry.title} {_SENSOR_LABELS[description.key]}"
         )
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
 
