@@ -641,6 +641,34 @@ async def test_multiple_llm_apis(
     assert chat_log.llm_api.api.id == "assist|my-api"
 
 
+async def test_llm_api_ids_and_objects(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+) -> None:
+    """Test an LLM API from a list that mixes ids and API objects."""
+    api = CountingAPI(hass=hass, id="session-api", name="Session")
+    llm_context = mock_conversation_input.as_llm_context("test")
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            llm_context, user_llm_hass_api=[llm.LLM_API_ASSIST, api]
+        )
+        llm_api = chat_log.llm_api
+        assert llm_api
+        assert llm_api.api.id == "assist|session-api"
+        assert "Counting API Prompt" in chat_log.content[0].content
+
+        # The same APIs keep the instance, so the prompt stays cacheable
+        await chat_log.async_provide_llm_data(
+            llm_context, user_llm_hass_api=[llm.LLM_API_ASSIST, api]
+        )
+        assert chat_log.llm_api is llm_api
+        assert api.instances == 1
+
+
 async def test_dynamic_time_injection(
     hass: HomeAssistant, mock_conversation_input: ConversationInput
 ) -> None:
