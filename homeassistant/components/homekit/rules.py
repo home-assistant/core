@@ -149,20 +149,20 @@ class Rules:
 
     def with_always(self, entity_ids: Iterable[str]) -> Self:
         """Return the rules with entities that are always shared."""
-        entity_ids = list(entity_ids)
+        added = dict.fromkeys(entity_ids)
         return replace(
             self,
-            always=tuple(dict.fromkeys([*self.always, *entity_ids])),
-            never=tuple(e for e in self.never if e not in entity_ids),
+            always=tuple(dict.fromkeys([*self.always, *added])),
+            never=tuple(e for e in self.never if e not in added),
         )
 
     def with_never(self, entity_ids: Iterable[str]) -> Self:
         """Return the rules with entities that are never shared."""
-        entity_ids = list(entity_ids)
+        added = dict.fromkeys(entity_ids)
         return replace(
             self,
-            always=tuple(e for e in self.always if e not in entity_ids),
-            never=tuple(dict.fromkeys([*self.never, *entity_ids])),
+            always=tuple(e for e in self.always if e not in added),
+            never=tuple(dict.fromkeys([*self.never, *added])),
         )
 
     def without_exception(self, entity_id: str) -> Self:
@@ -222,6 +222,9 @@ class LocationLookup:
         self._ent_reg = er.async_get(hass)
         self._dev_reg = dr.async_get(hass)
         self._area_reg = ar.async_get(hass)
+        # One lookup serves one pass, in which manual mode asks once per bridge
+        self._places: dict[str, tuple[str | None, str | None]] = {}
+        self._labels: dict[str, set[str]] = {}
 
     def entry(self, entity_id: str) -> er.RegistryEntry | None:
         """Return the registry entry of an entity."""
@@ -233,18 +236,26 @@ class LocationLookup:
         """Return the area and floor of an entity."""
         if entry is None:
             return None, None
+        if (place := self._places.get(entry.entity_id)) is not None:
+            return place
         if (area_id := er.async_get_effective_area_id(self._hass, entry)) is None:
-            return None, None
-        area = self._area_reg.async_get_area(area_id)
-        return area_id, area.floor_id if area else None
+            place = None, None
+        else:
+            area = self._area_reg.async_get_area(area_id)
+            place = area_id, area.floor_id if area else None
+        self._places[entry.entity_id] = place
+        return place
 
     def labels(self, entry: er.RegistryEntry | None) -> set[str]:
         """Return the labels of an entity and of its device."""
         if entry is None:
             return set()
+        if (labels := self._labels.get(entry.entity_id)) is not None:
+            return labels
         labels = set(entry.labels)
         if entry.device_id and (device := self._dev_reg.async_get(entry.device_id)):
             labels |= device.labels
+        self._labels[entry.entity_id] = labels
         return labels
 
 
@@ -429,11 +440,7 @@ def async_rules_from_legacy_config(
 
     rules = rules_from_filter(config.get(CONF_FILTER, {}))
     shared_set = set(shared)
-    matched = {
-        state.entity_id
-        for state in hass.states.async_all()
-        if async_match_state(rules, state, lookup)
-    }
+    matched = async_matching_states(hass, rules)
     rules = rules.with_always(
         entity_id for entity_id in shared if entity_id not in matched
     ).with_never(sorted(matched - shared_set - over_limit))
