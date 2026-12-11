@@ -193,6 +193,25 @@ class MyEntity(CoordinatorEntity[MyCoordinator]):
         ),
         pytest.param(
             """
+from homeassistant.helpers.update_coordinator import (
+    BaseCoordinatorEntity,
+    CoordinatorEntity,
+)
+
+class RedirectEntity(BaseCoordinatorEntity):
+    def __init__(self, coordinator: MyCoordinator, context: Any = None) -> None:
+        super().__init__(coordinator.secondary, context)
+
+class MyEntity(CoordinatorEntity, RedirectEntity):
+    def __init__(self, primary: MyCoordinator) -> None:
+        super().__init__(primary)
+        self._primary = primary
+""",
+            _MODULE,
+            id="intermediate_init_passes_other_coordinator",
+        ),
+        pytest.param(
+            """
 class MyEntity:
     def __init__(self, coordinator: MyCoordinator) -> None:
         self._coordinator = coordinator

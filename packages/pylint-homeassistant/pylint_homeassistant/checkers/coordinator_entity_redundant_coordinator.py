@@ -4,18 +4,17 @@
 ``self.coordinator``, so assigning it to another attribute in the subclass is
 redundant.
 
-The coordinator is followed from ``CoordinatorEntity.__init__`` back through
-the ``__init__`` methods of intermediate base entities, so it is found whatever
-the parameter is called and wherever it is passed, positionally or as
-``coordinator=``. Only an assignment of that parameter itself, also with an
-annotation (``self._coordinator: MyCoordinator = coordinator``), is flagged.
+The coordinator is followed back from ``BaseCoordinatorEntity.__init__``, which
+stores it, through every ``__init__`` along the MRO of the entity, so it is
+found whatever the parameter is called and wherever it is passed, positionally
+or as ``coordinator=``. Only an assignment of that parameter itself, also with
+an annotation (``self._coordinator: MyCoordinator = coordinator``), is flagged.
 Assigning something derived from it (``coordinator.data``), a second
-coordinator that is not passed to ``CoordinatorEntity``, or a parameter that
-is assigned again in ``__init__`` is not flagged. ``super()`` is followed along
-the MRO of the checked entity. Entities whose MRO can't be worked out, and
-``__init__`` methods with more than one parent ``__init__`` call or with
-``super(...)`` arguments, are skipped. Assignments before the parent
-``__init__`` call are not flagged, as the call may read them.
+coordinator that doesn't reach ``BaseCoordinatorEntity``, or a parameter that
+is assigned again in ``__init__`` is not flagged. Entities whose MRO can't be
+worked out, and ``__init__`` methods with more than one parent ``__init__``
+call or with ``super(...)`` arguments, are skipped. Assignments before the
+parent ``__init__`` call are not flagged, as the call may read them.
 
 ``W7471`` (``home-assistant-coordinator-entity-redundant-coordinator``)
 """
@@ -33,6 +32,9 @@ from pylint_homeassistant.helpers.ast_utils import (
 from pylint_homeassistant.helpers.module_info import is_integration_module
 
 _COORDINATOR_ENTITY_QNAME = "homeassistant.helpers.update_coordinator.CoordinatorEntity"
+_BASE_COORDINATOR_ENTITY_QNAME = (
+    "homeassistant.helpers.update_coordinator.BaseCoordinatorEntity"
+)
 _MAX_DEPTH = 5
 
 
@@ -147,7 +149,7 @@ def _coordinator_param(
     if (parent := _parent_init_call(klass, init, mro)) is None:
         return None
     call, target_class, target, skipped = parent
-    if target_class.qname() == _COORDINATOR_ENTITY_QNAME:
+    if target_class.qname() == _BASE_COORDINATOR_ENTITY_QNAME:
         param: str | None = "coordinator"
     else:
         param = _coordinator_param(target_class, target, mro, depth + 1)
