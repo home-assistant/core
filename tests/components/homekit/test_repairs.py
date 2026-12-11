@@ -247,9 +247,11 @@ async def test_new_accessory_repair_when_it_was_paired_meanwhile(
     issue_id = await _setup_with_new_lock(hass, freezer)
     client = await hass_client()
     data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    started = asyncio.Event()
     wait_running = AppleHomeManager.async_wait_running
 
     async def _paired_meanwhile(manager: AppleHomeManager, entry_id: str) -> bool:
+        await started.wait()
         running = await wait_running(manager, entry_id)
         entry = hass.config_entries.async_get_entry(entry_id)
         entry.runtime_data.homekit.driver.state.paired_clients[uuid4()] = b"key"
@@ -259,6 +261,11 @@ async def test_new_accessory_repair_when_it_was_paired_meanwhile(
         data = await process_repair_fix_flow(
             client, data["flow_id"], json={"next_step_id": "add"}
         )
+        assert data["type"] == "progress"
+        started.set()
+        await hass.async_block_till_done()
+    resp = await client.get(f"/api/repairs/issues/fix/{data['flow_id']}")
+    data = await resp.json()
 
     assert data["type"] == "abort"
     assert data["reason"] == "already_paired"
