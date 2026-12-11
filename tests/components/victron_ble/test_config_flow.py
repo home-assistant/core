@@ -156,6 +156,7 @@ async def test_async_step_access_token_latest_advertisement_unrecognized_mode(
         user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == VICTRON_VEBUS_SERVICE_INFO.address
     assert result["data"] == {CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN}
 
 
