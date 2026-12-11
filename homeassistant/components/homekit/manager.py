@@ -304,13 +304,6 @@ class AppleHomeManager:
         def _state_added(event: Event[EventStateChangedData]) -> None:
             entity_id = event.data["entity_id"]
             self._added_states.add(entity_id)
-            # An accessory whose entity was gone while it started starts now,
-            # which also takes a moved entity off its bridges
-            for entry in self.accessory_entries_of(entity_id):
-                if (
-                    entry_data := loaded_entry_data(hass, entry.entry_id)
-                ) and entry_data.homekit.start_stalled:
-                    hass.config_entries.async_schedule_reload(entry.entry_id)
             _schedule(event)
 
         @callback
@@ -893,13 +886,6 @@ class AppleHomeManager:
         ):
             self.data.pending_moves.discard(entry.entry_id)
             self._store.async_schedule_save()
-        # One that ran before its entry counted as loaded missed its start
-        if (
-            entry.entry_id in self.data.pending_moves
-            and (entry_data := loaded_entry_data(self.hass, entry.entry_id))
-            and entry_data.homekit.status == STATUS_RUNNING
-        ):
-            self.hass.async_create_task(self._async_finish_move(entry.entry_id))
         self.async_notify()
 
     def _bridge_entries(self) -> list[HomeKitConfigEntry]:
@@ -1583,10 +1569,7 @@ class AppleHomeManager:
                 entry_id in self.data.pending_moves
                 and entry is not None
                 and entry_is_accessory(entry)
-                and not (
-                    (entry_data := loaded_entry_data(self.hass, entry_id))
-                    and entry_data.homekit.status == STATUS_RUNNING
-                )
+                and running_entry_data(self.hass, entry_id) is None
             ):
                 return
             self.data.pending_moves.discard(entry_id)

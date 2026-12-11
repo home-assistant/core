@@ -941,12 +941,8 @@ class HomeKit:
 
     @property
     def start_stalled(self) -> bool:
-        """Return if it stopped starting, for an entity missing or unsupported."""
-        return (
-            self.status == STATUS_WAIT
-            and self._starting is not None
-            and self._starting.is_set()
-        )
+        """Return if it waits to start, for an entity missing or unsupported."""
+        return self._cancel_wait_supported is not None
 
     async def async_start(self, *args: Any) -> None:
         """Load storage and start."""
@@ -1118,6 +1114,10 @@ class HomeKit:
                 self._name,
                 self._entity_ids(),
             )
+            if entity_ids := self._entity_ids():
+                self._async_wait_until_supported(
+                    entity_ids[0], None, self._config.get(entity_ids[0], {}).copy()
+                )
             return None
         state = entity_states[0]
         conf = self._config.get(state.entity_id, {}).copy()
@@ -1135,7 +1135,7 @@ class HomeKit:
                 self._name,
                 state.entity_id,
             )
-            self._async_wait_until_supported(state, conf)
+            self._async_wait_until_supported(state.entity_id, state, conf)
             return None
         if pending_type:
             self.aid_storage.async_set_accessory_type(state.entity_id, pending_type)
@@ -1143,9 +1143,9 @@ class HomeKit:
 
     @callback
     def _async_wait_until_supported(
-        self, state_seen: State, conf: dict[str, Any]
+        self, entity_id: str, state_seen: State | None, conf: dict[str, Any]
     ) -> None:
-        """Start again once the entity is one HomeKit supports.
+        """Start again once the entity is there, and one HomeKit supports.
 
         A media player can tell its device class or controls only later.
         """
@@ -1175,13 +1175,12 @@ class HomeKit:
         # Stopped while it started, so nothing is to start again
         if self.status != STATUS_WAIT:
             return
-        entity_id = state_seen.entity_id
         self._cancel_wait_supported = async_track_state_change_event(
             self.hass, [entity_id], _state_changed
         )
-        # It may have changed while the start looked at an older state
+        # It may have come or changed while the start looked at an older state
         if (state := self.hass.states.get(entity_id)) is not None and (
-            state.attributes != state_seen.attributes
+            state_seen is None or state.attributes != state_seen.attributes
         ):
             _async_start_if_supported(state)
 
