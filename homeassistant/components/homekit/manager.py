@@ -71,7 +71,7 @@ from .const import (
 from .models import (
     EntryNotCreated,
     HomeKitConfigEntry,
-    loaded_entry_data,
+    entry_homekit_data,
     running_entry_data,
 )
 from .repairs import (
@@ -342,7 +342,7 @@ class AppleHomeManager:
             if (renamed := rules.with_renamed(old_entity_id, new_entity_id)) != rules:
                 self._async_write_bridge_rules(entry_id, renamed)
             # Bridged before it had a unique ID, its aid is kept by entity ID
-            if (entry_data := loaded_entry_data(self.hass, entry_id)) and (
+            if (entry_data := entry_homekit_data(self.hass, entry_id)) and (
                 aid_storage := entry_data.homekit.aid_storage
             ):
                 if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
@@ -598,7 +598,7 @@ class AppleHomeManager:
         running = [
             (entry_data, entry_id)
             for entry_id in entry_ids
-            if (entry_data := loaded_entry_data(self.hass, entry_id))
+            if (entry_data := entry_homekit_data(self.hass, entry_id))
         ]
         results = await asyncio.gather(
             *(action(entry_id, entry_data.homekit) for entry_data, entry_id in running),
@@ -726,7 +726,7 @@ class AppleHomeManager:
     @callback
     def _async_status_changed(self, entry_id: str) -> None:
         """Follow a bridge or accessory that started, stopped or paired."""
-        if entry_data := loaded_entry_data(self.hass, entry_id):
+        if entry_data := entry_homekit_data(self.hass, entry_id):
             homekit = entry_data.homekit
             if homekit.status == STATUS_RUNNING and entry_id in self.data.bridges:
                 # Catch up with what Apple Home decided while the bridge started
@@ -1064,10 +1064,7 @@ class AppleHomeManager:
             if running_entry_data(self.hass, entry_id):
                 running.set()
 
-        unsubs = [
-            async_dispatcher_connect(self.hass, SIGNAL_STATUS_CHANGED, _check),
-            async_dispatcher_connect(self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, _check),
-        ]
+        unsub = async_dispatcher_connect(self.hass, SIGNAL_STATUS_CHANGED, _check)
         _check()
         try:
             async with asyncio.timeout(PAIRING_CODE_TIMEOUT):
@@ -1075,8 +1072,7 @@ class AppleHomeManager:
         except TimeoutError:
             _LOGGER.debug("%s did not start in time", entry_id)
         finally:
-            for unsub in unsubs:
-                unsub()
+            unsub()
         return running.is_set()
 
     def _next_bridge_name(self) -> str:
