@@ -4588,6 +4588,49 @@ async def test_a_mode_confirmed_after_the_snapshot_is_the_one_stored(
     assert mock_device.current_mode is OperationMode.MODE_HEAT
 
 
+async def test_a_mode_the_cloud_reported_after_a_write_survives_a_second_reload(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    device_factory: Callable[[str, str], Mock],
+    config_entry: MockConfigEntry,
+) -> None:
+    """The mode a unit resumes to survives reload after reload.
+
+    A write of ours is the newer mode only until the cloud reports one, so what
+    the entry stores is the newer of the two - and the next reload weighs that
+    stored mode against the account's again, rather than taking it for a mode
+    the unit was merely told and handing the older write back.
+    """
+    mock_device.current_mode = None
+    mock_device.get_last_mode = Mock(return_value=OperationMode.MODE_COOL)
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    # A write of ours is accepted, and the cloud reports a mode after it.
+    registry.remember_confirmed_mode(mock_device.id, OperationMode.MODE_HEAT)
+    mock_device.current_mode = OperationMode.MODE_COOL
+    mock_device.current_mode_at = monotonic()
+
+    # The unit stops reporting, so the account's mode - the older one - is what
+    # the library lends the device it builds on each reload.
+    told = _fresh_device(device_factory, None)
+    told.current_mode = OperationMode.MODE_HEAT
+    mock_api.devices = [told]
+
+    await _async_reload(hass, config_entry, mock_api)
+
+    assert told.current_mode is OperationMode.MODE_COOL, (
+        "the mode the cloud reported after the write is what was stored"
+    )
+
+    await _async_reload(hass, config_entry, mock_api)
+
+    assert told.current_mode is OperationMode.MODE_COOL, (
+        "and the reload after that keeps it rather than the older write"
+    )
+
+
 async def test_a_mode_the_cloud_reported_after_a_write_is_the_one_stored(
     hass: HomeAssistant,
     mock_api: Mock,
