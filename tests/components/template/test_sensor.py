@@ -1582,8 +1582,9 @@ async def test_entity_restore_bad_states(
     )
 
     if bad_state == STATE_UNKNOWN:
-        # The state remains unknown and the extra data value is not
-        # restored as the state, but the attributes are restored.
+        # The state remains unknown: extra data is skipped entirely so
+        # its saved value cannot become the state, but the attributes
+        # are restored.
         expected_attributes = {"plus_one": 55, **RESTORE_STATE_SAVED_ATTRIBUTES}
         if isinstance(config["attributes"], str):
             expected_attributes.update(
