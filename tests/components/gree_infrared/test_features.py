@@ -1364,7 +1364,7 @@ async def test_emitter_echo_preserves_timer_deadline(
     await hass.async_block_till_done()
     assert mock_config_entry.runtime_data.timer_deadline == requested_deadline
 
-    # +10 min: unrelated send still sends 1.0 h; its echo preserves the original deadline.
+    # +10 min: send two rapid changes and deliver the first send's delayed echo during the second send.
     freezer.move_to(start + timedelta(minutes=10))
     await hass.services.async_call(
         "climate",
@@ -1372,13 +1372,38 @@ async def test_emitter_echo_preserves_timer_deadline(
         {ATTR_ENTITY_ID: _CLIMATE, "temperature": 23},
         blocking=True,
     )
+    first_timings = _last_command(mock_infrared_emitter_entity).get_raw_timings()
     assert _last_command(mock_infrared_emitter_entity).timer_hours == 1.0
-    mock_infrared_receiver_entity._handle_received_signal(
-        InfraredReceivedSignal(
-            timings=_last_command(mock_infrared_emitter_entity).get_raw_timings()
+
+    freezer.move_to(start + timedelta(minutes=10, seconds=1))
+    orig_send = mock_infrared_emitter_entity.async_send_command
+
+    async def _send_with_delayed_echo(cmd: Any) -> None:
+        mock_infrared_receiver_entity._handle_received_signal(
+            InfraredReceivedSignal(timings=first_timings)
         )
+        await orig_send(cmd)
+
+    with patch.object(
+        mock_infrared_emitter_entity,
+        "async_send_command",
+        side_effect=_send_with_delayed_echo,
+    ):
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {ATTR_ENTITY_ID: _CLIMATE, "temperature": 22},
+            blocking=True,
+        )
+    second_timings = _last_command(mock_infrared_emitter_entity).get_raw_timings()
+    assert mock_config_entry.runtime_data.ac_state.temperature == 22
+    assert mock_config_entry.runtime_data.timer_deadline == requested_deadline
+
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=second_timings)
     )
     await hass.async_block_till_done()
+    assert mock_config_entry.runtime_data.ac_state.temperature == 22
     assert mock_config_entry.runtime_data.timer_deadline == requested_deadline
 
     # +20 min: remaining is 40 min -> quantizes to 0.5 h rather than staying stuck at 1.0 h.

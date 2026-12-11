@@ -1,6 +1,7 @@
 """Gree IR Remote integration for Home Assistant."""
 
 import asyncio
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -72,8 +73,18 @@ PLATFORMS = [Platform.CLIMATE, Platform.NUMBER, Platform.SELECT, Platform.SWITCH
 
 IFEEL_REPORT_INTERVAL = timedelta(minutes=10)
 _EMITTER_ECHO_WINDOW = timedelta(seconds=2)
+_MAX_PENDING_ECHOES = 8
 _ACTIVE_SWING_V_POSITIONS = (1, 7, 9, 11)
 _ACTIVE_SWING_H_POSITIONS = (1, 13)
+
+
+@dataclass(slots=True)
+class _PendingEcho:
+    """Outgoing frame state retained briefly to identify IR receiver echoes."""
+
+    seq: int
+    state: GreeAcState
+    expires_at: datetime | None = None
 
 
 def _quantize_timer_hours(remaining_hours: float) -> float:
@@ -287,9 +298,11 @@ class GreeIrRuntimeData:
     _last_signal: InfraredReceivedSignal | None = None
     _last_signal_recognized: bool = False
     _signal_seq: int = 0
-    _last_sent_echo_state: GreeAcState | None = None
-    _last_sent_echo_until: datetime | None = None
-    _sending_echo: bool = False
+    _pending_echoes: deque[_PendingEcho] = field(
+        default_factory=lambda: deque(maxlen=_MAX_PENDING_ECHOES)
+    )
+    _echo_seq: int = 0
+    _latest_sent_echo_seq: int = 0
     _ifeel_sensor_configured: str | None = None
     _ifeel_sensor_entity_id: str | None = None
     _ifeel_last_value: int | None = None
@@ -448,21 +461,25 @@ class GreeIrRuntimeData:
             sent_timer_hours = normalized.timer_hours
             signal_seq = self._signal_seq
             command = normalized.to_command(self.model)
-            self._last_sent_echo_state = self._received_state_from_command(command)
-            self._last_sent_echo_until = dt_util.utcnow() + _EMITTER_ECHO_WINDOW
-            self._sending_echo = True
+            self._prune_expired_echoes(dt_util.utcnow())
+            self._echo_seq += 1
+            pending_echo = _PendingEcho(
+                seq=self._echo_seq,
+                state=self._received_state_from_command(command),
+            )
+            self._pending_echoes.append(pending_echo)
             try:
                 await sender.async_send_ir_command(command)
             except HomeAssistantError:
-                self._last_sent_echo_state = None
-                self._last_sent_echo_until = None
-                self._sending_echo = False
+                if pending_echo in self._pending_echoes:
+                    self._pending_echoes.remove(pending_echo)
                 if expired:
                     self.notify_listeners()
                 raise
-            self._sending_echo = False
-            if self._last_sent_echo_state is not None:
-                self._last_sent_echo_until = dt_util.utcnow() + _EMITTER_ECHO_WINDOW
+            pending_echo.expires_at = dt_util.utcnow() + _EMITTER_ECHO_WINDOW
+            self._latest_sent_echo_seq = max(
+                self._latest_sent_echo_seq, pending_echo.seq
+            )
             # Only the fields asked for are written back: a frame from the remote
             # may have landed while this one was going out, and the rest of what it
             # carries is not this call's to undo.
@@ -525,6 +542,35 @@ class GreeIrRuntimeData:
             state = replace(state, sleep=False)
         return state
 
+    def _prune_expired_echoes(self, now: datetime) -> None:
+        """Drop outgoing echo entries whose detection window has elapsed."""
+        kept = [
+            pending
+            for pending in self._pending_echoes
+            if pending.expires_at is None or now <= pending.expires_at
+        ]
+        if len(kept) != len(self._pending_echoes):
+            self._pending_echoes.clear()
+            self._pending_echoes.extend(kept)
+
+    def _consume_matching_echo(
+        self, state: GreeAcState, now: datetime
+    ) -> tuple[bool, bool]:
+        """Consume a matching recent outgoing frame, returning (is_echo, is_stale)."""
+        self._prune_expired_echoes(now)
+        matched: _PendingEcho | None = None
+        for pending in self._pending_echoes:
+            if pending.state == state:
+                matched = pending
+                break
+        if matched is None:
+            return False, False
+        self._pending_echoes.remove(matched)
+        is_stale = matched.seq < self._latest_sent_echo_seq or any(
+            pending.seq > matched.seq for pending in self._pending_echoes
+        )
+        return True, is_stale
+
     @callback
     def apply_received_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Decode and apply a received IR signal once across all entities."""
@@ -553,20 +599,11 @@ class GreeIrRuntimeData:
 
         state = self._received_state_from_command(command)
         now = dt_util.utcnow()
-        is_echo = (
-            self._last_sent_echo_state is not None
-            and state == self._last_sent_echo_state
-            and (
-                self._sending_echo
-                or (
-                    self._last_sent_echo_until is not None
-                    and now <= self._last_sent_echo_until
-                )
-            )
-        )
-        if is_echo:
-            self._last_sent_echo_state = None
-            self._last_sent_echo_until = None
+        is_echo, is_stale_echo = self._consume_matching_echo(state, now)
+        if is_echo and is_stale_echo:
+            self._last_signal = signal
+            self._last_signal_recognized = True
+            return True
 
         self.ac_state = state
         if state.timer_hours is not None:
