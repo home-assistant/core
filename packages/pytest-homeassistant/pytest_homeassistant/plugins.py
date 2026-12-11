@@ -137,6 +137,7 @@ from .common import (  # noqa: E402, isort:skip
     async_test_home_assistant,
     get_test_config_dir,
     mock_storage,
+    _patch_entity_registry_enabled_default,
     patch_yaml_files,
     extract_stack_to_frame,
 )
@@ -468,10 +469,11 @@ def verify_cleanup(
     # before moving on to the next test.
     tasks = asyncio.all_tasks(event_loop) - tasks_before
     for task in tasks:
+        call_graph = asyncio.format_call_graph(task)
         if expected_lingering_tasks:
-            _LOGGER.warning("Lingering task after test %r", task)
+            _LOGGER.warning("Lingering task after test %r\n%s", task, call_graph)
         else:
-            pytest.fail(f"Lingering task after test {task!r}")
+            pytest.fail(f"Lingering task after test {task!r}\n{call_graph}")
         task.cancel()
     if tasks:
         event_loop.run_until_complete(asyncio.wait(tasks))
@@ -715,16 +717,7 @@ def hass_config_dir() -> str:
 @pytest.fixture
 def entity_registry_enabled_by_default() -> Generator[None]:
     """Test fixture that ensures all entities are enabled in the registry."""
-    with (
-        patch(
-            "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
-            return_value=True,
-        ),
-        patch(
-            "homeassistant.components.device_tracker.config_entry.ScannerEntity.entity_registry_enabled_default",
-            return_value=True,
-        ),
-    ):
+    with _patch_entity_registry_enabled_default():
         yield
 
 

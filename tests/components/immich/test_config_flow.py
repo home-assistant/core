@@ -23,10 +23,23 @@ from homeassistant.data_entry_flow import FlowResultType
 from .const import MOCK_CONFIG_ENTRY_DATA, MOCK_USER_DATA
 
 
+@pytest.mark.parametrize(
+    ("user_name", "title"),
+    [
+        pytest.param("user", "user", id="with_name"),
+        pytest.param(None, "user@immich.local", id="without_name"),
+    ],
+)
 async def test_step_user(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_immich: Mock
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_immich: Mock,
+    user_name: str | None,
+    title: str,
 ) -> None:
     """Test a user initiated config flow."""
+    mock_immich.users.async_get_my_user.return_value.name = user_name
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -39,7 +52,7 @@ async def test_step_user(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "user"
+    assert result["title"] == title
     assert result["data"] == MOCK_CONFIG_ENTRY_DATA
     assert result["result"].unique_id == "e7ef5713-9dab-4bd4-b899-715b0ca4379e"
     assert len(mock_setup_entry.mock_calls) == 1

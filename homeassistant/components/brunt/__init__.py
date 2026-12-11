@@ -1,20 +1,35 @@
 """The brunt component."""
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
-from .const import PLATFORMS
-from .coordinator import BruntConfigEntry, BruntCoordinator
+DOMAIN = "brunt"
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: BruntConfigEntry) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up Brunt using config flow."""
-    coordinator = BruntCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        DOMAIN,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="integration_removed",
+        translation_placeholders={
+            "entries": f"/config/integrations/integration/{DOMAIN}"
+        },
+    )
 
-    entry.runtime_data = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: BruntConfigEntry) -> None:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove a config entry."""
+    if not hass.config_entries.async_loaded_entries(DOMAIN):
+        ir.async_delete_issue(hass, DOMAIN, DOMAIN)
+        # Remove any remaining disabled or ignored entries
+        while entries := hass.config_entries.async_entries(DOMAIN):
+            await hass.config_entries.async_remove(entries[0].entry_id)

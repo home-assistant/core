@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import OrderedDict
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -12,12 +13,13 @@ from pytest_homeassistant.common import (
     MockPlatform,
     assert_setup_component,
     async_capture_events,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
 )
 
 from homeassistant.components import group
-from homeassistant.components.group import DOMAIN
+from homeassistant.components.group import DOMAIN, GroupService
 from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.group.registry import GroupIntegrationRegistry
 from homeassistant.components.lock import LockState
@@ -1029,8 +1031,8 @@ async def test_service_group_services(hass: HomeAssistant) -> None:
     with assert_setup_component(0, "group"):
         await async_setup_component(hass, DOMAIN, {"group": {}})
 
-    assert hass.services.has_service("group", group.SERVICE_SET)
-    assert hass.services.has_service("group", group.SERVICE_REMOVE)
+    assert hass.services.has_service("group", GroupService.SET)
+    assert hass.services.has_service("group", GroupService.REMOVE)
 
 
 async def test_service_group_services_add_remove_entities(hass: HomeAssistant) -> None:
@@ -1045,13 +1047,13 @@ async def test_service_group_services_add_remove_entities(hass: HomeAssistant) -
         await async_setup_component(hass, DOMAIN, {"group": {}})
     await hass.async_block_till_done()
 
-    assert hass.services.has_service("group", group.SERVICE_SET)
+    assert hass.services.has_service("group", GroupService.SET)
 
     create_context = Context()
     created_events = async_capture_events(hass, EVENT_STATE_CHANGED)
     await hass.services.async_call(
         group.DOMAIN,
-        group.SERVICE_SET,
+        GroupService.SET,
         {
             "object_id": "new_group",
             "name": "New Group",
@@ -1079,7 +1081,7 @@ async def test_service_group_services_add_remove_entities(hass: HomeAssistant) -
     context = Context()
     await hass.services.async_call(
         group.DOMAIN,
-        group.SERVICE_SET,
+        GroupService.SET,
         {
             "object_id": "new_group",
             "add_entities": "person.three",
@@ -1094,7 +1096,7 @@ async def test_service_group_services_add_remove_entities(hass: HomeAssistant) -
 
     await hass.services.async_call(
         group.DOMAIN,
-        group.SERVICE_SET,
+        GroupService.SET,
         {
             "object_id": "new_group",
             "remove_entities": "person.one",
@@ -1150,7 +1152,7 @@ async def test_service_group_set_group_remove_group(hass: HomeAssistant) -> None
     context = Context()
     await hass.services.async_call(
         group.DOMAIN,
-        group.SERVICE_REMOVE,
+        GroupService.REMOVE,
         {"object_id": "user_test_group"},
         blocking=True,
         context=context,
@@ -1211,7 +1213,7 @@ async def test_group_order_with_dynamic_creation(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         group.DOMAIN,
-        group.SERVICE_SET,
+        GroupService.SET,
         {"object_id": "new_group", "name": "New Group", "entities": "light.bowl"},
     )
     await hass.async_block_till_done()
@@ -1220,7 +1222,7 @@ async def test_group_order_with_dynamic_creation(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         group.DOMAIN,
-        group.SERVICE_REMOVE,
+        GroupService.REMOVE,
         {
             "object_id": "new_group",
         },
@@ -1231,7 +1233,7 @@ async def test_group_order_with_dynamic_creation(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         group.DOMAIN,
-        group.SERVICE_SET,
+        GroupService.SET,
         {"object_id": "new_group2", "name": "New Group 2", "entities": "light.bowl"},
     )
     await hass.async_block_till_done()
@@ -2470,3 +2472,24 @@ async def test_migrate_entry_to_minor_version_2(
         "name": "My group",
         **expected_options,
     }
+
+
+@pytest.mark.parametrize(
+    ("module", "replacement"),
+    [
+        pytest.param(group, GroupService.RELOAD, id="group-SERVICE_RELOAD"),
+        pytest.param(group, GroupService.REMOVE, id="group-SERVICE_REMOVE"),
+        pytest.param(group, GroupService.SET, id="group-SERVICE_SET"),
+        pytest.param(group.const, GroupService.REMOVE, id="group.const-SERVICE_REMOVE"),
+        pytest.param(group.const, GroupService.SET, id="group.const-SERVICE_SET"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: GroupService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )
