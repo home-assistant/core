@@ -1,5 +1,6 @@
 """Config flow for National Weather Service (NWS) integration."""
 
+from http import HTTPStatus
 import logging
 from typing import Any, override
 
@@ -48,8 +49,15 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
 
     try:
         await nws.set_station(station)
+    except TimeoutError:
+        raise
     except aiohttp.ClientError as err:
-        _LOGGER.error("Could not connect: %s", err)
+        _LOGGER.debug("Could not connect: %s", err)
+        if (
+            isinstance(err, aiohttp.ClientResponseError)
+            and err.status == HTTPStatus.NOT_FOUND
+        ):
+            raise InvalidPoint from err
         raise CannotConnect from err
 
     return {"title": nws.station}
@@ -80,6 +88,10 @@ class NWSConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
             try:
                 info = await validate_input(self.hass, user_input)
+            except TimeoutError:
+                errors["base"] = "timeout_connect"
+            except InvalidPoint:
+                errors["base"] = "invalid_point"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except Exception:
@@ -170,6 +182,10 @@ class NWSConfigFlow(ConfigFlow, domain=DOMAIN):
                     },
                 },
             )
+        except TimeoutError:
+            errors["base"] = "timeout_connect"
+        except InvalidPoint:
+            errors["base"] = "invalid_point"
         except CannotConnect:
             errors["base"] = "cannot_connect"
         except Exception:
@@ -207,6 +223,10 @@ class NWSConfigFlow(ConfigFlow, domain=DOMAIN):
                 info = await validate_input(
                     self.hass, {**user_input, CONF_LOCATION: entry.data[CONF_LOCATION]}
                 )
+            except TimeoutError:
+                errors["base"] = "timeout_connect"
+            except InvalidPoint:
+                errors["base"] = "invalid_point"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except Exception:
@@ -271,3 +291,7 @@ class NWSConfigFlow(ConfigFlow, domain=DOMAIN):
 
 class CannotConnect(HomeAssistantError):
     """Error to indicate we cannot connect."""
+
+
+class InvalidPoint(HomeAssistantError):
+    """Error to indicate the requested location is invalid."""

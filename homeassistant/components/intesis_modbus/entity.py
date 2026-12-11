@@ -3,9 +3,10 @@
 from collections.abc import Awaitable, Callable
 from typing import override
 
+from intesis_gw_modbus import UnsupportedValueError
 from modbus_connection import ModbusError
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -52,6 +53,11 @@ class IntesisEntity(CoordinatorEntity[IntesisCoordinator | IntesisUnitCoordinato
         """
         try:
             await write()
+        except UnsupportedValueError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_value",
+            ) from err
         except ModbusError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

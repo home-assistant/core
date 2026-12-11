@@ -17,12 +17,12 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.components.rest import DOMAIN
 from homeassistant.components.rest.services import RestService
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
     CONTENT_TYPE_JSON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -212,7 +212,10 @@ async def test_setup_get(
 
     state = hass.states.get("binary_sensor.foo")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.PLUG
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.PLUG
+    )
 
 
 async def test_setup_get_template_headers_params(
