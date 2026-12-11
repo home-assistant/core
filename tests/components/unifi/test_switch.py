@@ -1001,7 +1001,7 @@ async def test_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_off",
+        "turn_on",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1013,7 +1013,7 @@ async def test_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_on",
+        "turn_off",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1103,11 +1103,11 @@ async def test_block_switches(
 
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "off"
+    assert blocked.state == "on"
 
     unblocked = hass.states.get("switch.block_client_2_blocked")
     assert unblocked is not None
-    assert unblocked.state == "on"
+    assert unblocked.state == "off"
 
     mock_websocket_message(
         message=MessageKey.EVENT, data=EVENT_BLOCKED_CLIENT_UNBLOCKED
@@ -1117,7 +1117,7 @@ async def test_block_switches(
     assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 2
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "on"
+    assert blocked.state == "off"
 
     mock_websocket_message(message=MessageKey.EVENT, data=EVENT_BLOCKED_CLIENT_BLOCKED)
     await hass.async_block_till_done()
@@ -1125,7 +1125,7 @@ async def test_block_switches(
     assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 2
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "off"
+    assert blocked.state == "on"
 
     aioclient_mock.clear_requests()
     aioclient_mock.post(
@@ -1135,7 +1135,7 @@ async def test_block_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_off",
+        "turn_on",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1147,7 +1147,7 @@ async def test_block_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_on",
+        "turn_off",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
