@@ -51,16 +51,14 @@ rules:
     comment: This integration does not register any service actions.
   config-entry-unloading: done
   docs-configuration-parameters:
-    status: todo
+    status: exempt
     comment: |
-      The external documentation page does not document configuration
-      parameters in detail. Basic setup is described but no parameter
-      reference table exists.
+      This integration does not have an options flow or any configuration
+      parameters.
   docs-installation-parameters:
-    status: todo
+    status: exempt
     comment: |
-      The external documentation page does not include detailed installation
-      parameter documentation.
+      This integration does not require any parameters during installation.
   entity-unavailable:
     status: todo
     comment: |
