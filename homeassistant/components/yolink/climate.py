@@ -2,7 +2,7 @@
 
 from typing import Any, cast, override
 
-from yolink.const import ATTR_DEVICE_THERMOSTAT
+from yolink.device_feature import DeviceFeature
 from yolink.devices.thermostat import ThermostatState, YoLinkThermostat
 
 from homeassistant.components.climate import (
@@ -47,9 +47,13 @@ async def async_setup_entry(
     """Set up YoLink Thermostat from a config entry."""
     device_coordinators = config_entry.runtime_data.device_coordinators
     entities = [
-        YoLinkClimateEntity(config_entry, device_coordinator)
+        YoLinkClimateEntity(
+            config_entry, device_coordinator, cast(YoLinkThermostat, device)
+        )
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.type == ATTR_DEVICE_THERMOSTAT
+        if (device := device_coordinator.device).supports_any_feature(
+            DeviceFeature.THERMOSTAT
+        )
     ]
     async_add_entities(entities)
 
@@ -63,12 +67,13 @@ class YoLinkClimateEntity(YoLinkEntity, ClimateEntity):
         self,
         config_entry: YoLinkConfigEntry,
         coordinator: YoLinkCoordinator,
+        device: YoLinkThermostat,
     ) -> None:
         """Init YoLink Thermostat."""
         super().__init__(config_entry, coordinator)
-        self._device = cast(YoLinkThermostat, coordinator.device)
+        self._device = device
         # Legacy format, kept as migrating existing unique IDs is not worth the risk
-        self._attr_unique_id = f"{coordinator.device.id}_climate"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
+        self._attr_unique_id = self._unique_id("_climate")  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
         self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
         self._attr_fan_modes = [FAN_ON, FAN_AUTO]
         self._attr_min_temp = -10
@@ -80,6 +85,7 @@ class YoLinkClimateEntity(YoLinkEntity, ClimateEntity):
             HVACMode.AUTO,
             HVACMode.OFF,
         ]
+        self._attr_preset_mode = None
         self._attr_preset_modes = [PRESET_NONE, PRESET_ECO]
         self._attr_supported_features = (
             ClimateEntityFeature.FAN_MODE
@@ -107,7 +113,6 @@ class YoLinkClimateEntity(YoLinkEntity, ClimateEntity):
             self._attr_preset_mode = (
                 PRESET_NONE if eco_setting.get("mode") == "on" else PRESET_ECO
             )
-        self.async_write_ha_state()
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:

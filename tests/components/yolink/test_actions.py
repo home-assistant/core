@@ -47,6 +47,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 pytestmark = pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")
 
@@ -75,7 +76,12 @@ async def mock_execute(
 ) -> AsyncMock:
     """Load a real YoLink device with a mocked HTTP client."""
     device_type, model, state = request.param
-    execute = AsyncMock(return_value=BRDP(code="000000", data={"state": state}))
+    execute = AsyncMock(
+        return_value=BRDP(
+            code="000000",
+            data={"state": state, "reportAt": dt_util.utcnow().isoformat()},
+        )
+    )
     client = MagicMock(spec=YoLinkHttpClient, execute=execute)
     device = create_device(
         YoLinkDeviceMode(
