@@ -2386,6 +2386,18 @@ automation:
         a_delay: -1
         an_action:
           dict: not allowed
+
+  - alias: included_action
+    triggers: []
+    actions: !include bad_action.yaml
+
+  - alias: blueprint_item
+    use_blueprint:
+      path: item_blueprint.yaml
+""",
+    "bad_action.yaml": """\
+# An action
+not_an_action: 1
 """,
     "included_automation.yaml": """\
 alias: included
@@ -2426,6 +2438,21 @@ actions:
   - delay: !input a_delay
   - action: !input an_action
   - delay: !input a_default
+""",
+    "blueprints/automation/item_blueprint.yaml": """\
+blueprint:
+  name: Item blueprint
+  domain: automation
+triggers:
+  - trigger: event
+    event_type: test_event
+actions:
+  - delay: 1
+  - choose:
+      - conditions: []
+        sequence:
+          - delay: 1
+          - not_an_action: 1
 """,
 }
 
