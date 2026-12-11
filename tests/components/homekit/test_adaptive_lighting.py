@@ -48,6 +48,8 @@ from homeassistant.components.homekit.adaptive_lighting import CHAR_TRANSITION_C
 from homeassistant.components.homekit.const import (
     CHAR_COLOR_TEMPERATURE,
     CONF_ADAPTIVE_LIGHTING,
+    CONF_RGB_BELOW_KELVIN,
+    CONF_WARM_RGB_COLOR,
     DOMAIN,
     HOMEKIT_MODE_BRIDGE,
     SIGNAL_RELOAD_ENTITIES,
@@ -810,6 +812,60 @@ async def test_a_slow_write_from_the_home_app_still_lands_after_the_accessory_st
     await hass.async_block_till_done()
 
     assert len(landed) == 1
+
+
+@pytest.mark.parametrize(
+    ("color_modes", "color_key", "expected_colour"),
+    [
+        pytest.param(
+            [ColorMode.RGBWW],
+            LightServiceArgument.RGBWW_COLOR,
+            (255, 124, 7, 0, 0),
+            id="rgbww",
+        ),
+        pytest.param(
+            [ColorMode.COLOR_TEMP, ColorMode.RGBW],
+            LightServiceArgument.RGBW_COLOR,
+            (255, 124, 7, 0),
+            id="rgbw",
+        ),
+    ],
+)
+async def test_a_warm_adaptive_point_keeps_the_brightness_of_the_light(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    color_modes: list[ColorMode],
+    color_key: str,
+    expected_colour: tuple[int, ...],
+) -> None:
+    """A colour tuple carries no brightness, so the current one goes with it."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: color_modes,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 6500,
+            LightEntityStateAttribute.BRIGHTNESS: 128,
+        },
+    )
+    await hass.async_block_till_done()
+    config = {
+        CONF_ADAPTIVE_LIGHTING: True,
+        CONF_RGB_BELOW_KELVIN: 2700,
+        CONF_WARM_RGB_COLOR: (255, 124, 7),
+    }
+    acc = Light(hass, hk_driver, "Light", "light.demo", 1, config)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    acc.async_set_adaptive_color_temperature(500)
+    await _wait_for_light_coalesce(hass)
+
+    assert call_turn_on[-1].data[color_key] == expected_colour
+    assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
 
 
 async def test_stopping_the_accessory_cancels_the_updates(
