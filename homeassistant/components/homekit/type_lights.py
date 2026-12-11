@@ -124,6 +124,7 @@ class Light(HomeAccessory):
         self._pending_turn_on = False
         self._pending_turn_on_token = 0
         self._pending_turn_off = False
+        self._pending_turn_off_token = 0
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -422,12 +423,14 @@ class Light(HomeAccessory):
             # is already off would leave the flag with no state event to
             # clear it.
             self._pending_turn_off = state is None or state.state == STATE_ON
+            self._pending_turn_off_token += 1
             self.hass.async_create_task(
                 self._async_call_light_service(
                     service,
                     {TargetKey.ENTITY_ID: self.entity_id},
                     ", ".join(events),
                     CHAR_COLOR_TEMPERATURE in char_values,
+                    turn_off_token=self._pending_turn_off_token,
                 ),
                 eager_start=True,
             )
@@ -495,6 +498,7 @@ class Light(HomeAccessory):
         value: str,
         sets_colour: bool,
         turn_on_token: int | None = None,
+        turn_off_token: int | None = None,
     ) -> None:
         """Call the light service and let adaptive lighting know if it failed."""
         succeeded = await self.async_call_service_and_wait(
@@ -509,7 +513,12 @@ class Light(HomeAccessory):
                 and self._pending_turn_on_token == turn_on_token
             ):
                 self._pending_turn_on = False
-            if service == LightService.TURN_OFF:
+            # Same for the pending turn-off: an older Off that fails after a
+            # newer one was accepted must not unblock the curve.
+            if (
+                turn_off_token is not None
+                and self._pending_turn_off_token == turn_off_token
+            ):
                 self._pending_turn_off = False
             if sets_colour and self.adaptive_lighting:
                 self.adaptive_lighting.discard_applied()

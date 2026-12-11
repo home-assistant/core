@@ -1,5 +1,6 @@
 """Test the adaptive lighting transition protocol of the HomeKit bridge."""
 
+import asyncio
 import base64
 from datetime import timedelta
 import time
@@ -172,11 +173,16 @@ async def _write_control(hass: HomeAssistant, acc: Light, value: str) -> str | N
     )
 
 
-async def _wait_for_light_coalesce(hass: HomeAssistant) -> None:
-    """Wait for the light characteristic writes to be coalesced into a call."""
+def _fire_light_coalesce(hass: HomeAssistant) -> None:
+    """Fire the timer that coalesces light characteristic writes into a call."""
     async_fire_time_changed(
         hass, dt_util.utcnow() + timedelta(seconds=CHANGE_COALESCE_TIME_WINDOW)
     )
+
+
+async def _wait_for_light_coalesce(hass: HomeAssistant) -> None:
+    """Wait for the light characteristic writes to be coalesced into a call."""
+    _fire_light_coalesce(hass)
     await hass.async_block_till_done()
 
 
@@ -816,13 +822,10 @@ async def test_the_controller_does_nothing_while_disarmed(
     assert controller._lib.char_active_count.value == 0
 
 
-async def _write_chars(
-    hass: HomeAssistant,
-    hk_driver: HomeDriver,
-    acc: Light,
-    writes: dict[str, int],
+async def _send_chars(
+    hk_driver: HomeDriver, acc: Light, writes: dict[str, int]
 ) -> None:
-    """Write light characteristics as the Home app would."""
+    """Send light characteristic writes as the Home app would, without waiting."""
     chars = {
         "on": acc.char_on,
         "brightness": acc.char_brightness,
@@ -841,6 +844,16 @@ async def _write_chars(
         },
         "mock_addr",
     )
+
+
+async def _write_chars(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    acc: Light,
+    writes: dict[str, int],
+) -> None:
+    """Write light characteristics as the Home app would."""
+    await _send_chars(hk_driver, acc, writes)
     await _wait_for_light_coalesce(hass)
 
 
@@ -935,6 +948,46 @@ async def test_a_turn_on_after_a_turn_off_unblocks_adaptive_lighting(
     await _wait_for_light_coalesce(hass)
 
     assert len(call_turn_on) == turn_ons_before + 1
+
+
+async def test_an_older_failing_turn_off_does_not_clear_a_newer_one(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The curve stays blocked while the newest Off waits, whichever Off fails."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 1
+
+    # Two Off requests run at once; the first one fails later, after the
+    # second has been accepted. The entity keeps reporting on throughout.
+    older_off = hass.loop.create_future()
+    newer_off = hass.loop.create_future()
+    newer_off.set_result(None)
+    turn_off_outcomes = [older_off, newer_off]
+
+    async def turn_off(call: ServiceCall) -> None:
+        await turn_off_outcomes.pop(0)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    await _send_chars(hk_driver, acc, {"brightness": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    older_off.set_exception(HomeAssistantError("The bulb is unreachable"))
+    await hass.async_block_till_done()
+
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
 
 
 async def test_a_redundant_on_write_does_not_leave_a_pending_turn_on(
