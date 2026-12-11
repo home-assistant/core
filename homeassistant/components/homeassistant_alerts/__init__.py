@@ -82,12 +82,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if not coordinator.last_update_success:
             return
 
-        security_alert_ids = {
-            alert.alert_id for alert in coordinator.data.values() if alert.security
+        alerts_with_fix = {
+            alert.alert_id
+            for alert in coordinator.data.values()
+            if alert.resolved_in_version is not None
         }
-        checked_alert_ids.intersection_update(security_alert_ids)
-        if security_alert_ids != checked_alert_ids and async_check_core_updates(hass):
-            checked_alert_ids.update(security_alert_ids)
+        checked_alert_ids.intersection_update(alerts_with_fix)
+        if alerts_with_fix != checked_alert_ids and async_check_core_updates(hass):
+            checked_alert_ids.update(alerts_with_fix)
 
         hass.async_create_background_task(
             async_update_alerts(), "homeassistant_alerts update", eager_start=True

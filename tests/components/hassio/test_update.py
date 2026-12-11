@@ -2118,14 +2118,14 @@ async def test_update_progress_after_entity_id_change(
     assert state.attributes["update_percentage"] == 50
 
 
-async def test_security_alert_checks_for_core_updates(
+async def test_alert_resolved_in_newer_core_checks_for_updates(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
     homeassistant_info: AsyncMock,
 ) -> None:
-    """Test that newly applicable security alerts trigger one update check."""
+    """Test that alerts fixed in a newer Core release trigger one update check."""
     config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
     config_entry.add_to_hass(hass)
     homeassistant_info.return_value = replace(
@@ -2144,13 +2144,14 @@ async def test_security_alert_checks_for_core_updates(
     ordinary = {
         "id": "ordinary",
         "filename": "ordinary.markdown",
+        "homeassistant": {"affected_from_version": "2026.1.0"},
+        "supervisor": {"resolved_in_version": "2027.1.0"},
         "integrations": [{"package": "homeassistant"}],
     }
     security = {
         "id": "security",
         "filename": "security.markdown",
         "integrations": [{"package": "homeassistant"}],
-        "security": True,
     }
     fixed = security | {"homeassistant": {"resolved_in_version": "2026.12.1"}}
     feed_url = "https://alerts.home-assistant.io/alerts.json"
