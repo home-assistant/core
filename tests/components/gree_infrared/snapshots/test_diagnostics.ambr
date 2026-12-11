@@ -2,14 +2,25 @@
 # name: test_diagnostics
   dict({
     'ac_state': dict({
+      'anion': False,
       'blow': False,
       'display': True,
+      'display_temp': 2,
+      'econo': False,
       'fan': 'auto',
+      'fresh_air': 'off',
+      'ifeel': False,
+      'is_fahrenheit': False,
       'mode': 'cool',
       'power': False,
+      'received_fahrenheit_temperature': None,
+      'sleep': False,
       'swing_h': False,
+      'swing_h_position': 0,
       'swing_v': False,
+      'swing_v_position': None,
       'temperature': 16,
+      'timer_hours': None,
       'turbo': False,
     }),
     'entry_data': dict({
@@ -19,6 +30,10 @@
       ]),
       'infrared_emitter_entity_id': 'infrared.test_ir_emitter',
       'infrared_receiver_entity_id': 'infrared.test_ir_receiver',
+    }),
+    'ifeel_report': dict({
+      'last_time': None,
+      'last_value': None,
     }),
   })
 # ---

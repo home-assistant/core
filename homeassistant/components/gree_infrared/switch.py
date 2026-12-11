@@ -4,10 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, override
 
-from infrared_protocols.commands.gree_ac import GreeAcCommand
-
 from homeassistant.components.infrared import (
-    InfraredEmitterConsumerEntity,
     InfraredReceivedSignal,
     InfraredReceiverConsumerEntity,
 )
@@ -19,12 +16,20 @@ from homeassistant.const import (
     EntityCategory,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import GreeAcState, GreeIrConfigEntry
-from .const import CONF_INFRARED_EMITTER_ENTITY_ID, CONF_INFRARED_RECEIVER_ENTITY_ID
-from .entity import GreeIrEntity
+from .const import (
+    CONF_INFRARED_EMITTER_ENTITY_ID,
+    CONF_INFRARED_RECEIVER_ENTITY_ID,
+    DOMAIN,
+    ECONO_ALLOWED_MODES,
+    LIB_MODE_TO_HA,
+    SLEEP_BLOCKED_HVAC_MODES,
+)
+from .entity import GreeIrEmitterEntity
 
 PARALLEL_UPDATES = 1
 
@@ -34,29 +39,65 @@ class GreeAcSwitchEntityDescription(SwitchEntityDescription):
     """Describes a Gree AC feature carried as one flag of every state frame."""
 
     value_fn: Callable[[GreeAcState], bool]
-    set_value_fn: Callable[[GreeAcState, bool], GreeAcState]
+    set_value_fn: Callable[[GreeAcState, bool], dict[str, Any]]
+    available_fn: Callable[[GreeAcState], bool] = lambda _state: True
+    unavailable_key: str | None = None
 
 
-SWITCH_DESCRIPTIONS: tuple[GreeAcSwitchEntityDescription, ...] = (
+_COMMON_SWITCH_DESCRIPTIONS: tuple[GreeAcSwitchEntityDescription, ...] = (
     GreeAcSwitchEntityDescription(
         key="turbo",
         translation_key="turbo",
         value_fn=lambda state: state.turbo,
-        set_value_fn=lambda state, value: replace(state, turbo=value),
+        set_value_fn=lambda _state, value: {"turbo": value},
     ),
     GreeAcSwitchEntityDescription(
         key="light",
         translation_key="light",
         entity_category=EntityCategory.CONFIG,
         value_fn=lambda state: state.display,
-        set_value_fn=lambda state, value: replace(state, display=value),
+        set_value_fn=lambda _state, value: {"display": value},
     ),
     GreeAcSwitchEntityDescription(
         key="xfan",
         translation_key="xfan",
         entity_category=EntityCategory.CONFIG,
         value_fn=lambda state: state.blow,
-        set_value_fn=lambda state, value: replace(state, blow=value),
+        set_value_fn=lambda _state, value: {"blow": value},
+    ),
+    GreeAcSwitchEntityDescription(
+        key="health",
+        translation_key="health",
+        entity_category=EntityCategory.CONFIG,
+        value_fn=lambda state: state.anion,
+        set_value_fn=lambda _state, value: {"anion": value},
+    ),
+    GreeAcSwitchEntityDescription(
+        key="sleep",
+        translation_key="sleep",
+        value_fn=lambda state: state.sleep,
+        set_value_fn=lambda _state, value: {"sleep": value},
+        available_fn=lambda state: (
+            state.power and LIB_MODE_TO_HA[state.mode] not in SLEEP_BLOCKED_HVAC_MODES
+        ),
+        unavailable_key="sleep_not_available",
+    ),
+)
+
+_YAP1F_SWITCH_DESCRIPTIONS: tuple[GreeAcSwitchEntityDescription, ...] = (
+    GreeAcSwitchEntityDescription(
+        key="ifeel",
+        translation_key="ifeel",
+        value_fn=lambda state: state.ifeel,
+        set_value_fn=lambda _state, value: {"ifeel": value},
+    ),
+    GreeAcSwitchEntityDescription(
+        key="econo",
+        translation_key="econo",
+        value_fn=lambda state: state.econo,
+        set_value_fn=lambda _state, value: {"econo": value},
+        available_fn=lambda state: state.power and state.mode in ECONO_ALLOWED_MODES,
+        unavailable_key="econo_not_available",
     ),
 )
 
@@ -67,24 +108,26 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Gree AC switches from a config entry."""
+    descriptions = list(_COMMON_SWITCH_DESCRIPTIONS)
+    if entry.runtime_data.is_yap1f:
+        descriptions.extend(_YAP1F_SWITCH_DESCRIPTIONS)
+
     emitter_entity_id = entry.data[CONF_INFRARED_EMITTER_ENTITY_ID]
     if receiver_entity_id := entry.data.get(CONF_INFRARED_RECEIVER_ENTITY_ID):
         async_add_entities(
             GreeAcSwitchWithReceiver(
                 entry, emitter_entity_id, receiver_entity_id, description
             )
-            for description in SWITCH_DESCRIPTIONS
+            for description in descriptions
         )
     else:
         async_add_entities(
             GreeAcSwitch(entry, emitter_entity_id, description)
-            for description in SWITCH_DESCRIPTIONS
+            for description in descriptions
         )
 
 
-class GreeAcSwitch(
-    GreeIrEntity, InfraredEmitterConsumerEntity, SwitchEntity, RestoreEntity
-):
+class GreeAcSwitch(GreeIrEmitterEntity, SwitchEntity, RestoreEntity):
     """A Gree AC feature carried by every state frame."""
 
     _attr_assumed_state = True
@@ -102,37 +145,60 @@ class GreeAcSwitch(
         self.entity_description = description
         self._attr_is_on = description.value_fn(self._runtime_data.ac_state)
 
+    @callback
+    def _sync_from_runtime_data(self) -> None:
+        """Sync switch state from shared runtime ac_state."""
+        self._attr_is_on = self.entity_description.value_fn(self._runtime_data.ac_state)
+        self.async_write_ha_state()
+
     @override
     async def async_added_to_hass(self) -> None:
         """Restore the assumed state, as infrared cannot read it back from the AC."""
         await super().async_added_to_hass()
+        self.async_on_remove(
+            self._runtime_data.register_listener(self._sync_from_runtime_data)
+        )
+        self.async_on_remove(self._runtime_data.register_sender(self))
 
         last_state = await self.async_get_last_state()
         if last_state is not None and last_state.state not in (
             STATE_UNAVAILABLE,
             STATE_UNKNOWN,
         ):
-            self._attr_is_on = last_state.state == STATE_ON
+            restored_on = last_state.state == STATE_ON
+            self._attr_is_on = restored_on
+            changes = self.entity_description.set_value_fn(
+                self._runtime_data.ac_state, restored_on
+            )
+            self._runtime_data.ac_state = replace(
+                self._runtime_data.ac_state, **changes
+            )
 
-        self._record_state(bool(self._attr_is_on))
-
-    def _record_state(self, is_on: bool) -> None:
-        """Record this feature in the state shared with the other entities."""
-        self._runtime_data.ac_state = self.entity_description.set_value_fn(
-            self._runtime_data.ac_state, is_on
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the emitter/receiver and mode prerequisites are met."""
+        return super().available and self.entity_description.available_fn(
+            self._runtime_data.ac_state
         )
 
     async def _async_send_state(self, is_on: bool) -> None:
         """Send a frame carrying this feature alongside the rest of the state."""
-        async with self._runtime_data.send_lock:
-            await self._send_command(
-                self.entity_description.set_value_fn(
-                    self._runtime_data.ac_state, is_on
-                ).to_command()
-            )
-            self._record_state(is_on)
-        self._attr_is_on = is_on
-        self.async_write_ha_state()
+        description = self.entity_description
+
+        def _changes(state: GreeAcState) -> dict[str, Any]:
+            if (
+                is_on
+                and description.unavailable_key is not None
+                and not description.available_fn(state)
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key=description.unavailable_key,
+                )
+            return description.set_value_fn(state, is_on)
+
+        await self._runtime_data.async_send_changes(self, _changes)
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -163,12 +229,4 @@ class GreeAcSwitchWithReceiver(GreeAcSwitch, InfraredReceiverConsumerEntity):
     @callback
     def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update state from a physical remote signal."""
-        command = GreeAcCommand.from_raw_timings(signal.timings)
-        if command is None:
-            return False
-        if not self._runtime_data.apply_received_command(command):
-            return True
-
-        self._attr_is_on = self.entity_description.value_fn(self._runtime_data.ac_state)
-        self.async_write_ha_state()
-        return True
+        return self._runtime_data.apply_received_signal(signal)

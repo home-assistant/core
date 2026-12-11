@@ -11,27 +11,35 @@
       "reconfigure": {
         "data": {
           "hvac_modes": "[%key:component::gree_infrared::config::step::user::data::hvac_modes%]",
+          "ifeel_sensor_entity_id": "[%key:component::gree_infrared::config::step::user::data::ifeel_sensor_entity_id%]",
           "infrared_emitter_entity_id": "[%key:component::infrared::common::infrared_entity_id%]",
-          "infrared_receiver_entity_id": "[%key:component::infrared::common::infrared_receiver_entity_id%]"
+          "infrared_receiver_entity_id": "[%key:component::infrared::common::infrared_receiver_entity_id%]",
+          "model": "[%key:component::gree_infrared::config::step::user::data::model%]"
         },
         "data_description": {
           "hvac_modes": "[%key:component::gree_infrared::config::step::user::data_description::hvac_modes%]",
+          "ifeel_sensor_entity_id": "[%key:component::gree_infrared::config::step::user::data_description::ifeel_sensor_entity_id%]",
           "infrared_emitter_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]",
-          "infrared_receiver_entity_id": "[%key:component::gree_infrared::config::step::user::data_description::infrared_receiver_entity_id%]"
+          "infrared_receiver_entity_id": "[%key:component::gree_infrared::config::step::user::data_description::infrared_receiver_entity_id%]",
+          "model": "[%key:component::gree_infrared::config::step::user::data_description::model%]"
         },
-        "description": "Change the infrared entities and the supported modes of your Gree AC.",
+        "description": "Change the infrared entities, remote model, and supported modes of your Gree AC.",
         "title": "Reconfigure Gree AC"
       },
       "user": {
         "data": {
           "hvac_modes": "Supported modes",
+          "ifeel_sensor_entity_id": "I-Feel temperature sensor",
           "infrared_emitter_entity_id": "[%key:component::infrared::common::infrared_entity_id%]",
-          "infrared_receiver_entity_id": "[%key:component::infrared::common::infrared_receiver_entity_id%]"
+          "infrared_receiver_entity_id": "[%key:component::infrared::common::infrared_receiver_entity_id%]",
+          "model": "Remote model"
         },
         "data_description": {
           "hvac_modes": "Select the operating modes your AC unit supports. Heat is not available on all models.",
+          "ifeel_sensor_entity_id": "Optional — YAP1F only. Temperature sensor whose reading is sent to the AC as the I-Feel room temperature while I-Feel is on.",
           "infrared_emitter_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]",
-          "infrared_receiver_entity_id": "Optional — allows the integration to update state when the physical remote is used."
+          "infrared_receiver_entity_id": "Optional — allows the integration to update state when the physical remote is used.",
+          "model": "Choose YAP1F / YAP1FB for Cooper&Hunter YAP1F remotes; existing Gree configurations use Generic Gree."
         },
         "description": "Select an infrared emitter and the modes your Gree AC supports.",
         "title": "Set up Gree AC"
@@ -39,9 +47,72 @@
     }
   },
   "entity": {
+    "number": {
+      "timer_hours": {
+        "name": "Timer"
+      }
+    },
+    "select": {
+      "display_temp": {
+        "name": "Display temperature",
+        "state": {
+          "indoor": "Indoor",
+          "off": "Off",
+          "outdoor": "Outdoor",
+          "setpoint": "Setpoint"
+        }
+      },
+      "fahrenheit": {
+        "name": "Unit display scale",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "fresh_air": {
+        "name": "Fresh air",
+        "state": {
+          "level_1": "Level 1",
+          "level_2": "Level 2",
+          "off": "Off"
+        }
+      },
+      "swing_h_position": {
+        "name": "Horizontal vane position",
+        "state": {
+          "auto": "Auto",
+          "left": "Left",
+          "max_left": "Maximum left",
+          "max_right": "Maximum right",
+          "middle": "Middle",
+          "off": "Off",
+          "right": "Right",
+          "wide_auto": "Wide sweep",
+          "wide_fixed": "Wide fixed"
+        }
+      },
+      "swing_v_position": {
+        "name": "Vertical vane position",
+        "state": {
+          "auto": "Auto"
+        }
+      }
+    },
     "switch": {
+      "econo": {
+        "name": "Econo"
+      },
+      "health": {
+        "name": "Health ionizer"
+      },
+      "ifeel": {
+        "name": "I-Feel"
+      },
       "light": {
         "name": "Panel light"
+      },
+      "sleep": {
+        "name": "Sleep"
       },
       "turbo": {
         "name": "Turbo"
@@ -49,6 +120,17 @@
       "xfan": {
         "name": "Xtra fan"
       }
+    }
+  },
+  "exceptions": {
+    "econo_not_available": {
+      "message": "Econo is only available in cool or heat mode."
+    },
+    "send_failed": {
+      "message": "Failed to send the infrared command."
+    },
+    "sleep_not_available": {
+      "message": "Sleep is not available in this HVAC mode."
     }
   },
   "selector": {
@@ -59,6 +141,12 @@
         "dry": "Dry",
         "fan_only": "Fan only",
         "heat": "Heat"
+      }
+    },
+    "model": {
+      "options": {
+        "generic": "Generic Gree",
+        "yap1f": "YAP1F / YAP1FB"
       }
     }
   }
