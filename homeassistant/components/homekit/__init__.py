@@ -480,8 +480,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Remove a config entry."""
-    if not entry_is_accessory(entry) and (manager := hass.data.get(DATA_MANAGER)):
-        manager.async_remove_bridge(entry)
+    if manager := hass.data.get(DATA_MANAGER):
+        if not entry_is_accessory(entry):
+            manager.async_remove_bridge(entry)
+        await manager.async_forget_storages(entry.entry_id)
     await hass.async_add_executor_job(
         remove_state_files_for_entry_id, hass, entry.entry_id
     )
@@ -943,18 +945,10 @@ class HomeKit:
         )
         async_zc_instance = await zeroconf.async_get_async_instance(self.hass)
         uuid = await instance_id.async_get(self.hass)
-        aid_storage = AccessoryAidStorage(self.hass, self._entry_id)
-        iid_storage = AccessoryIIDStorage(self.hass, self._entry_id)
-        # Apple Home changes the stored types and IDs of a bridge that does
-        # not run yet through its own copy, so it loads them either before or
-        # after that
-        async with self.hass.data[DATA_MANAGER].aid_lock(self._entry_id):
-            # Avoid gather here since it will be I/O bound anyways
-            await aid_storage.async_initialize()
-            await iid_storage.async_initialize()
-            # Only loaded ones, which Apple Home reads and changes
-            self.aid_storage = aid_storage
-            self.iid_storage = iid_storage
+        # The copies Apple Home keeps, which renames change too
+        manager = self.hass.data[DATA_MANAGER]
+        self.aid_storage = await manager.async_aid_storage(self._entry_id)
+        self.iid_storage = await manager.async_iid_storage(self._entry_id)
         loaded_from_disk = await self.hass.async_add_executor_job(
             self.setup, async_zc_instance, uuid
         )
@@ -1228,13 +1222,6 @@ class HomeKit:
                 _LOGGER.debug("Driver stop for %s", self._name)
                 if self.driver:
                     await self.driver.async_stop()
-        # Now, so whoever opens them next reads what this one allocated, also
-        # when its start was cut short; renames wait, so they read it too
-        async with self.hass.data[DATA_MANAGER].aid_lock(self._entry_id):
-            if self.aid_storage:
-                await self.aid_storage.async_save_pending()
-            if self.iid_storage:
-                await self.iid_storage.async_save_pending()
 
     @callback
     def _async_configure_linked_sensors(

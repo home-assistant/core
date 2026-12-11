@@ -1,17 +1,12 @@
 """Tests for the HomeKit AID manager."""
 
-import asyncio
-from datetime import timedelta
 import os
-from typing import Any
 from unittest.mock import patch
 
 from fnv_hash_fast import fnv1a_32
-from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.homekit.aidmanager import (
-    AID_MANAGER_SAVE_DELAY,
     AccessoryAidStorage,
     get_aid_storage_filename_for_entry_id,
     get_system_unique_id,
@@ -806,72 +801,3 @@ async def test_accessory_type_survives_entity_renames(
     aid_storage.async_set_accessory_type("climate.renamed", None)
     assert aid_storage.get_accessory_type("climate.renamed") is None
     assert not aid_storage.accessory_types
-
-
-async def test_save_pending_saves_only_what_waits(
-    hass: HomeAssistant, hass_storage: dict[str, Any]
-) -> None:
-    """Test saving what is pending writes nothing new, and saves a pending change."""
-    aid_storage = AccessoryAidStorage(hass, "entry")
-    await aid_storage.async_initialize()
-    key = get_aid_storage_filename_for_entry_id("entry")
-
-    await aid_storage.async_save_pending()
-    assert key not in hass_storage
-
-    aid = aid_storage.get_or_allocate_aid_for_entity_id("light.porch")
-    await aid_storage.async_save_pending()
-    assert hass_storage[key]["data"]["allocations"] == {"light.porch": aid}
-
-    hass_storage.pop(key)
-    await aid_storage.async_save_pending()
-    assert key not in hass_storage
-
-
-async def test_save_pending_after_a_scheduled_save(
-    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
-) -> None:
-    """Test a scheduled save does not count as saved, as it may still be writing.
-
-    Saving what is pending then waits for that write by saving again.
-    """
-    aid_storage = AccessoryAidStorage(hass, "entry")
-    await aid_storage.async_initialize()
-    key = get_aid_storage_filename_for_entry_id("entry")
-    aid = aid_storage.get_or_allocate_aid_for_entity_id("light.porch")
-    freezer.tick(timedelta(seconds=AID_MANAGER_SAVE_DELAY + 1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    assert hass_storage.pop(key)["data"]["allocations"] == {"light.porch": aid}
-
-    await aid_storage.async_save_pending()
-
-    assert hass_storage[key]["data"]["allocations"] == {"light.porch": aid}
-
-
-async def test_save_pending_waits_for_a_save_still_writing(
-    hass: HomeAssistant,
-) -> None:
-    """Test saving what is pending also waits for a save that is still writing."""
-    aid_storage = AccessoryAidStorage(hass, "entry")
-    await aid_storage.async_initialize()
-    assert aid_storage.store is not None
-    release = asyncio.Event()
-    writes: list[Any] = []
-
-    async def _write(data: Any) -> None:
-        writes.append(data)
-        await release.wait()
-
-    with patch.object(aid_storage.store, "async_save", side_effect=_write):
-        saving = hass.async_create_task(aid_storage.async_save())
-        await asyncio.sleep(0)
-        pending = hass.async_create_task(aid_storage.async_save_pending())
-        await asyncio.sleep(0)
-
-        assert not pending.done()
-        release.set()
-        await saving
-        await pending
-
-    assert len(writes) == 2
