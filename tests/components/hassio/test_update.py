@@ -2118,12 +2118,21 @@ async def test_update_progress_after_entity_id_change(
     assert state.attributes["update_percentage"] == 50
 
 
+@pytest.mark.parametrize(
+    ("fix_version", "expected_checks"),
+    [
+        pytest.param("2026.12.2", 1, id="same-fix"),
+        pytest.param("2026.12.3", 2, id="revised-fix"),
+    ],
+)
 async def test_alert_resolved_in_newer_core_checks_for_updates(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
     homeassistant_info: AsyncMock,
+    fix_version: str,
+    expected_checks: int,
 ) -> None:
     """Test that alerts fixed in a newer Core release trigger one update check."""
     config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
@@ -2192,9 +2201,16 @@ async def test_alert_resolved_in_newer_core_checks_for_updates(
     assert hass.states.get(entity_id).state == "on"
     assert hass.states.get(entity_id).attributes["latest_version"] == "2026.12.2"
 
+    revised = affected | {"homeassistant": {"resolved_in_version": fix_version}}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(feed_url, json=[ordinary, revised, second])
+    homeassistant_info.return_value = replace(
+        homeassistant_info.return_value, version_latest=fix_version
+    )
     hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "homeassistant"})
     await hass.async_block_till_done()
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    supervisor_client.reload_updates.assert_awaited_once_with()
+    assert supervisor_client.reload_updates.await_count == expected_checks
+    assert hass.states.get(entity_id).attributes["latest_version"] == fix_version

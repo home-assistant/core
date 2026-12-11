@@ -28,7 +28,7 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up alerts."""
     last_alerts: dict[str, str | None] = {}
-    checked_alert_ids: set[str] = set()
+    checked_fixes: set[tuple[str, str]] = set()
 
     async def async_update_alerts() -> None:
         nonlocal last_alerts
@@ -82,14 +82,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if not coordinator.last_update_success:
             return
 
-        alerts_with_fix = {
-            alert.alert_id
+        active_fixes = {
+            (alert.alert_id, alert.resolved_in_version)
             for alert in coordinator.data.values()
             if alert.resolved_in_version is not None
         }
-        checked_alert_ids.intersection_update(alerts_with_fix)
-        if alerts_with_fix != checked_alert_ids and async_check_core_updates(hass):
-            checked_alert_ids.update(alerts_with_fix)
+        checked_fixes.intersection_update(active_fixes)
+        if active_fixes != checked_fixes and async_check_core_updates(hass):
+            checked_fixes.update(active_fixes)
 
         hass.async_create_background_task(
             async_update_alerts(), "homeassistant_alerts update", eager_start=True
