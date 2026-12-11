@@ -2037,7 +2037,7 @@ def test_eso_lt_sensor_mappings() -> None:
     telegram.add(
         ELECTRICITY_IMPORTED_TOTAL,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal(7926), "unit": "kWh"}],
         ),
         "ELECTRICITY_IMPORTED_TOTAL",
@@ -2045,7 +2045,7 @@ def test_eso_lt_sensor_mappings() -> None:
     telegram.add(
         CURRENT_ELECTRICITY_USAGE,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal("0.145"), "unit": "kW"}],
         ),
         "CURRENT_ELECTRICITY_USAGE",
@@ -2075,7 +2075,7 @@ def test_eso_lt_sensor_mappings() -> None:
         "ELECTRICITY_DELIVERED_TARIFF_4",
     )
 
-    descriptions = {description.key: description for description in SENSORS}
+    descriptions = {description.obis_reference: description for description in SENSORS}
     for obis_name in (
         "ELECTRICITY_IMPORTED_TOTAL",
         "CURRENT_ELECTRICITY_USAGE",
