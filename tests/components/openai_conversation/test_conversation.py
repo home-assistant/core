@@ -996,6 +996,14 @@ async def test_service_tier_retry(
             },
             id="terra_none",
         ),
+        pytest.param(
+            {
+                CONF_CHAT_MODEL: "gpt-6.3-astra",
+                CONF_REASONING_EFFORT: "max",
+                CONF_SERVICE_TIER: "priority",
+            },
+            id="astra_6_3_fast",
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_init_component")
