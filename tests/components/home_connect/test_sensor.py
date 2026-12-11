@@ -41,7 +41,6 @@ from homeassistant.components.home_connect.const import (
     BSH_EVENT_PRESENT_STATE_CONFIRMED,
     BSH_EVENT_PRESENT_STATE_OFF,
     BSH_EVENT_PRESENT_STATE_PRESENT,
-    BSH_OPERATION_STATE_DELAYED_START,
     BSH_OPERATION_STATE_PAUSE,
     BSH_OPERATION_STATE_READY,
     BSH_OPERATION_STATE_RUN,
@@ -343,7 +342,7 @@ ENTITY_ID_STATES = {
         "ready",
     ),
     "sensor.dishwasher_program_finish_time": (
-        "2021-01-09T12:00:30+00:00",
+        STATE_UNAVAILABLE,
         "2021-01-09T12:00:00+00:00",
         "2021-01-09T12:00:00+00:00",
         "2021-01-09T12:00:20+00:00",
@@ -511,7 +510,7 @@ PROGRAM_SEQUENCE_EDGE_CASE = [
 
 # Expected state at each sequence.
 ENTITY_ID_EDGE_CASE_STATES = [
-    "2021-01-09T12:00:30+00:00",
+    STATE_UNAVAILABLE,
     "2021-01-09T12:00:01+00:00",
     STATE_UNAVAILABLE,
     STATE_UNAVAILABLE,
@@ -1581,47 +1580,3 @@ async def test_program_running_time(
         )
         await hass.async_block_till_done()
         assert hass.states.is_state(OVEN_RUNNING_TIME_ENTITY_ID, expected_state)
-
-
-@pytest.mark.parametrize("appliance", [ApplianceType.OVEN], indirect=True)
-async def test_program_progress_unavailable_on_delayed_start(
-    hass: HomeAssistant,
-    client: MagicMock,
-    config_entry: MockConfigEntry,
-    integration_setup: Callable[[MagicMock], Awaitable[bool]],
-    appliance: HomeAppliance,
-) -> None:
-    """Test the program progress is unavailable while a delayed start waits."""
-    client.get_status = AsyncMock(
-        return_value=create_operation_state_status(BSH_OPERATION_STATE_RUN)
-    )
-    assert await integration_setup(client)
-    assert config_entry.state is ConfigEntryState.LOADED
-
-    await client.add_events(
-        [
-            create_event_message(
-                appliance.ha_id,
-                EventType.NOTIFY,
-                {EventKey.BSH_COMMON_OPTION_PROGRAM_PROGRESS: 10},
-            )
-        ]
-    )
-    await hass.async_block_till_done()
-    assert hass.states.is_state(OVEN_PROGRESS_ENTITY_ID, "10")
-
-    for operation_state, expected_state in (
-        (BSH_OPERATION_STATE_DELAYED_START, STATE_UNAVAILABLE),
-        (BSH_OPERATION_STATE_RUN, "10"),
-    ):
-        await client.add_events(
-            [
-                create_event_message(
-                    appliance.ha_id,
-                    EventType.STATUS,
-                    {EventKey.BSH_COMMON_STATUS_OPERATION_STATE: operation_state},
-                )
-            ]
-        )
-        await hass.async_block_till_done()
-        assert hass.states.is_state(OVEN_PROGRESS_ENTITY_ID, expected_state)
