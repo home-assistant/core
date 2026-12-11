@@ -1058,6 +1058,71 @@ async def test_stopping_keeps_a_colour_temperature_the_person_chose_after_the_cu
     assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 2500
 
 
+async def test_a_slow_curve_write_does_not_restore_an_older_temperature(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The light keeps the newer point even if the older write finishes last."""
+    acc = await _setup_light(hass, hk_driver)
+    older_gate = asyncio.Event()
+    newer_gate = asyncio.Event()
+    newer_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [older_gate, newer_gate])
+
+    acc.async_set_adaptive_color_temperature(250)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    older_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed] == [
+        4000
+    ]
+
+
+async def test_a_slow_curve_write_does_not_restore_an_older_brightness(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A brightness the person asked for is not overwritten by an older write."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    person_gate = asyncio.Event()
+    person_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, person_gate])
+
+    await _send_chars(hk_driver, acc, {"brightness": 40})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+    assert landed[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 40
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[0].data
+
+
+async def test_curve_points_still_land_when_the_light_answers_slower_than_they_come(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A newer point only replaces an older one once it has reached the light."""
+    acc = await _setup_light(hass, hk_driver)
+    first_gate = asyncio.Event()
+    second_gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, acc, [first_gate, second_gate])
+
+    acc.async_set_adaptive_color_temperature(250)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    first_gate.set()
+    await asyncio.sleep(0)
+    second_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed] == [
+        3333,
+        4000,
+    ]
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

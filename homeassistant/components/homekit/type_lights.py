@@ -135,7 +135,8 @@ class Light(HomeAccessory):
         # Writes computed from the transition curve, which must not outlive
         # the accessory: a reload creates a replacement that writes its own.
         self._curve_temperature_pending = False
-        self._adaptive_writes: set[asyncio.Task[None]] = set()
+        # In the order they were sent, oldest first.
+        self._adaptive_writes: dict[asyncio.Task[None], None] = {}
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -356,9 +357,32 @@ class Light(HomeAccessory):
     def _async_supersede_adaptive_writes(
         self, char_values: dict[str, Any], adaptive_write: bool
     ) -> None:
-        """Drop older curve writes that a colour a person just chose makes stale."""
-        if not adaptive_write and char_values.keys() & COLOR_ONLY_CHARS:
+        """Drop older curve writes that a person's colour or brightness makes stale."""
+        if not adaptive_write and char_values.keys() & (
+            COLOR_ONLY_CHARS | {CHAR_BRIGHTNESS}
+        ):
             self._async_cancel_adaptive_writes()
+
+    @callback
+    def _async_adaptive_write_done(self, write: asyncio.Task[None]) -> None:
+        """Forget a curve write, and drop the older ones once it has reached the light.
+
+        An older write that finishes after a newer one would restore a point
+        that is no longer current. Cancelling it only when the newer one is
+        done, and not when the newer one is sent, keeps the curve moving on a
+        light that answers more slowly than the points come.
+        """
+        if write not in self._adaptive_writes:
+            return
+        older: list[asyncio.Task[None]] = []
+        for pending in self._adaptive_writes:
+            if pending is write:
+                break
+            older.append(pending)
+        del self._adaptive_writes[write]
+        if not write.cancelled():
+            for pending in older:
+                pending.cancel()
 
     @property
     def turn_off_pending(self) -> bool:
@@ -580,8 +604,8 @@ class Light(HomeAccessory):
             eager_start=True,
         )
         if adaptive_write:
-            self._adaptive_writes.add(write)
-            write.add_done_callback(self._adaptive_writes.discard)
+            self._adaptive_writes[write] = None
+            write.add_done_callback(self._async_adaptive_write_done)
 
     async def _async_call_light_service(
         self,
