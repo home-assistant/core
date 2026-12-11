@@ -877,17 +877,8 @@ class AppleHomeManager:
 
     def capacity(self, entry_id: str) -> int:
         """Return how many entities fit on a bridge."""
-        if entry := self.hass.config_entries.async_get_entry(entry_id):
-            dev_reg = dr.async_get(self.hass)
-            # The bridge itself and each device with triggers take a slot; the
-            # bridge skips devices that are gone, and child devices
-            devices = [
-                device_id
-                for device_id in entry_config(entry).get(CONF_DEVICES, [])
-                if dev_reg.async_get(device_id, include_child_devices=False)
-            ]
-            return MAX_DEVICES - 1 - len(devices)
-        return MAX_DEVICES - 1
+        # The bridge itself and each device with triggers take a slot
+        return MAX_DEVICES - 1 - len(self.trigger_devices(entry_id))
 
     def bridges_sharing(self, entity_id: str) -> list[str]:
         """Return the bridges an entity is on."""
@@ -1098,8 +1089,7 @@ class AppleHomeManager:
         Only a running one knows whether it is paired.
         """
         return (
-            (entry_data := loaded_entry_data(self.hass, entry_id)) is not None
-            and entry_data.homekit.status == STATUS_RUNNING
+            (entry_data := running_entry_data(self.hass, entry_id)) is not None
             and (driver := entry_data.homekit.driver) is not None
             and not driver.state.paired
         )
