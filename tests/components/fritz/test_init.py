@@ -1,12 +1,16 @@
 """Tests for Fritz!Tools."""
 
 from copy import deepcopy
+from datetime import timedelta
 import re
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import MagicMock, patch
 from xml.etree.ElementTree import ParseError
 
+from freezegun.api import FrozenDateTimeFactory
+from fritzconnection.lib.fritzstatus import FritzStatus
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant import core
 from homeassistant.components.device_tracker import (
@@ -24,7 +28,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_SSL, TargetKey
 from homeassistant.core import HomeAssistant
 
-from .const import MOCK_USER_DATA
+from .const import MOCK_FB_SERVICES, MOCK_USER_DATA
 
 
 async def test_setup(
@@ -214,3 +218,98 @@ async def test_execute_action_while_shutdown(
     assert re.search(
         r"Cannot execute (.+): HomeAssistant is shutting down", caplog.text
     )
+
+
+def _without_services(*names: str) -> dict[str, dict[str, Any]]:
+    """Return the mocked services without the given ones."""
+    return {
+        service: actions
+        for service, actions in deepcopy(MOCK_FB_SERVICES).items()
+        if service not in names
+    }
+
+
+@pytest.mark.parametrize("fc_data", [_without_services("WANIPConn1")])
+@pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
+async def test_setup_retry_while_igd_services_missing(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    fc_class_mock: MagicMock,
+) -> None:
+    """Test setup waits for the IGD services a booting router has not loaded yet."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "error_igd_services_missing"
+    assert hass.states.get("sensor.mock_title_external_ip") is None
+
+    # the box has finished booting and now offers all services
+    fc_class_mock.return_value.override_services(deepcopy(MOCK_FB_SERVICES))
+
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.mock_title_external_ip")
+
+
+@pytest.mark.parametrize(
+    "fc_data", [_without_services("WANIPConn1", "Layer3Forwarding1")]
+)
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_setup_without_igd_services_without_wan_support(
+    hass: HomeAssistant,
+) -> None:
+    """Test a device without WAN support does not need the IGD services."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("fc_data", [_without_services("WANIPConn1")])
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_setup_without_igd_services_in_ip_client_mode(
+    hass: HomeAssistant,
+) -> None:
+    """Test a device with WAN support but WAN disabled does not need IGD services."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch.object(FritzStatus, "has_wan_enabled", False):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("fc_data", [_without_services("WANIPConn1")])
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_upnp_disabled_is_reported_before_missing_igd_services(
+    hass: HomeAssistant,
+) -> None:
+    """Test a box with UPnP disabled gets the UPnP message, not the IGD one."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.fritz.coordinator.AvmWrapper.async_get_upnp_configuration",
+        return_value={"NewEnable": False},
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "error_upnp_disabled"
