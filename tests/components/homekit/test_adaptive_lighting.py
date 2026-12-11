@@ -868,6 +868,60 @@ async def test_a_warm_adaptive_point_keeps_the_brightness_of_the_light(
     assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
 
 
+async def test_a_manual_write_batched_with_the_curve_still_lands_after_the_accessory_stops(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A person's brightness that shares a call with the curve is not cancelled."""
+    acc = await _setup_light(hass, hk_driver)
+    release = asyncio.Event()
+    landed: list[ServiceCall] = []
+
+    async def slow_turn_on(call: ServiceCall) -> None:
+        await release.wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", slow_turn_on)
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    acc.async_stop()
+    release.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
+async def test_a_manual_request_still_waiting_to_be_sent_survives_the_accessory_stopping(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A reload inside the coalescing window must not drop the person's request."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+
+
+async def test_a_curve_write_still_waiting_to_be_sent_is_dropped_when_the_accessory_stops(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the curve's own pending write goes: the replacement writes its own."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    acc.async_set_adaptive_color_temperature(300)
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert not call_turn_on
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

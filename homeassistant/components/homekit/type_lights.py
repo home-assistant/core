@@ -316,12 +316,17 @@ class Light(HomeAccessory):
     @override
     @callback
     def async_stop(self) -> None:
-        """Cancel subscriptions, the pending coalesced write and adaptive timers."""
-        if self._event_timer:
-            self._event_timer()
-            self._event_timer = None
-        self._pending_events = {}
-        self._adaptive_write_pending = False
+        """Cancel subscriptions and the writes that come from the curve."""
+        if self._adaptive_write_pending:
+            # Only the curve's own pending write goes: the replacement
+            # accessory writes its own point. A batch that holds a request
+            # from the Home app stays scheduled, so the person's request
+            # still reaches the light.
+            if self._event_timer:
+                self._event_timer()
+                self._event_timer = None
+            self._pending_events = {}
+            self._adaptive_write_pending = False
         for write in tuple(self._adaptive_writes):
             write.cancel()
         super().async_stop()
@@ -353,8 +358,10 @@ class Light(HomeAccessory):
         # Bulbs on the RGBWW/RGB paths do not report color_temp_kelvin, so the
         # state update would leave the advertised characteristic stale.
         self.char_color_temp.set_value(mireds)
+        # The batch is the curve's alone only if nothing else is waiting in it.
+        curve_only = self._adaptive_write_pending or not self._pending_events
         self._set_chars({CHAR_COLOR_TEMPERATURE: mireds})
-        self._adaptive_write_pending = True
+        self._adaptive_write_pending = curve_only
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         _LOGGER.debug("Light _set_chars: %s", char_values)
