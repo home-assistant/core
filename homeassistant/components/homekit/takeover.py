@@ -138,20 +138,15 @@ async def async_keep_climate_types(
     for entity_id, (source_id, target_id) in moves.items():
         if split_entity_id(entity_id)[0] != CLIMATE_DOMAIN:
             continue
-        # After a rename that is still saving
-        async with manager.aid_lock(source_id):
-            source = await manager.async_aid_storage(source_id)
-            accessory_type = source.get_accessory_type(entity_id)
-            if accessory_type is None and source.entity_is_allocated(entity_id):
-                accessory_type = TYPE_THERMOSTAT
+        source = await manager.async_aid_storage(source_id)
+        accessory_type = source.get_accessory_type(entity_id)
+        if accessory_type is None and source.entity_is_allocated(entity_id):
+            accessory_type = TYPE_THERMOSTAT
         if accessory_type is None:
             continue
-        # One at a time with renames, so neither saves over the other
-        async with manager.aid_lock(target_id):
-            target = await manager.async_aid_storage(target_id)
-            target.async_set_accessory_type(entity_id, accessory_type)
-            # Saved now, as renaming the bridge reloads it before a later save
-            await target.async_save()
+        target = await manager.async_aid_storage(target_id)
+        target.async_set_accessory_type(entity_id, accessory_type)
+        target.async_schedule_save()
 
 
 @callback

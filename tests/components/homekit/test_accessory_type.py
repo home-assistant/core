@@ -14,6 +14,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.homekit import HomeKit
+from homeassistant.components.homekit.aidmanager import AccessoryAidStorage
 from homeassistant.components.homekit.const import (
     DATA_MANAGER,
     DEFAULT_PORT,
@@ -22,6 +23,7 @@ from homeassistant.components.homekit.const import (
     HOMEKIT_MODE_BRIDGE,
     PERSIST_LOCK_DATA,
 )
+from homeassistant.components.homekit.iidmanager import AccessoryIIDStorage
 from homeassistant.components.homekit.type_heater_coolers import HeaterCooler
 from homeassistant.components.homekit.type_thermostats import Thermostat
 from homeassistant.components.homekit.util import get_aid_storage_filename_for_entry_id
@@ -81,8 +83,21 @@ async def _async_start_bridge(
 ) -> HomeKit:
     """Start a HomeKit instance exposing the demo climate entity."""
     hass.data.setdefault(PERSIST_LOCK_DATA, asyncio.Lock())
-    # The lock Apple Home loads and changes the stored accessory types under
-    hass.data.setdefault(DATA_MANAGER, Mock(aid_lock=lambda _: asyncio.Lock()))
+
+    async def _aids(entry_id: str) -> AccessoryAidStorage:
+        aid_storage = AccessoryAidStorage(hass, entry_id)
+        await aid_storage.async_initialize()
+        return aid_storage
+
+    async def _iids(entry_id: str) -> AccessoryIIDStorage:
+        iid_storage = AccessoryIIDStorage(hass, entry_id)
+        await iid_storage.async_initialize()
+        return iid_storage
+
+    # Apple Home loads the IDs, which each start reads from disk here
+    hass.data.setdefault(
+        DATA_MANAGER, Mock(async_aid_storage=_aids, async_iid_storage=_iids)
+    )
     homekit = HomeKit(
         hass=hass,
         name="mock_name",

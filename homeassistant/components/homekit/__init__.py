@@ -470,8 +470,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Remove a config entry."""
-    if not entry_is_accessory(entry) and (manager := hass.data.get(DATA_MANAGER)):
-        manager.async_remove_bridge(entry)
+    if manager := hass.data.get(DATA_MANAGER):
+        if not entry_is_accessory(entry):
+            manager.async_remove_bridge(entry)
+        await manager.async_forget_storages(entry.entry_id)
     await hass.async_add_executor_job(
         remove_state_files_for_entry_id, hass, entry.entry_id
     )
@@ -925,12 +927,8 @@ class HomeKit:
 
     @property
     def start_stalled(self) -> bool:
-        """Return if it stopped starting, for an entity missing or unsupported."""
-        return (
-            self.status == STATUS_WAIT
-            and self._starting is not None
-            and self._starting.is_set()
-        )
+        """Return if it waits to start, for an entity missing or unsupported."""
+        return self._cancel_wait_supported is not None
 
     async def async_start(self, *args: Any) -> None:
         """Load storage and start."""
@@ -951,18 +949,10 @@ class HomeKit:
         )
         async_zc_instance = await zeroconf.async_get_async_instance(self.hass)
         uuid = await instance_id.async_get(self.hass)
-        aid_storage = AccessoryAidStorage(self.hass, self._entry_id)
-        iid_storage = AccessoryIIDStorage(self.hass, self._entry_id)
-        # Apple Home changes the stored types and IDs of a bridge that does
-        # not run yet through its own copy, so it loads them either before or
-        # after that
-        async with self.hass.data[DATA_MANAGER].aid_lock(self._entry_id):
-            # Avoid gather here since it will be I/O bound anyways
-            await aid_storage.async_initialize()
-            await iid_storage.async_initialize()
-            # Only loaded ones, which Apple Home reads and changes
-            self.aid_storage = aid_storage
-            self.iid_storage = iid_storage
+        # The copies Apple Home keeps, which renames change too
+        manager = self.hass.data[DATA_MANAGER]
+        self.aid_storage = await manager.async_aid_storage(self._entry_id)
+        self.iid_storage = await manager.async_iid_storage(self._entry_id)
         loaded_from_disk = await self.hass.async_add_executor_job(
             self.setup, async_zc_instance, uuid
         )
@@ -1110,6 +1100,10 @@ class HomeKit:
                 self._name,
                 self._entity_ids(),
             )
+            if entity_ids := self._entity_ids():
+                self._async_wait_until_supported(
+                    entity_ids[0], None, self._config.get(entity_ids[0], {}).copy()
+                )
             return None
         state = entity_states[0]
         conf = self._config.get(state.entity_id, {}).copy()
@@ -1127,7 +1121,7 @@ class HomeKit:
                 self._name,
                 state.entity_id,
             )
-            self._async_wait_until_supported(state, conf)
+            self._async_wait_until_supported(state.entity_id, state, conf)
             return None
         if pending_type:
             self.aid_storage.async_set_accessory_type(state.entity_id, pending_type)
@@ -1135,9 +1129,9 @@ class HomeKit:
 
     @callback
     def _async_wait_until_supported(
-        self, state_seen: State, conf: dict[str, Any]
+        self, entity_id: str, state_seen: State | None, conf: dict[str, Any]
     ) -> None:
-        """Start again once the entity is one HomeKit supports.
+        """Start again once the entity is there, and one HomeKit supports.
 
         A media player can tell its device class or controls only later.
         """
@@ -1167,13 +1161,12 @@ class HomeKit:
         # Stopped while it started, so nothing is to start again
         if self.status != STATUS_WAIT:
             return
-        entity_id = state_seen.entity_id
         self._cancel_wait_supported = async_track_state_change_event(
             self.hass, [entity_id], _state_changed
         )
-        # It may have changed while the start looked at an older state
+        # It may have come or changed while the start looked at an older state
         if (state := self.hass.states.get(entity_id)) is not None and (
-            state.attributes != state_seen.attributes
+            state_seen is None or state.attributes != state_seen.attributes
         ):
             _async_start_if_supported(state)
 
@@ -1275,13 +1268,6 @@ class HomeKit:
                 _LOGGER.debug("Driver stop for %s", self._name)
                 if self.driver:
                     await self.driver.async_stop()
-        # Now, so whoever opens them next reads what this one allocated, also
-        # when its start was cut short; renames wait, so they read it too
-        async with self.hass.data[DATA_MANAGER].aid_lock(self._entry_id):
-            if self.aid_storage:
-                await self.aid_storage.async_save_pending()
-            if self.iid_storage:
-                await self.iid_storage.async_save_pending()
 
     @callback
     def _async_configure_linked_sensors(
