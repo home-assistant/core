@@ -582,16 +582,7 @@ async def test_a_cancelled_command_is_reconciled_before_the_next_one(
     # The cancelled write opened the window the API serves the state from before
     # it in, and the next command waits it out.
     blocked.set()
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        ClimateService.SET_TEMPERATURE,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 27},
-        blocking=True,
-    )
-
-    # The cloud was asked what it holds between the two writes, so the value of
-    # the unknown write was never sent again.
-    assert order == ["write 25", "fetch 25", "write 27"]
+    await _async_assert_the_cloud_was_read_between_writes(hass, order)
     assert temperature["value"] == 27
     assert (
         hass.states.get(ENTITY_ID).attributes[
@@ -2308,6 +2299,26 @@ def _follow_current_mode(device: Mock) -> None:
     device.get_last_mode = Mock(side_effect=lambda: device.current_mode)
 
 
+async def _async_assert_the_cloud_was_read_between_writes(
+    hass: HomeAssistant, order: list[str], first: str = "write 25"
+) -> None:
+    """Run the next command and check the cloud was read between the two writes.
+
+    What the cases that lose the answer to a first write have in common is the
+    command that follows it: it waits out the window the API serves the state
+    from before that write in, reads what the cloud holds, and only then writes -
+    so the value of the unknown write is never sent again.
+    """
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 27},
+        blocking=True,
+    )
+
+    assert order == [first, "fetch 25", "write 27"]
+
+
 def _fresh_device(factory: Callable[[str, str], Mock], mode: str | None = None) -> Mock:
     """Return a device object that has not been restored into yet.
 
@@ -2573,23 +2584,7 @@ async def test_a_transport_failure_is_reconciled_before_the_next_command(
         return WriteResult.from_response(ACCEPTED_ANSWER)
 
     mock_api.set_state = AsyncMock(side_effect=_sent)
-    command = asyncio.ensure_future(
-        hass.services.async_call(
-            CLIMATE_DOMAIN,
-            ClimateService.SET_TEMPERATURE,
-            {
-                TargetKey.ENTITY_ID: ENTITY_ID,
-                ClimateServiceArgument.TEMPERATURE: 27,
-            },
-            blocking=True,
-        )
-    )
-
-    await command
-
-    # The cloud was asked what it holds between the two writes, so the value of
-    # the unknown write was never sent again.
-    assert order == ["write 25", "fetch 25", "write 27"]
+    await _async_assert_the_cloud_was_read_between_writes(hass, order)
     assert temperature["value"] == 27
 
 
@@ -3860,16 +3855,7 @@ async def test_a_command_after_a_reload_inside_the_window_reconciles_first(
         assert await hass.config_entries.async_reload(config_entry.entry_id)
 
     # Past the window the cloud serves the state the write left behind.
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        ClimateService.SET_TEMPERATURE,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 27},
-        blocking=True,
-    )
-
-    # The cloud was asked what it holds between the two writes, so the state the
-    # reload brought in was not written back.
-    assert order == ["write 25", "fetch 25", "write 27"]
+    await _async_assert_the_cloud_was_read_between_writes(hass, order)
     assert temperature["value"] == 27
 
 
@@ -4825,18 +4811,7 @@ async def test_a_write_the_cloud_never_answered_is_left_to_the_read_back(
         await command
 
     blocked.set()
-    second = asyncio.ensure_future(
-        hass.services.async_call(
-            CLIMATE_DOMAIN,
-            ClimateService.SET_TEMPERATURE,
-            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 27},
-            blocking=True,
-        )
-    )
     # A request that died without an answer may still have reached the cloud, so
     # the cloud is read for the answer before the next write is built.
-    await second
-
-    # The library could not say, so the cloud was read for the answer.
-    assert order == ["write 25", "fetch 25", "write 27"]
+    await _async_assert_the_cloud_was_read_between_writes(hass, order)
     assert temperature["value"] == 27
