@@ -366,7 +366,7 @@ class WebRTCProvider(CameraWebRTCProvider):
                 )
             )
             return
-        except Exception:
+        except BaseException:
             self.async_close_session(session_id)
             raise
 

@@ -523,16 +523,18 @@ async def test_session_closed_during_stream_source_sync(
 
 
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize("error", [TimeoutError, asyncio.CancelledError])
 async def test_unexpected_error_during_stream_source_sync(
     rest_client: AsyncMock,
     ws_client: Mock,
     init_test_integration: MockCamera,
+    error: type[BaseException],
 ) -> None:
-    """Test closing the session when the sync raises an unexpected error."""
+    """Test closing the session when the sync fails unexpectedly or is cancelled."""
     camera = init_test_integration
-    rest_client.streams.list.side_effect = TimeoutError
+    rest_client.streams.list.side_effect = error
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(error):
         await camera.async_handle_async_webrtc_offer(OFFER_SDP, "session_id", Mock())
 
     ws_client.close.assert_called_once()
