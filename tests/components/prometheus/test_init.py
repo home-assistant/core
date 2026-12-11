@@ -37,47 +37,29 @@ from homeassistant.components import (
 )
 from homeassistant.components.alarm_control_panel import AlarmControlPanelState
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HUMIDITY,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
 )
+from homeassistant.components.cover import CoverEntityStateAttribute
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
+    FanEntityCapabilityAttribute,
+    FanEntityStateAttribute,
 )
-from homeassistant.components.humidifier import ATTR_AVAILABLE_MODES
+from homeassistant.components.humidifier import (
+    HumidifierEntityCapabilityAttribute,
+    HumidifierEntityStateAttribute,
+)
+from homeassistant.components.light import LightEntityStateAttribute
 from homeassistant.components.lock import LockState
 from homeassistant.components.sensor import SensorDeviceClass
-
-# Alias water_heater constants to avoid name clashes with similarly
-# named climate constants
 from homeassistant.components.water_heater import (
-    ATTR_AWAY_MODE as WATER_HEATER_ATTR_AWAY_MODE,
-    ATTR_CURRENT_TEMPERATURE as WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
-    ATTR_MAX_TEMP as WATER_HEATER_ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP as WATER_HEATER_ATTR_MIN_TEMP,
-    ATTR_OPERATION_LIST as WATER_HEATER_ATTR_OPERATION_LIST,
-    ATTR_OPERATION_MODE as WATER_HEATER_ATTR_OPERATION_MODE,
-    ATTR_TARGET_TEMP_HIGH as WATER_HEATER_ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW as WATER_HEATER_ATTR_TARGET_TEMP_LOW,
+    WaterHeaterCapabilityAttribute,
+    WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
     ATTR_BATTERY_LEVEL,
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_MODE,
-    ATTR_TEMPERATURE,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONTENT_TYPE_TEXT_PLAIN,
     DEGREE,
     STATE_CLOSED,
@@ -90,6 +72,7 @@ from homeassistant.const import (
     STATE_OPENING,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfDensity,
     UnitOfEnergy,
     UnitOfLength,
@@ -1498,7 +1481,7 @@ async def test_renaming_entity_name(
         hass,
         data["sensor_1"],
         15.6,
-        {ATTR_FRIENDLY_NAME: "Outside Temperature Renamed"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Outside Temperature Renamed"},
     )
     entity_registry.async_update_entity(
         entity_id=data["climate_1"].entity_id,
@@ -1506,7 +1489,7 @@ async def test_renaming_entity_name(
     )
     data["climate_1_attributes"] = {
         **data["climate_1_attributes"],
-        ATTR_FRIENDLY_NAME: "HeatPump Renamed",
+        EntityStateAttribute.FRIENDLY_NAME: "HeatPump Renamed",
     }
     set_state_with_entry(
         hass,
@@ -2180,10 +2163,10 @@ async def climate_fixture(
         original_name="HeatPump",
     )
     climate_1_attributes = {
-        ATTR_TEMPERATURE: 20,
-        ATTR_CURRENT_TEMPERATURE: 25,
-        ATTR_HVAC_ACTION: climate.HVACAction.HEATING,
-        climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 25,
+        ClimateEntityStateAttribute.HVAC_ACTION: climate.HVACAction.HEATING,
+        ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
     }
     set_state_with_entry(
         hass, climate_1, climate.HVACAction.HEATING, climate_1_attributes
@@ -2200,17 +2183,26 @@ async def climate_fixture(
         original_name="Ecobee",
     )
     climate_2_attributes = {
-        ATTR_TEMPERATURE: 21,
-        ATTR_CURRENT_TEMPERATURE: 22,
-        ATTR_TARGET_TEMP_LOW: 21,
-        ATTR_TARGET_TEMP_HIGH: 24,
-        ATTR_HVAC_ACTION: climate.HVACAction.COOLING,
-        ATTR_HVAC_MODES: ["off", "heat", "cool", "heat_cool"],
-        ATTR_PRESET_MODE: "away",
-        ATTR_PRESET_MODES: ["away", "home", "sleep"],
-        ATTR_FAN_MODE: "auto",
-        ATTR_FAN_MODES: ["auto", "on"],
-        climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 21,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 22,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: 21,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 24,
+        ClimateEntityStateAttribute.HVAC_ACTION: climate.HVACAction.COOLING,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            "off",
+            "heat",
+            "cool",
+            "heat_cool",
+        ],
+        ClimateEntityStateAttribute.PRESET_MODE: "away",
+        ClimateEntityCapabilityAttribute.PRESET_MODES: [
+            "away",
+            "home",
+            "sleep",
+        ],
+        ClimateEntityStateAttribute.FAN_MODE: "auto",
+        ClimateEntityCapabilityAttribute.FAN_MODES: ["auto", "on"],
+        ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
     }
     set_state_with_entry(
         hass, climate_2, climate.HVACAction.HEATING, climate_2_attributes
@@ -2227,10 +2219,10 @@ async def climate_fixture(
         original_name="Fritz!DECT",
     )
     climate_3_attributes = {
-        ATTR_TEMPERATURE: 32,
-        ATTR_CURRENT_TEMPERATURE: 77,
-        ATTR_HVAC_ACTION: climate.HVACAction.OFF,
-        climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: (
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 32,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 77,
+        ClimateEntityStateAttribute.HVAC_ACTION: climate.HVACAction.OFF,
+        ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: (
             UnitOfTemperature.FAHRENHEIT
         ),
     }
@@ -2257,7 +2249,7 @@ async def humidifier_fixture(
         original_name="Humidifier",
     )
     humidifier_1_attributes = {
-        ATTR_HUMIDITY: 68,
+        HumidifierEntityStateAttribute.HUMIDITY: 68,
     }
     set_state_with_entry(hass, humidifier_1, STATE_ON, humidifier_1_attributes)
     data["humidifier_1"] = humidifier_1
@@ -2272,7 +2264,7 @@ async def humidifier_fixture(
         original_name="Dehumidifier",
     )
     humidifier_2_attributes = {
-        ATTR_HUMIDITY: 54,
+        HumidifierEntityStateAttribute.HUMIDITY: 54,
     }
     set_state_with_entry(hass, humidifier_2, STATE_ON, humidifier_2_attributes)
     data["humidifier_2"] = humidifier_2
@@ -2286,9 +2278,9 @@ async def humidifier_fixture(
         original_name="Hygrostat",
     )
     humidifier_3_attributes = {
-        ATTR_HUMIDITY: 50,
-        ATTR_MODE: "home",
-        ATTR_AVAILABLE_MODES: ["home", "eco"],
+        HumidifierEntityStateAttribute.HUMIDITY: 50,
+        HumidifierEntityStateAttribute.MODE: "home",
+        HumidifierEntityCapabilityAttribute.AVAILABLE_MODES: ["home", "eco"],
     }
     set_state_with_entry(hass, humidifier_3, STATE_ON, humidifier_3_attributes)
     data["humidifier_3"] = humidifier_3
@@ -2312,18 +2304,16 @@ async def water_heater_fixture(
         original_name="Geyser",
     )
     wh_attributes = {
-        WATER_HEATER_ATTR_CURRENT_TEMPERATURE: 55,
-        ATTR_TEMPERATURE: 60,
-        WATER_HEATER_ATTR_TARGET_TEMP_LOW: 50,
-        WATER_HEATER_ATTR_TARGET_TEMP_HIGH: 65,
-        WATER_HEATER_ATTR_MIN_TEMP: 40,
-        WATER_HEATER_ATTR_MAX_TEMP: 70,
-        WATER_HEATER_ATTR_OPERATION_MODE: "eco",
-        WATER_HEATER_ATTR_OPERATION_LIST: ["eco", "performance"],
-        WATER_HEATER_ATTR_AWAY_MODE: "on",
-        water_heater.WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: (
-            UnitOfTemperature.CELSIUS
-        ),
+        WaterHeaterStateAttribute.CURRENT_TEMPERATURE: 55,
+        WaterHeaterStateAttribute.TARGET_TEMPERATURE: 60,
+        WaterHeaterStateAttribute.TARGET_TEMP_LOW: 50,
+        WaterHeaterStateAttribute.TARGET_TEMP_HIGH: 65,
+        WaterHeaterCapabilityAttribute.MIN_TEMP: 40,
+        WaterHeaterCapabilityAttribute.MAX_TEMP: 70,
+        WaterHeaterStateAttribute.OPERATION_MODE: "eco",
+        WaterHeaterCapabilityAttribute.OPERATION_LIST: ["eco", "performance"],
+        WaterHeaterStateAttribute.AWAY_MODE: "on",
+        WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: (UnitOfTemperature.CELSIUS),
     }
     set_state_with_entry(hass, wh_1, "eco", wh_attributes)
     data["water_heater_1"] = wh_1
@@ -2337,11 +2327,9 @@ async def water_heater_fixture(
         original_name="Boiler",
     )
     wh_2_attributes = {
-        WATER_HEATER_ATTR_CURRENT_TEMPERATURE: 131,
-        ATTR_TEMPERATURE: 140,
-        water_heater.WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: (
-            UnitOfTemperature.FAHRENHEIT
-        ),
+        WaterHeaterStateAttribute.CURRENT_TEMPERATURE: 131,
+        WaterHeaterStateAttribute.TARGET_TEMPERATURE: 140,
+        WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: (UnitOfTemperature.FAHRENHEIT),
     }
     set_state_with_entry(hass, wh_2, "eco", wh_2_attributes)
     data["water_heater_2"] = wh_2
@@ -2434,7 +2422,7 @@ async def cover_fixture(
         suggested_object_id="position_shade",
         original_name="Position Shade",
     )
-    cover_position_attributes = {cover.ATTR_CURRENT_POSITION: 50}
+    cover_position_attributes = {CoverEntityStateAttribute.CURRENT_POSITION: 50}
     set_state_with_entry(hass, cover_position, STATE_OPEN, cover_position_attributes)
     data["cover_position"] = cover_position
 
@@ -2445,7 +2433,9 @@ async def cover_fixture(
         suggested_object_id="tilt_position_shade",
         original_name="Tilt Position Shade",
     )
-    cover_tilt_position_attributes = {cover.ATTR_CURRENT_TILT_POSITION: 50}
+    cover_tilt_position_attributes = {
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION: 50
+    }
     set_state_with_entry(
         hass, cover_tilt_position, STATE_OPEN, cover_tilt_position_attributes
     )
@@ -2639,7 +2629,7 @@ async def light_fixture(
         suggested_object_id="tv",
         original_name="TV",
     )
-    light_3_attributes = {light.ATTR_BRIGHTNESS: 255}
+    light_3_attributes = {LightEntityStateAttribute.BRIGHTNESS: 255}
     set_state_with_entry(hass, light_3, STATE_ON, light_3_attributes)
     data["light_3"] = light_3
     data["light_3_attributes"] = light_3_attributes
@@ -2651,7 +2641,7 @@ async def light_fixture(
         suggested_object_id="pc",
         original_name="PC",
     )
-    light_4_attributes = {light.ATTR_BRIGHTNESS: 180}
+    light_4_attributes = {LightEntityStateAttribute.BRIGHTNESS: 180}
     set_state_with_entry(hass, light_4, STATE_ON, light_4_attributes)
     data["light_4"] = light_4
     data["light_4_attributes"] = light_4_attributes
@@ -2665,7 +2655,7 @@ async def light_fixture(
     )
     # Light is on, but brightness is unset; expect metrics to report
     # brightness of 100%.
-    light_5_attributes = {light.ATTR_BRIGHTNESS: None}
+    light_5_attributes = {LightEntityStateAttribute.BRIGHTNESS: None}
     set_state_with_entry(hass, light_5, STATE_ON, light_5_attributes)
     data["light_5"] = light_5
     data["light_5_attributes"] = light_5_attributes
@@ -2721,11 +2711,11 @@ async def fan_fixture(
         original_name="Fan 1",
     )
     fan_1_attributes = {
-        ATTR_DIRECTION: DIRECTION_FORWARD,
-        ATTR_OSCILLATING: True,
-        ATTR_PERCENTAGE: 33,
-        ATTR_PRESET_MODE: "LO",
-        ATTR_PRESET_MODES: ["LO", "OFF", "HI"],
+        FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+        FanEntityStateAttribute.OSCILLATING: True,
+        FanEntityStateAttribute.PERCENTAGE: 33,
+        FanEntityStateAttribute.PRESET_MODE: "LO",
+        FanEntityCapabilityAttribute.PRESET_MODES: ["LO", "OFF", "HI"],
     }
     set_state_with_entry(hass, fan_1, STATE_ON, fan_1_attributes)
     data["fan_1"] = fan_1
@@ -2738,7 +2728,7 @@ async def fan_fixture(
         suggested_object_id="fan_2",
         original_name="Reverse Fan",
     )
-    fan_2_attributes = {ATTR_DIRECTION: DIRECTION_REVERSE}
+    fan_2_attributes = {FanEntityStateAttribute.DIRECTION: DIRECTION_REVERSE}
     set_state_with_entry(hass, fan_2, STATE_ON, fan_2_attributes)
     data["fan_2"] = fan_2
     data["fan_2_attributes"] = fan_2_attributes
@@ -2927,11 +2917,11 @@ def set_state_with_entry(
     attributes = {}
 
     if entry.original_name:
-        attributes[ATTR_FRIENDLY_NAME] = entry.original_name
+        attributes[EntityStateAttribute.FRIENDLY_NAME] = entry.original_name
     if entry.unit_of_measurement:
-        attributes[ATTR_UNIT_OF_MEASUREMENT] = entry.unit_of_measurement
+        attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] = entry.unit_of_measurement
     if entry.original_device_class:
-        attributes[ATTR_DEVICE_CLASS] = entry.original_device_class
+        attributes[EntityStateAttribute.DEVICE_CLASS] = entry.original_device_class
 
     if additional_attributes:
         attributes = {**attributes, **additional_attributes}

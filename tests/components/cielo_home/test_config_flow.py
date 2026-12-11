@@ -1,7 +1,5 @@
 """Tests for Cielo config flow."""
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from cieloconnectapi.exceptions import AuthenticationError

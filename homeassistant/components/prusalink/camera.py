@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import override
 
-from pyprusalink.types import PrinterState
+from pyprusalink.types import NotFound, PrinterState
 
 from homeassistant.components.camera import Camera, CameraEntityDescription
 from homeassistant.core import HomeAssistant
@@ -64,6 +64,9 @@ class PrusaLinkJobPreviewEntity(PrusaLinkEntity, Camera):
         if self.last_path == path:
             return self.last_image
 
-        self.last_image = await self.coordinator.api.get_file(path)
+        try:
+            self.last_image = await self.coordinator.api.get_file(path)
+        except NotFound:
+            return None
         self.last_path = path
         return self.last_image
