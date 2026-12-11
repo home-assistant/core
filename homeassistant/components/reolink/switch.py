@@ -16,6 +16,7 @@ from .entity import (
     ReolinkChannelEntityDescription,
     ReolinkChimeCoordinatorEntity,
     ReolinkChimeEntityDescription,
+    ReolinkEntityDescription,
     ReolinkHostChimeCoordinatorEntity,
     ReolinkHostCoordinatorEntity,
     ReolinkHostEntityDescription,
@@ -28,11 +29,12 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkSwitchEntityDescription(
     SwitchEntityDescription,
-    ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
 ):
-    """A class that describes switch entities."""
+    """A class that describes switch entities for a camera channel."""
 
     method: Callable[[Host, int, int | None, bool], Any]
+    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
     value: Callable[[Host, int, int | None], bool | None]
 
 

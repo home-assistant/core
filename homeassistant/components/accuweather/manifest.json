@@ -13,5 +13,5 @@
   "iot_class": "cloud_polling",
   "loggers": ["accuweather"],
   "quality_scale": "platinum",
-  "requirements": ["accuweather==5.1.0"]
+  "requirements": ["accuweather==6.0.0"]
 }

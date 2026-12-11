@@ -9,16 +9,11 @@ from homeassistant.components.aranet.const import DOMAIN
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.bluetooth.passive_update_processor import STORAGE_KEY
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    UnitOfRadiationConcentration,
-)
+from homeassistant.const import EntityStateAttribute, UnitOfRadiationConcentration
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.unit_system import (
@@ -237,11 +232,16 @@ async def test_radon_device_class_and_units(
     state = hass.states.get(entity_id)
     assert state is not None
     assert float(state.state) == pytest.approx(expected_value)
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.RADON
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
     assert (
-        state.attributes[ATTR_FRIENDLY_NAME]
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.RADON
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
         == f"{service_info.name} Radon Concentration"
     )
     entity = entity_registry.async_get(entity_id)
@@ -325,7 +325,7 @@ async def test_existing_radon_sensor(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert {
-        state.entity_id: state.attributes[ATTR_DEVICE_CLASS]
+        state.entity_id: state.attributes[EntityStateAttribute.DEVICE_CLASS]
         for state in hass.states.async_all("sensor")
     } == restored_device_classes
 
@@ -335,12 +335,17 @@ async def test_existing_radon_sensor(
     state = hass.states.get(RADON_ENTITY_ID)
     assert state is not None
     assert state.state == "7"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.RADON
     assert (
-        state.attributes[ATTR_UNIT_OF_MEASUREMENT]
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.RADON
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER
     )
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Radon Concentration"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "AranetRn+ 12345 Radon Concentration"
+    )
     updated_entity = entity_registry.async_get(RADON_ENTITY_ID)
     assert updated_entity is not None
     assert updated_entity.id == entity.id

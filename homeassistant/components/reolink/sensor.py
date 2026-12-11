@@ -28,7 +28,6 @@ from homeassistant.helpers.typing import StateType
 
 from .entity import (
     ReolinkChannelCoordinatorEntity,
-    ReolinkChannelEntityDescription,
     ReolinkEntityDescription,
     ReolinkHostCoordinatorEntity,
     ReolinkHostEntityDescription,
@@ -41,10 +40,11 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkSensorEntityDescription(
     SensorEntityDescription,
-    ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
 ):
     """A class that describes sensor entities for a camera channel."""
 
+    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
     value: Callable[[Host, int, int | None], StateType]
 
 
