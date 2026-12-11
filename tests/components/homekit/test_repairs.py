@@ -479,7 +479,6 @@ async def test_new_accessory_repair_for_an_entity_gone(
 async def test_new_accessory_repair_ignore_after_a_rename(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
-    entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test ignoring a lock renamed while the repair was open ignores no old ID."""
@@ -493,6 +492,28 @@ async def test_new_accessory_repair_ignore_after_a_rename(
     )
 
     assert hass.data[DATA_MANAGER].data.dismissed_suggestions == set()
+
+
+async def test_new_accessory_repair_ignore_while_it_has_no_state(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test ignoring a lock whose integration is reloading still ignores it."""
+    issue_id = await _setup_with_new_lock(hass, freezer)
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    hass.states.async_remove("lock.back_door")
+    entity_registry.async_get_or_create(
+        "lock", "test", "back_door", suggested_object_id="back_door"
+    )
+
+    await process_repair_fix_flow(
+        client, data["flow_id"], json={"next_step_id": "ignore"}
+    )
+
+    assert hass.data[DATA_MANAGER].data.dismissed_suggestions == {"lock.back_door"}
 
 
 async def test_option_conflict_repair(
