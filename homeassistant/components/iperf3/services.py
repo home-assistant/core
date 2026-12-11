@@ -4,6 +4,7 @@ from enum import StrEnum
 
 import probatio
 
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 
@@ -23,19 +24,20 @@ class Iperf3ServiceArgument(StrEnum):
 
 
 SERVICE_SCHEMA = probatio.Schema(
-    {probatio.Optional(Iperf3ServiceArgument.HOST, default=None): cv.string}
+    {probatio.Optional(Iperf3ServiceArgument.HOST): cv.string}
 )
 
 
 def _update(call: ServiceCall) -> None:
     """Service call to manually update the data."""
     hass = call.hass
-    called_host = call.data[Iperf3ServiceArgument.HOST]
-    if called_host in hass.data[DOMAIN]:
-        hass.data[DOMAIN][called_host].update()
-    else:
-        for iperf3_host in hass.data[DOMAIN].values():
-            iperf3_host.update()
+    called_host = call.data.get(Iperf3ServiceArgument.HOST)
+    entries = hass.config_entries.async_entries(
+        DOMAIN, include_ignore=False, include_disabled=False
+    )
+    for entry in entries:
+        if not called_host or called_host == entry.data[CONF_HOST]:
+            entry.runtime_data.update()
 
 
 @callback

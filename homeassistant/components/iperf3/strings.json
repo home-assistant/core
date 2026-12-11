@@ -1,4 +1,33 @@
 {
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "server_busy": "The iperf3 server is busy. Please try again later.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "duration": "Duration",
+          "host": "[%key:common::config_flow::data::host%]",
+          "parallel": "Parallel streams",
+          "port": "[%key:common::config_flow::data::port%]",
+          "protocol": "Protocol"
+        },
+        "data_description": {
+          "duration": "Test duration in seconds (default: 10).",
+          "host": "Hostname or IP address of the iperf3 server to test against.",
+          "parallel": "Number of parallel streams to use during the test.",
+          "port": "Port number of the iperf3 server (default: 5201).",
+          "protocol": "Network protocol to use for the test."
+        }
+      }
+    }
+  },
   "services": {
     "speedtest": {
       "description": "Immediately executes a speed test with iperf3.",

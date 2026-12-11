@@ -3,19 +3,18 @@
 from typing import Any, override
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
-    SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import CONF_MONITORED_CONDITIONS, UnitOfDataRate
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfDataRate
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_DOWNLOAD, ATTR_UPLOAD, ATTR_VERSION, DATA_UPDATED, DOMAIN
+from . import Iperf3ConfigEntry
+from .const import ATTR_DOWNLOAD, ATTR_UPLOAD, ATTR_VERSION, DATA_UPDATED
 
 ATTR_PROTOCOL = "Protocol"
 ATTR_REMOTE_HOST = "Remote Server"
@@ -41,37 +40,37 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
 )
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    config_entry: Iperf3ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Iperf3 sensor."""
-    if not discovery_info:
-        return
+    """Set up the sensor platform."""
 
-    entities = [
-        Iperf3Sensor(iperf3_host, description)
-        for iperf3_host in hass.data[DOMAIN].values()
-        for description in SENSOR_TYPES
-        if description.key in discovery_info[CONF_MONITORED_CONDITIONS]
-    ]
-    async_add_entities(entities, True)
+    client = config_entry.runtime_data
+
+    async_add_entities(
+        Iperf3Sensor(client, config_entry, description) for description in SENSOR_TYPES
+    )
 
 
-# pylint: disable-next=home-assistant-invalid-inheritance # needs fixing
-class Iperf3Sensor(RestoreEntity, SensorEntity):
+class Iperf3Sensor(RestoreSensor):
     """A Iperf3 sensor implementation."""
 
     _attr_attribution = "Data retrieved using Iperf3"
     _attr_should_poll = False
 
-    def __init__(self, iperf3_data, description: SensorEntityDescription) -> None:
+    def __init__(
+        self,
+        iperf3_data,
+        entry: Iperf3ConfigEntry,
+        description: SensorEntityDescription,
+    ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
         self._iperf3_data = iperf3_data
         self._attr_name = f"{description.name} {iperf3_data.host}"
+        self._attr_unique_id = f"{entry.entry_id}_{description.key}"
 
     @property
     @override
@@ -95,7 +94,10 @@ class Iperf3Sensor(RestoreEntity, SensorEntity):
             )
         )
 
-        if not (state := await self.async_get_last_state()):
+        if not (state := await self.async_get_last_state()) or state.state in (
+            STATE_UNKNOWN,
+            STATE_UNAVAILABLE,
+        ):
             return
         self._attr_native_value = state.state
 
