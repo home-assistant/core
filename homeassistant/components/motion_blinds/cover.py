@@ -263,13 +263,32 @@ class MotionTiltDevice(MotionPositionDevice):
     @property
     @override
     def current_cover_tilt_position(self) -> int | None:
-        """Return current angle of cover.
+        """Return current tilt position of cover.
 
-        None is unknown, 0 is closed/minimum tilt, 100 is fully open/maximum tilt.
+        None is unknown, 0 and 100 are the two ends of the rotation of the slats.
+        tilt_start_angle and tilt_end_angle describe the angle of the slats.
         """
         if self._blind.angle is None:
             return None
-        return 100 - (self._blind.angle * 100 / 180)
+        return round(100 - (self._blind.angle * 100 / 180))
+
+    @property
+    @override
+    def tilt_start_angle(self) -> int | None:
+        """Return the angle of the slats at tilt 0."""
+        return -90
+
+    @property
+    @override
+    def tilt_end_angle(self) -> int | None:
+        """Return the angle of the slats at tilt 100.
+
+        Slats that rotate 180 degrees are closed at both ends and open in the
+        middle, slats that rotate 90 degrees are open at tilt 100.
+        """
+        if self._blind.max_angle == 90:
+            return 0
+        return 90
 
     @property
     @override
@@ -279,14 +298,19 @@ class MotionTiltDevice(MotionPositionDevice):
             return None
         return self._blind.position >= 95
 
+    async def _async_set_tilt_position(self, tilt_position: int) -> None:
+        """Move the cover tilt to a specific position."""
+        angle = 180 - tilt_position * 180 / 100
+        async with self._api_lock:
+            await self.hass.async_add_executor_job(self._blind.Set_angle, angle)
+
+        await self.async_request_position_till_stop()
+
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
         if self.current_cover_tilt_position is not None:
-            async with self._api_lock:
-                await self.hass.async_add_executor_job(self._blind.Set_angle, 0)
-
-            await self.async_request_position_till_stop()
+            await self._async_set_tilt_position(self._resolved_open_tilt_position())
         else:
             async with self._api_lock:
                 await self.hass.async_add_executor_job(self._blind.Jog_up)
@@ -295,10 +319,13 @@ class MotionTiltDevice(MotionPositionDevice):
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
         """Close the cover tilt."""
         if self.current_cover_tilt_position is not None:
-            async with self._api_lock:
-                await self.hass.async_add_executor_job(self._blind.Set_angle, 180)
-
-            await self.async_request_position_till_stop()
+            if self._is_tilt_closed():
+                # Slats that rotate 180 degrees are closed at both ends,
+                # leave them where they are when they are already closed.
+                return
+            await self._async_set_tilt_position(
+                self._resolved_closed_tilt_positions()[0]
+            )
         else:
             async with self._api_lock:
                 await self.hass.async_add_executor_job(self._blind.Jog_down)
@@ -306,11 +333,7 @@ class MotionTiltDevice(MotionPositionDevice):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        angle = kwargs[CoverServiceArgument.TILT_POSITION] * 180 / 100
-        async with self._api_lock:
-            await self.hass.async_add_executor_job(self._blind.Set_angle, 180 - angle)
-
-        await self.async_request_position_till_stop()
+        await self._async_set_tilt_position(kwargs[CoverServiceArgument.TILT_POSITION])
 
     @override
     async def async_stop_cover_tilt(self, **kwargs: Any) -> None:
@@ -357,9 +380,21 @@ class MotionTiltOnlyDevice(MotionTiltDevice):
         if self._blind.position is None:
             if self._blind.angle is None:
                 return None
-            return 100 - (self._blind.angle * 100 / 180)
+            return round(100 - (self._blind.angle * 100 / 180))
 
         return 100 - self._blind.position
+
+    @property
+    @override
+    def tilt_start_angle(self) -> None:
+        """Return the angle of the slats at tilt 0, which is not known."""
+        return None
+
+    @property
+    @override
+    def tilt_end_angle(self) -> None:
+        """Return the angle of the slats at tilt 100, which is not known."""
+        return None
 
     @property
     @override
