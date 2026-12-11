@@ -71,6 +71,7 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.CLIMATE, Platform.NUMBER, Platform.SELECT, Platform.SWITCH]
 
 IFEEL_REPORT_INTERVAL = timedelta(minutes=10)
+_EMITTER_ECHO_WINDOW = timedelta(seconds=2)
 _ACTIVE_SWING_V_POSITIONS = (1, 7, 9, 11)
 _ACTIVE_SWING_H_POSITIONS = (1, 13)
 
@@ -286,6 +287,9 @@ class GreeIrRuntimeData:
     _last_signal: InfraredReceivedSignal | None = None
     _last_signal_recognized: bool = False
     _signal_seq: int = 0
+    _last_sent_echo_state: GreeAcState | None = None
+    _last_sent_echo_until: datetime | None = None
+    _sending_echo: bool = False
     _ifeel_sensor_configured: str | None = None
     _ifeel_sensor_entity_id: str | None = None
     _ifeel_last_value: int | None = None
@@ -299,6 +303,11 @@ class GreeIrRuntimeData:
     def is_yap1f(self) -> bool:
         """Return whether the YAP1F wire profile is configured."""
         return self.model == MODEL_YAP1F
+
+    @property
+    def has_received_signal(self) -> bool:
+        """Return whether a physical-remote signal has already been applied."""
+        return self._signal_seq > 0
 
     @callback
     def register_listener(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:
@@ -439,12 +448,21 @@ class GreeIrRuntimeData:
             sent_timer_hours = normalized.timer_hours
             signal_seq = self._signal_seq
             command = normalized.to_command(self.model)
+            self._last_sent_echo_state = self._received_state_from_command(command)
+            self._last_sent_echo_until = dt_util.utcnow() + _EMITTER_ECHO_WINDOW
+            self._sending_echo = True
             try:
                 await sender.async_send_ir_command(command)
             except HomeAssistantError:
+                self._last_sent_echo_state = None
+                self._last_sent_echo_until = None
+                self._sending_echo = False
                 if expired:
                     self.notify_listeners()
                 raise
+            self._sending_echo = False
+            if self._last_sent_echo_state is not None:
+                self._last_sent_echo_until = dt_util.utcnow() + _EMITTER_ECHO_WINDOW
             # Only the fields asked for are written back: a frame from the remote
             # may have landed while this one was going out, and the rest of what it
             # carries is not this call's to undo.
@@ -498,6 +516,15 @@ class GreeIrRuntimeData:
             self.ac_state = candidate
             self.notify_listeners()
 
+    def _received_state_from_command(self, command: GreeAcCommand) -> GreeAcState:
+        """Convert a decoded or encoded command into normalized runtime state."""
+        state = GreeAcState.from_command(command)
+        if command.mode not in self.configured_modes:
+            state = replace(state, mode=self.ac_state.mode)
+        if not state.power or state.mode in (GreeAcMode.AUTO, GreeAcMode.FAN_ONLY):
+            state = replace(state, sleep=False)
+        return state
+
     @callback
     def apply_received_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Decode and apply a received IR signal once across all entities."""
@@ -524,16 +551,28 @@ class GreeIrRuntimeData:
                 self._last_signal_recognized = True
                 return True
 
-        state = GreeAcState.from_command(command)
-        if command.mode not in self.configured_modes:
-            state = replace(state, mode=self.ac_state.mode)
-        if not state.power or state.mode in (GreeAcMode.AUTO, GreeAcMode.FAN_ONLY):
-            state = replace(state, sleep=False)
+        state = self._received_state_from_command(command)
+        now = dt_util.utcnow()
+        is_echo = (
+            self._last_sent_echo_state is not None
+            and state == self._last_sent_echo_state
+            and (
+                self._sending_echo
+                or (
+                    self._last_sent_echo_until is not None
+                    and now <= self._last_sent_echo_until
+                )
+            )
+        )
+        if is_echo:
+            self._last_sent_echo_state = None
+            self._last_sent_echo_until = None
 
         self.ac_state = state
         if state.timer_hours is not None:
-            deadline = dt_util.utcnow() + timedelta(hours=state.timer_hours)
-            self.timer_deadline = deadline
+            deadline = now + timedelta(hours=state.timer_hours)
+            if not is_echo or self.timer_deadline is None:
+                self.timer_deadline = deadline
             self.timer_device_deadline = deadline
             self.timer_expiry_power = not state.power
         else:
@@ -544,7 +583,8 @@ class GreeIrRuntimeData:
         self.update_ifeel_live()
         self._last_signal = signal
         self._last_signal_recognized = True
-        self._signal_seq += 1
+        if not is_echo:
+            self._signal_seq += 1
         self.notify_listeners()
         return True
 

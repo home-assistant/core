@@ -143,6 +143,7 @@ class GreeAcTimerNumber(GreeIrEmitterEntity, RestoreNumber):
         if (
             self._runtime_data.timer_restored
             or self._runtime_data.timer_deadline is not None
+            or self._runtime_data.has_received_signal
         ):
             self._attr_native_value = self._current_value()
             return
@@ -197,6 +198,12 @@ class GreeAcTimerNumber(GreeIrEmitterEntity, RestoreNumber):
             is not None
             else deadline
         )
+        restored_power = (
+            not restored_extra.timer_expiry_power
+            if restored_extra is not None
+            and restored_extra.timer_expiry_power is not None
+            else self._runtime_data.ac_state.power
+        )
         expiry_power = (
             restored_extra.timer_expiry_power
             if restored_extra is not None
@@ -205,7 +212,9 @@ class GreeAcTimerNumber(GreeIrEmitterEntity, RestoreNumber):
         )
 
         self._runtime_data.ac_state = replace(
-            self._runtime_data.ac_state, timer_hours=timer_hours
+            self._runtime_data.ac_state,
+            power=restored_power,
+            timer_hours=timer_hours,
         )
         self._runtime_data.timer_deadline = deadline
         self._runtime_data.timer_device_deadline = device_deadline
@@ -214,7 +223,9 @@ class GreeAcTimerNumber(GreeIrEmitterEntity, RestoreNumber):
         if self._runtime_data.reconcile_overdue_timer_locked():
             self._runtime_data.notify_listeners()
         else:
+            self._runtime_data.update_ifeel_live()
             self._runtime_data.schedule_timer_expiry()
+            self._runtime_data.notify_listeners()
         self._attr_native_value = self._current_value()
 
     @override
