@@ -74,9 +74,6 @@ class AccessoryAidStorage:
         self._entry_id = entry_id
         self.store: Store | None = None
         self._entity_registry = er.async_get(hass)
-        self._save_pending = False
-        # Saves still writing, which a save of what is pending waits for
-        self._writes = 0
 
     async def async_initialize(self) -> None:
         """Load the latest AID data."""
@@ -243,27 +240,12 @@ class AccessoryAidStorage:
     def async_schedule_save(self) -> None:
         """Schedule saving the entity map cache."""
         assert self.store is not None
-        self._save_pending = True
         self.store.async_delay_save(self._data_to_save, AID_MANAGER_SAVE_DELAY)
-
-    async def async_save_pending(self) -> None:
-        """Save now what was changed since the last save, if anything.
-
-        Also after a save, scheduled or not, which may still be writing:
-        this waits for that write.
-        """
-        if self._save_pending or self._writes:
-            await self.async_save()
 
     async def async_save(self) -> None:
         """Save the entity map cache."""
         assert self.store is not None
-        self._save_pending = False
-        self._writes += 1
-        try:
-            await self.store.async_save(self._data_to_save())
-        finally:
-            self._writes -= 1
+        return await self.store.async_save(self._data_to_save())
 
     @callback
     def _data_to_save(self) -> dict[str, dict[str, int] | dict[str, str]]:
