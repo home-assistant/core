@@ -2,9 +2,10 @@
 
 from datetime import datetime
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from pyhap.const import CATEGORY_LIGHTBULB
+from pyhap.delegates import ServiceDelegate
 from pyhap.util import callback as pyhap_callback
 
 from homeassistant.components.light import (
@@ -53,6 +54,12 @@ from .const import (
 )
 from .util import get_min_max
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from pyhap.characteristic import Characteristic
+    from pyhap.context import ServiceWriteContext
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -65,6 +72,33 @@ DEFAULT_MIN_COLOR_TEMP = 2000  # 500 mireds
 DEFAULT_MAX_COLOR_TEMP = 6500  # 153 mireds
 
 COLOR_MODES_WITH_WHITES = {ColorMode.RGBW, ColorMode.RGBWW, ColorMode.WHITE}
+
+
+class _LightServiceDelegate(ServiceDelegate):  # type: ignore[misc]
+    """Run the light's grouped writes through the service delegate API.
+
+    Chains the delegate the service already has — the adaptive lighting
+    colour-write gate when the controller is wired, the default legacy
+    wrapper otherwise — so a manual colour write still disarms adaptive
+    lighting, then forwards the values by characteristic name to
+    ``_set_chars`` like the legacy setter did.
+    """
+
+    def __init__(
+        self,
+        set_chars: Callable[[dict[str, Any]], None],
+        inner: ServiceDelegate,
+    ) -> None:
+        """Wrap ``inner``, the delegate the light service came with."""
+        self._set_chars = set_chars
+        self._inner = inner
+
+    async def on_set(
+        self, values: Mapping[Characteristic, Any], context: ServiceWriteContext
+    ) -> None:
+        """Run the wrapped delegate, then the grouped-write handling."""
+        await self._inner.on_set(values, context)
+        self._set_chars({char.display_name: value for char, value in values.items()})
 
 
 @TYPES.register("Light")
@@ -214,7 +248,9 @@ class Light(HomeAccessory):
                 self, serv_light, self.entity_id
             )
         self.async_update_state(state)
-        serv_light.setter_callback = self._set_chars
+        serv_light.delegate = _LightServiceDelegate(
+            self._set_chars, serv_light.delegate
+        )
 
     @override
     @callback

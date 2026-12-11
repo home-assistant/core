@@ -26,7 +26,13 @@ from pyhap.adaptive_lighting import (
     encode_variable_uint as write_variable_uint_le,
     parse_transition_control,
 )
-from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
+from pyhap.const import (
+    HAP_REPR_AID,
+    HAP_REPR_CHARS,
+    HAP_REPR_IID,
+    HAP_REPR_VALUE,
+    HAP_REPR_WRITE_RESPONSE,
+)
 from pyhap.tlv import decode_ordered as tlv_decode
 import pytest
 from pytest_homeassistant.common import (
@@ -131,11 +137,39 @@ async def _setup_light(
     return acc
 
 
-async def _write_control(hass: HomeAssistant, acc: Light, value: str) -> None:
-    """Write the transition control characteristic as the Home app would."""
+async def _write_control(hass: HomeAssistant, acc: Light, value: str) -> str | None:
+    """Write the transition control characteristic as the Home app would.
+
+    Goes through the driver's write path so the characteristic's delegate
+    runs, like a controller's request. Returns the write response the
+    characteristic answers, if any.
+    """
     assert acc.adaptive_lighting is not None
-    acc.adaptive_lighting._lib.char_control.client_update_value(value)
+    char_control = acc.adaptive_lighting._lib.char_control
+    response = await acc.driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_control.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: value,
+                    HAP_REPR_WRITE_RESPONSE: True,
+                }
+            ]
+        },
+        "mock_addr",
+    )
     await hass.async_block_till_done()
+    if response is None:
+        return None
+    return next(
+        (
+            result[HAP_REPR_VALUE]
+            for result in response[HAP_REPR_CHARS]
+            if HAP_REPR_VALUE in result
+        ),
+        None,
+    )
 
 
 async def _wait_for_light_coalesce(hass: HomeAssistant) -> None:
@@ -342,8 +376,7 @@ async def test_a_read_request_answers_without_disarming(
     ).decode()
 
     controller = acc.adaptive_lighting
-    response = controller._lib.char_control.client_update_value(read_write)
-    await hass.async_block_till_done()
+    response = await _write_control(hass, acc, read_write)
 
     # The schedule keeps running and the stored copy is untouched.
     assert controller.transition is not None
@@ -381,8 +414,7 @@ async def test_a_read_request_for_an_unknown_iid_is_ignored(
     ).decode()
 
     controller = acc.adaptive_lighting
-    response = controller._lib.char_control.client_update_value(read_write)
-    await hass.async_block_till_done()
+    response = await _write_control(hass, acc, read_write)
 
     assert controller.transition is not None
     assert response is None
@@ -397,10 +429,7 @@ async def test_an_update_write_is_acknowledged(
 
     controller = acc.adaptive_lighting
     assert controller is not None
-    response = controller._lib.char_control.client_update_value(
-        TRANSITION_CONTROL_WRITE
-    )
-    await hass.async_block_till_done()
+    response = await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
 
     assert response is not None
     answer = tlv_decode(base64.b64decode(response))
@@ -419,9 +448,23 @@ async def test_a_control_read_reports_fresh_elapsed_time(
 
     controller = acc.adaptive_lighting
     assert controller is not None
-    first = _control_elapsed(controller._lib.char_control.get_value())
+    char_control = controller._lib.char_control
+
+    async def read_control() -> str:
+        # A different client address: the writing client would read its
+        # write response back instead of the delegate's fresh status.
+        response = await acc.driver.async_get_characteristics(
+            [f"{acc.aid}.{char_control.to_HAP()[HAP_REPR_IID]}"], "other_addr"
+        )
+        return next(
+            char[HAP_REPR_VALUE]
+            for char in response[HAP_REPR_CHARS]
+            if HAP_REPR_VALUE in char
+        )
+
+    first = _control_elapsed(await read_control())
     freezer.tick(timedelta(seconds=30))
-    second = _control_elapsed(controller._lib.char_control.get_value())
+    second = _control_elapsed(await read_control())
 
     assert second - first == 30_000
 
@@ -429,7 +472,7 @@ async def test_a_control_read_reports_fresh_elapsed_time(
 async def test_an_unparsable_write_is_rejected(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """A malformed schedule fails the write instead of arming the light."""
+    """A malformed schedule does not arm the light and answers no ack."""
     acc = await _setup_light(hass, hk_driver)
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
@@ -449,12 +492,9 @@ async def test_an_unparsable_write_is_rejected(
     )
     controller = acc.adaptive_lighting
     assert controller is not None
-    with pytest.raises(ValueError):
-        controller._lib.char_control.client_update_value(
-            base64.b64encode(truncated).decode()
-        )
-    await hass.async_block_till_done()
+    response = await _write_control(hass, acc, base64.b64encode(truncated).decode())
 
+    assert response is None
     assert acc.adaptive_lighting.transition is None
 
 
@@ -788,7 +828,7 @@ async def _write_chars(
         "brightness": acc.char_brightness,
         "color_temp": acc.char_color_temp,
     }
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -893,9 +933,7 @@ async def test_unpairing_disarms_adaptive_lighting(
 
         assert acc.adaptive_lighting is not None
         async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
-        acc.adaptive_lighting._lib.char_control.client_update_value(
-            TRANSITION_CONTROL_WRITE
-        )
+        await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
         await _wait_for_light_coalesce(hass)
         assert acc.adaptive_lighting.transition is not None
         assert STATE_KEY in homekit.driver.accessory_state(aid)

@@ -85,12 +85,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 
-def _write_chars(
+async def _write_chars(
     hk_driver: HomeDriver, acc: HeaterCooler, char_values: dict[str, float]
 ) -> None:
     """Write characteristic values through the HAP client path."""
     serv = acc.get_service(SERV_HEATER_COOLER)
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -267,7 +267,7 @@ async def test_heatercooler_off_with_bundled_target_mode(
 
     # Turning off with a new target only sends the off write
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {CHAR_ACTIVE: 0, CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_HEAT},
@@ -280,7 +280,7 @@ async def test_heatercooler_off_with_bundled_target_mode(
     # Power on activates the mode the tile displays
     hass.states.async_set(entity_id, HVACMode.OFF, base_attrs)
     await hass.async_block_till_done()
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
 
     assert call_set_hvac_mode[-1].data[ATTR_HVAC_MODE] == HVACMode.HEAT
@@ -305,7 +305,7 @@ async def test_heatercooler_off_with_unsupported_bundled_target(
     await hass.async_block_till_done()
 
     async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {CHAR_ACTIVE: 0, CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_HEAT},
@@ -343,14 +343,16 @@ async def test_heatercooler_rejected_mode_is_not_remembered(
         SERVICE_SET_HVAC_MODE,
         raise_exception=HomeAssistantError("mode rejected"),
     )
-    _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL})
+    await _write_chars(
+        hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL}
+    )
     await hass.async_block_till_done()
 
     assert acc._last_known_mode == HVACMode.HEAT
 
     # Turning Active on retries the last accepted mode, not the rejected one
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
 
     assert call_set_hvac_mode[-1].data[ATTR_HVAC_MODE] == HVACMode.HEAT
@@ -849,7 +851,7 @@ async def test_heatercooler_set_active_off(
     )
 
     # Turning off alongside a temperature write should only set the OFF mode
-    _write_chars(
+    await _write_chars(
         hk_driver, acc, {CHAR_ACTIVE: 0, CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0}
     )
     await hass.async_block_till_done()
@@ -884,7 +886,7 @@ async def test_heatercooler_set_active_off_no_off_mode(
     assert acc._supports_off is False
 
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 0})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 0})
     await hass.async_block_till_done()
 
     assert len(call_set_hvac_mode) == 0
@@ -915,7 +917,9 @@ async def test_heatercooler_unsupported_target_mode_write_restored(
     # Heat is not supported; the write must not reach Home Assistant and
     # the characteristic must return to the cool target
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_HEAT})
+    await _write_chars(
+        hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_HEAT}
+    )
     await hass.async_block_till_done()
 
     assert len(call_set_hvac_mode) == 0
@@ -945,7 +949,9 @@ async def test_heatercooler_unsupported_target_write_dry_only_entity(
     # leaving the unsupported value on the tile
     assert acc.char_target_state.value == HC_TARGET_AUTO
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_HEAT})
+    await _write_chars(
+        hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_HEAT}
+    )
     await hass.async_block_till_done()
 
     assert len(call_set_hvac_mode) == 0
@@ -978,7 +984,7 @@ async def test_heatercooler_set_active_on(
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
 
     # Set active to 1 (on) when currently off
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
 
     assert len(call_set_hvac_mode) == 1
@@ -1012,7 +1018,7 @@ async def test_heatercooler_set_active_on_heat_only(
     assert acc._last_known_mode == HVACMode.HEAT
 
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
 
     assert len(call_set_hvac_mode) == 1
@@ -1057,7 +1063,7 @@ async def test_heatercooler_power_on_with_thresholds_uses_activated_mode(
     call_set_temperature = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {
@@ -1097,16 +1103,16 @@ async def test_heatercooler_double_off_does_not_corrupt_mode_memory(
 
     # The entity accepts the calls but reports its state late
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 0})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 0})
     await hass.async_block_till_done()
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 0})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 0})
     await hass.async_block_till_done()
 
     assert acc._last_known_mode == HVACMode.COOL
 
     # Turning back on works even though the state still reads cool, since
     # the pending off write means the entity is about to stop running
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
 
     assert call_set_hvac_mode[-1].data[ATTR_HVAC_MODE] == HVACMode.COOL
@@ -1135,7 +1141,7 @@ async def test_heatercooler_no_off_entity_applies_rest_of_batch(
     call_set_temperature = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {
@@ -1175,12 +1181,14 @@ async def test_heatercooler_pending_mode_does_not_mask_target_reject(
 
     # Turning on leaves heat pending; the entity reports late
     async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
 
     # Cool is not supported, so the characteristic is put back on heat
     # instead of the pending mode masking the rejection
-    _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL})
+    await _write_chars(
+        hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL}
+    )
     await hass.async_block_till_done()
 
     assert acc.char_target_state.value == HC_TARGET_HEAT
@@ -1210,7 +1218,7 @@ async def test_heatercooler_range_only_one_sided_entity(
     call_set_temperature = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
-    _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 21.0})
+    await _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 21.0})
     await hass.async_block_till_done()
 
     assert len(call_set_temperature) == 1
@@ -1252,7 +1260,9 @@ async def test_heatercooler_state_callback_during_write_wins(
         hass.states.async_set(entity_id, HVACMode.HEAT_COOL, base_attrs)
 
     hass.services.async_register(CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE, _hvac)
-    _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL})
+    await _write_chars(
+        hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL}
+    )
     await hass.async_block_till_done()
 
     # The reported mode is fresher than the queued cool, so it stays
@@ -1285,12 +1295,14 @@ async def test_heatercooler_pending_mode_bridges_slow_state_updates(
     call_set_temperature = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
-    _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL})
+    await _write_chars(
+        hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL}
+    )
     await hass.async_block_till_done()
 
     # A threshold batch resolves against the accepted cool mode, not the
     # stale heat state, so the cooling side is not dropped
-    _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0})
+    await _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0})
     await hass.async_block_till_done()
 
     assert len(call_set_temperature) == 1
@@ -1346,8 +1358,10 @@ async def test_heatercooler_batch_resolves_after_prior_batch(
 
     # The threshold batch arrives while the mode switch is still pending;
     # it must resolve against COOL, not the stale HEAT state
-    _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL})
-    _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0})
+    await _write_chars(
+        hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_COOL}
+    )
+    await _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0})
     gate.set()
     await hass.async_block_till_done()
 
@@ -1391,7 +1405,7 @@ async def test_heatercooler_failed_write_aborts_batch(
     )
     call_set_fan_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_FAN_MODE)
 
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {
@@ -1441,7 +1455,7 @@ async def test_heatercooler_write_batches_are_serialized(
     hass.services.async_register(CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE, _temp)
 
     # The first batch blocks in its mode write while the second arrives
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {
@@ -1449,7 +1463,9 @@ async def test_heatercooler_write_batches_are_serialized(
             CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0,
         },
     )
-    _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_HEAT})
+    await _write_chars(
+        hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: HC_TARGET_HEAT}
+    )
     gate.set()
     await hass.async_block_till_done()
 
@@ -1492,7 +1508,7 @@ async def test_heatercooler_set_chars_dispatch_order(
 
     with patch.object(acc, "async_call_service_and_wait", _record_and_wait):
         # Turning on activates heat, so the heating threshold applies
-        _write_chars(
+        await _write_chars(
             hk_driver,
             acc,
             {
@@ -1539,7 +1555,7 @@ async def test_heatercooler_set_target_mode(
     ]
 
     for hk_mode, _expected_ha_mode in mode_tests:
-        _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: hk_mode})
+        await _write_chars(hk_driver, acc, {CHAR_TARGET_HEATER_COOLER_STATE: hk_mode})
         await hass.async_block_till_done()
 
     assert len(call_set_hvac_mode) == 3
@@ -1573,7 +1589,7 @@ async def test_heatercooler_set_temperature_single(
     )
 
     # Set heating temperature in HEAT mode
-    _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 22.0})
+    await _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 22.0})
     await hass.async_block_till_done()
 
     assert len(call_set_temperature) == 1
@@ -1584,7 +1600,7 @@ async def test_heatercooler_set_temperature_single(
     hass.states.async_set(entity_id, HVACMode.COOL, base_attrs)
     await hass.async_block_till_done()
 
-    _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 18.0})
+    await _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 18.0})
     await hass.async_block_till_done()
 
     assert len(call_set_temperature) == 2
@@ -1622,7 +1638,7 @@ async def test_heatercooler_set_temperature_dual(
     )
 
     # Set both temperatures
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {
@@ -1676,7 +1692,7 @@ async def test_heatercooler_dual_capable_entity_in_single_mode(
     call_set_temperature = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
-    _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 21.0})
+    await _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 21.0})
     await hass.async_block_till_done()
 
     assert len(call_set_temperature) == 1
@@ -1687,7 +1703,7 @@ async def test_heatercooler_dual_capable_entity_in_single_mode(
 
     # Switching to Auto in the same batch sends a range write instead
     async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {
@@ -1732,7 +1748,7 @@ async def test_heatercooler_range_keys_without_range_capability(
     call_set_temperature = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
-    _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0})
+    await _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0})
     await hass.async_block_till_done()
 
     assert len(call_set_temperature) == 1
@@ -1777,7 +1793,7 @@ async def test_heatercooler_set_fan_speed(
     ]
 
     for speed_percent, _ in speed_tests:
-        _write_chars(hk_driver, acc, {CHAR_ROTATION_SPEED: speed_percent})
+        await _write_chars(hk_driver, acc, {CHAR_ROTATION_SPEED: speed_percent})
         await hass.async_block_till_done()
 
     expected_calls = [mode for _, mode in speed_tests if mode is not None]
@@ -1814,14 +1830,14 @@ async def test_heatercooler_set_swing_mode(
     )
 
     # Test swing on
-    _write_chars(hk_driver, acc, {CHAR_SWING_MODE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_SWING_MODE: 1})
     await hass.async_block_till_done()
 
     assert len(call_set_swing_mode) == 1
     assert call_set_swing_mode[0].data[ATTR_SWING_MODE] == "both"  # swing_on_mode
 
     # Test swing off
-    _write_chars(hk_driver, acc, {CHAR_SWING_MODE: 0})
+    await _write_chars(hk_driver, acc, {CHAR_SWING_MODE: 0})
     await hass.async_block_till_done()
 
     assert len(call_set_swing_mode) == 2
@@ -1895,11 +1911,11 @@ async def test_heatercooler_capitalized_swing_modes(
     call_set_swing_mode = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_SWING_MODE
     )
-    _write_chars(hk_driver, acc, {CHAR_SWING_MODE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_SWING_MODE: 1})
     await hass.async_block_till_done()
     assert call_set_swing_mode[0].data[ATTR_SWING_MODE] == "On"
 
-    _write_chars(hk_driver, acc, {CHAR_SWING_MODE: 0})
+    await _write_chars(hk_driver, acc, {CHAR_SWING_MODE: 0})
     await hass.async_block_till_done()
     assert call_set_swing_mode[1].data[ATTR_SWING_MODE] == "Off"
 
@@ -2034,7 +2050,7 @@ async def test_heatercooler_single_temp_no_entity_state(
     hass.states.async_remove(entity_id)
     await hass.async_block_till_done()
 
-    _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0})
+    await _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 22.0})
     await hass.async_block_till_done()
 
     assert len(call_set_temperature) == 0
@@ -2169,7 +2185,7 @@ async def test_heatercooler_complex_temperature_selection(
     hass.states.async_set(entity_id, state, base_attrs)
     await hass.async_block_till_done()
 
-    _write_chars(hk_driver, acc, chars)
+    await _write_chars(hk_driver, acc, chars)
     await hass.async_block_till_done()
 
     assert call_set_temperature[-1].data[ATTR_TEMPERATURE] == pytest.approx(
@@ -2299,7 +2315,7 @@ async def test_heatercooler_heat_cool_no_current_temp_diff(
     hass.states.async_set(entity_id, HVACMode.HEAT_COOL, base_attrs)
     await hass.async_block_till_done()
 
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {
@@ -2385,7 +2401,7 @@ async def test_heatercooler_off_at_startup_activates_displayed_mode(
     # The tile shows Auto, so turning on must activate Auto, not the first mode.
     assert acc.char_target_state.value == HC_TARGET_AUTO
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
     assert call_set_hvac_mode[-1].data[ATTR_HVAC_MODE] == HVACMode.AUTO
 
@@ -2428,7 +2444,7 @@ async def test_heatercooler_unrepresentable_mode_not_restored(
     # Dry has no HomeKit target, so the tile shows Cool and turning
     # Active on must restore Cool, not Dry.
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
     assert call_set_hvac_mode[-1].data[ATTR_HVAC_MODE] == HVACMode.COOL
 
@@ -2460,7 +2476,7 @@ async def test_heatercooler_power_on_restores_last_active_mode(
 
     # Turning back on restores the mode the tile is showing.
     call_set_hvac_mode = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE)
-    _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
+    await _write_chars(hk_driver, acc, {CHAR_ACTIVE: 1})
     await hass.async_block_till_done()
     assert call_set_hvac_mode[-1].data[ATTR_HVAC_MODE] == HVACMode.HEAT
 
@@ -2488,7 +2504,7 @@ async def test_heatercooler_cool_mode_ignores_heating_threshold(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
     # Cool mode uses the cooling threshold; a heating-threshold write is ignored.
-    _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 18.0})
+    await _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 18.0})
     await hass.async_block_till_done()
     assert len(call_set_temperature) == 0
 
@@ -2519,7 +2535,7 @@ async def test_heatercooler_batched_mode_decides_setpoint_side(
 
     # The entity is still heating, but the batch switches to Cool, so the
     # cooling threshold is the setpoint rather than being ignored.
-    _write_chars(
+    await _write_chars(
         hk_driver,
         acc,
         {
@@ -3050,7 +3066,7 @@ async def test_heatercooler_cool_only_single_threshold(
     call_set_temperature = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
-    _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 24.0})
+    await _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 24.0})
     await hass.async_block_till_done()
     assert call_set_temperature[-1].data[ATTR_TEMPERATURE] == pytest.approx(
         24.0, abs=0.1
@@ -3082,7 +3098,7 @@ async def test_heatercooler_heat_only_single_threshold(
     call_set_temperature = async_mock_service(
         hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE
     )
-    _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 19.0})
+    await _write_chars(hk_driver, acc, {CHAR_HEATING_THRESHOLD_TEMPERATURE: 19.0})
     await hass.async_block_till_done()
     assert call_set_temperature[-1].data[ATTR_TEMPERATURE] == pytest.approx(
         19.0, abs=0.1

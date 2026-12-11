@@ -73,7 +73,7 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
 
     char_active_iid = acc.char_active.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -94,7 +94,7 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     hass.states.async_set(entity_id, STATE_ON)
     await hass.async_block_till_done()
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -153,7 +153,7 @@ async def test_fan_direction(
 
     char_direction_iid = acc.char_direction.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -172,7 +172,7 @@ async def test_fan_direction(
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == DIRECTION_FORWARD
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -227,7 +227,7 @@ async def test_fan_oscillate(
 
     char_swing_iid = acc.char_swing.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -247,7 +247,7 @@ async def test_fan_oscillate(
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is False
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -311,7 +311,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     char_speed_iid = acc.char_speed.to_HAP()[HAP_REPR_IID]
     char_active_iid = acc.char_active.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -350,7 +350,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
 
     call_turn_on = async_mock_service(hass, FAN_DOMAIN, "turn_on")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -425,7 +425,7 @@ async def test_fan_set_all_one_shot(
     char_swing_iid = acc.char_swing.to_HAP()[HAP_REPR_IID]
     char_speed_iid = acc.char_speed.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -483,7 +483,7 @@ async def test_fan_set_all_one_shot(
     )
     await hass.async_block_till_done()
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -528,7 +528,7 @@ async def test_fan_set_all_one_shot(
     assert events[-2].data[ATTR_VALUE] == DIRECTION_REVERSE
     assert events[-1].data[ATTR_VALUE] == 42
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -654,7 +654,7 @@ async def test_fan_multiple_preset_modes(
 
     char_auto_iid = acc.preset_mode_chars["auto"].to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -673,7 +673,7 @@ async def test_fan_multiple_preset_modes(
     assert len(events) == 1
     assert events[-1].data["service"] == "set_preset_mode"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -724,7 +724,7 @@ async def test_fan_single_preset_mode(
 
     char_target_fan_state_iid = acc.char_target_fan_state.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -743,7 +743,7 @@ async def test_fan_single_preset_mode(
     assert len(events) == 1
     assert events[-1].data["service"] == "turn_on"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {

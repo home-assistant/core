@@ -109,7 +109,7 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
 
     char_on_iid = acc.char_on.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 1}
@@ -128,7 +128,7 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     hass.states.async_set(entity_id, STATE_ON)
     await hass.async_block_till_done()
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 0}
@@ -184,7 +184,7 @@ async def test_light_brightness(
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 1},
@@ -206,7 +206,7 @@ async def test_light_brightness(
         events[-1].data[ATTR_VALUE] == f"Set state to 1, brightness at 20{PERCENTAGE}"
     )
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 1},
@@ -228,7 +228,7 @@ async def test_light_brightness(
         events[-1].data[ATTR_VALUE] == f"Set state to 1, brightness at 40{PERCENTAGE}"
     )
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 1},
@@ -247,7 +247,7 @@ async def test_light_brightness(
     assert len(events) == 3
     assert events[-1].data[ATTR_VALUE] == f"Set state to 0, brightness at 0{PERCENTAGE}"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -339,7 +339,7 @@ async def test_light_color_temperature(
 
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -395,8 +395,8 @@ async def test_colour_only_write_does_not_turn_on_an_off_light(
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
     char_on_iid = acc.char_on.to_HAP()[HAP_REPR_IID]
 
-    def set_chars(chars: list[dict]) -> None:
-        hk_driver.set_characteristics({HAP_REPR_CHARS: chars}, "mock_addr")
+    async def set_chars(chars: list[dict]) -> None:
+        await hk_driver.async_set_characteristics({HAP_REPR_CHARS: chars}, "mock_addr")
 
     colour_write = {
         HAP_REPR_AID: acc.aid,
@@ -405,13 +405,13 @@ async def test_colour_only_write_does_not_turn_on_an_off_light(
     }
 
     # A colour only write while the light is off is dropped.
-    set_chars([colour_write])
+    await set_chars([colour_write])
     await _wait_for_light_coalesce(hass)
     assert not call_turn_on
     assert not events
 
     # Asking for On in the same write still turns the light on.
-    set_chars(
+    await set_chars(
         [
             {
                 HAP_REPR_AID: acc.aid,
@@ -435,7 +435,7 @@ async def test_colour_only_write_does_not_turn_on_an_off_light(
         },
     )
     await hass.async_block_till_done()
-    set_chars([colour_write])
+    await set_chars([colour_write])
     await _wait_for_light_coalesce(hass)
     assert len(call_turn_on) == 2
 
@@ -534,7 +534,7 @@ async def test_rgbww_mixing_uses_the_range_the_entity_reports(
     assert acc.char_color_temp.properties[PROP_MAX_VALUE] == 370
 
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -578,7 +578,7 @@ async def test_colour_only_write_turns_on_a_light_without_adaptive(
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -632,10 +632,10 @@ async def test_colour_write_after_turn_on_is_not_dropped(
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
     char_on_iid = acc.char_on.to_HAP()[HAP_REPR_IID]
 
-    def set_chars(chars: list[dict]) -> None:
-        hk_driver.set_characteristics({HAP_REPR_CHARS: chars}, "mock_addr")
+    async def set_chars(chars: list[dict]) -> None:
+        await hk_driver.async_set_characteristics({HAP_REPR_CHARS: chars}, "mock_addr")
 
-    set_chars(
+    await set_chars(
         [
             {
                 HAP_REPR_AID: acc.aid,
@@ -650,7 +650,7 @@ async def test_colour_write_after_turn_on_is_not_dropped(
     state = hass.states.get(entity_id)
     assert state is not None and state.state == STATE_OFF
 
-    set_chars(
+    await set_chars(
         [
             {
                 HAP_REPR_AID: acc.aid,
@@ -719,7 +719,7 @@ async def test_light_color_temperature_and_rgb_color(
     # Set from HomeKit
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 1},
@@ -760,7 +760,7 @@ async def test_light_color_temperature_and_rgb_color(
     )
 
     # Only set Hue
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -779,7 +779,7 @@ async def test_light_color_temperature_and_rgb_color(
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 50)"
 
     # Only set Saturation
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -798,7 +798,7 @@ async def test_light_color_temperature_and_rgb_color(
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 20)"
 
     # Generate a conflict by setting hue and then color temp
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -810,7 +810,7 @@ async def test_light_color_temperature_and_rgb_color(
         },
         "mock_addr",
     )
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -828,7 +828,7 @@ async def test_light_color_temperature_and_rgb_color(
     assert events[-1].data[ATTR_VALUE] == "color temperature at 320"
 
     # Generate a conflict by setting color temp then saturation
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -840,7 +840,7 @@ async def test_light_color_temperature_and_rgb_color(
         },
         "mock_addr",
     )
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -917,7 +917,7 @@ async def test_light_invalid_hs_color(
     # Set from HomeKit
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 1},
@@ -958,7 +958,7 @@ async def test_light_invalid_hs_color(
     )
 
     # Only set Hue
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -977,7 +977,7 @@ async def test_light_invalid_hs_color(
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 50)"
 
     # Only set Saturation
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -996,7 +996,7 @@ async def test_light_invalid_hs_color(
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 20)"
 
     # Generate a conflict by setting hue and then color temp
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1008,7 +1008,7 @@ async def test_light_invalid_hs_color(
         },
         "mock_addr",
     )
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1026,7 +1026,7 @@ async def test_light_invalid_hs_color(
     assert events[-1].data[ATTR_VALUE] == "color temperature at 320"
 
     # Generate a conflict by setting color temp then saturation
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1038,7 +1038,7 @@ async def test_light_invalid_hs_color(
         },
         "mock_addr",
     )
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1315,7 +1315,7 @@ async def test_light_rgb_color(
     char_hue_iid = acc.char_hue.to_HAP()[HAP_REPR_IID]
     char_saturation_iid = acc.char_saturation.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1438,7 +1438,7 @@ async def test_light_rgb_with_color_temp(
     char_saturation_iid = acc.char_saturation.to_HAP()[HAP_REPR_IID]
     char_brightness_iid = acc.char_brightness.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1463,7 +1463,7 @@ async def test_light_rgb_with_color_temp(
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1557,7 +1557,7 @@ async def test_light_rgbwx_with_color_temp_and_brightness(
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
     char_brightness_iid = acc.char_brightness.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1626,7 +1626,7 @@ async def test_light_rgb_or_w_lights(
     char_brightness_iid = acc.char_brightness.to_HAP()[HAP_REPR_IID]
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1651,7 +1651,7 @@ async def test_light_rgb_or_w_lights(
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1752,7 +1752,7 @@ async def test_light_rgb_with_white_switch_to_temp(
     char_saturation_iid = acc.char_saturation.to_HAP()[HAP_REPR_IID]
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1776,7 +1776,7 @@ async def test_light_rgb_with_white_switch_to_temp(
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1868,7 +1868,7 @@ async def test_light_rgbww_with_color_temp_conversion(
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
     char_brightness_iid = acc.char_brightness.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1893,7 +1893,7 @@ async def test_light_rgbww_with_color_temp_conversion(
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1927,7 +1927,7 @@ async def test_light_rgbww_with_color_temp_conversion(
     )
     await hass.async_block_till_done()
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -1992,7 +1992,7 @@ async def test_light_rgbw_with_color_temp_conversion(
         == acc.char_color_temp.properties[PROP_MAX_VALUE]
     )
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2017,7 +2017,7 @@ async def test_light_rgbw_with_color_temp_conversion(
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2088,7 +2088,7 @@ async def test_light_set_brightness_and_color(
     # Set from HomeKit
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 1},
@@ -2195,7 +2195,7 @@ async def test_light_set_brightness_and_color_temp(
     # Set from HomeKit
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {HAP_REPR_AID: acc.aid, HAP_REPR_IID: char_on_iid, HAP_REPR_VALUE: 1},
@@ -2254,7 +2254,7 @@ async def test_light_below_the_white_floor_uses_the_warm_colour(
     char_color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
 
     async def set_mireds(mireds: int) -> dict:
-        hk_driver.set_characteristics(
+        await hk_driver.async_set_characteristics(
             {
                 HAP_REPR_CHARS: [
                     {
@@ -2311,7 +2311,7 @@ async def test_light_below_the_white_floor_starts_from_the_floor_colour(
     await hass.async_block_till_done()
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -2352,7 +2352,7 @@ async def test_light_without_colour_ignores_the_warm_colour(
     await hass.async_block_till_done()
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
