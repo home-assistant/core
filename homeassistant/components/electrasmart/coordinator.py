@@ -123,6 +123,13 @@ def _drop_account_state(
     service call write through locks and a registry that the setup which follows
     does not share.
     """
+    if any(state.busy for state in entry_state.writes.values()):
+        # A command of a load that is over is still running on these locks, and
+        # a lock or a registry built in their place would let its write land
+        # beside a newer one: the state is kept for the cleanup that finds it
+        # quiet.
+        return
+
     entry_state.live = None
     states = hass.data.get(ENTRY_STATES, {})
     states.pop(_account_key(entry), None)
@@ -240,7 +247,10 @@ async def async_forget_entry(
     if _loaded_again(entry_state, entry.entry_id):
         # The account was loaded again while this settled, and that entry is on
         # this state: dropping it would leave the two with a lock each for the
-        # same AC.
+        # same AC. This entry is not one of its holders any more - leaving it
+        # there would have the cleanup of the entry that took it over see
+        # another owner, and never drop what nothing holds.
+        entry_state.holders.discard(entry.entry_id)
         return
 
     entry_state.holders.discard(entry.entry_id)

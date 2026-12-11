@@ -4391,6 +4391,115 @@ async def test_a_setup_still_fetching_keeps_the_state_of_the_account_it_took(
     assert api_cls_again.call_args.kwargs["writes"] is registry
 
 
+async def test_a_load_that_does_not_finish_keeps_the_state_of_a_command_on_it(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A load that does not finish keeps the state a command is still on.
+
+    A reload whose setup fails holds nothing, but the command of the load before
+    it may still be running on the locks and the registry of that state - and a
+    lock or a registry built in their place would let its write land beside a
+    newer one.
+    """
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+
+    async def _send(device: Mock) -> WriteResult:
+        """Hold the write the reload is attempted around."""
+        write_started.set()
+        await release_write.wait()
+        return WriteResult.from_response(ACCEPTED_ANSWER)
+
+    mock_api.set_state = AsyncMock(side_effect=_send)
+    command = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 25},
+            blocking=True,
+        )
+    )
+    await async_wait_until(write_started.is_set)
+
+    # The reload cannot fetch, so it does not finish.
+    mock_api.fetch_devices = AsyncMock(side_effect=ElectraApiError("no answer"))
+    with patch(
+        "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+    ):
+        assert not await hass.config_entries.async_reload(config_entry.entry_id)
+        await async_settle()
+
+    release_write.set()
+    await command
+
+    # Reloading it again builds on the state that command was still on.
+    mock_api.fetch_devices = AsyncMock()
+    with patch(
+        "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+    ) as api_cls_again:
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await async_settle()
+
+    assert api_cls_again.call_args.kwargs["writes"] is registry
+
+
+async def test_the_state_of_an_account_goes_when_the_entry_that_took_it_goes(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """The state of an account goes with the last entry that was on it.
+
+    An entry removed while another is loaded on the account leaves the set of
+    holders without leaving itself in it: the entry that took the account over
+    is then the only holder, and its own removal drops what nothing holds.
+    """
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+
+    async def _send(device: Mock) -> WriteResult:
+        """Hold the write the removal has to wait for."""
+        write_started.set()
+        await release_write.wait()
+        return WriteResult.from_response(ACCEPTED_ANSWER)
+
+    mock_api.set_state = AsyncMock(side_effect=_send)
+    command = asyncio.ensure_future(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 25},
+            blocking=True,
+        )
+    )
+    await async_wait_until(write_started.is_set)
+
+    removing = asyncio.ensure_future(
+        hass.config_entries.async_remove(config_entry.entry_id)
+    )
+    await async_settle()
+
+    # The account is loaded again while that removal is still settling.
+    again, _ = await _async_add_the_account_again(hass, mock_api, config_entry)
+
+    release_write.set()
+    await command
+    assert await removing
+
+    assert await hass.config_entries.async_remove(again.entry_id)
+
+    # The account added again builds a client on a registry of its own: nothing
+    # was left holding the state of the entries that are gone.
+    _, api_cls_third = await _async_add_the_account_again(hass, mock_api, again)
+    assert api_cls_third.call_args.kwargs["writes"] is not registry
+
+
 async def test_a_snapshot_that_caught_up_keeps_the_mode_the_device_reports(
     hass: HomeAssistant,
     mock_api: Mock,
@@ -4407,12 +4516,15 @@ async def test_a_snapshot_that_caught_up_keeps_the_mode_the_device_reports(
     mock_device.current_mode = None
     mock_device.get_last_mode = Mock(return_value=OperationMode.MODE_COOL)
     mock_device.get_shabat_mode = Mock(return_value=None)
+    # The state the API serves has not caught up with a write when the devices
+    # are fetched, so the snapshot is marked as possibly predating one.
+    mock_api.state_is_settled = Mock(return_value=False)
     api_cls = await _async_setup_climate(hass, config_entry, mock_api)
     registry = api_cls.call_args.kwargs["writes"]
-    # A write of ours was accepted, and the snapshot is marked as possibly
-    # predating one - the state the API serves has caught up all the same.
+    # A write of ours was accepted, and the API has caught up by the time the
+    # entity stores the mode.
     registry.remember_confirmed_mode(mock_device.id, OperationMode.MODE_HEAT)
-    config_entry.runtime_data.mark_unreconciled(mock_device.mac)
+    mock_api.state_is_settled = Mock(return_value=True)
 
     with (
         patch(
