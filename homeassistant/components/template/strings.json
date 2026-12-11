@@ -765,14 +765,6 @@
       },
       "title": "Device for template helper {name} needs to be selected again"
     },
-    "config_format_actions": {
-      "description": "There is an actions option in the template configuration that does not pair with a trigger option. This will be a configuration validation error in 2026.5.\n\nPlease add a trigger to the configuration or remove the actions option from the configuration.\n\n```\n{config}\n```",
-      "title": "Template actions option requires a trigger"
-    },
-    "config_format_triggers": {
-      "description": "A trigger template configuration needs a trigger and at least one domain when defining an entity. This will be a configuration validation error in Home Assistant Core 2026.5.\n\nPlease remove the orphaned trigger from the configuration.\n\n```\n{config}\n```",
-      "title": "Incomplete template configuration"
-    },
     "deprecated_binary_sensor_attributes": {
       "description": "The template binary sensor entity with `{identifier}` sets options in `attributes` that have a dedicated option. Setting these options in `attributes` is deprecated and will stop working in a future version of Home Assistant.\n\nUpdate your YAML configuration by moving the following options out of `attributes` to their dedicated option, or by removing them from `attributes` if the dedicated option is already set:\n\n{options}\n\nThe `device_class` option does not support templates, use a supported device class.\n\nAfter updating the configuration, reload the template entities or restart Home Assistant to fix this issue.",
       "title": "Template binary sensor entity sets options in attributes ({identifier})"

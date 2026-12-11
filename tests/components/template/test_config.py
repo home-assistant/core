@@ -2,6 +2,7 @@
 
 import copy
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
@@ -1624,16 +1625,26 @@ async def test_state_init_attribute_variables(
 
 
 @pytest.mark.parametrize(
-    ("config", "expected_warning"),
+    ("config", "expected_error"),
     [
-        (
+        pytest.param(
             {
                 "trigger": {"trigger": "event", "event_type": "my_event"},
             },
-            "Invalid template configuration found, trigger option is"
-            " missing matching domain",
+            "The triggers option requires at least one entity domain, add an entity"
+            " domain or remove the triggers option",
+            id="triggers_without_domain",
         ),
-        (
+        pytest.param(
+            {
+                "triggers": {"trigger": "event", "event_type": "my_event"},
+                "actions": {"action": "test.automation"},
+            },
+            "The triggers option requires at least one entity domain, add an entity"
+            " domain or remove the triggers option",
+            id="triggers_and_actions_without_domain",
+        ),
+        pytest.param(
             {
                 "action": {
                     "service": "test.automation",
@@ -1646,33 +1657,55 @@ async def test_state_init_attribute_variables(
                     "icon": "mdi:test",
                 },
             },
-            "Invalid template configuration found, action option requires a trigger",
+            "The actions option requires a trigger, remove the actions option or"
+            " rewrite configuration to use a trigger",
+            id="actions_without_triggers",
         ),
     ],
 )
-async def test_invalid_schema_raises_issue(
+async def test_orphaned_triggers_or_actions_fail_validation(
     hass: HomeAssistant,
-    config: dict,
-    expected_warning: str,
+    config: dict[str, Any],
+    expected_error: str,
     issue_registry: ir.IssueRegistry,
     caplog: pytest.LogCaptureFixture,
-    snapshot: SnapshotAssertion,
 ) -> None:
-    """Test invalid config schemas create issue and log warning.
+    """Test a section with orphaned triggers or actions is skipped."""
+    valid_section = {"sensor": {"name": "valid", "state": "{{ 'ok' }}"}}
 
-    The issue has the config as it is written.
-    """
+    await async_setup_component(hass, DOMAIN, {"template": [config, valid_section]})
+    await hass.async_block_till_done()
 
-    await async_setup_component(hass, DOMAIN, {"template": [config]})
+    assert f"Invalid config for 'template': {expected_error}" in caplog.text
+    assert hass.states.async_entity_ids() == ["sensor.valid"]
+    assert not issue_registry.issues
 
-    assert expected_warning in caplog.text
 
-    assert len(issue_registry.issues) == 1
-    issue = next(iter(issue_registry.issues.values()))
+async def test_orphaned_actions_in_blueprint_fail_validation(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test orphaned actions are found after blueprint substitution."""
+    config = {
+        "template": [
+            {
+                "use_blueprint": {
+                    "path": "test_sensor_with_orphaned_actions.yaml",
+                    "input": {"actions": [{"action": "test.automation"}]},
+                },
+                "name": "from_blueprint",
+            },
+            {"sensor": {"name": "valid", "state": "{{ 'ok' }}"}},
+        ]
+    }
+    await async_setup_component(hass, DOMAIN, config)
+    await hass.async_block_till_done()
 
-    assert issue.domain == "template"
-    assert issue.severity == ir.IssueSeverity.WARNING
-    assert issue.translation_placeholders == snapshot
+    assert (
+        "The actions option requires a trigger, remove the actions option or"
+        " rewrite configuration to use a trigger"
+    ) in caplog.text
+    assert hass.states.async_entity_ids() == ["sensor.valid"]
 
 
 async def test_multiple_configuration_keys(

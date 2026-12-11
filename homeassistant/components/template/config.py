@@ -4,7 +4,6 @@ from collections.abc import Callable
 from contextlib import suppress
 import copy
 import itertools
-import logging
 from typing import Any
 
 import probatio
@@ -39,11 +38,9 @@ from homeassistant.config import async_log_schema_error, config_without_domain
 from homeassistant.const import (
     CONF_ACTION,
     CONF_ACTIONS,
-    CONF_BINARY_SENSORS,
     CONF_CONDITION,
     CONF_CONDITIONS,
     CONF_NAME,
-    CONF_SENSORS,
     CONF_TRIGGER,
     CONF_TRIGGERS,
     CONF_UNIQUE_ID,
@@ -52,13 +49,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.condition import async_validate_conditions_config
-from homeassistant.helpers.issue_registry import IssueSeverity
 from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_notify_setup_error
-from homeassistant.util import yaml as yaml_util
 
 from . import (
     alarm_control_panel as alarm_control_panel_platform,
@@ -92,8 +87,6 @@ from .const import (
 )
 from .helpers import async_get_blueprints, async_validate_block
 from .validators import entity_config_identifier
-
-_LOGGER = logging.getLogger(__name__)
 
 PACKAGE_MERGE_HINT = "list"
 
@@ -177,43 +170,26 @@ def ensure_domains_do_not_have_trigger_or_action(*keys: str) -> Callable[[dict],
     return validate
 
 
-def create_trigger_format_issue(
-    hass: HomeAssistant, config: ConfigType, option: str
-) -> None:
-    """Create a warning when a rogue trigger or action is found."""
-    issue_id = hex(hash(frozenset(config)))
-    yaml_config = yaml_util.dump(config)
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        issue_id,
-        is_fixable=False,
-        severity=IssueSeverity.WARNING,
-        translation_key=f"config_format_{option}",
-        translation_placeholders={"config": yaml_config},
-    )
-
-
-def validate_trigger_format(
-    hass: HomeAssistant, config_section: ConfigType, raw_config: ConfigType
-) -> None:
-    """Validate the config section."""
-    options = set(config_section.keys())
-
-    if CONF_TRIGGERS in options and not options.intersection(
-        [CONF_SENSORS, CONF_BINARY_SENSORS, *PLATFORMS]
-    ):
-        _LOGGER.warning(
-            "Invalid template configuration found,"
-            " trigger option is missing matching domain"
+def validate_triggers_have_entity_domain(obj: dict) -> dict:
+    """Validate that triggers come with at least one entity domain."""
+    if CONF_TRIGGERS in obj and not any(platform in obj for platform in PLATFORMS):
+        raise probatio.Invalid(
+            f"The {CONF_TRIGGERS} option requires at least one entity domain, add"
+            f" an entity domain or remove the {CONF_TRIGGERS} option"
         )
-        create_trigger_format_issue(hass, raw_config, CONF_TRIGGERS)
 
-    elif CONF_ACTIONS in options and CONF_TRIGGERS not in options:
-        _LOGGER.warning(
-            "Invalid template configuration found, action option requires a trigger"
+    return obj
+
+
+def validate_actions_have_trigger(obj: dict) -> dict:
+    """Validate that actions have triggers."""
+    if CONF_ACTIONS in obj and CONF_TRIGGERS not in obj:
+        raise probatio.Invalid(
+            f"The {CONF_ACTIONS} option requires a trigger, remove the"
+            f" {CONF_ACTIONS} option or rewrite configuration to use a trigger"
         )
-        create_trigger_format_issue(hass, raw_config, CONF_ACTIONS)
+
+    return obj
 
 
 def _backward_compat_schema(value: Any | None) -> Any:
@@ -312,6 +288,8 @@ CONFIG_SECTION_SCHEMA = probatio.All(
     validate_binary_sensor_auto_off_has_trigger,
     validate_entity_config_with_conditions_has_trigger,
     validate_trigger_variables_has_trigger,
+    validate_triggers_have_entity_domain,
+    validate_actions_have_trigger,
 )
 
 TEMPLATE_BLUEPRINT_SCHEMA = probatio.All(
@@ -354,7 +332,6 @@ async def _async_resolve_template_config(
     with suppress(ValueError):  # Invalid config
         raw_config = dict(config)
 
-    original_config = config
     config = _backward_compat_schema(config)
     if is_blueprint_instance_config(config):
         blueprints = async_get_blueprints(hass)
@@ -410,7 +387,6 @@ async def _async_resolve_template_config(
                     config[platform], section_variables
                 )
 
-    validate_trigger_format(hass, config, original_config)
     template_config = TemplateConfig(CONFIG_SECTION_SCHEMA(config))
     template_config.raw_blueprint_inputs = raw_blueprint_inputs
     template_config.raw_config = raw_config
