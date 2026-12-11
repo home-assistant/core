@@ -93,14 +93,22 @@ def _async_migrate_ids(
             ),
             None,
         ):
-            # The original device is still there and entities reattach to it on
-            # setup, so carry over the settings of the device in use.
+            # The original device is still there. Carry over the settings of the
+            # device in use, move its entities and remove it, so this runs once.
             device_registry.async_update_device(
                 other.id,
                 area_id=other.area_id or device.area_id,
                 disabled_by=device.disabled_by,
                 labels=other.labels | device.labels,
             )
+            entity_registry = er.async_get(hass)
+            for entity in er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            ):
+                entity_registry.async_update_entity(
+                    entity.entity_id, device_id=other.id
+                )
+            device_registry.async_remove_device(device.id)
             continue
         device_registry.async_update_device(device.id, new_identifiers=new_identifiers)
 
@@ -111,17 +119,8 @@ def _async_migrate_ids(
         new_unique_id = f"{stable_id}_{rest}"
         if new_unique_id == entity.unique_id:
             continue
-        if existing_id := entity_registry.async_get_entity_id(
-            entity.domain, DOMAIN, new_unique_id
-        ):
-            existing = entity_registry.async_get(existing_id)
-            if existing and existing.disabled and not entity.disabled:
-                # Keep the entity in use and drop its disabled duplicate.
-                entity_registry.async_remove(existing_id)
-                entity_registry.async_update_entity(
-                    entity.entity_id, new_unique_id=new_unique_id
-                )
-                continue
+        if entity_registry.async_get_entity_id(entity.domain, DOMAIN, new_unique_id):
+            # Keep the original entity, its entity_id and customizations.
             _LOGGER.debug(
                 "Not migrating %s, unique_id %s already exists",
                 entity.entity_id,

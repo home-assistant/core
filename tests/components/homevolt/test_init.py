@@ -174,7 +174,7 @@ async def test_migrate_mac_based_ids(
         f"{mac}_energy_imported",
         config_entry=mock_config_entry,
     )
-    # The serial duplicate is disabled, so the active MAC based entity wins.
+    # A disabled serial entity is kept as is, the MAC based one is not moved.
     disabled_serial = entity_registry.async_get_or_create(
         "sensor",
         DOMAIN,
@@ -228,10 +228,13 @@ async def test_migrate_mac_based_ids(
         == f"{mac}_energy_imported"
     )
 
-    assert entity_registry.async_get(disabled_serial.entity_id) is None
-    active_entry = entity_registry.async_get(active_mac.entity_id)
-    assert active_entry.unique_id == f"{serial}_energy_exported"
-    assert not active_entry.disabled
+    disabled_entry = entity_registry.async_get(disabled_serial.entity_id)
+    assert disabled_entry.unique_id == f"{serial}_energy_exported"
+    assert disabled_entry.disabled
+    assert (
+        entity_registry.async_get(active_mac.entity_id).unique_id
+        == f"{mac}_energy_exported"
+    )
 
     # No replacement entities or devices were created with MAC based ids.
     assert {
@@ -240,15 +243,25 @@ async def test_migrate_mac_based_ids(
             entity_registry, mock_config_entry.entry_id
         )
         if entry.unique_id.startswith(mac)
-    } == {f"{mac}_energy_imported"}
-    assert {
+    } == {f"{mac}_energy_imported", f"{mac}_energy_exported"}
+    # The MAC based duplicate device is removed once its settings moved over.
+    assert device_registry.async_get(mac_clamp_device.id) is None
+    assert not {
         identifier
         for device in dr.async_entries_for_config_entry(
             device_registry, mock_config_entry.entry_id
         )
         for _, identifier in device.identifiers
         if identifier.startswith(mac)
-    } == {f"{mac}_{clamp}"}
+    }
+
+    # Later user changes survive a reload.
+    device_registry.async_update_device(clamp_device.id, area_id=None, labels=set())
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    clamp_device = device_registry.async_get(clamp_device.id)
+    assert clamp_device.area_id is None
+    assert clamp_device.labels == set()
 
 
 async def test_migration_skipped_without_entry_unique_id(
