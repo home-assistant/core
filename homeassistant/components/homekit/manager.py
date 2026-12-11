@@ -1775,7 +1775,7 @@ class AppleHomeManager:
             preview = self.async_preview(entry_id, rules)
             if (
                 preview_token is not None
-                and self.rules_preview_token(entry_id, preview) != preview_token
+                and self.rules_preview_token(entry_id, rules, preview) != preview_token
             ):
                 raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
             self._user_changes += 1
@@ -1866,9 +1866,13 @@ class AppleHomeManager:
             return Preview([], [])
         return async_preview_take_over(self)
 
-    def rules_preview_token(self, entry_id: str | None, preview: Preview) -> str:
-        """Return the token of a rules preview, bound to the bridges it covers."""
-        return preview.token(self.data.management, self._rules_entry(entry_id))
+    def rules_preview_token(
+        self, entry_id: str | None, rules: Rules, preview: Preview
+    ) -> str:
+        """Return the token of a rules preview, bound to the rules and their bridges."""
+        return preview.token(
+            self.data.management, self._rules_entry(entry_id), rules.as_dict()
+        )
 
     def management_preview_token(self, preview: Preview) -> str:
         """Return the token of a preview of switching who manages the bridges."""

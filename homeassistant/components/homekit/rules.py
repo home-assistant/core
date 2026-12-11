@@ -349,7 +349,7 @@ class Preview:
     # Buttons and doorbells that move to another bridge
     moved_devices: list[str] = field(default_factory=list)
 
-    def token(self, *scope: str | None) -> str:
+    def token(self, *scope: Any) -> str:
         """Return what the preview shows, and where, as a token to tell it changed."""
         shown = json.dumps([asdict(self), scope], sort_keys=True)
         return sha256(shown.encode()).hexdigest()
