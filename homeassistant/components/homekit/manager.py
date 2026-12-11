@@ -1615,12 +1615,7 @@ class AppleHomeManager:
             ):
                 return
             bridged_on = self.bridges_sharing(entity_id)
-            targets: list[str | None] = (
-                [None]
-                if self.data.management == MANAGEMENT_AUTO
-                else list(self.data.bridges)
-            )
-            for target in targets:
+            for target in self._rule_scopes():
                 rules = self.rules_for(target)
                 if entity_id in rules.always:
                     self._async_store_rules(target, rules.without_exception(entity_id))
