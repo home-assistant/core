@@ -19,6 +19,7 @@ from homeassistant.components.touchline.const import DOMAIN
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .conftest import (
@@ -35,9 +36,10 @@ TEST_DATA = {CONF_HOST: TEST_HOST}
 pytestmark = pytest.mark.usefixtures("mock_discover_controllers")
 
 
+@pytest.mark.usefixtures("mock_touchline_controller")
 async def test_form_success(
     hass: HomeAssistant,
-    mock_touchline_controller: MagicMock,
+    mock_touchline_controller_class: MagicMock,
     mock_setup_entry: MagicMock,
 ) -> None:
     """Test entering a controller URL when none is found on the network."""
@@ -58,6 +60,9 @@ async def test_form_success(
     assert result["data"] == TEST_DATA
     assert result["result"].unique_id == TEST_UNIQUE_ID
     assert len(mock_setup_entry.mock_calls) == 1
+    mock_touchline_controller_class.assert_called_once_with(
+        url=TEST_HOST, client=get_async_client(hass, verify_ssl=False)
+    )
 
 
 @pytest.mark.parametrize(

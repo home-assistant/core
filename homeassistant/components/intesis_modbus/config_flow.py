@@ -31,6 +31,7 @@ from .const import (
     CONF_TEMPERATURE_FORMAT,
     CONF_UNIT_ID,
     DOMAIN,
+    SUPPORTED_MODELS,
     TYPE_SERIAL,
     TYPE_TCP,
 )
@@ -315,6 +316,11 @@ class IntesisModbusConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         if probe.model is None:
             return {"base": "unsupported_device"}, None
+        if probe.model.name not in SUPPORTED_MODELS:
+            raise AbortFlow(
+                "unsupported_brand",
+                description_placeholders={"brand": probe.model.brand.name},
+            )
         if probe.temperature_format is None:
             return {"base": "gateway_starting"}, None
         return {}, probe

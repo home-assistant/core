@@ -18,11 +18,11 @@ from homeassistant.components.input_button import (
     InputButtonService,
 )
 from homeassistant.components.input_number import (
-    ATTR_VALUE as INPUT_NUMBER_ATTR_VALUE,
     CONF_MAX as INPUT_NUMBER_CONF_MAX,
     CONF_MIN as INPUT_NUMBER_CONF_MIN,
     CONF_STEP as INPUT_NUMBER_CONF_STEP,
-    SERVICE_SET_VALUE as INPUT_NUMBER_SERVICE_SET_VALUE,
+    InputNumberService,
+    InputNumberServiceArgument,
 )
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
@@ -407,10 +407,10 @@ class ValveBase(HomeAccessory):
         assert self.linked_duration_entity
         self.async_call_service(
             split_entity_id(self.linked_duration_entity)[0],
-            INPUT_NUMBER_SERVICE_SET_VALUE,
+            InputNumberService.SET_VALUE,
             {
                 TargetKey.ENTITY_ID: self.linked_duration_entity,
-                INPUT_NUMBER_ATTR_VALUE: value,
+                InputNumberServiceArgument.VALUE: value,
             },
             value,
         )

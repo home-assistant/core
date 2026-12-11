@@ -13,7 +13,6 @@ from homeassistant.components import stt
 from homeassistant.components.assist_pipeline import (
     OPTION_PREFERRED,
     AudioSettings,
-    Pipeline,
     PipelineEvent,
     PipelineEventType,
     PipelineStage,
@@ -531,19 +530,7 @@ async def test_pipeline_entity(
 ) -> None:
     """Test getting pipeline from an entity."""
     audio_stream = object()
-    pipeline = Pipeline(
-        conversation_engine="test",
-        conversation_language="en",
-        language="en",
-        name="test-pipeline",
-        stt_engine=None,
-        stt_language=None,
-        tts_engine=None,
-        tts_language=None,
-        tts_voice=None,
-        wake_word_entity=None,
-        wake_word_id=None,
-    )
+    pipeline = async_get_pipeline(hass)
 
     pipeline_entity_id = "select.pipeline"
     hass.states.async_set(pipeline_entity_id, pipeline.name)
@@ -555,15 +542,9 @@ async def test_pipeline_entity(
         assert pipeline_id == pipeline.id
         done.set()
 
-    with (
-        patch(
-            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
-            new=async_pipeline_from_audio_stream,
-        ),
-        patch(
-            "homeassistant.components.assist_satellite.entity.async_get_pipelines",
-            return_value=[pipeline],
-        ),
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+        new=async_pipeline_from_audio_stream,
     ):
         async with asyncio.timeout(1):
             await entity.async_accept_pipeline_from_satellite(audio_stream)

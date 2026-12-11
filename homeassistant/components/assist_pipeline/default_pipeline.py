@@ -387,6 +387,10 @@ class _DefaultPipelineProcessor:
             else:
                 command_timeout_ms = RUN_COMMAND_TIMEOUT_MS
 
+        if stt_vad is None:
+            # Nothing reads the speech probability of the audio from here on
+            self._audio_input.stop_vad()
+
         try:
             # Transcribe audio stream
             process_audio_stream = (
