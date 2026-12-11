@@ -200,3 +200,79 @@ async def test_generic_switch_unknown_event(
     state = hass.states.get("event.mock_generic_switch_button")
     assert state.state == last_event
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "initial_press"
+
+
+def _switch_event(
+    node: MatterNode, event_id: int, data: dict[str, int] | None = None
+) -> MatterNodeEvent:
+    """Return a Switch cluster event of endpoint 1."""
+    return MatterNodeEvent(
+        node_id=node.node_id,
+        endpoint_id=1,
+        cluster_id=59,
+        event_id=event_id,
+        event_number=0,
+        priority=1,
+        timestamp=0,
+        timestamp_type=0,
+        data=data,
+    )
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id", "events"),
+    [
+        pytest.param(
+            "mock_doorbell",
+            "event.mock_doorbell_doorbell",
+            # InitialPress, ShortRelease
+            [(1, None), (3, None)],
+            id="momentary",
+        ),
+        pytest.param(
+            "mock_doorbell_multi_press",
+            "event.mock_multi_press_doorbell_doorbell",
+            # InitialPress, ShortRelease, MultiPressComplete
+            [(1, None), (3, None), (6, {"totalNumberOfPressesCounted": 1})],
+            id="multi_press",
+        ),
+    ],
+)
+async def test_doorbell_ring(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    events: list[tuple[int, dict[str, int] | None]],
+) -> None:
+    """Test a doorbell press fires a single ring event."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "unknown"
+    assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == ["ring"]
+
+    for event_id, data in events:
+        await trigger_subscription_callback(
+            hass,
+            matter_client,
+            EventType.NODE_EVENT,
+            _switch_event(matter_node, event_id, data),
+        )
+
+    # the other events of the press must not overwrite the ring
+    state = hass.states.get(entity_id)
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "ring"
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_doorbell_multi_press"])
+async def test_doorbell_with_generic_switch_device_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_node: MatterNode,
+) -> None:
+    """Test a doorbell also listing Generic Switch gets only the doorbell entity."""
+    assert [
+        entry.entity_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == Platform.EVENT
+    ] == ["event.mock_multi_press_doorbell_doorbell"]
