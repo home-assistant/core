@@ -260,6 +260,15 @@ class BlueprintInputs:
         return (CONF_USE_BLUEPRINT,)
 
     @callback
+    def async_instance_path(self, path: Sequence[Any]) -> tuple[Any, ...] | None:
+        """Return the path in the blueprint instance of a path in its config.
+
+        Returns None if what is at path is written in the blueprint.
+        """
+        instance_path = self._instance_path(path, self._resolve_inputs()[1])
+        return None if instance_path == (CONF_USE_BLUEPRINT,) else instance_path
+
+    @callback
     def async_instance_errors(
         self, errors: Iterable[ValidationErrorInfo], instance_keys: Container[Any]
     ) -> list[ValidationErrorInfo]:

@@ -2,6 +2,9 @@
 # name: test_diagnostics
   dict({
     'coordinator_data': dict({
+      'auto_delete_days': dict({
+        '6490a72d-4c26-4020-ad00-1b72fb2c88c9': 0,
+      }),
       'file_counts': dict({
         '6490a72d-4c26-4020-ad00-1b72fb2c88c9': 1,
       }),

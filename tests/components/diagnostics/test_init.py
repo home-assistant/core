@@ -18,6 +18,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 
 from homeassistant.components.diagnostics import _DIAGNOSTICS_DATA, DOMAIN, REDACTED
 from homeassistant.components.websocket_api import TYPE_RESULT
+from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.system_info import async_get_system_info
@@ -352,6 +353,74 @@ async def test_download_diagnostics(
         ],
         "setup_times": {},
     }
+
+
+@pytest.mark.parametrize(
+    "ignore_missing_translations",
+    [
+        [
+            "component.fake_integration.issues.test_issue.title",
+            "component.fake_integration.issues.test_issue.description",
+        ]
+    ],
+)
+async def test_download_diagnostics_issues_scoped_to_config_entry(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test diagnostics only include issues of the config entry or the domain."""
+    config_entry = MockConfigEntry(
+        domain="fake_integration",
+        subentries_data=[
+            ConfigSubentryData(
+                data={},
+                subentry_id="subentry",
+                subentry_type="test",
+                title="Subentry",
+                unique_id=None,
+            )
+        ],
+    )
+    config_entry.add_to_hass(hass)
+    other_config_entry = MockConfigEntry(domain="fake_integration")
+    other_config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "test")}
+    )
+
+    for issue_id, config_entry_id, config_subentry_id in (
+        ("domain_issue", None, None),
+        ("entry_issue", config_entry.entry_id, None),
+        ("subentry_issue", config_entry.entry_id, "subentry"),
+        ("other_entry_issue", other_config_entry.entry_id, None),
+    ):
+        ir.async_create_issue(
+            hass,
+            "fake_integration",
+            issue_id,
+            config_entry_id=config_entry_id,
+            config_subentry_id=config_subentry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="test_issue",
+        )
+
+    expected_issue_ids = ["domain_issue", "entry_issue", "subentry_issue"]
+    response = await _get_diagnostics_for_config_entry(hass, hass_client, config_entry)
+    assert [issue["issue_id"] for issue in response["issues"]] == expected_issue_ids
+    response = await _get_diagnostics_for_device(
+        hass, hass_client, config_entry, device
+    )
+    assert [issue["issue_id"] for issue in response["issues"]] == expected_issue_ids
+
+    response = await _get_diagnostics_for_config_entry(
+        hass, hass_client, other_config_entry
+    )
+    assert [issue["issue_id"] for issue in response["issues"]] == [
+        "domain_issue",
+        "other_entry_issue",
+    ]
 
 
 async def test_download_diagnostics_requires_admin(

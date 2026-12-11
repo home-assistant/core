@@ -157,7 +157,7 @@ class AirlyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, str | float | i
             data[f"{standard['pollutant']}_LIMIT"] = standard["limit"]
             data[f"{standard['pollutant']}_PERCENT"] = standard["percent"]
         data[ATTR_API_CAQI] = index["value"]
-        data[ATTR_API_CAQI_LEVEL] = index["level"].lower().replace("_", " ")
+        data[ATTR_API_CAQI_LEVEL] = index["level"].lower()
         data[ATTR_API_CAQI_DESCRIPTION] = index["description"]
         data[ATTR_API_ADVICE] = index["advice"]
         return data
