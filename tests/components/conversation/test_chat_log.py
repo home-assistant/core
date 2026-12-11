@@ -1,13 +1,14 @@
 """Test the conversation session."""
 
 import asyncio
-from collections.abc import AsyncGenerator
-from contextlib import ExitStack
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import ExitStack, suppress
 import contextvars
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from freezegun import freeze_time
 import probatio
@@ -15,9 +16,11 @@ import pytest
 from pytest_homeassistant.common import MockUser, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import tts
 from homeassistant.components.conversation import (
     AssistantContent,
     AssistantContentDeltaDict,
+    ConversationAudioInput,
     ConversationBusyError,
     ConversationInput,
     ConverseError,
@@ -638,6 +641,34 @@ async def test_multiple_llm_apis(
     assert chat_log.llm_api.api.id == "assist|my-api"
 
 
+async def test_llm_api_ids_and_objects(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+) -> None:
+    """Test an LLM API from a list that mixes ids and API objects."""
+    api = CountingAPI(hass=hass, id="session-api", name="Session")
+    llm_context = mock_conversation_input.as_llm_context("test")
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            llm_context, user_llm_hass_api=[llm.LLM_API_ASSIST, api]
+        )
+        llm_api = chat_log.llm_api
+        assert llm_api
+        assert llm_api.api.id == "assist|session-api"
+        assert "Counting API Prompt" in chat_log.content[0].content
+
+        # The same APIs keep the instance, so the prompt stays cacheable
+        await chat_log.async_provide_llm_data(
+            llm_context, user_llm_hass_api=[llm.LLM_API_ASSIST, api]
+        )
+        assert chat_log.llm_api is llm_api
+        assert api.instances == 1
+
+
 async def test_dynamic_time_injection(
     hass: HomeAssistant, mock_conversation_input: ConversationInput
 ) -> None:
@@ -1186,15 +1217,21 @@ async def test_add_delta_content_stream(
         return llm.ToolResult(data=tool_input.tool_args["param1"])
 
     mock_tool.async_call.side_effect = tool_call
-    expected_delta = []
 
     async def stream():
         """Yield deltas."""
         for d in deltas:
             yield d
-            if filtered_delta := {k: v for k, v in d.items() if k != "native"}:
-                if filtered_delta.get("role") != "tool_result":
-                    expected_delta.append(filtered_delta)
+
+    # The deltas of each assistant message, without the native content
+    message_deltas: list[list[dict]] = []
+    for d in deltas:
+        if d.get("role") == "tool_result":
+            continue
+        if "role" in d:
+            message_deltas.append([])
+        if filtered_delta := {k: v for k, v in d.items() if k != "native"}:
+            message_deltas[-1].append(filtered_delta)
 
     captured_deltas = []
 
@@ -1221,14 +1258,17 @@ async def test_add_delta_content_stream(
         )
 
         results = []
+        expected_delta = []
         async for content in chat_log.async_add_delta_content_stream(
             "mock-agent-id", stream()
         ):
             results.append(content)
 
-            # Interweave the tool results with the source deltas into expected_delta
+            # The listener gets the deltas in the order of the chat log
             if content.role == "tool_result":
                 expected_delta.append(content.as_dict())
+            else:
+                expected_delta.extend(message_deltas.pop(0))
 
         assert captured_deltas == expected_delta
         assert results == snapshot
@@ -1348,6 +1388,237 @@ async def test_add_delta_content_stream_errors(
                 pass
 
 
+@pytest.mark.parametrize("tool_calls_in_role_delta", [False, True])
+async def test_add_delta_content_stream_parallel_messages(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    tool_calls_in_role_delta: bool,
+) -> None:
+    """Test the tool calls of several messages run at the same time."""
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema({})
+
+    second_call_started = asyncio.Event()
+
+    async def tool_call(
+        hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        """Finish the first call only after the second call started."""
+        if tool_input.id == "call-2":
+            second_call_started.set()
+        else:
+            await second_call_started.wait()
+        return llm.ToolResult(data={"id": tool_input.id})
+
+    mock_tool.async_call.side_effect = tool_call
+
+    async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+        for call_id in ("call-1", "call-2"):
+            tool_calls = [
+                llm.ToolInput(id=call_id, tool_name="test_tool", tool_args={})
+            ]
+            if tool_calls_in_role_delta:
+                yield {"role": "assistant", "tool_calls": tool_calls}
+            else:
+                yield {"role": "assistant"}
+                yield {"tool_calls": tool_calls}
+
+    with (
+        patch(
+            "homeassistant.components.llm.async_get_tools",
+            new_callable=AsyncMock,
+            return_value=LLMTools(tools=[mock_tool]),
+        ),
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            mock_conversation_input.as_llm_context("test"),
+            user_llm_hass_api="assist",
+            user_llm_prompt=None,
+        )
+
+        async with asyncio.timeout(1):
+            results = [
+                content
+                async for content in chat_log.async_add_delta_content_stream(
+                    "mock-agent-id", stream()
+                )
+            ]
+
+        assert [
+            content.tool_calls[0].id
+            if isinstance(content, AssistantContent)
+            else content.tool_call_id
+            for content in results
+        ] == ["call-1", "call-1", "call-2", "call-2"]
+        assert [content.role for content in results] == [
+            "assistant",
+            "tool_result",
+            "assistant",
+            "tool_result",
+        ]
+        assert chat_log.content[2:] == results
+
+
+async def test_add_delta_content_stream_closed(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+) -> None:
+    """Test closing the content stream stops reading the delta stream."""
+    stream_closed = False
+
+    async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+        nonlocal stream_closed
+        try:
+            yield {"role": "assistant", "content": "Hello"}
+            yield {"role": "assistant", "content": "World"}
+            await asyncio.Future()
+        finally:
+            stream_closed = True
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        content_stream = chat_log.async_add_delta_content_stream(
+            "mock-agent-id", stream()
+        )
+        assert (await anext(content_stream)).content == "Hello"
+        await content_stream.aclose()
+
+    assert stream_closed
+
+
+@pytest.mark.parametrize("stream_close_fails", [False, True])
+async def test_add_delta_content_stream_closed_cancels_tool_calls(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    stream_close_fails: bool,
+) -> None:
+    """Test closing the content stream cancels the tool calls that still run."""
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema({})
+    cancelled: list[str] = []
+
+    async def tool_call(
+        hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cancelled.append(tool_input.id)
+            raise
+        return llm.ToolResult(data={})
+
+    mock_tool.async_call.side_effect = tool_call
+
+    async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+        for call_id in ("call-1", "call-2"):
+            yield {"role": "assistant"}
+            yield {
+                "tool_calls": [
+                    llm.ToolInput(id=call_id, tool_name="test_tool", tool_args={})
+                ]
+            }
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            if stream_close_fails:
+                raise RuntimeError("Close failed") from None
+            raise
+
+    with (
+        patch(
+            "homeassistant.components.llm.async_get_tools",
+            new_callable=AsyncMock,
+            return_value=LLMTools(tools=[mock_tool]),
+        ),
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            mock_conversation_input.as_llm_context("test"),
+            user_llm_hass_api="assist",
+            user_llm_prompt=None,
+        )
+
+        content_stream = chat_log.async_add_delta_content_stream(
+            "mock-agent-id", stream()
+        )
+        content = await anext(content_stream)
+        assert isinstance(content, AssistantContent)
+        assert content.tool_calls[0].id == "call-1"
+        await content_stream.aclose()
+
+    assert cancelled == ["call-1", "call-2"]
+
+
+async def test_add_delta_content_stream_raises(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+) -> None:
+    """Test an error of the delta stream reaches the caller."""
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema({})
+    cancelled: list[str] = []
+
+    async def tool_call(
+        hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cancelled.append(tool_input.id)
+            raise
+        return llm.ToolResult(data={})
+
+    mock_tool.async_call.side_effect = tool_call
+
+    async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+        yield {"role": "assistant", "content": "Hello"}
+        yield {"role": "assistant"}
+        yield {
+            "tool_calls": [
+                llm.ToolInput(id="call-1", tool_name="test_tool", tool_args={})
+            ]
+        }
+        raise RuntimeError("Stream failed")
+
+    with (
+        patch(
+            "homeassistant.components.llm.async_get_tools",
+            new_callable=AsyncMock,
+            return_value=LLMTools(tools=[mock_tool]),
+        ),
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            mock_conversation_input.as_llm_context("test"),
+            user_llm_hass_api="assist",
+            user_llm_prompt=None,
+        )
+
+        content_stream = chat_log.async_add_delta_content_stream(
+            "mock-agent-id", stream()
+        )
+        content = await anext(content_stream)
+        assert content.content == "Hello"
+        with pytest.raises(RuntimeError, match="Stream failed"):
+            await anext(content_stream)
+
+        assert chat_log.content[2:] == [content]
+
+    assert cancelled == ["call-1"]
+
+
 async def test_chat_log_reuse(
     hass: HomeAssistant,
     mock_conversation_input: ConversationInput,
@@ -1396,6 +1667,32 @@ async def test_chat_log_continue_conversation(
             )
         )
         assert chat_log.continue_conversation is True
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param("What is your favorite color?", True, id="english"),
+        pytest.param("Ποιο είναι το αγαπημένο σου χρώμα;", True, id="greek"),
+        pytest.param("你最喜欢什么颜色？", True, id="chinese"),
+        pytest.param("ما هو لونك المفضل؟", True, id="arabic"),
+        pytest.param("The lights are on.", False, id="statement"),
+    ],
+)
+async def test_chat_log_continue_conversation_question_marks(
+    hass: HomeAssistant,
+    content: str,
+    expected: bool,
+) -> None:
+    """Test that a reply ending in a question mark continues the conversation."""
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session) as chat_log,
+    ):
+        chat_log.async_add_assistant_content_without_tools(
+            AssistantContent(agent_id="mock-agent-id", content=content)
+        )
+        assert chat_log.continue_conversation is expected
 
 
 @pytest.mark.parametrize(
@@ -1645,3 +1942,283 @@ async def test_add_delta_content_stream_deprecated_tool_result(
                 "mock-agent-id", stream()
             )
         ]
+
+
+async def test_chat_log_delta_listener_user_content(
+    hass: HomeAssistant, mock_conversation_input: ConversationInput
+) -> None:
+    """Test the delta listener receives user content added after the input."""
+    deltas: list[dict] = []
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(
+            hass,
+            session,
+            mock_conversation_input,
+            chat_log_delta_listener=lambda chat_log, delta: deltas.append(delta),
+        ) as chat_log,
+    ):
+        assert chat_log.content[-1].content == "Hello"
+        assert not deltas
+
+        chat_log.async_add_user_content(UserContent(content="More"))
+
+    assert deltas == [{"role": "user", "content": "More", "created": ANY}]
+
+
+async def _audio_stream() -> AsyncGenerator[bytes]:
+    """Yield spoken audio."""
+    yield b"audio"
+
+
+async def test_chat_log_audio_input(
+    hass: HomeAssistant, mock_conversation_input: ConversationInput
+) -> None:
+    """Test the agent adds the transcript of spoken audio to the chat log."""
+    audio_input = _spoken_input(mock_conversation_input)
+    deltas: list[dict] = []
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(
+            hass,
+            session,
+            audio_input,
+            chat_log_delta_listener=lambda chat_log, delta: deltas.append(delta),
+        ) as chat_log,
+    ):
+        # There is no text from the user until the agent has a transcript
+        assert [content.role for content in chat_log.content] == ["system"]
+
+        # Like an agent that opens the chat log of the pipeline
+        with async_get_chat_log(hass, session, audio_input) as agent_chat_log:
+            assert agent_chat_log is chat_log
+            assert [content.role for content in chat_log.content] == ["system"]
+
+            agent_chat_log.async_add_user_content(UserContent(content="transcript"))
+
+    assert deltas == [{"role": "user", "content": "transcript", "created": ANY}]
+    audio_input.audio.async_end_input.assert_called_once()
+
+
+def _spoken_input(conversation_input: ConversationInput) -> ConversationInput:
+    """Return the conversation input as a spoken turn."""
+    return replace(
+        conversation_input,
+        text="",
+        audio=ConversationAudioInput(
+            pcm_format=tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
+            stream=_audio_stream(),
+            async_end_input=Mock(),
+        ),
+    )
+
+
+async def _add_without_tools(chat_log: ChatLog, content: AssistantContent) -> None:
+    chat_log.async_add_assistant_content_without_tools(content)
+
+
+async def _add_with_tools(chat_log: ChatLog, content: AssistantContent) -> None:
+    async for _result in chat_log.async_add_assistant_content(content):
+        pass
+
+
+async def _add_streamed(chat_log: ChatLog, content: AssistantContent) -> None:
+    async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+        yield {"role": "assistant"}
+        yield {"content": content.content}
+
+    async for _content in chat_log.async_add_delta_content_stream(
+        content.agent_id, stream()
+    ):
+        pass
+
+
+_ADD_CONTENT = pytest.mark.parametrize(
+    "add_content",
+    [
+        pytest.param(_add_without_tools, id="without_tools"),
+        pytest.param(_add_with_tools, id="with_tools"),
+        pytest.param(_add_streamed, id="streamed"),
+    ],
+)
+
+
+@_ADD_CONTENT
+async def test_chat_log_late_transcript(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    add_content: Callable[[ChatLog, AssistantContent], Awaitable[None]],
+) -> None:
+    """Test a transcript that comes after the response goes before it."""
+    answer = AssistantContent(agent_id="mock-agent-id", content="It's on")
+    events: list[tuple[ChatLogEventType, dict[str, Any]]] = []
+    unsubscribe = async_subscribe_chat_logs(
+        hass,
+        lambda conversation_id, event_type, data: events.append((event_type, data)),
+    )
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(
+            hass, session, _spoken_input(mock_conversation_input)
+        ) as chat_log,
+    ):
+        # Like an agent that provides its LLM data at the start of the turn
+        chat_log.llm_input_provided_index = len(chat_log.content)
+        await add_content(chat_log, answer)
+        chat_log.async_add_user_content(UserContent(content="turn on the light"))
+        transcript_event = events[-1]
+
+    unsubscribe()
+    assert [(content.role, content.content) for content in chat_log.content] == [
+        ("system", ""),
+        ("user", "turn on the light"),
+        ("assistant", "It's on"),
+    ]
+    # Still from the response of this turn on
+    assert chat_log.llm_input_provided_index == 2
+    # Subscribers get the whole log, as they only append added content
+    assert transcript_event[0] is ChatLogEventType.UPDATED
+    assert [
+        content["content"] for content in transcript_event[1]["chat_log"]["content"]
+    ] == ["", "turn on the light", "It's on"]
+
+
+@_ADD_CONTENT
+async def test_chat_log_response_ends_audio_input(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    add_content: Callable[[ChatLog, AssistantContent], Awaitable[None]],
+) -> None:
+    """Test the response of the agent ends the spoken input, once."""
+    spoken_input = _spoken_input(mock_conversation_input)
+    assert spoken_input.audio is not None
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, spoken_input) as chat_log,
+    ):
+        for content in ("It's on", "Anything else?"):
+            await add_content(
+                chat_log, AssistantContent(agent_id="mock-agent-id", content=content)
+            )
+
+    spoken_input.audio.async_end_input.assert_called_once_with()
+
+
+async def test_chat_log_tool_call_delta_ends_audio_input(
+    hass: HomeAssistant, mock_conversation_input: ConversationInput
+) -> None:
+    """Test the spoken input ends before a streamed tool call starts."""
+    spoken_input = _spoken_input(mock_conversation_input)
+    assert spoken_input.audio is not None
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema({})
+    input_ended_at_call: list[bool] = []
+
+    async def tool_call(
+        hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        input_ended_at_call.append(spoken_input.audio.async_end_input.called)
+        return llm.ToolResult(data={})
+
+    mock_tool.async_call.side_effect = tool_call
+
+    async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+        yield {"role": "assistant"}
+        yield {
+            "tool_calls": [
+                llm.ToolInput(id="call-1", tool_name="test_tool", tool_args={})
+            ]
+        }
+
+    with (
+        patch(
+            "homeassistant.components.llm.async_get_tools",
+            new_callable=AsyncMock,
+            return_value=LLMTools(tools=[mock_tool]),
+        ),
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, spoken_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            spoken_input.as_llm_context("test"),
+            user_llm_hass_api="assist",
+            user_llm_prompt=None,
+        )
+        async for _content in chat_log.async_add_delta_content_stream(
+            "mock-agent-id", stream()
+        ):
+            pass
+
+    assert input_ended_at_call == [True]
+
+
+async def test_chat_log_transcript_in_delta_stream(
+    hass: HomeAssistant, mock_conversation_input: ConversationInput
+) -> None:
+    """Test an agent can add the transcript from its delta stream."""
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(
+            hass, session, _spoken_input(mock_conversation_input)
+        ) as chat_log,
+    ):
+
+        async def stream() -> AsyncGenerator[AssistantContentDeltaDict]:
+            chat_log.async_add_user_content(UserContent(content="hello"))
+            yield {"role": "assistant"}
+            yield {"content": "Hi"}
+
+        async for _content in chat_log.async_add_delta_content_stream(
+            "mock-agent-id", stream()
+        ):
+            pass
+
+    assert [(content.role, content.content) for content in chat_log.content] == [
+        ("system", ""),
+        ("user", "hello"),
+        ("assistant", "Hi"),
+    ]
+
+
+def _return_without_transcript() -> None:
+    """End the turn like an agent that returns without a transcript."""
+
+
+def _fail_without_transcript() -> None:
+    """End the turn like an agent that fails before it has a transcript."""
+    raise HomeAssistantError("Agent failed")
+
+
+@pytest.mark.parametrize(
+    ("end_turn", "expected_reply"),
+    [
+        pytest.param(_return_without_transcript, "(no response)", id="no_response"),
+        pytest.param(_fail_without_transcript, "Error: Agent failed", id="error"),
+    ],
+)
+async def test_chat_log_spoken_turn_ends_without_transcript(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+    end_turn: Callable[[], None],
+    expected_reply: str,
+) -> None:
+    """Test a spoken turn without a transcript still gets a reply in the log."""
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        suppress(HomeAssistantError),
+        async_get_chat_log(
+            hass, session, _spoken_input(mock_conversation_input)
+        ) as chat_log,
+    ):
+        end_turn()
+
+    assert [(content.role, content.content) for content in chat_log.content] == [
+        ("system", ""),
+        ("assistant", expected_reply),
+    ]
