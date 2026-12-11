@@ -148,7 +148,7 @@ BINARY_PUSH_SENSORS = (
         cmd_id=33,
         translation_key="visitor",
         value=lambda api, ch, sub: api.visitor_detected(ch),
-        supported=lambda api, ch, sub: sub is None and api.is_doorbell(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "visitor", sub),
         always_available=True,
     ),
     ReolinkBinarySensorEntityDescription(
