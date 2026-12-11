@@ -11,7 +11,7 @@ from typing import override
 from electrasmart.api import ElectraAPI, ElectraApiError, WriteRegistry
 from electrasmart.device import ElectraAirConditioner
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -66,6 +66,11 @@ class ElectraEntryState:
     writes: dict[str, ElectraWriteState] = field(default_factory=dict)
     """The command state of each AC, by MAC."""
 
+    holders: set[str] = field(default_factory=set)
+    """The entries loaded on this account's state - the one loaded, and any that
+    took it over while the one before it was still settling. An account's state
+    is kept while any of them holds it, and dropped by the last one to leave."""
+
     closing: set[str] = field(default_factory=set)
     """The entries being forgotten, whose commands are refused - by entry, so
     that an account loaded again while an older entry settles runs its own."""
@@ -103,9 +108,40 @@ def _account_key(entry: ElectraSmartConfigEntry) -> str:
 
 
 def _loaded_again(entry_state: ElectraEntryState, entry_id: str) -> bool:
-    """Whether an entry other than this one is loaded on the state."""
-    live = entry_state.live
-    return live is not None and live.config_entry.entry_id != entry_id
+    """Whether an entry other than this one holds the account's state."""
+    return bool(entry_state.holders - {entry_id})
+
+
+def _drop_account_state(
+    hass: HomeAssistant, entry: ElectraSmartConfigEntry, entry_state: ElectraEntryState
+) -> None:
+    """Drop the state of an account, which nothing holds any more.
+
+    The coordinator it was loaded with is dropped first: what a coordinator
+    holds - its client, the devices it fetched - is what the entities of a
+    setup that is over reach through, and one still pointing at them would let a
+    service call write through locks and a registry that the setup which follows
+    does not share.
+    """
+    entry_state.live = None
+    states = hass.data.get(ENTRY_STATES, {})
+    states.pop(_account_key(entry), None)
+    if not states:
+        hass.data.pop(ENTRY_STATES, None)
+
+
+def release_account_state(hass: HomeAssistant, entry: ElectraSmartConfigEntry) -> None:
+    """Say an entry holds its account's state no longer.
+
+    A setup that does not finish holds nothing, and the state goes with the last
+    entry holding it - a cancelled cleanup keeps it, because the commands it was
+    waiting for are still running on it.
+    """
+    entry_state = hass.data.get(ENTRY_STATES, {}).get(_account_key(entry))
+    if entry_state is not None:
+        entry_state.holders.discard(entry.entry_id)
+        if not entry_state.holders:
+            _drop_account_state(hass, entry, entry_state)
 
 
 def forget_live(hass: HomeAssistant, entry: ElectraSmartConfigEntry) -> None:
@@ -144,9 +180,15 @@ def async_entry_state(
     account that is gone for good takes it all with it - see
     ``async_forget_entry()``.
     """
-    return hass.data.setdefault(ENTRY_STATES, {}).setdefault(
+    state = hass.data.setdefault(ENTRY_STATES, {}).setdefault(
         _account_key(entry), ElectraEntryState()
     )
+    # Held before this returns: a setup awaits the account before it builds a
+    # coordinator, and an entry removed while that runs would find nothing live
+    # on the state and drop what the client this setup is building already
+    # holds.
+    state.holders.add(entry.entry_id)
+    return state
 
 
 async def async_forget_entry(
@@ -186,33 +228,23 @@ async def async_forget_entry(
         await entry_state.registry.settle_all()
     except asyncio.CancelledError:
         entry_state.closing.discard(entry.entry_id)
-        if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
-            # A disable is recoverable, and the platforms are already unloaded:
-            # this completes the unload rather than raising, because an entry
-            # Home Assistant left at UNLOAD_IN_PROGRESS cannot be loaded again.
-            # The state stays, and stays usable.
-            return
-
-        # A removal is not: the entry is already gone from the registry, so
-        # nothing is loaded again on this state and the drain protects nothing.
-        # It is dropped here rather than left behind holding the writes of an
-        # account that no longer has an entry.
-        states.pop(_account_key(entry), None)
-        if not states:
-            hass.data.pop(ENTRY_STATES, None)
+        entry_state.holders.discard(entry.entry_id)
+        # The commands this was waiting for are still running, and a lock or a
+        # registry dropped here is one an account loaded again would not share.
+        # The state stays for the setup that follows to settle through it, and
+        # for the cleanup that completes to drop.
         return
 
     entry_state.closing.discard(entry.entry_id)
 
     if _loaded_again(entry_state, entry.entry_id):
-        # The account was loaded again while this settled, and the entry that
-        # took it over is on this state: dropping it would leave the two with a
-        # lock each for the same AC.
+        # The account was loaded again while this settled, and that entry is on
+        # this state: dropping it would leave the two with a lock each for the
+        # same AC.
         return
 
-    states.pop(_account_key(entry), None)
-    if not states:
-        hass.data.pop(ENTRY_STATES, None)
+    entry_state.holders.discard(entry.entry_id)
+    _drop_account_state(hass, entry, entry_state)
 
 
 class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
@@ -256,6 +288,7 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         }
         self._confirmed_macs: set[str] = set()
         self._write_states = self._entry_state.writes
+        self._read_at = read_at
         # The state these devices carry may be missing a write: one the library
         # has not applied to what it served when they were fetched, or one a
         # queued or running command has not written yet. Both are marked, so the
@@ -465,15 +498,19 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
     def mode_to_resume_to(self, device: ElectraAirConditioner) -> str | None:
         """Return the mode an AC resumes to, for the entities to store.
 
-        The device carries the mode of the snapshot it was built from, and a
-        write that went out since is not in that snapshot: for a device whose
-        snapshot the state marks as possibly predating one, the mode the account
-        confirmed is the newer answer. So it is for a device the cloud reports no
-        mode for, which is an off and idle unit - the mode it resumes to is the
-        account's rather than the device object's either way.
+        The device carries the mode of the snapshot it was built from, and the
+        mode the account confirmed is the newer answer only while the state the
+        API serves has not caught up with a write that went out since that
+        snapshot was read. Once it has, the mode the device reports is the one
+        the AC is in - whatever an earlier write of ours left, which is what a
+        mark of its own does not say. A device the cloud reports no mode for,
+        which is an off and idle unit, has the account's either way.
         """
         mode = device.get_last_mode()
-        if mode is None or device.mac in self._unreconciled_macs:
+        if mode is None or (
+            device.mac in self._unreconciled_macs
+            and not self.api.state_is_settled(device, since=self._read_at)
+        ):
             return self._entry_state.registry.last_confirmed_mode(device.id) or mode
         return mode
 

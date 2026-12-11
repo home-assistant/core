@@ -16,6 +16,7 @@ from .coordinator import (
     async_entry_state,
     async_forget_entry,
     forget_live,
+    release_account_state,
 )
 
 PLATFORMS: list[Platform] = [
@@ -36,35 +37,44 @@ async def async_setup_entry(
         writes=async_entry_state(hass, entry).registry,
     )
     try:
-        # A write outlives the client that sent it, so the account is settled
-        # before the devices are read - and the moment they are read is taken
-        # before the fetch, because a command can write, and the API can catch
-        # up, while it runs.
-        await api.settle_pending_writes()
-        read_at = monotonic()
-        await api.fetch_devices()
-    except ElectraIntruderLockoutError as exp:
-        raise ConfigEntryAuthFailed(f"Electra account is locked out: {exp}") from exp
-    except ElectraApiError as exp:
-        raise ConfigEntryNotReady(f"Error communicating with API: {exp}") from exp
+        try:
+            # A write outlives the client that sent it, so the account is settled
+            # before the devices are read - and the moment they are read is taken
+            # before the fetch, because a command can write, and the API can catch
+            # up, while it runs.
+            await api.settle_pending_writes()
+            read_at = monotonic()
+            await api.fetch_devices()
+        except ElectraIntruderLockoutError as exp:
+            raise ConfigEntryAuthFailed(
+                f"Electra account is locked out: {exp}"
+            ) from exp
+        except ElectraApiError as exp:
+            raise ConfigEntryNotReady(f"Error communicating with API: {exp}") from exp
 
-    entry.async_on_unload(entry.add_update_listener(update_listener))
-    entry.runtime_data = ElectraSmartCoordinator(hass, entry, api, read_at)
+        entry.async_on_unload(entry.add_update_listener(update_listener))
+        entry.runtime_data = ElectraSmartCoordinator(hass, entry, api, read_at)
 
-    @callback
-    def _forget_coordinator() -> None:
-        """Drop the coordinator the entry is loaded with, and only it.
+        @callback
+        def _forget_coordinator() -> None:
+            """Drop the coordinator the entry is loaded with, and only it.
 
-        Also runs for a setup that failed after this point, which Home Assistant
-        ends by running the entry's unload callbacks: the client, its credentials
-        and the devices it fetched are released here. The registry and the
-        command locks are kept for the setup that follows.
-        """
-        forget_live(hass, entry)
-        del entry.runtime_data
+            Also runs for a setup that failed after this point, which Home
+            Assistant ends by running the entry's unload callbacks: the client,
+            its credentials and the devices it fetched are released here. The
+            registry and the command locks are kept for the setup that follows.
+            """
+            forget_live(hass, entry)
+            del entry.runtime_data
 
-    entry.async_on_unload(_forget_coordinator)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        entry.async_on_unload(_forget_coordinator)
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        # A setup that does not finish holds nothing: the state goes with the
+        # last entry holding it, so an account added again is not kept from
+        # settling its writes through the registry this one was given.
+        release_account_state(hass, entry)
+        raise
 
 
 async def async_unload_entry(

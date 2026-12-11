@@ -919,6 +919,11 @@ async def test_a_command_that_arrives_while_the_entry_is_forgotten_is_refused(
     assert await disabling
     mock_api.set_state.assert_not_awaited()
 
+    # The entity the disable left behind writes nothing now either: the state it
+    # queued on is gone, and the coordinator it holds is not the loaded one.
+    with pytest.raises(HomeAssistantError, match="no longer loaded"):
+        await entity.async_set_temperature(temperature=28)
+
 
 @pytest.mark.usefixtures("temperature")
 async def test_a_cancelled_forget_leaves_the_entry_usable(
@@ -1241,7 +1246,7 @@ async def test_a_cancelled_command_does_not_hold_the_entry_open(
 
     await first
     assert await disabling
-    assert config_entry.entry_id not in hass.data.get(ENTRY_STATES, {})
+    assert config_entry.unique_id not in hass.data.get(ENTRY_STATES, {})
 
 
 async def test_a_refused_swing_change_puts_the_swings_back(
@@ -4275,17 +4280,17 @@ async def test_an_account_added_again_while_the_old_entry_settles_queues_on_it(
     assert mock_api.set_state.await_count == 2
 
 
-async def test_a_cancelled_removal_drops_the_state_it_deleted_the_entry_for(
+async def test_a_cancelled_removal_keeps_the_state_its_commands_are_still_on(
     hass: HomeAssistant,
     mock_api: Mock,
     config_entry: MockConfigEntry,
 ) -> None:
-    """A removal cancelled while it settles leaves nothing of the entry behind.
+    """A cancelled removal keeps the state its commands are still running on.
 
-    The entry is gone from the registry before it is removed, so nothing is
-    loaded again on the state it kept and the state is not held for one: a
-    cancelled removal drops it, where a cancelled disable keeps it, because a
-    disabled entry can be enabled again and a removed one cannot.
+    The entry is gone, but the commands it left are not: a lock or a registry
+    dropped here is one an account loaded again would not share, so the state
+    stays for the setup that follows to settle through and for the cleanup that
+    completes to drop.
     """
     api_cls = await _async_setup_climate(hass, config_entry, mock_api)
     registry = api_cls.call_args.kwargs["writes"]
@@ -4321,10 +4326,109 @@ async def test_a_cancelled_removal_drops_the_state_it_deleted_the_entry_for(
     release_write.set()
     await command
 
-    # The account added again builds a client on a registry of its own: nothing
-    # of the entry the cancelled removal deleted was kept for it.
+    # The account added again builds a client on the state the cancelled removal
+    # kept: the writes that were still running are on the lock and the registry
+    # it is settled through.
     _, api_cls_again = await _async_add_the_account_again(hass, mock_api, config_entry)
-    assert api_cls_again.call_args.kwargs["writes"] is not registry
+    assert api_cls_again.call_args.kwargs["writes"] is registry
+
+
+async def test_a_setup_still_fetching_keeps_the_state_of_the_account_it_took(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """An account's state is kept for a setup that has not built its coordinator.
+
+    A setup holds the account's state from the moment it asks for it, because it
+    awaits the account before it builds the coordinator that becomes the live
+    one: an entry removed while that fetch runs would otherwise find nothing
+    live on the state and drop the registry the client this setup is building
+    already holds, so the writes of that client could never be settled.
+    """
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+
+    fetch_started = asyncio.Event()
+    release_fetch = asyncio.Event()
+
+    async def _fetch() -> None:
+        """Hold the fetch the setup is waiting on."""
+        fetch_started.set()
+        await release_fetch.wait()
+
+    mock_api.fetch_devices = AsyncMock(side_effect=_fetch)
+
+    again = MockConfigEntry(
+        domain=config_entry.domain,
+        unique_id=config_entry.unique_id,
+        data=dict(config_entry.data),
+    )
+    again.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ) as api_cls_again,
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        setting_up = asyncio.ensure_future(
+            hass.config_entries.async_setup(again.entry_id)
+        )
+        await async_wait_until(fetch_started.is_set)
+
+        # The entry before it is removed while that setup is still fetching.
+        assert await hass.config_entries.async_remove(config_entry.entry_id)
+
+        release_fetch.set()
+        assert await setting_up
+
+        # Reloading it keeps the state its client was built on: the registry the
+        # writes of that client are settled through is the one it was given.
+        assert await hass.config_entries.async_reload(again.entry_id)
+        await async_settle()
+
+    assert api_cls_again.call_args.kwargs["writes"] is registry
+
+
+async def test_a_snapshot_that_caught_up_keeps_the_mode_the_device_reports(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A mode the account confirmed is not stored over one the device reports.
+
+    A mark says a write may have gone out since the snapshot was read, not that
+    one landed: where the state the API serves has caught up, the mode the
+    device reports is the one the AC is in, and an earlier write of ours is the
+    older answer rather than the newer one.
+    """
+    mock_device.current_mode = None
+    mock_device.get_last_mode = Mock(return_value=OperationMode.MODE_COOL)
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    # A write of ours was accepted, and the snapshot is marked as possibly
+    # predating one - the state the API serves has caught up all the same.
+    registry.remember_confirmed_mode(mock_device.id, OperationMode.MODE_HEAT)
+    config_entry.runtime_data.mark_unreconciled(mock_device.mac)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, ConfigEntryDisabler.USER
+        )
+        assert await hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, None
+        )
+        await hass.async_block_till_done()
+
+    assert mock_device.current_mode is OperationMode.MODE_COOL
 
 
 @pytest.mark.usefixtures("temperature", "freezer")
