@@ -4,7 +4,12 @@ import logging
 
 from homeassistant.components.hassio import async_check_core_updates
 from homeassistant.const import EVENT_COMPONENT_LOADED
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    Event,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.debounce import Debouncer
@@ -85,7 +90,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         active_fixes = {
             (alert.alert_id, alert.resolved_in_version)
             for alert in coordinator.data.values()
-            if alert.resolved_in_version is not None
+            if alert.integration == HOMEASSISTANT_DOMAIN
+            and alert.resolved_in_version is not None
         }
         checked_fixes.intersection_update(active_fixes)
         if active_fixes != checked_fixes and async_check_core_updates(hass):
