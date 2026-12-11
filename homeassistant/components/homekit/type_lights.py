@@ -19,8 +19,14 @@ from homeassistant.components.light import (
     color_supported,
     color_temp_supported,
 )
-from homeassistant.const import STATE_ON, TargetKey
-from homeassistant.core import CALLBACK_TYPE, State, callback
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    State,
+    callback,
+)
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
@@ -55,7 +61,7 @@ from .const import (
 from .util import get_min_max
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
     from pyhap.characteristic import Characteristic
     from pyhap.context import ServiceWriteContext
@@ -155,11 +161,7 @@ class Light(HomeAccessory):
         # so it is only offered when the light can really change its colour
         # temperature. WHITE and RGBW lights also get the characteristic, but
         # with a single value, so there is no curve to follow.
-        self._adaptive_lighting_enabled = bool(
-            self.config.get(CONF_ADAPTIVE_LIGHTING)
-            and self.brightness_supported
-            and (self.color_temp_supported or self.rgbww_supported)
-        )
+        self._adaptive_lighting_enabled = self._supports_adaptive_lighting(color_modes)
         if self._adaptive_lighting_enabled:
             self.chars.extend(ADAPTIVE_LIGHTING_CHARS)
 
@@ -253,6 +255,39 @@ class Light(HomeAccessory):
         serv_light.delegate = _LightServiceDelegate(
             self._set_chars, serv_light.delegate
         )
+
+    def _supports_adaptive_lighting(self, color_modes: Collection[str]) -> bool:
+        """Return whether the option is on and the colour modes can follow a curve."""
+        return bool(
+            self.config.get(CONF_ADAPTIVE_LIGHTING)
+            and brightness_supported(color_modes)
+            and (color_temp_supported(color_modes) or ColorMode.RGBWW in color_modes)
+        )
+
+    @override
+    @callback
+    def async_update_event_state_callback(
+        self, event: Event[EventStateChangedData]
+    ) -> None:
+        """Rebuild the accessory when an opted-in light reports its colour modes."""
+        # A light that was unavailable at startup has no colour modes, so the
+        # controller was never created, and the base class skips reloads when
+        # the old state is unavailable. Recreate it once the modes appear.
+        new_state = event.data["new_state"]
+        if (
+            not self._adaptive_lighting_enabled
+            and new_state
+            and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+            and self._supports_adaptive_lighting(
+                new_state.attributes.get(
+                    LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+                )
+                or []
+            )
+        ):
+            self.async_reload()
+            return
+        super().async_update_event_state_callback(event)
 
     @override
     @callback

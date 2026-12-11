@@ -50,6 +50,7 @@ from homeassistant.components.homekit.const import (
     CONF_ADAPTIVE_LIGHTING,
     DOMAIN,
     HOMEKIT_MODE_BRIDGE,
+    SIGNAL_RELOAD_ENTITIES,
 )
 from homeassistant.components.homekit.services import HomeKitService
 from homeassistant.components.homekit.type_lights import (
@@ -68,11 +69,13 @@ from homeassistant.const import (
     CONF_PORT,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
     CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
 from .test_homekit import _mock_homekit
@@ -676,6 +679,70 @@ async def test_missing_capability_at_boot_keeps_the_stored_schedule(
 
     assert degraded.adaptive_lighting is None
     assert STATE_KEY in hk_driver.accessory_state(1)
+
+
+async def test_a_light_without_capabilities_at_boot_is_rebuilt_when_they_appear(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The option cannot arm the controller until the light reports its colour modes."""
+    hass.states.async_set("light.demo", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    reloads: list[tuple[str, ...]] = []
+    async_dispatcher_connect(
+        hass, SIGNAL_RELOAD_ENTITIES.format(hk_driver.entry_id), reloads.append
+    )
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert reloads == [("light.demo",)]
+
+
+async def test_a_light_without_the_option_is_not_rebuilt_when_capabilities_appear(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only an opted-in light has anything to recover."""
+    hass.states.async_set("light.demo", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc = Light(hass, hk_driver, "Light", "light.demo", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    reloads: list[tuple[str, ...]] = []
+    async_dispatcher_connect(
+        hass, SIGNAL_RELOAD_ENTITIES.format(hk_driver.entry_id), reloads.append
+    )
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert not reloads
 
 
 async def test_stopping_the_accessory_cancels_the_updates(
