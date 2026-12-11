@@ -31,12 +31,17 @@ class MockModbusApi:
 
 # uint32 fields span 2 registers, big word order: [high_word, low_word].
 VENTILATION_HOLDING: dict[int, list[int]] = {
+    226: [0, 1],  # general.revisionstuer
     1174: [0, 3],  # general.wochentag
+    1048: [0, 1],  # carbon_dioxide.co2_measurement
+    1066: [0, 2],  # ventilation.aktive_luefterstufe
     202: [0, 123],  # outside_temperature.temp_aussenluft (scale 0.001 -> 0.123)
     5002: [0, 4],  # ventilation.betriebsart: Automatikbetrieb
     5016: [0, 21000],  # room_temperature.temp_raumluft_soll (-> 21.0)
 }
 HEAT_PUMP_HOLDING: dict[int, list[int]] = {
+    222: [0, 1],  # heat_pump.wp_hochdruck
+    224: [0, 0],  # heat_pump.wp_niederdruck
     910: [0, 60],  # compressor runtime in minutes (1 h)
     916: [0, 90],  # liquid refrigerant valve runtime (1.5 h)
     918: [0, 120],  # hot gas valve runtime (2 h)
