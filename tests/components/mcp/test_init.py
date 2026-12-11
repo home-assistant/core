@@ -776,6 +776,19 @@ async def test_llm_tool_annotations(
             ),
             id="structured_content_keeps_other_content",
         ),
+        pytest.param(
+            CallToolResult(
+                content=[TextContent(type="text", text='{"enabled": true}')],
+                structuredContent={"enabled": 1},
+            ),
+            llm.ToolResult(
+                data={
+                    "content": [{"text": '{"enabled": true}', "type": "text"}],
+                    "structuredContent": {"enabled": 1},
+                }
+            ),
+            id="structured_content_keeps_boolean_vs_number",
+        ),
     ],
 )
 async def test_call_tool(

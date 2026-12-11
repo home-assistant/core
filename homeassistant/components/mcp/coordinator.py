@@ -38,6 +38,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import llm
 from homeassistant.helpers.httpx_client import SERVER_SOFTWARE, USER_AGENT
+from homeassistant.helpers.json import json_dumps_sorted
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.json import json_loads
 from homeassistant.util.ssl import SSL_ALPN_HTTP11, SSLCipherList, client_context
@@ -292,8 +293,10 @@ def _repeats_structured_content(block: Any, structured_content: Any) -> bool:
     if not isinstance(block, TextContent):
         return False
     try:
-        return bool(json_loads(block.text) == structured_content)
-    except ValueError:
+        return json_dumps_sorted(json_loads(block.text)) == json_dumps_sorted(
+            structured_content
+        )
+    except TypeError, ValueError:
         return False
 
 
