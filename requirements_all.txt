@@ -2597,7 +2597,7 @@ pyotgw==2.3.0
 pyotp==2.10.0
 
 # homeassistant.components.overkiz
-pyoverkiz[nexity]==2.3.2
+pyoverkiz[nexity]==2.3.4
 
 # homeassistant.components.palazzetti
 pypalazzetti==0.2.1
