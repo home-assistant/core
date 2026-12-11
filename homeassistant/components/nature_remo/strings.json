@@ -12,7 +12,7 @@
     "step": {
       "reauth_confirm": {
         "data": {
-          "api_token": "[%key:component::nature_remo::config::step::user::data::api_token%]"
+          "api_token": "[%key:common::config_flow::data::access_token%]"
         },
         "data_description": {
           "api_token": "Personal access token for the same Nature account."
