@@ -2037,15 +2037,15 @@ def test_eso_lt_sensor_mappings() -> None:
     telegram.add(
         ELECTRICITY_IMPORTED_TOTAL,
         CosemObject(
-            ELECTRICITY_IMPORTED_TOTAL,
-            [{"value": Decimal("7926"), "unit": "kWh"}],
+            (0, 0),
+            [{"value": Decimal(7926), "unit": "kWh"}],
         ),
         "ELECTRICITY_IMPORTED_TOTAL",
     )
     telegram.add(
         CURRENT_ELECTRICITY_USAGE,
         CosemObject(
-            CURRENT_ELECTRICITY_USAGE,
+            (0, 0),
             [{"value": Decimal("0.145"), "unit": "kW"}],
         ),
         "CURRENT_ELECTRICITY_USAGE",
@@ -2053,7 +2053,7 @@ def test_eso_lt_sensor_mappings() -> None:
     telegram.add(
         INSTANTANEOUS_VOLTAGE_L1,
         CosemObject(
-            INSTANTANEOUS_VOLTAGE_L1,
+            (0, 0),
             [{"value": Decimal("243.0"), "unit": "V"}],
         ),
         "INSTANTANEOUS_VOLTAGE_L1",
@@ -2061,16 +2061,16 @@ def test_eso_lt_sensor_mappings() -> None:
     telegram.add(
         INSTANTANEOUS_CURRENT_L1,
         CosemObject(
-            INSTANTANEOUS_CURRENT_L1,
-            [{"value": Decimal("1"), "unit": "A"}],
+            (0, 0),
+            [{"value": Decimal(1), "unit": "A"}],
         ),
         "INSTANTANEOUS_CURRENT_L1",
     )
     telegram.add(
         ELECTRICITY_DELIVERED_TARIFF_4,
         CosemObject(
-            ELECTRICITY_DELIVERED_TARIFF_4,
-            [{"value": Decimal("0"), "unit": "kWh"}],
+            (0, 0),
+            [{"value": Decimal(0), "unit": "kWh"}],
         ),
         "ELECTRICITY_DELIVERED_TARIFF_4",
     )
