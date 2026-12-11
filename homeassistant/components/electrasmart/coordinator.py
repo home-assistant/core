@@ -133,13 +133,10 @@ def _drop_account_state(
     if any(state.busy for state in entry_state.writes.values()) or any(
         not registry.is_settled(device_id) for device_id in entry_state.device_ids
     ):
-        # A command of a load that is over is still running on these locks, or a
-        # write of it is still on its way - or the API is still serving the state
-        # from before one - and a lock or a registry built in their place would
-        # let that write land beside a newer one. The state is kept for the
-        # cleanup that finds it quiet: an unload cancelled while it waited for
-        # the writes it was settling leaves them running, and the next unload
-        # settles them and drops this.
+        # A command of a load that is over is still on these locks, or a write
+        # of it is still on its way, and a lock or a registry built in their
+        # place would let that write land beside a newer one. Kept for the
+        # cleanup that finds it quiet.
         return
 
     entry_state.live = None
@@ -248,16 +245,11 @@ async def async_forget_entry(
     except asyncio.CancelledError:
         entry_state.closing.discard(entry.entry_id)
         entry_state.holders.discard(entry.entry_id)
-        # The commands this was waiting for are still running, and a lock or a
-        # registry dropped here is one an account loaded again would not share.
-        # The state stays for the setup that follows to settle through it, and
-        # for the cleanup that completes to drop.
-        #
-        # The cancellation is not raised on: Home Assistant resets the state of
-        # an entry whose unload raises only for an ``Exception``, so one left
-        # mid-unload stays at ``UNLOAD_IN_PROGRESS`` with no way to be loaded
-        # from it. The unload completes instead, and what this kept is on the
-        # state the setup that follows settles through.
+        # The commands this was waiting for are still running, so the state
+        # stays for the setup that follows to settle through, and for the
+        # cleanup that completes to drop. The cancellation is not raised on:
+        # Home Assistant resets an entry's state only for an ``Exception``, so
+        # one left mid-unload would stay at ``UNLOAD_IN_PROGRESS``.
         return
 
     entry_state.closing.discard(entry.entry_id)

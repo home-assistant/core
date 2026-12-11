@@ -69,9 +69,16 @@ async def async_setup_entry(
 
         entry.async_on_unload(_forget_coordinator)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except ConfigEntryNotReady:
+        # Home Assistant loads this entry again, so the account's state is kept
+        # for it: the attempt that follows builds its client on the registry
+        # this one was given, and a write this one settled is answered for - the
+        # mode it confirmed is still the account's when the entities restore,
+        # rather than the older one the removed entity stored.
+        raise
     except BaseException:
-        # A setup that does not finish holds nothing: the state goes with the
-        # last entry holding it, so an account added again is not kept from
+        # A setup that is not loaded again holds nothing: the state goes with
+        # the last entry holding it, so an account added again is not kept from
         # settling its writes through the registry this one was given.
         release_account_state(hass, entry)
         raise

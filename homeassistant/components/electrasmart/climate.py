@@ -228,23 +228,16 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
             return
 
         stored_at = _moment_of_this_run(stored.get(ATTR_LAST_MODE_AT))
-        # A write of the account's confirmed after this was stored is the newer
-        # of the two, and the device already carries it: it is kept, and it is a
-        # mode the unit was told rather than one it was seen in. What was stored
-        # otherwise is the newer one, and it goes on the device with the moment
-        # it was stored - the next comparison weighs the two by when each was
-        # read rather than taking it for a mode the unit was merely told.
+        # The newer of the two is kept: a write the account confirmed after the
+        # mode was stored, which the device already carries - or what was
+        # stored, which goes on the device with the moment it was stored so the
+        # next comparison weighs the two by when each was read.
         confirmed = self.coordinator.mode_confirmed_after(self._device, stored_at)
         if confirmed is not None:
-            # The account's write is the newer of the two and the device
-            # already carries it, so nothing is put back on it.
             self._device.current_mode = confirmed
             self._device.current_mode_at = None
             return
 
-        # What was stored is the newer one, and it goes on the device with the
-        # moment it was stored - so the next comparison weighs the two by when
-        # each was read rather than taking it for a mode the unit was told.
         self._device.current_mode = HVAC_MODE_HASS_TO_ELECTRA[last_mode]
         self._device.current_mode_at = stored_at
 

@@ -4212,6 +4212,45 @@ async def test_a_setup_that_fails_keeps_no_coordinator(
     assert built[0]() is None
 
 
+async def test_a_setup_that_will_be_retried_keeps_the_account_state(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A setup Home Assistant will retry keeps the account's state.
+
+    The retry builds its client on the registry the failed attempt was given,
+    so a write that attempt settled is still answered for - and the mode it
+    confirmed is the account's when the entities restore, rather than the older
+    one the entity that was removed had stored.
+    """
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+
+    mock_api.fetch_devices = AsyncMock(
+        side_effect=ElectraApiError("Cannot reach the API")
+    )
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ) as api_cls_again,
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert not await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+        # The attempt Home Assistant runs next is built on the same registry.
+        mock_api.fetch_devices = AsyncMock()
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert api_cls_again.call_args.kwargs["writes"] is registry
+
+
 async def test_a_moment_of_an_earlier_run_is_no_moment_of_this_one(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
