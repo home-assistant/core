@@ -1,12 +1,15 @@
 """Speedwire multicast telegram support for the SMA Home Manager 2.0."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import logging
 import socket
 import struct
 from typing import override
+
+from homeassistant.components.network import async_get_enabled_source_ips
+from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -136,37 +139,62 @@ class _SpeedwireProtocol(asyncio.DatagramProtocol):
             self._callback(telegram)
 
 
-def _create_multicast_socket() -> socket.socket:
-    """Create a UDP socket joined to the Speedwire multicast group."""
+def _create_multicast_socket(source_ips: Iterable[str]) -> socket.socket:
+    """Create a UDP socket joined to the Speedwire group on each given IPv4 address.
+
+    Joining with 0.0.0.0 lets the OS pick one interface, so a Home Manager on
+    another enabled interface would be missed. Joining on each address covers
+    all of them. Raises OSError if no interface accepts the membership.
+    """
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    if hasattr(socket, "SO_REUSEPORT"):
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-    sock.bind(("", SPEEDWIRE_PORT))
-    membership = struct.pack(
-        "4s4s", socket.inet_aton(SPEEDWIRE_MCAST_GROUP), socket.inet_aton("0.0.0.0")
-    )
-    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+    try:
+        _bind_and_join(sock, source_ips)
+    except OSError:
+        sock.close()
+        raise
     sock.setblocking(False)
     return sock
 
 
+def _bind_and_join(sock: socket.socket, source_ips: Iterable[str]) -> None:
+    """Bind the Speedwire port and join the group on each address."""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if hasattr(socket, "SO_REUSEPORT"):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    sock.bind(("", SPEEDWIRE_PORT))
+    joined = 0
+    for ip in source_ips:
+        membership = struct.pack(
+            "4s4s", socket.inet_aton(SPEEDWIRE_MCAST_GROUP), socket.inet_aton(ip)
+        )
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+        except OSError:
+            _LOGGER.debug("Cannot join Speedwire group on %s", ip)
+            continue
+        joined += 1
+    if joined == 0:
+        raise OSError("Cannot join the Speedwire multicast group on any interface")
+
+
 async def async_listen(
+    hass: HomeAssistant,
     callback: Callable[[HomeManagerTelegram], None],
 ) -> asyncio.DatagramTransport:
     """Start listening for Speedwire telegrams. Caller must close the transport."""
     loop = asyncio.get_running_loop()
-    sock = _create_multicast_socket()
+    source_ips = await async_get_enabled_source_ips(hass)
+    sock = _create_multicast_socket(str(ip) for ip in source_ips if ip.version == 4)
     transport, _ = await loop.create_datagram_endpoint(
         lambda: _SpeedwireProtocol(callback), sock=sock
     )
     return transport
 
 
-async def async_discover_serials(timeout: float) -> set[int]:
+async def async_discover_serials(hass: HomeAssistant, timeout: float) -> set[int]:
     """Listen for energy meter telegrams and return the serials seen."""
     serials: set[int] = set()
-    transport = await async_listen(lambda t: serials.add(t.serial))
+    transport = await async_listen(hass, lambda t: serials.add(t.serial))
     try:
         await asyncio.sleep(timeout)
     finally:

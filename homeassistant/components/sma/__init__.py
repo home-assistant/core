@@ -99,7 +99,7 @@ async def async_setup_homemanager(
     """Start listening for a Home Manager 2.0 and return its coordinator."""
     coordinator = SMAHomeManagerCoordinator(hass, entry, serial)
     try:
-        transport = await async_listen(coordinator.async_handle_telegram)
+        transport = await async_listen(hass, coordinator.async_handle_telegram)
     except OSError as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,

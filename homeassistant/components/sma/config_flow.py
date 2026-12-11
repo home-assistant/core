@@ -182,7 +182,9 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Discover SMA Home Manager 2.0 devices via Speedwire multicast."""
         try:
-            serials = await async_discover_serials(HOMEMANAGER_DISCOVERY_TIMEOUT)
+            serials = await async_discover_serials(
+                self.hass, HOMEMANAGER_DISCOVERY_TIMEOUT
+            )
         except OSError:
             _LOGGER.exception("Could not listen for Speedwire multicast telegrams")
             return self.async_abort(reason="cannot_bind")
@@ -267,6 +269,9 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle reconfiguration of the integration."""
         errors: dict[str, str] = {}
         reconf_entry = self._get_reconfigure_entry()
+        if reconf_entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_HOMEMANAGER:
+            # A Home Manager is push-only and has no credentials to change.
+            return self.async_abort(reason="reconfigure_homemanager")
         if user_input is not None:
             errors, device_info = await self._handle_user_input(
                 user_input={
