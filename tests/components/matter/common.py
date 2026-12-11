@@ -130,6 +130,7 @@ FIXTURES = [
     "resideo_x2s_thermostat",
     "roborock_saros_10",
     "secuyou_smart_lock",
+    "shelly_pro_3em",
     "silabs_closure",
     "silabs_dishwasher",
     "silabs_evse_charging",
