@@ -841,9 +841,7 @@ async def test_accessory_entries_stay_as_they_were(
     assert accessory.entry_id not in manager.data.bridges
     assert (entity_id in bridged_entities(hass, bridge.entry_id)) is also_bridged
     assert manager.data.main_bridge == bridge.entry_id
-    assert [
-        issue_id for (domain, issue_id) in issue_registry.issues if domain == DOMAIN
-    ] == []
+    assert _homekit_issues(issue_registry) == []
 
 
 async def test_only_accessory_entries(
@@ -905,9 +903,7 @@ async def test_bridged_tvs_cameras_and_locks_stay_without_repairs(
     await async_reconcile(hass, freezer)
 
     assert bridged_entities(hass, bridge.entry_id) == expected
-    assert [
-        issue_id for (domain, issue_id) in issue_registry.issues if domain == DOMAIN
-    ] == []
+    assert _homekit_issues(issue_registry) == []
     assert hass.data[DATA_MANAGER].data.new_accessories == []
 
 
@@ -1434,13 +1430,7 @@ async def test_accessories_keep_their_ids(
     }
     for entry in (first, second):
         entry.add_to_hass(hass)
-        key = f"{DOMAIN}.{entry.entry_id}.aids"
-        hass_storage[key] = {
-            "version": 1,
-            "minor_version": 1,
-            "key": key,
-            "data": {"allocations": aids[entry.entry_id]},
-        }
+        _store_aids(hass_storage, entry, aids[entry.entry_id])
     hass.config.components.add("test")
     mock_device_triggers(hass, {doorbell.id: [{"event_type": "ring"}]})
 
@@ -1727,13 +1717,7 @@ async def test_climate_keeps_its_accessory_type(
     )
     bridge = _legacy_bridge("Bridge", 21063, {CONF_INCLUDE_DOMAINS: ["climate"]})
     bridge.add_to_hass(hass)
-    key = f"{DOMAIN}.{bridge.entry_id}.aids"
-    hass_storage[key] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": key,
-        "data": {"allocations": {"climate.living_room": 42}},
-    }
+    _store_aids(hass_storage, bridge, {"climate.living_room": 42})
 
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
