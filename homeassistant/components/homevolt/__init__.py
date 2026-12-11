@@ -80,16 +80,27 @@ def _async_migrate_ids(
             new_identifiers.add((DOMAIN, f"{stable_id}_{rest}"))
         if new_identifiers == device.identifiers:
             continue
-        if any(
+        if other := next(
             (
-                other := device_registry.async_get_device_by_identifier(
-                    identifier, entry.entry_id
+                found
+                for identifier in new_identifiers
+                if (
+                    found := device_registry.async_get_device_by_identifier(
+                        identifier, entry.entry_id
+                    )
                 )
-            )
-            and other.id != device.id
-            for identifier in new_identifiers
+                and found.id != device.id
+            ),
+            None,
         ):
-            # The original device is still there; entities reattach to it on setup.
+            # The original device is still there and entities reattach to it on
+            # setup, so carry over the settings of the device in use.
+            device_registry.async_update_device(
+                other.id,
+                area_id=other.area_id or device.area_id,
+                disabled_by=device.disabled_by,
+                labels=other.labels | device.labels,
+            )
             continue
         device_registry.async_update_device(device.id, new_identifiers=new_identifiers)
 
@@ -100,7 +111,17 @@ def _async_migrate_ids(
         new_unique_id = f"{stable_id}_{rest}"
         if new_unique_id == entity.unique_id:
             continue
-        if entity_registry.async_get_entity_id(entity.domain, DOMAIN, new_unique_id):
+        if existing_id := entity_registry.async_get_entity_id(
+            entity.domain, DOMAIN, new_unique_id
+        ):
+            existing = entity_registry.async_get(existing_id)
+            if existing and existing.disabled and not entity.disabled:
+                # Keep the entity in use and drop its disabled duplicate.
+                entity_registry.async_remove(existing_id)
+                entity_registry.async_update_entity(
+                    entity.entity_id, new_unique_id=new_unique_id
+                )
+                continue
             _LOGGER.debug(
                 "Not migrating %s, unique_id %s already exists",
                 entity.entity_id,

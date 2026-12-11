@@ -17,7 +17,12 @@ from homeassistant.components.homevolt.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    label_registry as lr,
+)
 from homeassistant.setup import async_setup_component
 
 
@@ -101,8 +106,13 @@ async def test_migrate_mac_based_ids(
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    area_registry: ar.AreaRegistry,
+    label_registry: lr.LabelRegistry,
 ) -> None:
     """Test ids created from a MAC based ecu_id move back to the serial."""
+    garage = area_registry.async_create("Garage")
+    old_label = label_registry.async_create("Old")
+    new_label = label_registry.async_create("New")
     serial = mock_config_entry.unique_id
     mac = "68b6b34d3084"
     clamp = "a46dd4fffee4c540"
@@ -125,9 +135,17 @@ async def test_migrate_mac_based_ids(
         config_entry_id=mock_config_entry.entry_id,
         identifiers={(DOMAIN, f"{serial}_{clamp}")},
     )
+    device_registry.async_update_device(
+        clamp_device.id,
+        disabled_by=dr.DeviceEntryDisabler.USER,
+        labels={old_label.label_id},
+    )
     mac_clamp_device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
         identifiers={(DOMAIN, f"{mac}_{clamp}")},
+    )
+    device_registry.async_update_device(
+        mac_clamp_device.id, area_id=garage.id, labels={new_label.label_id}
     )
     switch = entity_registry.async_get_or_create(
         "switch",
@@ -156,6 +174,20 @@ async def test_migrate_mac_based_ids(
         f"{mac}_energy_imported",
         config_entry=mock_config_entry,
     )
+    # The serial duplicate is disabled, so the active MAC based entity wins.
+    disabled_serial = entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{serial}_energy_exported",
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    active_mac = entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{mac}_energy_exported",
+        config_entry=mock_config_entry,
+    )
 
     unrelated = entity_registry.async_get_or_create(
         "sensor", DOMAIN, "unrelated", config_entry=mock_config_entry
@@ -171,9 +203,11 @@ async def test_migrate_mac_based_ids(
         (DOMAIN, f"{serial}_ems_{serial}"),
         ("other", "kept"),
     }
-    assert device_registry.async_get(clamp_device.id).identifiers == {
-        (DOMAIN, f"{serial}_{clamp}")
-    }
+    clamp_device = device_registry.async_get(clamp_device.id)
+    assert clamp_device.identifiers == {(DOMAIN, f"{serial}_{clamp}")}
+    assert clamp_device.disabled_by is None
+    assert clamp_device.area_id == garage.id
+    assert clamp_device.labels == {old_label.label_id, new_label.label_id}
 
     switch_entry = entity_registry.async_get(switch.entity_id)
     assert switch_entry.unique_id == f"{serial}_local_mode"
@@ -193,6 +227,11 @@ async def test_migrate_mac_based_ids(
         entity_registry.async_get(duplicate.entity_id).unique_id
         == f"{mac}_energy_imported"
     )
+
+    assert entity_registry.async_get(disabled_serial.entity_id) is None
+    active_entry = entity_registry.async_get(active_mac.entity_id)
+    assert active_entry.unique_id == f"{serial}_energy_exported"
+    assert not active_entry.disabled
 
     # No replacement entities or devices were created with MAC based ids.
     assert {
