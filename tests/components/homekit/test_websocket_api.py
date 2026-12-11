@@ -1715,7 +1715,7 @@ async def test_changing_a_yaml_bridge_keeps_its_yaml_identity(
 
 
 async def test_yaml_bridge_with_new_name_and_port_is_reported(
-    hass: HomeAssistant,
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test a YAML bridge only the place of an entry matches is reported.
 
@@ -1732,6 +1732,8 @@ async def test_yaml_bridge_with_new_name_and_port_is_reported(
     config = {DOMAIN: [{CONF_NAME: "Lounge", CONF_PORT: 21064}]}
     assert await async_import_new_bridges_from_yaml(hass, config) == {"ambiguous"}
     assert hass.config_entries.async_entries(DOMAIN) == [bridge]
+    # The issue does not name the bridge
+    assert "Could not import the bridge Lounge from YAML" in caplog.text
     # Not taken as imported, so it is reported until the user resolves it
     assert await async_import_new_bridges_from_yaml(hass, config) == {"ambiguous"}
 
