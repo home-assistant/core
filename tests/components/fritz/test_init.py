@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from xml.etree.ElementTree import ParseError
 
 from freezegun.api import FrozenDateTimeFactory
+from fritzconnection.lib.fritzstatus import FritzStatus
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -262,7 +263,7 @@ async def test_setup_retry_while_igd_services_missing(
     "fc_data", [_without_services("WANIPConn1", "Layer3Forwarding1")]
 )
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
-async def test_setup_without_igd_services_when_not_a_router(
+async def test_setup_without_igd_services_without_wan_support(
     hass: HomeAssistant,
 ) -> None:
     """Test a device without WAN support does not need the IGD services."""
@@ -274,3 +275,41 @@ async def test_setup_without_igd_services_when_not_a_router(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("fc_data", [_without_services("WANIPConn1")])
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_setup_without_igd_services_in_ip_client_mode(
+    hass: HomeAssistant,
+) -> None:
+    """Test a device with WAN support but WAN disabled does not need IGD services."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch.object(FritzStatus, "has_wan_enabled", False):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("fc_data", [_without_services("WANIPConn1")])
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_upnp_disabled_is_reported_before_missing_igd_services(
+    hass: HomeAssistant,
+) -> None:
+    """Test a box with UPnP disabled gets the UPnP message, not the IGD one."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.fritz.coordinator.AvmWrapper.async_get_upnp_configuration",
+        return_value={"NewEnable": False},
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "error_upnp_disabled"

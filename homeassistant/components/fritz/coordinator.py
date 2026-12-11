@@ -279,15 +279,6 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 LOGGER.debug("assume that device has no wan enabled", exc_info=True)
                 self.device_is_router = False
 
-        # A booting box can serve tr64desc.xml before igddesc.xml. fritzconnection
-        # then drops the UPnP IGD services without an error, but routers need
-        # them (e.g. for the external IP), so wait until the box offers them.
-        if self.device_is_router and "WANIPConn1" not in self.connection.services:
-            raise ConfigEntryNotReady(
-                translation_domain=DOMAIN,
-                translation_key="error_igd_services_missing",
-            )
-
         self.has_call_deflections = "X_AVM-DE_OnTel1" in self.connection.services
 
         # Some firmwares advertise the guest Wi-Fi service but reject every call to it
