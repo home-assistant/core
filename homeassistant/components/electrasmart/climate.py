@@ -180,11 +180,15 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     async def _async_restore_last_mode(self) -> None:
         """Seed the remembered mode and the Shabat flag from the stored state.
 
-        Setup fetches telemetry before the entity is added, so a mode the unit
+        Setup fetches telemetry before the entity is added, so a mode the cloud
         has already reported is kept: the stored one is at best as fresh, and a
         turn-on must not use a mode older than the one the unit is reporting.
-        The flag is restored the same way, because the unit does not lose it and
-        a poll that omits it would otherwise take the preset away.
+        A mode the device carries without a moment is one it was told rather
+        than one it was seen in - the account's, or the one this entity stored
+        last time - and the stored mode is the newer of those two, so it is
+        restored over it. The flag is restored the same way, because the unit
+        does not lose it and a poll that omits it would otherwise take the
+        preset away.
         """
         extra = await self.async_get_last_extra_data()
         stored: dict[str, Any] = extra.as_dict() if extra is not None else {}
@@ -192,7 +196,7 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         if stored.get(ATTR_SHABAT) is True:
             self._shabat_reported = True
 
-        if self._device.current_mode is not None:
+        if self._device.current_mode_at is not None:
             return
 
         last_mode: Any = stored.get(ATTR_LAST_MODE)

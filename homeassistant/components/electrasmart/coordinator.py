@@ -71,6 +71,12 @@ class ElectraEntryState:
     took it over while the one before it was still settling. An account's state
     is kept while any of them holds it, and dropped by the last one to leave."""
 
+    device_ids: set[str] = field(default_factory=set)
+    """The devices the account last reported, by id. A cleanup that wonders
+    whether the writes of a load that is over have settled asks the registry
+    about these - the registry answers per device, and the coordinator that
+    fetched them is dropped before the state is."""
+
     closing: set[str] = field(default_factory=set)
     """The entries being forgotten, whose commands are refused - by entry, so
     that an account loaded again while an older entry settles runs its own."""
@@ -123,11 +129,17 @@ def _drop_account_state(
     service call write through locks and a registry that the setup which follows
     does not share.
     """
-    if any(state.busy for state in entry_state.writes.values()):
-        # A command of a load that is over is still running on these locks, and
-        # a lock or a registry built in their place would let its write land
-        # beside a newer one: the state is kept for the cleanup that finds it
-        # quiet.
+    registry = entry_state.registry
+    if any(state.busy for state in entry_state.writes.values()) or any(
+        not registry.is_settled(device_id) for device_id in entry_state.device_ids
+    ):
+        # A command of a load that is over is still running on these locks, or a
+        # write of it is still on its way - or the API is still serving the state
+        # from before one - and a lock or a registry built in their place would
+        # let that write land beside a newer one. The state is kept for the
+        # cleanup that finds it quiet: an unload cancelled while it waited for
+        # the writes it was settling leaves them running, and the next unload
+        # settles them and drops this.
         return
 
     entry_state.live = None
@@ -295,6 +307,11 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         self._consecutive_failures: dict[str, int] = {}
         self._device_by_mac: dict[str, ElectraAirConditioner] = {
             device.mac: device for device in api.devices
+        }
+        # What a cleanup asks the registry about: the registry answers per
+        # device, and this coordinator is dropped before the state is.
+        self._entry_state.device_ids = {
+            device.id for device in self._device_by_mac.values()
         }
         self._confirmed_macs: set[str] = set()
         self._write_states = self._entry_state.writes
@@ -508,11 +525,12 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
     def mode_to_resume_to(self, device: ElectraAirConditioner) -> str | None:
         """Return the mode an AC resumes to, for the entities to store.
 
-        The device carries the mode of the snapshot it was built from, and the
+        The device carries the mode the cloud last reported for it, and the
         account carries the one its last accepted write confirmed. The library
-        orders the two: it answers the account's mode only when a write confirmed
-        it after the moment the snapshot was read, so what it returns is the
-        newer of them rather than whichever the caller happens to hold.
+        orders the two: asked with the moment the cloud reported the mode the
+        device holds, it answers the account's only when a write confirmed it
+        after that, so what comes back is the newer of them rather than whichever
+        the caller happens to hold.
 
         A device the cloud reports no mode for - an off and idle unit - has the
         account's whatever the moment, because the read reported none to weigh.
@@ -523,7 +541,7 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
 
         return (
             self._entry_state.registry.last_confirmed_mode(
-                device.id, since=self._read_at
+                device.id, since=device.current_mode_at
             )
             or mode
         )

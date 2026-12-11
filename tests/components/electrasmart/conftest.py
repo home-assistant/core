@@ -41,6 +41,10 @@ def _mock_device(mac: str, name: str) -> Mock:
         hw_version="1.0",
         measurements=dict(MEASUREMENTS),
         features=[Feature.V_SWING, Feature.H_SWING],
+        # No moment by default: the mode this device reports is one it was told
+        # rather than one the cloud reported, which is what a mock stands in for
+        # unless a test says otherwise.
+        current_mode_at=None,
         is_disconnected=Mock(return_value=False),
         is_on=Mock(return_value=False),
         is_horizontal_swing=Mock(return_value=False),

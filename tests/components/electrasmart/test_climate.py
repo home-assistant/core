@@ -2,7 +2,9 @@
 
 import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import timedelta
+from time import monotonic
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 import weakref
@@ -2304,9 +2306,15 @@ def _follow_current_mode(device: Mock) -> None:
 
 
 def _fresh_device(factory: Callable[[str, str], Mock], mode: str | None = None) -> Mock:
-    """Return a device object that has not been restored into yet."""
+    """Return a device object that has not been restored into yet.
+
+    A device the cloud reports a mode for carries the moment it was reported,
+    the way the library stamps one, so a test can tell a mode the unit was seen
+    in from one it was told.
+    """
     device = factory("a8032ab12345", "Living Room")
     device.current_mode = mode
+    device.current_mode_at = monotonic() if mode is not None else None
     _follow_current_mode(device)
     return device
 
@@ -4196,6 +4204,44 @@ async def test_a_setup_that_fails_keeps_no_coordinator(
     assert built[0]() is None
 
 
+async def test_a_setup_cancelled_while_a_write_is_unsettled_keeps_the_state(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A write the API has not caught up with keeps the state of a failed setup.
+
+    A write that was answered is still unsettled until the API has caught up
+    with it, and a setup waits for that before it reads the devices. Cancelled
+    while it waits, it holds nothing - but the write it was waiting for is still
+    out there, and a registry built in the place of this one would let the setup
+    that follows write beside it: the account's state is kept for the cleanup
+    that finds it settled.
+    """
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    # A write of the account was answered, and the API is still serving the state
+    # from before it.
+    await _answer_write(registry, mock_device.id)
+
+    reloading = asyncio.ensure_future(
+        hass.config_entries.async_reload(config_entry.entry_id)
+    )
+    await async_settle()
+    assert not reloading.done(), "the setup waits for the write to settle"
+    reloading.cancel()
+    with suppress(asyncio.CancelledError):
+        await reloading
+
+    # The account added again writes through the registry that write is on.
+    _, api_cls_again = await _async_add_the_account_again(hass, mock_api, config_entry)
+
+    assert api_cls_again.call_args.kwargs["writes"] is registry, (
+        "the write that is still on its way keeps the account's state"
+    )
+
+
 async def test_removing_the_entry_drops_the_write_state_it_kept(
     hass: HomeAssistant,
     mock_api: Mock,
@@ -4537,6 +4583,60 @@ async def test_a_mode_confirmed_after_the_snapshot_is_the_one_stored(
         await hass.async_block_till_done()
 
     assert mock_device.current_mode is OperationMode.MODE_HEAT
+
+
+async def test_a_mode_the_cloud_reported_after_a_write_is_the_one_stored(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    device_factory: Callable[[str, str], Mock],
+    config_entry: MockConfigEntry,
+) -> None:
+    """A mode the cloud reports after a write of ours is newer than that write.
+
+    The mode a write confirmed is the newer answer only while the cloud has not
+    reported one since: a poll that reports a mode after the write was confirmed
+    is the mode the unit is in, and storing the write's would have the unit
+    resume a mode it has left. The comparison uses the moment the device carries
+    - when the cloud reported the mode - and not the moment the entry was set up,
+    which never moves and would go on saying the write is the newer one.
+
+    The unit then stops reporting, so what it resumes is the mode the entry
+    stored rather than one the cloud reports, which is where the two answers
+    differ.
+    """
+    mock_device.current_mode = None
+    mock_device.get_last_mode = Mock(return_value=OperationMode.MODE_COOL)
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    # A write of ours was accepted, and the cloud has reported a mode since.
+    registry.remember_confirmed_mode(mock_device.id, OperationMode.MODE_HEAT)
+    mock_device.current_mode = OperationMode.MODE_COOL
+    mock_device.current_mode_at = monotonic()
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, ConfigEntryDisabler.USER
+        )
+        # The unit stops reporting, so the account's mode - the one the write
+        # confirmed - is what the library lends the device it is built with.
+        told = _fresh_device(device_factory, None)
+        told.current_mode = OperationMode.MODE_HEAT
+        mock_api.devices = [told]
+        assert await hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, None
+        )
+        await hass.async_block_till_done()
+
+    assert told.current_mode is OperationMode.MODE_COOL, (
+        "the mode the cloud reported after the write is what the unit resumes"
+    )
 
 
 @pytest.mark.usefixtures("temperature", "freezer")
