@@ -494,6 +494,7 @@ async def test_new_accessory_repair_for_an_entity_gone(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test adding an entity gone while the repair was open says it could not."""
     issue_id = await _setup_with_new_lock(hass, freezer)
@@ -507,6 +508,9 @@ async def test_new_accessory_repair_for_an_entity_gone(
 
     assert data["type"] == "abort"
     assert data["reason"] == "cannot_add"
+    assert "Could not add lock.back_door to Apple Home: it no longer exists" in (
+        caplog.text
+    )
 
 
 async def test_new_accessory_repair_ignore_after_a_rename(

@@ -386,6 +386,9 @@ class NewAccessoryRepairFlow(RepairsFlow):
         manager = self.hass.data[DATA_MANAGER]
         # Gone or renamed while the repair was open
         if self.hass.states.get(self._entity_id) is None:
+            _LOGGER.warning(
+                "Could not add %s to Apple Home: it no longer exists", self._entity_id
+            )
             return None
         try:
             entry = await manager.async_create_accessory_entry(self._entity_id)
