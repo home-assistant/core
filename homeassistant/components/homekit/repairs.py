@@ -10,7 +10,7 @@ import probatio
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import issue_registry as ir, selector
+from homeassistant.helpers import entity_registry as er, issue_registry as ir, selector
 
 from .const import (
     DATA_MANAGER,
@@ -444,7 +444,10 @@ class NewAccessoryRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         """Stop suggesting it."""
         # A rename meanwhile raised the repair again under the new name
-        if self.hass.states.get(self._entity_id) is not None:
+        if (
+            self.hass.states.get(self._entity_id) is not None
+            or er.async_get(self.hass).async_get(self._entity_id) is not None
+        ):
             self.hass.data[DATA_MANAGER].async_dismiss_suggestion(self._entity_id)
         return self.async_create_entry(data={})
 
