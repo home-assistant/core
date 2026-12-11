@@ -610,7 +610,8 @@ class SonosSpeaker:
         await self.hass.async_add_executor_job(
             self.media.update_media_from_event, variables
         )
-        self._async_schedule_position_poll()
+        if self.available:
+            self._async_schedule_position_poll()
 
     @callback
     def _async_schedule_position_poll(self) -> None:

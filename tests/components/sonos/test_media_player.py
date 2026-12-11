@@ -35,6 +35,7 @@ from homeassistant.components.sonos.const import (
     ATTR_QUEUE_POSITION,
     DOMAIN,
     MEDIA_TYPE_DIRECTORY,
+    SONOS_VANISHED,
     SOURCE_LINEIN,
     SOURCE_TV,
 )
@@ -44,7 +45,7 @@ from homeassistant.components.sonos.media_player import (
 )
 from homeassistant.components.sonos.services import SonosService, SonosServiceArgument
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import EntityStateAttribute, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -53,6 +54,7 @@ from homeassistant.helpers.device_registry import (
     CONNECTION_UPNP,
     DeviceRegistry,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1957,6 +1959,41 @@ async def test_position_repoll_waits_for_event_update(
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get(entity_id)
     assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 45
+
+
+async def test_position_repoll_skipped_when_offline(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_autosetup_sonos,
+    media_event: SonosMockEvent,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test no position re-poll is scheduled if the speaker went offline."""
+    release = threading.Event()
+
+    def slow_track_info() -> dict[str, Any]:
+        release.wait(5)
+        return current_track_info
+
+    soco.get_current_track_info.side_effect = slow_track_info
+    poll_count = soco.get_current_track_info.call_count
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done()
+
+    # The speaker goes offline while the event update is in flight
+    async_dispatcher_send(hass, f"{SONOS_VANISHED}-{soco.uid}", "powered off")
+    await hass.async_block_till_done()
+    assert hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_track_info.call_count == poll_count + 1
+
+    freezer.tick(3)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soco.get_current_track_info.call_count == poll_count + 1
 
 
 async def test_position_repoll_failure(
