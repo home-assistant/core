@@ -226,9 +226,7 @@ async def test_setup_serial(
     expected_unique_id: str | None,
 ) -> None:
     """Test we can setup serial."""
-    (connection_factory, _transport, _protocol) = (
-        dsmr_connection_send_validate_fixture
-    )
+    (connection_factory, _transport, _protocol) = dsmr_connection_send_validate_fixture
     port = com_port()
 
     result = await hass.config_entries.flow.async_init(
