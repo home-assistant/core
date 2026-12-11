@@ -1,10 +1,12 @@
 """Tests for the Velux binary sensor platform."""
 
-from unittest.mock import MagicMock
+import asyncio
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pyvlx import Position
 from pyvlx.exception import PyVLXException
 
 from homeassistant.components.velux import DOMAIN
@@ -22,10 +24,45 @@ def platform() -> Platform:
     return Platform.BINARY_SENSOR
 
 
-pytestmark = pytest.mark.usefixtures("setup_integration")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_pyvlx")
+async def test_rain_sensor_first_read_does_not_block_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_window: MagicMock,
+) -> None:
+    """Test that setup finishes while the first gateway response is pending."""
+    reading_started = asyncio.Event()
+    release_reading = asyncio.Event()
+    entity_id = "binary_sensor.test_window_rain_sensor"
+
+    async def read_limitation() -> Position:
+        reading_started.set()
+        await release_reading.wait()
+        return Position(position_percent=93)
+
+    mock_window.get_limitation_min.side_effect = read_limitation
+    mock_config_entry.add_to_hass(hass)
+    try:
+        with patch(
+            "homeassistant.components.velux.PLATFORMS", [Platform.BINARY_SENSOR]
+        ):
+            async with asyncio.timeout(5):
+                assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+                await reading_started.wait()
+                await hass.async_block_till_done()
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+    finally:
+        release_reading.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "setup_integration")
 async def test_rain_sensor_state(
     hass: HomeAssistant,
     mock_window: MagicMock,
@@ -77,7 +114,7 @@ async def test_rain_sensor_state(
     assert state.state == STATE_OFF
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "setup_integration")
 async def test_rain_sensor_device_association(
     hass: HomeAssistant,
     mock_window: MagicMock,
@@ -115,7 +152,7 @@ async def test_rain_sensor_device_association(
     }
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "setup_integration")
 async def test_rain_sensor_unavailability(
     hass: HomeAssistant,
     mock_window: MagicMock,
@@ -126,6 +163,7 @@ async def test_rain_sensor_unavailability(
     test_entity_id = "binary_sensor.test_window_rain_sensor"
 
     # Entity should be available initially
+    await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get(test_entity_id)
     assert state is not None
     assert state.state != STATE_UNAVAILABLE
