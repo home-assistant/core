@@ -142,6 +142,7 @@ class LaMetricNotificationService(BaseNotificationService):
             DOMAIN,
             f"deprecated_notify_action_{self._service_name}",
             breaks_in_ha_version="2027.7.0",
+            config_entry_id=self.coordinator.config_entry.entry_id,
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key="deprecated_notify_action",
