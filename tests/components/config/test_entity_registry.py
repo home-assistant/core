@@ -234,8 +234,6 @@ async def test_list_entities(
         ),
         pytest.param(
             {
-                "entity_ids": [],
-                "device_ids": [],
                 "config_entry_ids": [],
                 "include": {},
                 "exclude": {},
@@ -250,11 +248,6 @@ async def test_list_entities(
             id="empty_filters",
         ),
         pytest.param(
-            {"entity_ids": ["light.kitchen", "sensor.power", "light.unknown"]},
-            ["light.kitchen", "sensor.power"],
-            id="entity_ids",
-        ),
-        pytest.param(
             {"include": {"domains": ["light"]}},
             ["light.kitchen", "light.bedroom", "light.disabled"],
             id="include",
@@ -263,11 +256,6 @@ async def test_list_entities(
             {"exclude": {"domains": ["light"]}},
             ["switch.fan", "sensor.power"],
             id="exclude",
-        ),
-        pytest.param(
-            {"device_ids": ["kitchen_device", "unknown_device"]},
-            ["light.kitchen", "light.disabled"],
-            id="device_ids",
         ),
         pytest.param(
             {"config_entry_ids": ["fan_entry"]},
@@ -281,24 +269,11 @@ async def test_list_entities(
         ),
         pytest.param(
             {
-                "device_ids": ["kitchen_device", "bedroom_device"],
-                "entity_ids": ["light.bedroom", "switch.fan"],
-            },
-            ["light.bedroom"],
-            id="device_ids_and_entity_ids",
-        ),
-        pytest.param(
-            {
                 "config_entry_ids": ["light_entry"],
                 "exclude": {"entities": ["light.disabled"]},
             },
             ["light.kitchen", "light.bedroom"],
             id="config_entry_ids_and_exclude",
-        ),
-        pytest.param(
-            {"device_ids": ["kitchen_device"], "config_entry_ids": ["fan_entry"]},
-            [],
-            id="device_ids_and_config_entry_ids_no_match",
         ),
     ],
 )
@@ -308,7 +283,7 @@ async def test_list_entities_with_filter(
     filter_data: dict[str, Any],
     expected_entity_ids: list[str],
 ) -> None:
-    """Test list entries limited by entity, device, config entry or entity filter."""
+    """Test list entries limited by config entry or entity filter."""
 
     class Unserializable:
         """Good luck serializing me."""
