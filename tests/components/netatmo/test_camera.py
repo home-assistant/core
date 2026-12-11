@@ -1546,11 +1546,34 @@ async def test_camera_image_raises_exception(
         "camera_id",
         "camera_entity",
         "expected_motion_detection",
+        "expected_uri",
+        "expected_file_path",
     ),
     [
-        ("NACamera", "12:34:56:00:f1:62", "camera.hall", True),
-        ("NOC", "12:34:56:10:b9:0e", "camera.front", True),
-        ("NDB", "12:34:56:10:f1:66", "camera.netatmo_doorbell", None),
+        (
+            "NACamera",
+            "12:34:56:00:f1:62",
+            "camera.hall",
+            True,
+            "http://192.168.0.123/678460a0d47e5618699fb31169e2b47d",
+            "/live/files/high/index.m3u8",
+        ),
+        (
+            "NOC",
+            "12:34:56:10:b9:0e",
+            "camera.front",
+            True,
+            "https://prodvpn-eu-6.netatmo.net/10.20.30.41/333333333333/444444444444,,",
+            "/live/files/high/index.m3u8",
+        ),
+        (
+            "NDB",
+            "12:34:56:10:f1:66",
+            "camera.netatmo_doorbell",
+            None,
+            "https://prodvpn-eu-6.netatmo.net/10.20.30.40/1111111111111/2222222222222,,",
+            "/live/files/high/index.m3u8",
+        ),
     ],
 )
 async def test_camera_initial_setup_and_images(
@@ -1561,6 +1584,8 @@ async def test_camera_initial_setup_and_images(
     camera_id: str,
     camera_entity: str,
     expected_motion_detection: bool | None,
+    expected_uri: str,
+    expected_file_path: str,
 ) -> None:
     """Test camera initial state and snapshot retrieval."""
 
@@ -1570,6 +1595,8 @@ async def test_camera_initial_setup_and_images(
         "timestamp": None,
         "attributes": {"alim_status": 2},
     }
+
+    stream_uri = expected_uri + expected_file_path
 
     async def fake_camera_post(*args: Any, **kwargs: Any):
         """Fake camera status during requesting backend data."""
@@ -1621,7 +1648,7 @@ async def test_camera_initial_setup_and_images(
         assert mock_auth.return_value.async_get_image.call_count == 1
         # Validate stream fetch works when available
         stream_source = await camera.async_get_stream_source(hass, camera_entity)
-        assert stream_source is not None
+        assert stream_source == stream_uri
 
         # Change mocked status to test image fetch failure
         mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
@@ -1677,7 +1704,7 @@ async def test_camera_initial_setup_and_images(
         assert mock_auth.return_value.async_get_image.call_count == 2
         # Validate stream fetch works when available
         stream_source = await camera.async_get_stream_source(hass, camera_entity)
-        assert stream_source is not None
+        assert stream_source == stream_uri
 
 
 @pytest.mark.parametrize(
