@@ -75,8 +75,7 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     assert state.state == "1.0"
     assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
     assert {
-        entity.entity_id: entity.name
-        for entity in hass.states.async_all("sensor")
+        entity.entity_id: entity.name for entity in hass.states.async_all("sensor")
     } == {
         "sensor.google_wifi_current_version": "Google Wifi Current version",
         "sensor.google_wifi_last_restart": "Google Wifi Last restart",
