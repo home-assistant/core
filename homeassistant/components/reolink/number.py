@@ -21,7 +21,6 @@ from .entity import (
     ReolinkChannelEntityDescription,
     ReolinkChimeCoordinatorEntity,
     ReolinkChimeEntityDescription,
-    ReolinkEntityDescription,
     ReolinkHostChimeCoordinatorEntity,
     ReolinkHostCoordinatorEntity,
     ReolinkHostEntityDescription,
@@ -34,7 +33,7 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkNumberEntityDescription(
     NumberEntityDescription,
-    ReolinkEntityDescription,
+    ReolinkChannelEntityDescription,
 ):
     """A class that describes number entities for a camera channel."""
 
@@ -42,7 +41,6 @@ class ReolinkNumberEntityDescription(
     get_min_value: Callable[[Host, int, int | None], float] | None = None
     method: Callable[[Host, int, int | None, float], Any]
     mode: NumberMode = NumberMode.AUTO
-    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
     value: Callable[[Host, int, int | None], float | None]
 
 
