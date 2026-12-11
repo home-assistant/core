@@ -212,6 +212,19 @@ class MyEntity(CoordinatorEntity, RedirectEntity):
         ),
         pytest.param(
             """
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+class MyEntity(CoordinatorEntity):
+    def __init__(self, primary: MyCoordinator, secondary: MyCoordinator) -> None:
+        super().__init__(primary)
+        self.coordinator = secondary
+        self._primary = primary
+""",
+            _MODULE,
+            id="coordinator_reassigned",
+        ),
+        pytest.param(
+            """
 class MyEntity:
     def __init__(self, coordinator: MyCoordinator) -> None:
         self._coordinator = coordinator

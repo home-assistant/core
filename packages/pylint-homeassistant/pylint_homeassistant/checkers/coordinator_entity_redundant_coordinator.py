@@ -13,8 +13,9 @@ Assigning something derived from it (``coordinator.data``), a second
 coordinator that doesn't reach ``BaseCoordinatorEntity``, or a parameter that
 is assigned again in ``__init__`` is not flagged. Entities whose MRO can't be
 worked out, and ``__init__`` methods with more than one parent ``__init__``
-call or with ``super(...)`` arguments, are skipped. Assignments before the
-parent ``__init__`` call are not flagged, as the call may read them.
+call or with ``super(...)`` arguments, are skipped, and so are ``__init__``
+methods that set ``self.coordinator`` to something else. Assignments before
+the parent ``__init__`` call are not flagged, as the call may read them.
 
 ``W7471`` (``home-assistant-coordinator-entity-redundant-coordinator``)
 """
@@ -164,6 +165,22 @@ def _coordinator_param(
     return None
 
 
+def _replaces_coordinator(assign: nodes.AssignAttr, param: str) -> bool:
+    """Return True if *assign* sets ``self.coordinator`` to another value."""
+    match assign:
+        case nodes.AssignAttr(attrname="coordinator", expr=nodes.Name(name="self")):
+            match assign.parent:
+                case (
+                    nodes.Assign(value=nodes.Name(name=value))
+                    | nodes.AnnAssign(value=nodes.Name(name=value))
+                ) if value == param:
+                    return False
+                case nodes.AnnAssign(value=None):
+                    return False
+            return True
+    return False
+
+
 class CoordinatorEntityRedundantCoordinatorChecker(BaseChecker):
     """Checker for coordinator entities that store their coordinator twice."""
 
@@ -209,10 +226,13 @@ class CoordinatorEntityRedundantCoordinatorChecker(BaseChecker):
         ) is None:
             return
         parent_call_end = parent[0].tolineno
+        assigns = list(
+            init.nodes_of_class(nodes.AssignAttr, skip_klass=nodes.FunctionDef)
+        )
+        if any(_replaces_coordinator(assign, param) for assign in assigns):
+            return
 
-        for assign in init.nodes_of_class(
-            nodes.AssignAttr, skip_klass=nodes.FunctionDef
-        ):
+        for assign in assigns:
             match assign:
                 # Before the parent call, the assignment may still be needed
                 case nodes.AssignAttr(
