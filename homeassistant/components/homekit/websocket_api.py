@@ -465,7 +465,9 @@ def ws_rules_preview(
     preview = manager.async_preview(entry_id, msg["rules"])
     connection.send_result(
         msg["id"],
-        _preview_result(preview, manager.rules_preview_token(entry_id, preview)),
+        _preview_result(
+            preview, manager.rules_preview_token(entry_id, msg["rules"], preview)
+        ),
     )
 
 
