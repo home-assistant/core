@@ -1761,47 +1761,44 @@ def _accessory_of(entry: MockConfigEntry, entity_id: str) -> tuple[str, str]:
             {},
             {"light.kitchen": {CONF_NAME: "Ceiling"}},
             {},
-            {
-                "First": ("light.kitchen", "Light", "kitchen"),
-                "Second": ("light.kitchen", "Light", "Ceiling"),
-                "Accessory": ("media_player.tv", "TelevisionMediaPlayer", "tv"),
-            },
+            [
+                ("First", "light.kitchen", "Light", "kitchen"),
+                ("Second", "light.kitchen", "Light", "Ceiling"),
+                ("Accessory", "media_player.tv", "TelevisionMediaPlayer", "tv"),
+            ],
             id="options_on_one_bridge",
         ),
         pytest.param(
             {"light.kitchen": {CONF_NAME: "Kitchen lamp"}},
             {"light.kitchen": {CONF_NAME: "Ceiling"}},
             {},
-            {
-                "First": ("light.kitchen", "Light", "Kitchen lamp"),
-                "Second": ("light.kitchen", "Light", "Ceiling"),
-                "Accessory": ("media_player.tv", "TelevisionMediaPlayer", "tv"),
-            },
+            [
+                ("First", "light.kitchen", "Light", "Kitchen lamp"),
+                ("Second", "light.kitchen", "Light", "Ceiling"),
+                ("Accessory", "media_player.tv", "TelevisionMediaPlayer", "tv"),
+            ],
             id="different_names",
         ),
         pytest.param(
             {"switch.fountain": {CONF_NAME: "Fountain"}},
             {"switch.fountain": {"type": "valve"}},
             {},
-            {
-                "First": ("switch.fountain", "Switch", "Fountain"),
-                "Second": ("switch.fountain", "ValveSwitch", "fountain"),
-                "Accessory": ("media_player.tv", "TelevisionMediaPlayer", "tv"),
-            },
+            [
+                ("First", "switch.fountain", "Switch", "Fountain"),
+                ("Second", "switch.fountain", "ValveSwitch", "fountain"),
+                ("Accessory", "media_player.tv", "TelevisionMediaPlayer", "tv"),
+            ],
             id="name_on_one_type_on_other",
         ),
         pytest.param(
             {},
             {},
             {"media_player.tv": {CONF_NAME: "Television"}},
-            {
-                "First": ("media_player.tv", "TelevisionMediaPlayer", "tv"),
-                "Accessory": (
-                    "media_player.tv",
-                    "TelevisionMediaPlayer",
-                    "Television",
-                ),
-            },
+            [
+                ("First", "media_player.tv", "TelevisionMediaPlayer", "tv"),
+                ("Second", "media_player.tv", "TelevisionMediaPlayer", "tv"),
+                ("Accessory", "media_player.tv", "TelevisionMediaPlayer", "Television"),
+            ],
             id="accessory_keeps_its_options",
         ),
     ],
@@ -1813,7 +1810,7 @@ async def test_entity_options_stay_per_bridge(
     first_config: dict[str, Any],
     second_config: dict[str, Any],
     accessory_config: dict[str, Any],
-    expected: dict[str, tuple[str, str, str]],
+    expected: list[tuple[str, str, str, str]],
 ) -> None:
     """Test each bridge keeps showing an entity it shares as it did in legacy HomeKit.
 
@@ -1835,8 +1832,10 @@ async def test_entity_options_stay_per_bridge(
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
 
-    for title, (entity_id, accessory_type, name) in expected.items():
-        assert _accessory_of(entries[title], entity_id) == (accessory_type, name)
+    assert [
+        (title, entity_id, *_accessory_of(entries[title], entity_id))
+        for title, entity_id, _, _ in expected
+    ] == expected
 
 
 ENTITY_CONFIG = {
@@ -2398,6 +2397,34 @@ async def test_camera_loading_before_the_start_joins_its_bridge(
 
     assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen", "camera.garden"}
     assert _homekit_issues(issue_registry) == []
+
+
+async def test_named_tv_unknown_at_the_upgrade_joins_the_bridge(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a TV the filter names joins its bridge, which left out accessory mode, if unknown at the upgrade.
+
+    With no state or registry entry, nothing tells it from a speaker, which has
+    to stay on the bridge, so it stays an exception there.
+    """
+    hass.states.async_set("light.kitchen", "on")
+    bridge = _legacy_bridge(
+        "Bridge",
+        21063,
+        {CONF_INCLUDE_ENTITIES: ["light.kitchen", "media_player.tv"]},
+        exclude_accessory_mode=True,
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+
+    hass.states.async_set("media_player.tv", "on", TV)
+    await async_reconcile(hass, freezer)
+
+    assert bridged_entities(hass, bridge.entry_id) == {
+        "light.kitchen",
+        "media_player.tv",
+    }
 
 
 async def test_entity_without_unique_id_missing_at_the_upgrade_is_removed(
