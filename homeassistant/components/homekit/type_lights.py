@@ -471,6 +471,8 @@ class Light(HomeAccessory):
             )
             return
 
+        # The white channel tuples below already carry the brightness.
+        brightness_in_colour = False
         # Handle white channels
         if CHAR_COLOR_TEMPERATURE in char_values:
             temp = char_values[CHAR_COLOR_TEMPERATURE]
@@ -479,7 +481,18 @@ class Light(HomeAccessory):
                 ((brightness_pct or self.char_brightness.value) * 255) / 100
             )
             if (rgb := self._warm_rgb_color(temp)) is not None:
-                params[LightServiceArgument.RGB_COLOR] = rgb
+                # The light helper converts rgb_color to RGBW/RGBWW by moving
+                # the common part into the white channels, which would light
+                # the white LEDs. Send the calibrated colour on the colour
+                # channels only, when the light has no RGB mode of its own.
+                if ColorMode.RGB in self.color_modes:
+                    params[LightServiceArgument.RGB_COLOR] = rgb
+                elif self.rgbww_supported:
+                    params[LightServiceArgument.RGBWW_COLOR] = (*rgb, 0, 0)
+                elif self.rgbw_supported:
+                    params[LightServiceArgument.RGBW_COLOR] = (*rgb, 0)
+                else:
+                    params[LightServiceArgument.RGB_COLOR] = rgb
             elif self.color_temp_supported:
                 params[LightServiceArgument.COLOR_TEMP_KELVIN] = (
                     color_temperature_mired_to_kelvin(temp)
@@ -491,8 +504,10 @@ class Light(HomeAccessory):
                     color_temperature_mired_to_kelvin(self._entity_max_mireds),
                     color_temperature_mired_to_kelvin(self._entity_min_mireds),
                 )
+                brightness_in_colour = True
             elif self.rgbw_supported:
                 params[LightServiceArgument.RGBW_COLOR] = (*(0,) * 3, bright_val)
+                brightness_in_colour = True
             elif self.white_supported:
                 params[LightServiceArgument.WHITE] = bright_val
 
@@ -505,11 +520,7 @@ class Light(HomeAccessory):
             events.append(f"set color at {hue_sat}")
             params[LightServiceArgument.HS_COLOR] = hue_sat
 
-        if (
-            brightness_pct
-            and LightServiceArgument.RGBWW_COLOR not in params
-            and LightServiceArgument.RGBW_COLOR not in params
-        ):
+        if brightness_pct and not brightness_in_colour:
             params[LightServiceArgument.BRIGHTNESS_PCT] = brightness_pct
 
         _LOGGER.debug(

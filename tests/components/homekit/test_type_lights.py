@@ -2440,3 +2440,76 @@ async def test_light_without_colour_ignores_the_warm_colour(
 
     assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 2000
     assert LightServiceArgument.RGB_COLOR not in call_turn_on[0].data
+
+
+@pytest.mark.parametrize(
+    ("color_modes", "color_key", "expected_colour"),
+    [
+        pytest.param(
+            [ColorMode.RGBWW],
+            LightServiceArgument.RGBWW_COLOR,
+            (255, 124, 7, 0, 0),
+            id="rgbww",
+        ),
+        pytest.param(
+            [ColorMode.COLOR_TEMP, ColorMode.RGBW],
+            LightServiceArgument.RGBW_COLOR,
+            (255, 124, 7, 0),
+            id="rgbw",
+        ),
+        pytest.param(
+            [ColorMode.COLOR_TEMP, ColorMode.RGB],
+            LightServiceArgument.RGB_COLOR,
+            (255, 124, 7),
+            id="rgb",
+        ),
+    ],
+)
+async def test_warm_colour_is_sent_in_the_native_channels_of_the_light(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    color_modes: list[ColorMode],
+    color_key: str,
+    expected_colour: tuple[int, ...],
+) -> None:
+    """The calibrated colour keeps the white channels off and the brightness."""
+    entity_id = "light.demo"
+    hass.states.async_set(
+        entity_id,
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: color_modes,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 6500,
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    await hass.async_block_till_done()
+    config = {CONF_RGB_BELOW_KELVIN: 2700, CONF_WARM_RGB_COLOR: (255, 124, 7)}
+    acc = Light(hass, hk_driver, "Light", entity_id, 1, config)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: acc.char_color_temp.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: 500,
+                },
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: acc.char_brightness.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: 60,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+
+    assert call_turn_on[-1].data[color_key] == expected_colour
+    assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 60
