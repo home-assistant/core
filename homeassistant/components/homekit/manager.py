@@ -90,6 +90,7 @@ from .models import (
     entry_config,
     entry_is_accessory,
     loaded_entry_data,
+    running_entry_data,
 )
 from .repairs import (
     async_create_new_bridge_issue,
@@ -558,13 +559,7 @@ class AppleHomeManager:
         # Setups from before Apple Home can pair one more than once
         return [
             *self.bridges_sharing(entity_id),
-            *(
-                entry.entry_id
-                for entry in self.hass.config_entries.async_entries(
-                    DOMAIN, include_ignore=False
-                )
-                if entry_is_accessory(entry) and accessory_entity_id(entry) == entity_id
-            ),
+            *(entry.entry_id for entry in self.accessory_entries_of(entity_id)),
         ]
 
     @callback
@@ -601,9 +596,9 @@ class AppleHomeManager:
                         changed = True
                 continue
             # The ones sharing it agree, so theirs are the options
-            if used and used[0]:
+            if used[0]:
                 data.entity_config[entity_id] = used[0]
-            elif used:
+            else:
                 data.entity_config.pop(entity_id, None)
             for own in overrides.values():
                 own.pop(entity_id, None)
@@ -630,9 +625,9 @@ class AppleHomeManager:
             data.entity_config.pop(entity_id, None)
         for overrides in data.entity_config_overrides.values():
             overrides.pop(entity_id, None)
-        self._async_settle_option_conflicts()
         self._store.async_schedule_save()
         await self.async_push_entity_config()
+        # Settles the conflicts too
         self._async_update_issues()
         self.async_notify()
 
@@ -943,17 +938,8 @@ class AppleHomeManager:
 
     def capacity(self, entry_id: str) -> int:
         """Return how many entities fit on a bridge."""
-        if entry := self.hass.config_entries.async_get_entry(entry_id):
-            dev_reg = dr.async_get(self.hass)
-            # The bridge itself and each device with triggers take a slot; the
-            # bridge skips devices that are gone, and child devices
-            devices = [
-                device_id
-                for device_id in entry_config(entry).get(CONF_DEVICES, [])
-                if dev_reg.async_get(device_id, include_child_devices=False)
-            ]
-            return MAX_DEVICES - 1 - len(devices)
-        return MAX_DEVICES - 1
+        # The bridge itself and each device with triggers take a slot
+        return MAX_DEVICES - 1 - len(self.trigger_devices(entry_id))
 
     def bridges_sharing(self, entity_id: str) -> list[str]:
         """Return the bridges an entity is on."""
@@ -1164,8 +1150,7 @@ class AppleHomeManager:
         Only a running one knows whether it is paired.
         """
         return (
-            (entry_data := loaded_entry_data(self.hass, entry_id)) is not None
-            and entry_data.homekit.status == STATUS_RUNNING
+            (entry_data := running_entry_data(self.hass, entry_id)) is not None
             and (driver := entry_data.homekit.driver) is not None
             and not driver.state.paired
         )
@@ -1378,9 +1363,7 @@ class AppleHomeManager:
 
         @callback
         def _check(*_args: Any) -> None:
-            if (
-                entry_data := loaded_entry_data(self.hass, entry_id)
-            ) and entry_data.homekit.status == STATUS_RUNNING:
+            if running_entry_data(self.hass, entry_id):
                 running.set()
 
         unsubs = [

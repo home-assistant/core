@@ -21,10 +21,9 @@ from .const import (
     DOMAIN,
     FIRST_BRIDGE_NAME,
     MANAGEMENT_AUTO,
-    STATUS_RUNNING,
     TYPE_THERMOSTAT,
 )
-from .models import entry_config, entry_is_accessory, loaded_entry_data
+from .models import entry_config, entry_is_accessory, running_entry_data
 from .repairs import async_rename_new_bridge_issue
 from .rules import Preview, Rules, async_merge_exceptions
 from .util import with_yaml_identity
@@ -181,8 +180,7 @@ def _plan_consolidation(manager: AppleHomeManager, extra: int) -> Consolidation:
         and (entry := manager.hass.config_entries.async_get_entry(entry_id))
         and entry.disabled_by is None
         and CONF_RULES in entry.options
-        and (entry_data := loaded_entry_data(manager.hass, entry_id)) is not None
-        and entry_data.homekit.status == STATUS_RUNNING
+        and running_entry_data(manager.hass, entry_id) is not None
     ]
     return plan_consolidation(
         data.bridges,
@@ -203,7 +201,7 @@ def _plan_take_over(manager: AppleHomeManager) -> tuple[Rules, Consolidation]:
 
 
 def _main_bridge_names(
-    manager: AppleHomeManager, going: Collection[str] = ()
+    manager: AppleHomeManager, going: Collection[str]
 ) -> dict[str, str]:
     """Return the names that give the main bridge Home Assistant's name.
 
