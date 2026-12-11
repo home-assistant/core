@@ -17,6 +17,11 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 ROOM_SETPOINT = "number.aerosmart_room_temperature_setpoint"
 HOT_WATER_SETPOINT = "number.aerosmart_domestic_hot_water_temperature_setpoint"
+PARTY_DURATION = "number.aerosmart_party_duration"
+HEATING_BOOST_DURATION = "number.aerosmart_heating_boost_duration"
+HEATING_BOOST_TEMPERATURE_INCREASE = (
+    "number.aerosmart_heating_boost_temperature_increase"
+)
 
 
 async def test_number_entities_and_writes(
@@ -101,6 +106,57 @@ async def test_fahrenheit_write_is_normalized_to_register_precision(
     state = hass.states.get(ROOM_SETPOINT)
     assert state is not None
     assert state.state == "70.0"
+
+
+async def test_boost_setting_entities_and_writes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit_ventilation: MockModbusUnit,
+) -> None:
+    """Test boost setting states and confirmed writes."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    party_duration = hass.states.get(PARTY_DURATION)
+    heating_boost_duration = hass.states.get(HEATING_BOOST_DURATION)
+    heating_boost_temperature_increase = hass.states.get(
+        HEATING_BOOST_TEMPERATURE_INCREASE
+    )
+    assert party_duration is not None
+    assert party_duration.state == "120.0"
+    assert heating_boost_duration is not None
+    assert heating_boost_duration.state == "60.0"
+    assert heating_boost_temperature_increase is not None
+    assert heating_boost_temperature_increase.state == "1.0"
+
+    for entity_id, value in (
+        (PARTY_DURATION, 90),
+        (HEATING_BOOST_DURATION, 120),
+        (HEATING_BOOST_TEMPERATURE_INCREASE, 1.2),
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, "value": value},
+            blocking=True,
+        )
+
+    assert [
+        mock_modbus_unit_ventilation.holding[address]
+        for address in (5038, 5039, 5494, 5495, 5496, 5497)
+    ] == [0, 5400, 0, 7200, 0, 1200]
+    party_duration = hass.states.get(PARTY_DURATION)
+    heating_boost_duration = hass.states.get(HEATING_BOOST_DURATION)
+    heating_boost_temperature_increase = hass.states.get(
+        HEATING_BOOST_TEMPERATURE_INCREASE
+    )
+    assert party_duration is not None
+    assert party_duration.state == "90.0"
+    assert heating_boost_duration is not None
+    assert heating_boost_duration.state == "120.0"
+    assert heating_boost_temperature_increase is not None
+    assert heating_boost_temperature_increase.state == "1.2"
 
 
 async def test_number_write_error_is_translated(
