@@ -129,6 +129,7 @@ def ws_get_prefs(
         probatio.Optional("device_consumption"): [DEVICE_CONSUMPTION_SCHEMA],
         probatio.Optional("device_consumption_water"): [DEVICE_CONSUMPTION_SCHEMA],
         probatio.Optional("device_consumption_gas"): [DEVICE_CONSUMPTION_SCHEMA],
+        probatio.Optional("device_consumption_heat"): [DEVICE_CONSUMPTION_SCHEMA],
         probatio.Optional("fixed_costs"): FIXED_COSTS_SCHEMA,
     }
 )

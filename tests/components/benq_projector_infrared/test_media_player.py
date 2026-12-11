@@ -22,9 +22,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.infrared import InfraredReceivedSignal
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -129,8 +129,8 @@ async def test_media_player_select_source(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == source
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "hdmi_1",
         "hdmi_2",
         "pc_1",
@@ -226,7 +226,7 @@ async def test_initial_state_unknown_when_no_restore(hass: HomeAssistant) -> Non
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
 
 
 @pytest.mark.parametrize(
@@ -265,7 +265,7 @@ async def test_restores_state_and_source(
     )
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "hdmi_2"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi_2"
 
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity", "mock_benq_to_command")
@@ -528,13 +528,13 @@ async def test_receiver_source_codes_update_source(
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "hdmi_2"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi_2"
 
     _receive(mock_infrared_receiver_entity, 0x04)
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert ATTR_INPUT_SOURCE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in state.attributes
 
     # Receiving only updates the state; nothing is sent back.
     assert mock_infrared_emitter_entity.send_command_calls == [
@@ -581,7 +581,7 @@ async def test_receiver_ignores_other_signals(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
     receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
     assert receiver_state is not None
     assert receiver_state.state == expected_receiver_state
@@ -644,7 +644,7 @@ async def test_commands_refused_while_warming_up(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.ON
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -768,7 +768,7 @@ async def test_receiver_ignored_while_warming_up(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.ON
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
     receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
     assert receiver_state is not None
     assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
@@ -779,7 +779,7 @@ async def test_receiver_ignored_while_warming_up(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "hdmi_1"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi_1"
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])

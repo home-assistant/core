@@ -23,7 +23,7 @@ from homeassistant.components.fan import (
     FanServiceArgument,
     NotValidPresetModeError,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, TargetKey
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -211,7 +211,10 @@ async def test_turn_on_fan_preset_mode(hass: HomeAssistant) -> None:
     assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_MODE_BREEZE
     ]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & FanEntityFeature.PRESET_MODE
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & FanEntityFeature.PRESET_MODE
+    )
 
     with patch_bond_action() as mock_set_preset_mode, patch_bond_device_state():
         await turn_fan_on(hass, "fan.name_1", preset_mode=PRESET_MODE_BREEZE)

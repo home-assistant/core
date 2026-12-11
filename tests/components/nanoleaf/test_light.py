@@ -20,9 +20,9 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -74,7 +74,9 @@ async def test_turning_on_or_off_writes_state(
     """Test turning on or off the light writes the state."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("light.nanoleaf").attributes[ATTR_EFFECT_LIST] == [
+    assert hass.states.get("light.nanoleaf").attributes[
+        LightEntityCapabilityAttribute.EFFECT_LIST
+    ] == [
         "Rainbow",
         "Sunset",
         "Nemo",
@@ -90,7 +92,9 @@ async def test_turning_on_or_off_writes_state(
         },
         blocking=True,
     )
-    assert hass.states.get("light.nanoleaf").attributes[ATTR_EFFECT_LIST] == [
+    assert hass.states.get("light.nanoleaf").attributes[
+        LightEntityCapabilityAttribute.EFFECT_LIST
+    ] == [
         "Rainbow",
         "Sunset",
         "Nemo",
@@ -121,7 +125,7 @@ async def test_effect(
 
     state = hass.states.get("light.nanoleaf")
     assert state is not None
-    assert state.attributes.get(ATTR_EFFECT) == expected_effect
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == expected_effect
 
 
 async def _call(hass: HomeAssistant, service: str, **data: object) -> None:
@@ -251,7 +255,9 @@ async def test_effect_list_includes_emersion_modes(
 
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("light.nanoleaf").attributes[ATTR_EFFECT_LIST] == [
+    assert hass.states.get("light.nanoleaf").attributes[
+        LightEntityCapabilityAttribute.EFFECT_LIST
+    ] == [
         "Rainbow",
         "Sunset",
         "Nemo",
@@ -270,7 +276,9 @@ async def test_effect_list_does_not_duplicate_effect_named_like_a_mode(
 
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("light.nanoleaf").attributes[ATTR_EFFECT_LIST] == [
+    assert hass.states.get("light.nanoleaf").attributes[
+        LightEntityCapabilityAttribute.EFFECT_LIST
+    ] == [
         "Rainbow",
         "2D",
         "1D",
@@ -300,7 +308,7 @@ async def test_effect_reports_active_emersion_mode(
 
     state = hass.states.get("light.nanoleaf")
     assert state is not None
-    assert state.attributes.get(ATTR_EFFECT) == expected_effect
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == expected_effect
 
 
 async def test_turn_on_emersion_mode(
