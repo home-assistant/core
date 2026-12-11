@@ -10,5 +10,5 @@
   "integration_type": "hub",
   "iot_class": "local_push",
   "loggers": ["dsmr_parser"],
-  "requirements": ["dsmr-parser==1.11.1"]
+  "requirements": ["dsmr-parser==1.12.0"]
 }

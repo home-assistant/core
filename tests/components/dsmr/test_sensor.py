@@ -12,24 +12,34 @@ from decimal import Decimal
 from itertools import chain, repeat
 from unittest.mock import DEFAULT, MagicMock
 
-from dsmr_parser import obis_references
+from dsmr_parser import obis_references, telegram_specifications
 from dsmr_parser.obis_references import (
     BELGIUM_CURRENT_AVERAGE_DEMAND,
     BELGIUM_MAXIMUM_DEMAND_13_MONTHS,
     BELGIUM_MAXIMUM_DEMAND_MONTH,
     CURRENT_ELECTRICITY_USAGE,
     ELECTRICITY_ACTIVE_TARIFF,
+    ELECTRICITY_DELIVERED_TARIFF_1,
+    ELECTRICITY_DELIVERED_TARIFF_2,
+    ELECTRICITY_DELIVERED_TARIFF_3,
+    ELECTRICITY_DELIVERED_TARIFF_4,
     ELECTRICITY_EXPORTED_TOTAL,
     ELECTRICITY_IMPORTED_TOTAL,
     ELECTRICITY_USED_TARIFF_1,
+    ELECTRICITY_USED_TARIFF_2,
+    ELECTRICITY_USED_TARIFF_3,
+    ELECTRICITY_USED_TARIFF_4,
     GAS_METER_READING,
     HOURLY_GAS_METER_READING,
+    INSTANTANEOUS_CURRENT_L1,
+    INSTANTANEOUS_VOLTAGE_L1,
     MBUS_DEVICE_TYPE,
     MBUS_EQUIPMENT_IDENTIFIER,
     MBUS_METER_READING,
     VOLTAGE_SWELL_L2_COUNT,
 )
 from dsmr_parser.objects import CosemObject, MBusObject, MBusObjectPeak, Telegram
+from dsmr_parser.parsers import TelegramParser
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, patch, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -39,6 +49,8 @@ from homeassistant.components.dsmr.sensor import (
     SENSORS_MBUS_DEVICE_TYPE,
     DSMRBelgiumDemandHistory,
     DSMREntity,
+    device_class_and_uom,
+    is_supported_description,
 )
 from homeassistant.components.sensor import (
     DATA_COMPONENT as SENSOR_DATA_COMPONENT,
@@ -82,7 +94,7 @@ async def test_default_setup(
     telegram.add(
         CURRENT_ELECTRICITY_USAGE,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal("0.0"), "unit": UnitOfPower.WATT}],
         ),
         "CURRENT_ELECTRICITY_USAGE",
@@ -532,7 +544,7 @@ async def test_luxembourg_meter(
     telegram.add(
         ELECTRICITY_IMPORTED_TOTAL,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal("123.456"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
         ),
         "ELECTRICITY_IMPORTED_TOTAL",
@@ -2023,3 +2035,206 @@ async def test_belgian_history_sensor_integration(
     assert state is not None
     assert state.state == STATE_UNKNOWN
     assert state.attributes["monthly_peaks"] == []
+
+
+def test_eso_lt_sensor_mappings() -> None:
+    """Test ESO LT energy, power, voltage, current and tariff sensor mappings."""
+    telegram = Telegram()
+    telegram.add(
+        ELECTRICITY_IMPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal(7926), "unit": "kWh"}],
+        ),
+        "ELECTRICITY_IMPORTED_TOTAL",
+    )
+    telegram.add(
+        CURRENT_ELECTRICITY_USAGE,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("0.145"), "unit": "kW"}],
+        ),
+        "CURRENT_ELECTRICITY_USAGE",
+    )
+    telegram.add(
+        INSTANTANEOUS_VOLTAGE_L1,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("243.0"), "unit": "V"}],
+        ),
+        "INSTANTANEOUS_VOLTAGE_L1",
+    )
+    telegram.add(
+        INSTANTANEOUS_CURRENT_L1,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal(1), "unit": "A"}],
+        ),
+        "INSTANTANEOUS_CURRENT_L1",
+    )
+    telegram.add(
+        ELECTRICITY_DELIVERED_TARIFF_4,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal(0), "unit": "kWh"}],
+        ),
+        "ELECTRICITY_DELIVERED_TARIFF_4",
+    )
+
+    descriptions = {description.obis_reference: description for description in SENSORS}
+    for obis_name in (
+        "ELECTRICITY_IMPORTED_TOTAL",
+        "CURRENT_ELECTRICITY_USAGE",
+        "INSTANTANEOUS_VOLTAGE_L1",
+        "INSTANTANEOUS_CURRENT_L1",
+        "ELECTRICITY_DELIVERED_TARIFF_4",
+    ):
+        description = descriptions[obis_name]
+        assert is_supported_description(telegram, description, "5ESOLT")
+        assert (
+            device_class_and_uom(telegram, description)[1]
+            == getattr(telegram, obis_name).unit
+        )
+
+
+async def test_eso_lt_meter(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Test ESO energy totals and all tariff registers create the expected entities."""
+    (connection_factory, _transport, _protocol) = dsmr_connection_fixture
+
+    entry = MockConfigEntry(
+        domain="dsmr",
+        unique_id="/dev/ttyUSB0",
+        data={
+            "port": "/dev/ttyUSB0",
+            "dsmr_version": "5ESOLT",
+            "serial_id": "1234",
+        },
+        options={"time_between_update": 0},
+    )
+
+    readings = (
+        (
+            ELECTRICITY_IMPORTED_TOTAL,
+            "ELECTRICITY_IMPORTED_TOTAL",
+            "7926",
+            "electricity_imported_total",
+        ),
+        (
+            ELECTRICITY_EXPORTED_TOTAL,
+            "ELECTRICITY_EXPORTED_TOTAL",
+            "20183",
+            "electricity_exported_total",
+        ),
+        (
+            ELECTRICITY_USED_TARIFF_1,
+            "ELECTRICITY_USED_TARIFF_1",
+            "100",
+            "electricity_used_tariff_1",
+        ),
+        (
+            ELECTRICITY_USED_TARIFF_2,
+            "ELECTRICITY_USED_TARIFF_2",
+            "200",
+            "electricity_used_tariff_2",
+        ),
+        (
+            ELECTRICITY_USED_TARIFF_3,
+            "ELECTRICITY_USED_TARIFF_3",
+            "300",
+            "electricity_used_tariff_3",
+        ),
+        (
+            ELECTRICITY_USED_TARIFF_4,
+            "ELECTRICITY_USED_TARIFF_4",
+            "400",
+            "electricity_used_tariff_4",
+        ),
+        (
+            ELECTRICITY_DELIVERED_TARIFF_1,
+            "ELECTRICITY_DELIVERED_TARIFF_1",
+            "10",
+            "electricity_delivered_tariff_1",
+        ),
+        (
+            ELECTRICITY_DELIVERED_TARIFF_2,
+            "ELECTRICITY_DELIVERED_TARIFF_2",
+            "20",
+            "electricity_delivered_tariff_2",
+        ),
+        (
+            ELECTRICITY_DELIVERED_TARIFF_3,
+            "ELECTRICITY_DELIVERED_TARIFF_3",
+            "30",
+            "electricity_delivered_tariff_3",
+        ),
+        (
+            ELECTRICITY_DELIVERED_TARIFF_4,
+            "ELECTRICITY_DELIVERED_TARIFF_4",
+            "40",
+            "electricity_delivered_tariff_4",
+        ),
+    )
+    telegram = Telegram()
+    for obis_reference, obis_name, value, _entity_key in readings:
+        telegram.add(
+            obis_reference,
+            CosemObject(
+                (1, 0),
+                [{"value": Decimal(value), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+            ),
+            obis_name,
+        )
+
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    telegram_callback = connection_factory.call_args_list[0][0][2]
+    telegram_callback(telegram)
+    await hass.async_block_till_done()
+
+    for _obis_reference, _obis_name, value, entity_key in readings:
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert Decimal(state.state) == Decimal(value)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor", "dsmr", "1234_electricity_active_tariff"
+        )
+        is None
+    )
+
+def test_parse_eso_lt_telegram() -> None:
+    """Test parsing a representative Lithuanian ESO telegram."""
+    telegram_text = (
+        "/ESO5\\253880853_A\r\n"
+        "\r\n"
+        "0-0:1.0.0(250712193949S)\r\n"
+        "1-0:1.8.0(007926.000*kWh)\r\n"
+        "1-0:2.8.0(020183.680*kWh)\r\n"
+        "1-0:1.7.0(00.145*kW)\r\n"
+        "1-0:32.7.0(243.0*V)\r\n"
+        "1-0:31.7.0(001*A)\r\n"
+        "0-0:96.1.1(53414731303030303030303030303031)\r\n"
+    )
+    telegram_text += "!"
+    telegram_text += f"{TelegramParser.crc16(telegram_text):04X}\r\n"
+
+    telegram = TelegramParser(telegram_specifications.V5_ESO_LT).parse(
+        telegram_text, throw_ex=True
+    )
+
+    assert telegram.ELECTRICITY_IMPORTED_TOTAL.value == Decimal(7926)
+    assert telegram.ELECTRICITY_EXPORTED_TOTAL.value == Decimal("20183.680")
+    assert telegram.CURRENT_ELECTRICITY_USAGE.value == Decimal("0.145")
+    assert telegram.INSTANTANEOUS_VOLTAGE_L1.value == Decimal("243.0")
+    assert telegram.INSTANTANEOUS_CURRENT_L1.value == 1
