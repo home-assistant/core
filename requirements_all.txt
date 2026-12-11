@@ -3214,7 +3214,7 @@ smart-meter-texas==0.6.0
 snapcast==2.3.8
 
 # homeassistant.components.sonos
-soco==0.32.6
+soco==0.33.0
 
 # homeassistant.components.sofar
 sofar-modbus==0.32.0
