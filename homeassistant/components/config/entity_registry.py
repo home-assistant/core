@@ -242,7 +242,8 @@ def websocket_subscribe_entries(
         )
         connection.send_event(msg_id, _entries(ids))
 
-    # Never await between the first event and listening, or changes are missed
+    # Keep this synchronous: the listener is registered before the first event
+    # is built, so no change is missed or reordered
     connection.subscriptions[msg_id] = hass.bus.async_listen(
         er.EVENT_ENTITY_REGISTRY_UPDATED, _forward_changes, event_filter=_is_watched
     )
