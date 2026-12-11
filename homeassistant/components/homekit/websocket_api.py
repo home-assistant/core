@@ -17,7 +17,6 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
-    STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
@@ -27,19 +26,11 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     BRIDGE_NAME,
-    CAMERA_MODE_SECURE_VIDEO,
     CONF_ADVERTISE_IP,
-    CONF_CAMERA_MODE,
-    CONF_FEATURE_LIST,
-    CONF_LINKED_MOTION_SENSOR,
-    CONF_UNIQUE_LINKED_SENSORS,
-    CONF_VIDEO_CODEC,
     DATA_MANAGER,
     DEFAULT_PORT,
     DEFAULT_SHARED_DOMAINS,
-    DEFAULT_VIDEO_CODEC,
     DOMAIN,
-    ERR_OPTION_CONFLICT,
     ERR_PAUSED,
     MANAGEMENT_AUTO,
     MANAGEMENT_MANUAL,
@@ -48,17 +39,8 @@ from .const import (
     STATUS_READY,
     STATUS_RUNNING,
     STATUS_WAIT,
-    VIDEO_CODEC_COPY,
     Unmatched,
 )
-from .entity_options import (
-    entity_option_defaults,
-    entity_option_fields,
-    from_form,
-    to_form,
-    uses_feature_list,
-)
-from .linked_sensors import async_detect_linked_sensors
 from .manager import AppleHomeManager, accessory_entity_id
 from .models import (
     ChangeNotApplied,
@@ -78,7 +60,6 @@ from .rules import (
 from .util import (
     async_get_trigger_devices,
     async_port_is_available,
-    get_media_player_features,
     mdns_name,
     state_needs_accessory_mode,
     with_yaml_identity,
@@ -116,8 +97,6 @@ def async_setup_websocket_api(hass: HomeAssistant) -> None:
         ws_entry_unpair,
         ws_accessory_create,
         ws_entity_share,
-        ws_entity_config_get,
-        ws_entity_config_update,
         ws_trigger_devices,
         ws_set_enabled,
     ):
@@ -246,14 +225,6 @@ def _not_added(entry: HomeKitConfigEntry) -> set[str]:
     if entry.state is not ConfigEntryState.LOADED:
         return set()
     return entry.runtime_data.homekit.not_added
-
-
-def _unique_linked_sensors(entry: HomeKitConfigEntry | None) -> bool:
-    """Return if the entry links only sensors of a kind its device has one of.
-
-    One from before the setting was added links the last of each kind.
-    """
-    return entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False) if entry else True
 
 
 def _sharing_entry(
@@ -801,153 +772,6 @@ async def ws_entity_share(
     connection.send_result(
         msg["id"], _entity_info(hass, manager, [entity_id]).get(entity_id)
     )
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command(
-    {
-        probatio.Required("type"): "homekit/entity_config/get",
-        probatio.Required(CONF_ENTITY_ID): cv.entity_id,
-    }
-)
-@callback
-def ws_entity_config_get(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Return the HomeKit options of an entity, with the form to edit them."""
-    entity_id: str = msg[CONF_ENTITY_ID]
-    if (state := hass.states.get(entity_id)) is None:
-        connection.send_error(
-            msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
-        )
-        return
-    manager = hass.data[DATA_MANAGER]
-    entry = _sharing_entry(hass, manager, entity_id)
-    on_bridge = entry is not None and entry.entry_id in manager.data.bridges
-    values = to_form(manager.data.entity_config.get(entity_id, {}))
-    # Detect as the bridge does
-    detected = {
-        key: value
-        for key, value in async_detect_linked_sensors(
-            hass, entity_id, _unique_linked_sensors(entry)
-        ).items()
-        if key not in values
-    }
-    defaults = entity_option_defaults(state)
-    # What sharing a camera on its own starts with
-    if manager.is_new_camera(entity_id):
-        defaults[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
-    connection.send_result(
-        msg["id"],
-        {
-            "entry_id": entry.entry_id if entry else None,
-            "fields": entity_option_fields(state, on_bridge),
-            "values": values,
-            "defaults": defaults,
-            "detected": detected,
-            # Bridges with options of their own for it, chosen in a repair
-            "conflict": entity_id in manager.option_conflicts,
-        },
-    )
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command(
-    {
-        probatio.Required("type"): "homekit/entity_config/update",
-        probatio.Required(CONF_ENTITY_ID): cv.entity_id,
-        # Only what changes, so another change saved meanwhile stays; None
-        # removes an option
-        probatio.Required("changes"): dict,
-    }
-)
-@websocket_api.async_response
-async def ws_entity_config_update(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Change the HomeKit options of an entity."""
-    entity_id: str = msg[CONF_ENTITY_ID]
-    changes: dict[str, Any] = msg["changes"]
-    manager = hass.data[DATA_MANAGER]
-    # As for reading them, so no options stay behind for an entity not there
-    if (state := hass.states.get(entity_id)) is None:
-        connection.send_error(
-            msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
-        )
-        return
-    if entity_id in manager.option_conflicts:
-        connection.send_error(
-            msg["id"],
-            ERR_OPTION_CONFLICT,
-            "Its bridges use different options; choose one set in Repairs first",
-        )
-        return
-    entry = _sharing_entry(hass, manager, entity_id)
-    if (
-        changes.get(CONF_CAMERA_MODE) == CAMERA_MODE_SECURE_VIDEO
-        and entry is not None
-        and entry.entry_id in manager.data.bridges
-    ):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_NOT_SUPPORTED,
-            "HomeKit Secure Video needs the camera paired on its own",
-        )
-        return
-    values = to_form(manager.data.entity_config.get(entity_id, {})) | changes
-    # A stale page can offer controls the player no longer has, and the
-    # player can lose controls the saved ones list
-    if isinstance(features := values.get(CONF_FEATURE_LIST), list) and all(
-        isinstance(feature, str) for feature in features
-    ):
-        if state.state == STATE_UNAVAILABLE:
-            if CONF_FEATURE_LIST in changes:
-                connection.send_error(
-                    msg["id"],
-                    websocket_api.ERR_NOT_FOUND,
-                    "The media player is not loaded, so its controls are not known",
-                )
-                return
-        # A TV from YAML can list controls it does not use, which the form hides
-        elif uses_feature_list(state) and (
-            unsupported := set(features) - set(get_media_player_features(state))
-        ):
-            connection.send_error(
-                msg["id"],
-                websocket_api.ERR_INVALID_FORMAT,
-                f"The media player does not support {', '.join(sorted(unsupported))}",
-            )
-            return
-    # The camera records only with a motion sensor, linked or found
-    if (
-        values.get(CONF_CAMERA_MODE) == CAMERA_MODE_SECURE_VIDEO
-        and (CONF_CAMERA_MODE in changes or CONF_LINKED_MOTION_SENSOR in changes)
-        and not values.get(CONF_LINKED_MOTION_SENSOR)
-        and CONF_LINKED_MOTION_SENSOR
-        not in async_detect_linked_sensors(
-            hass, entity_id, _unique_linked_sensors(entry)
-        )
-    ):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_INVALID_FORMAT,
-            "HomeKit Secure Video needs a motion sensor",
-        )
-        return
-    # What sharing a camera on its own starts with, as the options page shows
-    seeded = manager.is_new_camera(entity_id)
-    if seeded:
-        values = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY} | values
-    try:
-        config = from_form(entity_id, values)
-    except probatio.Invalid as err:
-        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
-        return
-    # Kept, though it is the default, as without it the camera starts copying
-    if seeded and CONF_VIDEO_CODEC not in config:
-        config[CONF_VIDEO_CODEC] = DEFAULT_VIDEO_CODEC
-    await manager.async_set_entity_config(entity_id, config)
-    connection.send_result(msg["id"])
 
 
 @websocket_api.require_admin

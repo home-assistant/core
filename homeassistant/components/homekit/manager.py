@@ -678,23 +678,6 @@ class AppleHomeManager:
         self._async_update_issues()
         self.async_notify()
 
-    async def async_set_entity_config(
-        self, entity_id: str, config: dict[str, Any]
-    ) -> None:
-        """Change the HomeKit options of an entity; none removes them."""
-        if config:
-            self.data.entity_config[entity_id] = config
-        else:
-            self.data.entity_config.pop(entity_id, None)
-        # The options saved here are the ones it uses, also on a bridge from
-        # before that had its own
-        for overrides in self.data.entity_config_overrides.values():
-            overrides.pop(entity_id, None)
-        self._store.async_schedule_save()
-        await self.async_push_entity_config()
-        # Show as comes from the options
-        self.async_notify()
-
     async def async_push_entity_config(self) -> None:
         """Bring the entity options of the running bridges and accessories in line."""
         await self._async_on_each_running(
