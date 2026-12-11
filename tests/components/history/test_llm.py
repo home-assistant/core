@@ -185,7 +185,7 @@ async def test_async_get_tools(
         "history__search_statistics",
     ]
     assert home_assistant_tools.prompt is None
-    assert "At most 100 rows" in GetHistoryTool.description
+    assert "At most 100 rows are returned per call" in GetHistoryTool.description
 
 
 def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
@@ -826,6 +826,145 @@ async def test_get_statistics_excluded_later(
     )
     assert statistics[ENTITY_ID]["csv"].count("\n") == 3
     assert "note" not in statistics[EXTERNAL_STATISTIC_ID]
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+@pytest.mark.parametrize(
+    ("max_rows", "tool_args", "expected"),
+    [
+        pytest.param(
+            100,
+            {"start_time": "2026-10-12T09:40:00Z", "end_time": "2026-10-12T09:50:00Z"},
+            {"state_at_start": "on", "csv": "time,state,context_id,attributes\n"},
+            id="row_before_start_time",
+        ),
+        pytest.param(
+            1,
+            {"start_time": "2026-10-12T08:30:00Z", "end_time": "2026-10-12T09:50:00Z"},
+            {
+                "csv": "time,state,context_id,attributes\n"
+                "2026-10-12T02:45:00.000-07:00,on,01J00000000000000000000008,"
+                '"{""brightness"":200}"\n',
+                "truncated": True,
+            },
+            id="truncated_keeps_newest_row",
+        ),
+        pytest.param(
+            2,
+            {"start_time": "2026-10-12T08:30:00Z", "end_time": "2026-10-12T09:50:00Z"},
+            {
+                "csv": "time,state,context_id,attributes\n"
+                "2026-10-12T02:30:00.000-07:00,on,01J00000000000000000000003,"
+                '"{""brightness"":200}"\n',
+                "truncated": True,
+            },
+            id="truncated_row_before",
+        ),
+    ],
+)
+async def test_get_state_changes_attributes_baseline(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+    max_rows: int,
+    tool_args: JsonObjectType,
+    expected: JsonObjectType,
+) -> None:
+    """Test updates of other attributes are compared with the row before."""
+    monkeypatch.setattr(history_llm, "_MAX_STATE_ROWS", max_rows)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID],
+                "include_attributes": ["brightness"],
+                **tool_args,
+            },
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={"result": {"state_changes": {LIGHT_ENTITY_ID: expected}}}
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_shared_limit(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the row limit is shared between the entities with recorded states."""
+    monkeypatch.setattr(history_llm, "_MAX_STATE_ROWS", 2)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID, STATUS_ENTITY_ID, "switch.unknown"],
+                "start_time": "2026-10-12T08:30:00Z",
+            },
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004\n",
+                        "truncated": True,
+                    },
+                    STATUS_ENTITY_ID: {
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T03:30:00.000-07:00,<removed>,"
+                        "01J00000000000000000000006\n",
+                        "truncated": True,
+                    },
+                    "switch.unknown": {"error": "No history is recorded for this ID."},
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_shared_attributes_limit(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the attribute size limit is shared between the entities of a call."""
+    monkeypatch.setattr(history_llm, "_MAX_ATTRIBUTES_SIZE", 44)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID, STATUS_ENTITY_ID],
+                "start_time": "2026-10-12T08:30:00Z",
+                "include_attributes": ["brightness"],
+            },
+        ),
+        llm_context,
+    )
+
+    assert not result.error
+    light = result.data["result"]["state_changes"][LIGHT_ENTITY_ID]
+    assert light == {
+        "csv": "time,state,context_id,attributes\n"
+        "2026-10-12T02:30:00.000-07:00,on,01J00000000000000000000003,"
+        '"{""brightness"":200}"\n'
+        "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004,\n",
+        "truncated": True,
+    }
 
 
 @pytest.mark.usefixtures("recorder_mock", "recorded_statistics", "recorded_states")

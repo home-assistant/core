@@ -65,10 +65,12 @@ _AUTO_PERIOD_MAX_SPAN: list[tuple[timedelta, _Period]] = [
     (timedelta(days=62), "day"),
     (timedelta(days=366), "week"),
 ]
+# The most state change rows returned per call, shared between the entities.
 _MAX_STATE_ROWS = 100
 # How long to wait for the recorder to write pending state changes.
 _COMMIT_TIMEOUT = 5
-# The most attribute JSON returned per entity, in CSV characters.
+# The most attribute JSON returned per call, in CSV characters, shared between
+# the entities.
 _MAX_ATTRIBUTES_SIZE = 32 * 1024
 _NO_HISTORY = "No history is recorded for this ID."
 _NO_STATISTICS = "No statistics are recorded for this ID."
@@ -117,33 +119,49 @@ def _to_csv(header: list[str], rows: list[list[str]]) -> str:
     return output.getvalue()
 
 
+def _requested_attributes(
+    shared_attributes: str | None, attribute_names: list[str]
+) -> dict[str, Any]:
+    """Return the requested attributes from the recorded attributes JSON."""
+    try:
+        all_attributes = (
+            json_loads_object(shared_attributes) if shared_attributes else {}
+        )
+    except ValueError:
+        # Old or damaged rows can hold attributes that are not an object.
+        all_attributes = {}
+    return {
+        name: all_attributes[name] for name in attribute_names if name in all_attributes
+    }
+
+
 def _add_attributes(
-    rows: list[Row], csv_rows: list[list[str]], attribute_names: list[str]
+    rows: list[Row],
+    csv_rows: list[list[str]],
+    attribute_names: list[str],
+    previous: dict[str, Any] | None,
+    max_size: int,
+    truncated: bool,
 ) -> tuple[list[list[str]], bool]:
     """Add the requested attributes to the CSV rows, oldest first.
 
-    Updates where only other attributes changed are left out. When the
-    attributes are larger than the limit, the newest rows are kept and the
-    second value is True.
+    Updates where only other attributes changed are left out, compared with
+    the previous attributes, which are those of the row before the first one.
+    When the attributes are larger than max_size, the newest rows are kept and
+    the second value is True.
     """
     kept: list[list[str]] = []
-    previous: dict[str, Any] | None = None
+    attributes: dict[str, Any] = {}
     for row, csv_row in zip(rows, csv_rows, strict=True):
-        try:
-            all_attributes = json_loads_object(row[4]) if row[4] else {}
-        except ValueError:
-            # Old or damaged rows can hold attributes that are not an object.
-            all_attributes = {}
-        attributes = {
-            name: all_attributes[name]
-            for name in attribute_names
-            if name in all_attributes
-        }
+        attributes = _requested_attributes(row[4], attribute_names)
         state_changed = row[3] is None or row[3] == row[0]
         if not state_changed and attributes == previous:
             continue
         previous = attributes
         kept.append([*csv_row, json_dumps(attributes) if attributes else ""])
+    if truncated and not kept and csv_rows:
+        # Keep the newest row, so a next call can continue from it.
+        kept.append([*csv_rows[-1], json_dumps(attributes) if attributes else ""])
 
     size = 0
     for index in range(len(kept) - 1, -1, -1):
@@ -151,7 +169,7 @@ def _add_attributes(
         if attributes_json := kept[index][3]:
             size += len(attributes_json) + attributes_json.count('"') + 2
         # The newest row is always kept, so a next call can continue from it.
-        if size > _MAX_ATTRIBUTES_SIZE and index < len(kept) - 1:
+        if size > max_size and index < len(kept) - 1:
             return kept[index + 1 :], True
     return kept, False
 
@@ -163,6 +181,8 @@ def _get_state_changes(
     end_time: datetime,
     attribute_names: list[str],
     excluded: bool,
+    max_rows: int,
+    max_attributes_size: int,
 ) -> JsonObjectType:
     """Fetch and format the recorded state changes of an entity."""
     if metadata_id is None:
@@ -191,13 +211,37 @@ def _get_state_changes(
     rows: list[Row] = list(
         session.execute(
             stmt.order_by(States.last_updated_ts.desc(), States.state_id.desc()).limit(
-                _MAX_STATE_ROWS + 1
+                max_rows + 1
             )
         )
     )
-    truncated = len(rows) > _MAX_STATE_ROWS
-    rows = rows[:_MAX_STATE_ROWS]
+    truncated = len(rows) > max_rows
+    # The attributes of the row before the first returned one, to compare with.
+    previous_attributes: dict[str, Any] | None = None
+    if truncated and attribute_names:
+        previous_attributes = _requested_attributes(rows[max_rows][4], attribute_names)
+    rows = rows[:max_rows]
     rows.reverse()
+
+    start_row: Row | None = None
+    if not truncated:
+        start_stmt: Select = select(States.state).filter(
+            States.metadata_id == metadata_id,
+            States.last_updated_ts < start_time.timestamp(),
+        )
+        if attribute_names:
+            start_stmt = start_stmt.add_columns(
+                SHARED_ATTR_OR_LEGACY_ATTRIBUTES
+            ).outerjoin(
+                StateAttributes, States.attributes_id == StateAttributes.attributes_id
+            )
+        start_row = session.execute(
+            start_stmt.order_by(
+                States.last_updated_ts.desc(), States.state_id.desc()
+            ).limit(1)
+        ).first()
+        if start_row is not None and attribute_names:
+            previous_attributes = _requested_attributes(start_row[1], attribute_names)
     csv_rows = [
         [
             # Milliseconds, so a call with end_time set to the time of the
@@ -209,21 +253,18 @@ def _get_state_changes(
         for row in rows
     ]
     if attribute_names:
-        csv_rows, size_truncated = _add_attributes(rows, csv_rows, attribute_names)
+        csv_rows, size_truncated = _add_attributes(
+            rows,
+            csv_rows,
+            attribute_names,
+            previous_attributes,
+            max_attributes_size,
+            truncated,
+        )
         truncated = truncated or size_truncated
 
     state_at_start: str | None = None
-    if not truncated and (
-        start_row := session.execute(
-            select(States.state)
-            .filter(
-                States.metadata_id == metadata_id,
-                States.last_updated_ts < start_time.timestamp(),
-            )
-            .order_by(States.last_updated_ts.desc(), States.state_id.desc())
-            .limit(1)
-        ).first()
-    ):
+    if not truncated and start_row is not None:
         state_at_start = _REMOVED if start_row[0] is None else start_row[0]
 
     result: dict[str, Any] = {}
@@ -352,6 +393,10 @@ def _get_history(
             metadata_ids = get_instance(hass).states_meta_manager.get_many(
                 state_entity_ids, session, False
             )
+            # The limits are shared between the entities with recorded states.
+            recorded = max(sum(1 for id_ in metadata_ids.values() if id_), 1)
+            max_rows = max(_MAX_STATE_ROWS // recorded, 1)
+            max_attributes_size = _MAX_ATTRIBUTES_SIZE // recorded
             history["state_changes"] = {
                 entity_id: _get_state_changes(
                     session,
@@ -360,6 +405,8 @@ def _get_history(
                     end_time,
                     attribute_names,
                     entity_id in excluded_entity_ids,
+                    max_rows,
+                    max_attributes_size,
                 )
                 for entity_id in state_entity_ids
             }
@@ -411,11 +458,11 @@ class GetHistoryTool(Tool):
         f"A state of '{_REMOVED}' means the entity was removed at that time, and "
         "it may have come back later. 'state_at_start' is the last state "
         "recorded before start_time, left out when 'truncated' is set or no "
-        "earlier state is recorded. State changes are usually kept for 10 days. At most "
-        f"{_MAX_STATE_ROWS} rows, and fewer when they have large attributes, are "
-        "returned per entity: when 'truncated' is set, these are the newest, and "
-        "a call with end_time set to the time of the first row returns earlier "
-        "ones."
+        "earlier state is recorded. State changes are usually kept for 10 days. "
+        f"At most {_MAX_STATE_ROWS} rows are returned per call, split evenly "
+        "between the entities, and fewer when they have large attributes: when "
+        "'truncated' is set on an entity, these are its newest, and a call with "
+        "end_time set to the time of its first row returns earlier ones."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
