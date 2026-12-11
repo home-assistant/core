@@ -13,7 +13,11 @@ from electrasmart.api import SETTLE_DELAY, ElectraApiError, WriteRegistry, Write
 from electrasmart.device import OperationMode
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -31,17 +35,20 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.electrasmart.climate import (
     ATTR_LAST_MODE,
-    _moment_of_this_run,
+    ATTR_LAST_MODE_AT,
 )
 from homeassistant.components.electrasmart.const import (
     PRESET_NONE,
     PRESET_SHABAT,
     SCAN_INTERVAL_SEC,
 )
-from homeassistant.components.electrasmart.coordinator import ENTRY_STATES
+from homeassistant.components.electrasmart.coordinator import (
+    ENTRY_STATES,
+    async_entry_state,
+)
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_TOKEN, STATE_UNAVAILABLE, Platform, TargetKey
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_registry import EntityRegistry
 
@@ -1195,7 +1202,8 @@ async def test_a_cancelled_command_does_not_hold_the_entry_open(
     runs, not the cleanup's own turn between iterations: it passes with and
     without that yield, so it does not pin it.
     """
-    await _async_setup_climate(hass, config_entry, mock_api)
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
     write_started = asyncio.Event()
     release_write = asyncio.Event()
 
@@ -1242,7 +1250,18 @@ async def test_a_cancelled_command_does_not_hold_the_entry_open(
 
     await first
     assert await disabling
-    assert config_entry.unique_id not in hass.data.get(ENTRY_STATES, {})
+
+    # The entry keeps nothing once it is disabled, so enabling it again builds a
+    # client on a registry of its own rather than the one this entry was given.
+    with patch(
+        "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+    ) as api_cls_again:
+        assert await hass.config_entries.async_set_disabled_by(
+            config_entry.entry_id, None
+        )
+        await hass.async_block_till_done()
+
+    assert api_cls_again.call_args.kwargs["writes"] is not registry
 
 
 async def test_a_refused_swing_change_puts_the_swings_back(
@@ -4193,18 +4212,52 @@ async def test_a_setup_that_fails_keeps_no_coordinator(
     assert built[0]() is None
 
 
-def test_a_moment_of_an_earlier_run_is_no_moment_of_this_one() -> None:
+async def test_a_moment_of_an_earlier_run_is_no_moment_of_this_one(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_api: Mock,
+    device_factory: Callable[[str, str], Mock],
+) -> None:
     """A moment kept across a restart is not read as a newer one.
 
-    ``time.monotonic()`` starts again with the process, so a value kept from an
+    ``time.monotonic()`` starts again with the process, so a moment kept from an
     earlier run can sit ahead of this one's clock. It says nothing about this
-    run, and a mode carrying it is weighed as one the unit was told rather than
-    as one that was read later than a write of the account's.
+    run, so a mode carrying it is weighed as one the unit was told rather than
+    as one that was read later than a write of the account's - and the account's
+    write, the older of the two, is the mode the unit resumes to.
     """
-    assert _moment_of_this_run(None) is None
-    assert _moment_of_this_run("not a moment") is None
-    assert _moment_of_this_run(monotonic() + 1000) is None
-    assert _moment_of_this_run(42.5) == 42.5
+    # What an earlier run stored: a mode, and a moment from a clock that sat
+    # ahead of this one's.
+    mock_restore_cache_with_extra_data(
+        hass,
+        (
+            (
+                State(ENTITY_ID, HVACMode.OFF),
+                {
+                    ATTR_LAST_MODE: HVACMode.COOL,
+                    ATTR_LAST_MODE_AT: monotonic() + 1000,
+                },
+            ),
+        ),
+    )
+
+    # The unit stops reporting, so the account's mode - the one its write
+    # confirmed - is what the library lends the device it is built with.
+    told = _fresh_device(device_factory, None)
+    told.current_mode = OperationMode.MODE_HEAT
+    mock_api.devices = [told]
+    # The account's write confirmed HEAT. The stored moment cannot have been read
+    # from this run's clock, so it is no moment and does not make the stored mode
+    # the newer of the two: the account's mode is the one kept.
+    async_entry_state(hass, config_entry).registry.remember_confirmed_mode(
+        told.id, OperationMode.MODE_HEAT
+    )
+
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    assert told.current_mode is OperationMode.MODE_HEAT, (
+        "a stored moment from an earlier run is not read as a newer one"
+    )
 
 
 async def test_a_setup_cancelled_while_a_write_is_unsettled_keeps_the_state(
@@ -4662,6 +4715,15 @@ async def test_a_mode_the_cloud_reported_after_a_write_survives_a_second_reload(
     assert told.current_mode is OperationMode.MODE_COOL, (
         "the mode the cloud reported after the write is what was stored"
     )
+
+    # The unit is re-added with a device object that has not been restored into
+    # yet, carrying the account's older mode and no moment of its own: reusing
+    # the one above would skip the restore, because it already carries the
+    # moment the first reload put there, and the test could not see the stored
+    # moment being lost.
+    told = _fresh_device(device_factory, None)
+    told.current_mode = OperationMode.MODE_HEAT
+    mock_api.devices = [told]
 
     await _async_reload(hass, config_entry, mock_api)
 
