@@ -596,7 +596,7 @@ async def test_new_entities_follow_the_legacy_filter(
 
     expected = _legacy_shares(hass, entity_filter, exclude_accessory_mode)
     assert bridged_entities(hass, bridge.entry_id) == expected - accessory_mode
-    # Those are suggested to pair on their own instead, whatever the filter
+    # No filter here names them, so they are suggested to pair on their own
     assert set(hass.data[DATA_MANAGER].data.new_accessories) == accessory_mode
 
 
