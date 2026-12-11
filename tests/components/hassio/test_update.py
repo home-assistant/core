@@ -21,8 +21,10 @@ from aiohasupervisor.models import (
     OSUpdate,
     StoreAddonUpdate,
 )
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.backup import BackupManagerError, ManagerBackup
@@ -35,11 +37,11 @@ from homeassistant.components.hassio.update import (
     SupervisorCoreUpdateEntity,
     SupervisorSupervisorUpdateEntity,
 )
-from homeassistant.const import __version__ as HAVERSION
+from homeassistant.const import EVENT_COMPONENT_LOADED, __version__ as HAVERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
+from homeassistant.setup import ATTR_COMPONENT, async_setup_component
 from homeassistant.util import dt as dt_util
 
 MOCK_ENVIRON = {"SUPERVISOR": "127.0.0.1", "SUPERVISOR_TOKEN": "abcdefgh"}
@@ -2114,3 +2116,84 @@ async def test_update_progress_after_entity_id_change(
     state = hass.states.get("update.renamed")
     assert state.attributes["in_progress"] is True
     assert state.attributes["update_percentage"] == 50
+
+
+async def test_security_alert_checks_for_core_updates(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    supervisor_client: AsyncMock,
+    homeassistant_info: AsyncMock,
+) -> None:
+    """Test that newly applicable security alerts trigger one update check."""
+    config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
+    config_entry.add_to_hass(hass)
+    homeassistant_info.return_value = replace(
+        homeassistant_info.return_value,
+        version="2026.12.1",
+        version_latest="2026.12.1",
+        update_available=False,
+    )
+    assert await async_setup_component(hass, "homeassistant", {})
+    with patch.dict(os.environ, MOCK_ENVIRON):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = "update.home_assistant_core_update"
+    assert hass.states.get(entity_id).state == "off"
+
+    ordinary = {
+        "id": "ordinary",
+        "filename": "ordinary.markdown",
+        "integrations": [{"package": "homeassistant"}],
+    }
+    security = {
+        "id": "security",
+        "filename": "security.markdown",
+        "integrations": [{"package": "homeassistant"}],
+        "security": True,
+    }
+    fixed = security | {"homeassistant": {"resolved_in_version": "2026.12.1"}}
+    feed_url = "https://alerts.home-assistant.io/alerts.json"
+    aioclient_mock.get(feed_url, json=[ordinary, fixed])
+    aioclient_mock.get(
+        "https://alerts.home-assistant.io/alerts/ordinary.json",
+        json={"title": "Ordinary", "content": "An ordinary alert"},
+    )
+
+    with patch(
+        "homeassistant.components.homeassistant_alerts.coordinator.__version__",
+        "2026.12.1",
+    ):
+        assert await async_setup_component(hass, "homeassistant_alerts", {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    supervisor_client.reload_updates.assert_not_called()
+
+    affected = security | {"homeassistant": {"resolved_in_version": "2026.12.2"}}
+    second = affected | {"id": "second", "filename": "second.markdown"}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(feed_url, json=[ordinary, affected, second])
+    for alert in (affected, second):
+        aioclient_mock.get(
+            f"https://alerts.home-assistant.io/alerts/{alert['id']}.json",
+            json={"title": alert["id"], "content": "Security alert"},
+        )
+    homeassistant_info.return_value = replace(
+        homeassistant_info.return_value,
+        version_latest="2026.12.2",
+        update_available=True,
+    )
+    hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "homeassistant"})
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    supervisor_client.reload_updates.assert_awaited_once_with()
+    assert hass.states.get(entity_id).state == "on"
+    assert hass.states.get(entity_id).attributes["latest_version"] == "2026.12.2"
+
+    hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "homeassistant"})
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    supervisor_client.reload_updates.assert_awaited_once_with()

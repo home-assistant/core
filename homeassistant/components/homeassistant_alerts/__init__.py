@@ -2,6 +2,7 @@
 
 import logging
 
+from homeassistant.components.hassio import async_check_core_updates
 from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
@@ -27,6 +28,7 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up alerts."""
     last_alerts: dict[str, str | None] = {}
+    checked_alert_ids: set[str] = set()
 
     async def async_update_alerts() -> None:
         nonlocal last_alerts
@@ -79,6 +81,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     def async_schedule_update_alerts() -> None:
         if not coordinator.last_update_success:
             return
+
+        security_alert_ids = {
+            alert.alert_id for alert in coordinator.data.values() if alert.security
+        }
+        checked_alert_ids.intersection_update(security_alert_ids)
+        if security_alert_ids != checked_alert_ids and async_check_core_updates(hass):
+            checked_alert_ids.update(security_alert_ids)
 
         hass.async_create_background_task(
             async_update_alerts(), "homeassistant_alerts update", eager_start=True
