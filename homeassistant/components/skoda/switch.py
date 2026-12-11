@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import SkodaConfigEntry, SkodaUpdateCoordinator
-from .entity import SkodaEntity
+from .entity import SkodaEntity, SkodaEntityDescription
 
 PARALLEL_UPDATES = 1
 
@@ -29,28 +29,12 @@ _VENTILATION_STATE_MAP = {
 
 
 @dataclass(frozen=True, kw_only=True)
-class SkodaSwitchEntityDescription(SwitchEntityDescription):
+class SkodaSwitchEntityDescription(SkodaEntityDescription, SwitchEntityDescription):
     """Describes a Škoda switch entity."""
 
     is_on_fn: Callable[[SkodaEntity], bool | None]
     turn_on_fn: Callable[[OpenAPIClient, str], Awaitable[Any]]
     turn_off_fn: Callable[[OpenAPIClient, str], Awaitable[Any]]
-    required_capabilities: frozenset[VehicleCapability]
-    required_operations: frozenset[VehicleOperationName]
-
-    def is_supported(
-        self,
-        capabilities: set[VehicleCapability],
-        operations: set[VehicleOperationName] | None,
-    ) -> bool:
-        """Return whether the vehicle supports this switch.
-
-        The operations list can be temporarily unavailable, in which case only
-        the capabilities are checked so a transient error does not hide the switch.
-        """
-        if not self.required_capabilities <= capabilities:
-            return False
-        return operations is None or self.required_operations <= operations
 
 
 def _charging_value(entity: SkodaEntity) -> bool | None:
@@ -106,13 +90,11 @@ async def async_setup_entry(
     """Set up Škoda switches from ConfigEntry runtime_data."""
     coordinator = entry.runtime_data.coordinator
     vehicle_response = coordinator.data.vehicle_response
-    capabilities = vehicle_response.supported_capabilities()
-    operations = vehicle_response.supported_operations()
 
     async_add_entities(
         SkodaSwitch(coordinator, description)
         for description in SWITCH_TYPES
-        if description.is_supported(capabilities, operations)
+        if description.is_supported(vehicle_response)
     )
 
 

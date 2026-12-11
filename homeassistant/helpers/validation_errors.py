@@ -8,7 +8,7 @@ records together as a ValidationErrors. validation_errors_as_dicts gives the
 errors in the form which is returned to API clients.
 """
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, TypedDict, override
@@ -24,6 +24,19 @@ MAX_HUMANIZED_ERRORS = 10
 
 _SECRET_MESSAGE = "invalid value"
 _SECRET_VALUE = "<redacted>"
+
+
+@dataclass(slots=True, frozen=True)
+class ValidationErrorLocation:
+    """The file and the line a value of a config is written at."""
+
+    file: str
+    line: int | str
+
+
+type ValidationErrorLocator = Callable[
+    [tuple[Any, ...]], ValidationErrorLocation | None
+]
 
 
 @dataclass(slots=True, frozen=True, repr=False)
@@ -150,6 +163,15 @@ def _iter_located(
         yield ValidationErrorInfo(err, path)
 
 
+def unexpected_validation_error(err: Exception) -> HomeAssistantError:
+    """Return the validation error for an exception a validator must not raise.
+
+    Such an exception is a bug in the validator. It is reported as an error of
+    what was validated, to not fail everything which is validated with it.
+    """
+    return HomeAssistantError(f"Unexpected error during validation: {err!r}")
+
+
 def iter_validation_errors(
     err: probatio.Invalid | HomeAssistantError, path: Sequence[Any] = ()
 ) -> Iterator[ValidationErrorInfo]:
@@ -274,11 +296,11 @@ def validation_errors_as_dicts(
     return [validation_error_as_dict(info) for info in iter_validation_errors(err)]
 
 
-def _humanize_validation_error(data: Any, info: ValidationErrorInfo) -> str:
+def _humanize_validation_error(
+    data: Any, info: ValidationErrorInfo, locate: ValidationErrorLocator | None
+) -> str:
     """Return a validation error with its path and the value it is about in data."""
     err = info.exception
-    if isinstance(err, probatio.Invalid) and err.secret:
-        return f"{info}. Got {_SECRET_VALUE}"
     if not info.path and not isinstance(err, probatio.Invalid):
         # The error is not about a part of data
         return str(info)
@@ -287,20 +309,32 @@ def _humanize_validation_error(data: Any, info: ValidationErrorInfo) -> str:
         # A group is not a key of the config, the error is about its parent
         path = path[:-1]
     value = data
-    for segment in path:
+    for index, segment in enumerate(path):
+        if isinstance(value, str):
+            # A validator may index into a string, the error is about the string
+            path = path[:index]
+            break
         try:
             value = value[segment]
         except KeyError, IndexError, TypeError:
             value = None
             break
+    text = str(info)
+    if locate is not None and (location := locate(path)) is not None:
+        text = f"{text} ({location.file}, line {location.line})"
+    if isinstance(err, probatio.Invalid) and err.secret:
+        return f"{text}. Got {_SECRET_VALUE}"
     offending = repr(value)
     if len(offending) > MAX_VALIDATION_ERROR_ITEM_LENGTH:
         offending = offending[: MAX_VALIDATION_ERROR_ITEM_LENGTH - 3] + "..."
-    return f"{info}. Got {offending}"
+    return f"{text}. Got {offending}"
 
 
 def humanize_validation_errors(
-    data: Any, err: probatio.Invalid | HomeAssistantError
+    data: Any,
+    err: probatio.Invalid | HomeAssistantError,
+    *,
+    locate: ValidationErrorLocator | None = None,
 ) -> str:
     """Return the errors in err as text, for a log or a repair issue.
 
@@ -309,12 +343,17 @@ def humanize_validation_errors(
     most MAX_HUMANIZED_ERRORS errors are included, followed by the number of
     errors which were left out.
 
+    locate is called with the path of each error which is about a part of
+    data, and returns the file and the line it is written at, or None if that
+    is not known. They are added to the line, after the path.
+
     Must be called in the event loop when err may hold a translated
     HomeAssistantError.
     """
     errors = list(iter_validation_errors(err))
     lines = [
-        _humanize_validation_error(data, info) for info in errors[:MAX_HUMANIZED_ERRORS]
+        _humanize_validation_error(data, info, locate)
+        for info in errors[:MAX_HUMANIZED_ERRORS]
     ]
     if (left_out := len(errors) - MAX_HUMANIZED_ERRORS) > 0:
         lines.append(f"… and {left_out} more error{'s' if left_out > 1 else ''}")

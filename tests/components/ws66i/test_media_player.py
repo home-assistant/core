@@ -8,11 +8,10 @@ from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -199,8 +198,8 @@ async def test_update(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> No
     state = hass.states.get(ZONE_1_ID)
 
     assert hass.states.is_state(ZONE_1_ID, STATE_ON)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
 
 async def test_failed_update(
@@ -252,8 +251,8 @@ async def test_failed_update(
     state = hass.states.get(ZONE_1_ID)
 
     assert hass.states.is_state(ZONE_1_ID, STATE_ON)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
 
 async def test_supported_features(hass: HomeAssistant) -> None:
@@ -278,9 +277,9 @@ async def test_source_list(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
     # Note, the list is sorted!
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == list(
-        INIT_OPTIONS_DEFAULT.values()
-    )
+    assert state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ] == list(INIT_OPTIONS_DEFAULT.values())
 
 
 async def test_source_list_with_options(hass: HomeAssistant) -> None:
@@ -289,7 +288,9 @@ async def test_source_list_with_options(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
     # Note, the list is sorted!
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == list(MOCK_SOURCE_DIC.values())
+    assert state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ] == list(MOCK_SOURCE_DIC.values())
 
 
 async def test_select_source(hass: HomeAssistant) -> None:
@@ -320,7 +321,7 @@ async def test_source_select(
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "five"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) == "five"
 
 
 async def test_turn_on_off(hass: HomeAssistant) -> None:
