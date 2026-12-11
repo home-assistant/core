@@ -21,7 +21,7 @@ from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
 from homeassistant.components.okok_scale.const import DOMAIN
-from homeassistant.const import ATTR_ASSUMED_STATE
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
@@ -80,7 +80,7 @@ async def test_sleepy_device_keeps_state(hass: HomeAssistant) -> None:
     mass_sensor = hass.states.get("sensor.okok_scale_2345_weight")
     assert mass_sensor.state == "85.2"
     assert mass_sensor.name == f"{OKOK_F0_TITLE} Weight"
-    assert ATTR_ASSUMED_STATE not in mass_sensor.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in mass_sensor.attributes
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -105,7 +105,7 @@ async def test_sleepy_device_keeps_state(hass: HomeAssistant) -> None:
     # Sleepy devices keep their last value and report assumed_state.
     mass_sensor = hass.states.get("sensor.okok_scale_2345_weight")
     assert mass_sensor.state == "85.2"
-    assert mass_sensor.attributes[ATTR_ASSUMED_STATE] is True
+    assert mass_sensor.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

@@ -17,8 +17,6 @@ failing) when endoflife.date cannot be reached, so an outage does not fail
 unrelated pull requests.
 """
 
-from __future__ import annotations
-
 from datetime import UTC, date, datetime
 import importlib.util
 import json

@@ -6,10 +6,10 @@ from typing import Any, override
 from dio_chacon_wifi_api.const import DeviceTypeEnum, ShutterMoveEnum
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -123,7 +123,7 @@ class ChaconDioCover(ChaconDioEntity, CoverEntity):
         Closing or opening status is effective after the server
         callback that triggers callback_device_state.
         """
-        position: int = kwargs[ATTR_POSITION]
+        position: int = kwargs[CoverServiceArgument.POSITION]
 
         _LOGGER.debug(
             "Set cover position %i, %s , %s", position, self.target_id, self._attr_name

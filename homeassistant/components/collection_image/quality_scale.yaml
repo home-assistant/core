@@ -5,9 +5,7 @@ rules:
     status: exempt
     comment: Integration does not poll.
   brands: done
-  common-modules:
-    status: exempt
-    comment: No common modules exist, only a single platform.
+  common-modules: done
   config-flow-test-coverage: done
   config-flow: done
   dependency-transparency:
@@ -51,9 +49,7 @@ rules:
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
-  parallel-updates:
-    status: exempt
-    comment: Does not communicate with a device or external service, so no limit is necessary.
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: Does not authenticate.
@@ -94,7 +90,9 @@ rules:
   icon-translations:
     status: exempt
     comment: No meaningful icon translations for an image entity.
-  reconfiguration-flow: done
+  reconfiguration-flow:
+    status: exempt
+    comment: The options flow handles all editable integration settings.
   repair-issues:
     status: exempt
     comment: Nothing to repair.

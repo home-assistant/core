@@ -8,16 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_DECREASE_SPEED,
-    SERVICE_INCREASE_SPEED,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     FanService,
     FanServiceArgument,
 )
@@ -27,7 +18,7 @@ from homeassistant.components.homee.const import (
     PRESET_MANUAL,
     PRESET_SUMMER,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -97,23 +88,35 @@ async def test_preset_mode(
 @pytest.mark.parametrize(
     ("service", "options", "expected"),
     [
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 100}, (77, 1, 8)),
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 86}, (77, 1, 7)),
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 63}, (77, 1, 6)),
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 60}, (77, 1, 5)),
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 50}, (77, 1, 4)),
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 34}, (77, 1, 3)),
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 17}, (77, 1, 2)),
-        (SERVICE_TURN_ON, {ATTR_PERCENTAGE: 8}, (77, 1, 1)),
-        (SERVICE_TURN_ON, {}, (77, 1, 6)),
-        (SERVICE_TURN_OFF, {}, (77, 1, 0)),
-        (SERVICE_INCREASE_SPEED, {}, (77, 1, 4)),
-        (SERVICE_DECREASE_SPEED, {}, (77, 1, 2)),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 42}, (77, 1, 4)),
-        (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_MANUAL}, (77, 2, 0)),
-        (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_AUTO}, (77, 2, 1)),
-        (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: PRESET_SUMMER}, (77, 2, 2)),
-        (SERVICE_TOGGLE, {}, (77, 1, 0)),
+        (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 100}, (77, 1, 8)),
+        (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 86}, (77, 1, 7)),
+        (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 63}, (77, 1, 6)),
+        (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 60}, (77, 1, 5)),
+        (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 50}, (77, 1, 4)),
+        (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 34}, (77, 1, 3)),
+        (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 17}, (77, 1, 2)),
+        (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 8}, (77, 1, 1)),
+        (FanService.TURN_ON, {}, (77, 1, 6)),
+        (FanService.TURN_OFF, {}, (77, 1, 0)),
+        (FanService.INCREASE_SPEED, {}, (77, 1, 4)),
+        (FanService.DECREASE_SPEED, {}, (77, 1, 2)),
+        (FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 42}, (77, 1, 4)),
+        (
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: PRESET_MANUAL},
+            (77, 2, 0),
+        ),
+        (
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: PRESET_AUTO},
+            (77, 2, 1),
+        ),
+        (
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: PRESET_SUMMER},
+            (77, 2, 2),
+        ),
+        (FanService.TOGGLE, {}, (77, 1, 0)),
     ],
 )
 async def test_fan_services(
@@ -128,7 +131,7 @@ async def test_fan_services(
     mock_homee.nodes = [build_mock_node("fan.json")]
     await setup_integration(hass, mock_config_entry)
 
-    OPTIONS = {ATTR_ENTITY_ID: "fan.test_fan"}
+    OPTIONS = {TargetKey.ENTITY_ID: "fan.test_fan"}
     OPTIONS.update(options)
 
     await hass.services.async_call(
