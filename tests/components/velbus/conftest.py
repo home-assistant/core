@@ -227,6 +227,7 @@ def mock_temperature() -> AsyncMock:
     channel.get_class.return_value = "temperature"
     channel.get_unit.return_value = "°C"
     channel.get_state.return_value = 20.0
+    channel.get_temp_settings.return_value = None
     channel.is_temperature.return_value = True
     channel.get_max.return_value = 30.0
     channel.get_min.return_value = 10.0
