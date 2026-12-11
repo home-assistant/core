@@ -7,15 +7,20 @@ from zwave_js_server.const.command_class.barrier_operator import (
     BarrierEventSignalingSubsystemState,
 )
 from zwave_js_server.model.driver import Driver
+from zwave_js_server.model.node import Node as ZwaveNode
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchEntity
-from homeassistant.const import EntityCategory
+from homeassistant.const import STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
-from .entity import ZWaveBaseEntity
+from .entity import ZWaveBaseEntity, ZWaveNodeBaseEntity
 from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -48,11 +53,26 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
+    @callback
+    def async_add_beta_firmware_switch(node: ZwaveNode) -> None:
+        """Add beta firmware switch."""
+        driver = client.driver
+        assert driver is not None  # Driver is ready before platforms are loaded.
+        async_add_entities([ZWaveBetaFirmwareSwitch(config_entry, driver, node)])
+
     config_entry.async_on_unload(
         async_dispatcher_connect(
             hass,
             f"{DOMAIN}_{config_entry.entry_id}_add_{SWITCH_DOMAIN}",
             async_add_switch,
+        )
+    )
+
+    config_entry.async_on_unload(
+        async_dispatcher_connect(
+            hass,
+            f"{DOMAIN}_{config_entry.entry_id}_add_firmware_update_entity",
+            async_add_beta_firmware_switch,
         )
     )
 
@@ -188,3 +208,62 @@ class ZWaveConfigParameterSwitch(ZWaveSwitch):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         await self._async_set_value(self.info.primary_value, 0)
+
+
+class ZWaveBetaFirmwareSwitch(ZWaveNodeBaseEntity, SwitchEntity, RestoreEntity):
+    """Switch to include beta firmware in the node's firmware updates."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+    _attr_translation_key = "beta_firmware"
+    _remove_on_reinterview = True
+
+    def __init__(
+        self, config_entry: ZwaveJSConfigEntry, driver: Driver, node: ZwaveNode
+    ) -> None:
+        """Initialize the beta firmware switch."""
+        super().__init__(driver, node)
+        self._beta_firmware_node_ids = config_entry.runtime_data.beta_firmware_node_ids
+        self._attr_unique_id = f"{self._base_unique_id}.beta_firmware"
+        self._attr_is_on = False
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore the last state."""
+        await super().async_added_to_hass()
+        if (last_state := await self.async_get_last_state()) is not None:
+            self._attr_is_on = last_state.state == STATE_ON
+        if self._attr_is_on:
+            self._beta_firmware_node_ids.add(self.node.node_id)
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop offering beta firmware for the node."""
+        await super().async_will_remove_from_hass()
+        self._beta_firmware_node_ids.discard(self.node.node_id)
+        # Only a disabled switch leaves the update entity behind
+        if self._attr_is_on and self.registry_entry and self.registry_entry.disabled:
+            self._async_notify_update_entity()
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Include beta firmware in firmware updates."""
+        self._beta_firmware_node_ids.add(self.node.node_id)
+        self._attr_is_on = True
+        self.async_write_ha_state()
+        self._async_notify_update_entity()
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Exclude beta firmware from firmware updates."""
+        self._beta_firmware_node_ids.discard(self.node.node_id)
+        self._attr_is_on = False
+        self.async_write_ha_state()
+        self._async_notify_update_entity()
+
+    @callback
+    def _async_notify_update_entity(self) -> None:
+        """Make the update entity check for firmware updates again."""
+        async_dispatcher_send(
+            self.hass, f"{DOMAIN}_{self._base_unique_id}_beta_firmware_changed"
+        )

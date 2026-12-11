@@ -176,6 +176,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Z-Wave update entity from config entry."""
     client = config_entry.runtime_data.client
+    beta_firmware_node_ids = config_entry.runtime_data.beta_firmware_node_ids
     cnt: Counter = Counter()
     install_coordinator = FirmwareInstallCoordinator()
 
@@ -196,6 +197,7 @@ async def async_setup_entry(
                 node,
                 delay=delay,
                 install_coordinator=install_coordinator,
+                beta_firmware_node_ids=beta_firmware_node_ids,
                 entity_description=CONTROLLER_UPDATE_ENTITY_DESCRIPTION,
             )
         else:
@@ -205,6 +207,7 @@ async def async_setup_entry(
                 node,
                 delay=delay,
                 install_coordinator=install_coordinator,
+                beta_firmware_node_ids=beta_firmware_node_ids,
                 entity_description=NODE_UPDATE_ENTITY_DESCRIPTION,
             )
         async_add_entities([entity])
@@ -237,6 +240,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         node: ZwaveNode,
         delay: timedelta,
         install_coordinator: FirmwareInstallCoordinator,
+        beta_firmware_node_ids: set[int],
         entity_description: ZWaveUpdateEntityDescription,
     ) -> None:
         """Initialize a Z-Wave device firmware update entity."""
@@ -250,6 +254,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         self._result: FirmwareUpdateResult | None = None
         self._delay: Final[timedelta] = delay
         self._install_coordinator = install_coordinator
+        self._beta_firmware_node_ids = beta_firmware_node_ids
 
         # Entity class attributes
         self._attr_name = "Firmware"
@@ -315,15 +320,18 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
             return
 
         try:
-            # Retrieve all firmware updates including non-stable ones but filter
-            # non-stable channels out
+            # Request beta firmware too and drop it unless the beta firmware
+            # switch for this node is on
             all_updates = (
                 await self.driver.controller.async_get_available_firmware_updates(
                     self.node, API_KEY_FIRMWARE_UPDATE_SERVICE, True
                 )
             )
+            include_beta = self.node.node_id in self._beta_firmware_node_ids
             available_firmware_updates = [
-                update for update in all_updates if update.channel == "stable"
+                update
+                for update in all_updates
+                if include_beta or update.channel == "stable"
             ]
         except FailedZWaveCommand as err:
             LOGGER.debug(
@@ -347,6 +355,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                 self._attr_latest_version = latest_firmware.version
                 self.async_write_ha_state()
             elif self._attr_latest_version != self._attr_installed_version:
+                self._latest_version_firmware = None
                 self._attr_latest_version = self._attr_installed_version
                 self.async_write_ha_state()
         finally:
@@ -460,6 +469,14 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
             or latest_version == self._attr_installed_version
         ):
             self._attr_latest_version = self._attr_installed_version
+
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{DOMAIN}_{self._base_unique_id}_beta_firmware_changed",
+                self._async_update,
+            )
+        )
 
         # Spread updates out in 15 second increments
         # to avoid spamming the firmware server
