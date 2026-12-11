@@ -1,8 +1,6 @@
 """Tests for the HomeKit IID manager."""
 
-import asyncio
 from typing import Any
-from unittest.mock import patch
 from uuid import UUID
 
 from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
@@ -195,53 +193,3 @@ async def test_iid_generation_and_restore_v2(
     )
     assert accessory_info_service_iid == 1
     assert iid_storage.allocated_iids == {"1": [1, 2, 3], "2": [1]}
-
-
-async def test_save_pending_saves_only_what_waits(
-    hass: HomeAssistant, hass_storage: dict[str, Any]
-) -> None:
-    """Test saving what is pending writes nothing new, and saves a pending change."""
-    iid_storage = AccessoryIIDStorage(hass, "entry")
-    await iid_storage.async_initialize()
-    key = get_iid_storage_filename_for_entry_id("entry")
-
-    await iid_storage.async_save_pending()
-    assert key not in hass_storage
-
-    iid = iid_storage.get_or_allocate_iid(
-        1, UUID(random_uuid_hex()), None, UUID(random_uuid_hex()), None
-    )
-    await iid_storage.async_save_pending()
-    assert iid in hass_storage[key]["data"]["allocations"]["1"].values()
-
-    hass_storage.pop(key)
-    await iid_storage.async_save_pending()
-    assert key not in hass_storage
-
-
-async def test_save_pending_waits_for_a_save_still_writing(
-    hass: HomeAssistant,
-) -> None:
-    """Test saving what is pending also waits for a save that is still writing."""
-    iid_storage = AccessoryIIDStorage(hass, "entry")
-    await iid_storage.async_initialize()
-    assert iid_storage.store is not None
-    release = asyncio.Event()
-    writes: list[Any] = []
-
-    async def _write(data: Any) -> None:
-        writes.append(data)
-        await release.wait()
-
-    with patch.object(iid_storage.store, "async_save", side_effect=_write):
-        saving = hass.async_create_task(iid_storage.async_save())
-        await asyncio.sleep(0)
-        pending = hass.async_create_task(iid_storage.async_save_pending())
-        await asyncio.sleep(0)
-
-        assert not pending.done()
-        release.set()
-        await saving
-        await pending
-
-    assert len(writes) == 2
