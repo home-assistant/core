@@ -86,6 +86,7 @@ async def test_notification_defaults(
 async def test_notification_deprecated_action(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the legacy notify action creates a deprecation issue."""
     assert not issue_registry.issues
@@ -102,6 +103,7 @@ async def test_notification_deprecated_action(
     )
     assert issue is not None
     assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.config_entry_id == mock_config_entry.entry_id
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.translation_key == "deprecated_notify_action"
     assert issue.translation_placeholders == {
@@ -109,6 +111,12 @@ async def test_notification_deprecated_action(
         "entity_id": ENTITY_ID,
         "title": "Frenck's LaMetric",
     }
+
+    # Removing the integration removes the issue, as its action is gone too
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_notify_action_{NOTIFY_SERVICE}"
+    )
 
 
 async def test_notification_options(
