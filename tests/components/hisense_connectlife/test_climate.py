@@ -9,27 +9,27 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_LOW,
     FAN_MEDIUM,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_TEMPERATURE,
     SWING_BOTH,
     SWING_HORIZONTAL,
     SWING_OFF,
     SWING_VERTICAL,
     ClimateEntityFeature,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.hisense_connectlife.climate import HisenseClimate
 from homeassistant.components.hisense_connectlife.const import (
     FAN_MEDIUM_LOW,
+    FAN_ULTRA_HIGH,
     FAN_ULTRA_LOW,
     StatusKey,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE, TargetKey, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
@@ -222,6 +222,16 @@ async def test_async_turn_on_off(entity) -> None:
     entity.coordinator.async_control_device.assert_awaited_with(
         puid=PUID, properties={StatusKey.POWER: "0"}
     )
+    assert entity.hvac_mode is HVACMode.OFF
+
+
+async def test_turn_off_replaces_cached_mode(entity: HisenseClimate) -> None:
+    """Test turn off is shown during the command cooldown."""
+    entity._cache_command_state(hvac_mode=HVACMode.HEAT)
+
+    await entity.async_turn_off()
+
+    assert entity.hvac_mode is HVACMode.OFF
 
 
 async def test_async_setup_entry_no_devices(
@@ -369,8 +379,8 @@ async def test_set_temperature_while_off_through_service(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: "climate.test_ac", ATTR_TEMPERATURE: 22},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: "climate.test_ac", ATTR_TEMPERATURE: 22},
         blocking=True,
     )
 
@@ -392,11 +402,50 @@ async def test_set_temperature_applies_hvac_mode(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: "climate.test_ac",
+            TargetKey.ENTITY_ID: "climate.test_ac",
             ATTR_TEMPERATURE: 21,
-            ATTR_HVAC_MODE: HVACMode.HEAT,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+
+    properties = [
+        call.kwargs["properties"]
+        for call in mock_api_client.async_control_device.await_args_list
+    ]
+    assert {StatusKey.MODE: "1"} in properties
+    assert {StatusKey.TARGET_TEMP: "21.0"} in properties
+
+
+async def test_set_temperature_from_fan_only_can_select_heat(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+    mock_device: MagicMock,
+) -> None:
+    """Test a combined heat and temperature call works while the device is fan-only."""
+    _install_parser(mock_api_client)
+    mock_device.status[StatusKey.MODE] = "3"
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("climate.test_ac")
+    assert state is not None
+    assert state.state == HVACMode.FAN_ONLY
+    assert ClimateEntityFeature.TARGET_TEMPERATURE in ClimateEntityFeature(
+        state.attributes["supported_features"]
+    )
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: "climate.test_ac",
+            ATTR_TEMPERATURE: 21,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
         },
         blocking=True,
     )
@@ -428,10 +477,28 @@ async def test_set_fan_mode_rejected_without_modes(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
-            {ATTR_ENTITY_ID: "climate.test_ac", "fan_mode": FAN_MEDIUM},
+            ClimateService.SET_FAN_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.test_ac",
+                ClimateServiceArgument.FAN_MODE: FAN_MEDIUM,
+            },
             blocking=True,
         )
+
+
+async def test_underscore_fan_descriptions(entity: HisenseClimate) -> None:
+    """Test underscore fan names map to the same speeds as spaced names."""
+    fan_attr = entity._parser.attributes[StatusKey.FAN_SPEED]
+    fan_attr.value_map = {"4": "ultra_low", "5": "ultra_high"}
+    entity._setup_fan_modes()
+
+    assert FAN_ULTRA_LOW in entity.fan_modes
+    assert FAN_ULTRA_HIGH in entity.fan_modes
+    await entity.async_set_fan_mode(FAN_ULTRA_LOW)
+
+    entity.coordinator.async_control_device.assert_awaited_with(
+        puid=PUID, properties={StatusKey.FAN_SPEED: "4"}
+    )
 
 
 async def test_ultra_low_fan_mode_stays_distinct(entity: HisenseClimate) -> None:
@@ -473,11 +540,11 @@ async def test_set_temperature_rejects_incompatible_hvac_mode(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: "climate.test_ac",
+                TargetKey.ENTITY_ID: "climate.test_ac",
                 ATTR_TEMPERATURE: 21,
-                ATTR_HVAC_MODE: HVACMode.FAN_ONLY,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY,
             },
             blocking=True,
         )
@@ -496,7 +563,7 @@ async def test_set_temperature_rejects_unavailable_hvac_mode(
 
     with pytest.raises(ServiceValidationError):
         await entity.async_set_temperature(
-            **{ATTR_TEMPERATURE: 21, ATTR_HVAC_MODE: HVACMode.HEAT}
+            **{ATTR_TEMPERATURE: 21, ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT}
         )
 
 
@@ -545,6 +612,25 @@ async def test_fahrenheit_fallback_without_parser(
     assert climate.min_temp == 61
     assert climate.max_temp == 86
     assert climate.current_temperature == 25.0
+
+
+async def test_temperature_unit_follows_device_update(entity: HisenseClimate) -> None:
+    """Test a later unit change updates the displayed range."""
+    entity._device.status[StatusKey.T_TEMP_TYPE] = "1"
+    entity._parser.attributes[StatusKey.TARGET_TEMP].value_range = "16~30,61~90"
+
+    entity._handle_coordinator_update()
+
+    assert entity.temperature_unit == UnitOfTemperature.FAHRENHEIT
+    assert entity.min_temp == 61
+    assert entity.max_temp == 90
+
+    entity._device.status[StatusKey.T_TEMP_TYPE] = "0"
+    entity._handle_coordinator_update()
+
+    assert entity.temperature_unit == UnitOfTemperature.CELSIUS
+    assert entity.min_temp == 16
+    assert entity.max_temp == 30
 
 
 async def test_heat_mode_omitted_when_disabled(mock_coordinator, mock_device) -> None:

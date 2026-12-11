@@ -9,7 +9,6 @@ from typing import Any, override
 from connectlife_cloud import DeviceInfo as HisenseDeviceInfo
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -20,6 +19,7 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
@@ -84,7 +84,7 @@ def _ha_mode_string(description: str) -> str | None:
 
 def _ha_fan_mode_string(description: str) -> str | None:
     """Map a device fan description to a Home Assistant fan mode."""
-    lowered = description.lower()
+    lowered = description.lower().replace("_", " ")
     if description == "自动" or lowered == "auto":
         return "auto"
     if description == "超低" or "ultra low" in lowered:
@@ -222,6 +222,26 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
             self._setup_fan_modes()
             self._setup_swing_modes()
 
+        self._apply_temperature_bounds(device)
+
+        if self._parser and device_type:
+            _LOGGER.debug(
+                "Temperature config for %s-%s: unit=%s, range=%s-%s",
+                device_type.type_code,
+                device_type.feature_code,
+                self._attr_native_temperature_unit,
+                self._attr_min_temp,
+                self._attr_max_temp,
+            )
+
+    def _apply_temperature_bounds(
+        self, device: HisenseDeviceInfo | None = None
+    ) -> None:
+        """Set the temperature unit and limits from the current device state."""
+        if device is None:
+            if not self._has_device:
+                return
+            device = self._device
         # Unit follows the device flag. A missing Fahrenheit range must not
         # leave raw Fahrenheit values labeled as Celsius.
         fahrenheit = device.status.get(StatusKey.T_TEMP_TYPE) == "1"
@@ -241,31 +261,26 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
                     UnitOfTemperature.FAHRENHEIT,
                 )
             )
+        else:
+            self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+            self._attr_min_temp = MIN_TEMP
+            self._attr_max_temp = MAX_TEMP
 
-        if self._parser:
-            target_temp_attr = self._parser.attributes.get(StatusKey.TARGET_TEMP)
-            temperature_ranges: list[tuple[int, int]] = []
-            if target_temp_attr and target_temp_attr.value_range:
-                for item in target_temp_attr.value_range.split(","):
-                    item = item.strip()
-                    if "~" in item:
-                        lower, upper = map(int, item.split("~"))
-                        temperature_ranges.append((lower, upper))
+        if not self._parser:
+            return
+        target_temp_attr = self._parser.attributes.get(StatusKey.TARGET_TEMP)
+        temperature_ranges: list[tuple[int, int]] = []
+        if target_temp_attr and target_temp_attr.value_range:
+            for item in target_temp_attr.value_range.split(","):
+                item = item.strip()
+                if "~" in item:
+                    lower, upper = map(int, item.split("~"))
+                    temperature_ranges.append((lower, upper))
 
-            if fahrenheit and len(temperature_ranges) > 1:
-                self._attr_min_temp, self._attr_max_temp = temperature_ranges[1]
-            elif temperature_ranges and not fahrenheit:
-                self._attr_min_temp, self._attr_max_temp = temperature_ranges[0]
-
-            if device_type:
-                _LOGGER.debug(
-                    "Temperature config for %s-%s: unit=%s, range=%s-%s",
-                    device_type.type_code,
-                    device_type.feature_code,
-                    self._attr_native_temperature_unit,
-                    self._attr_min_temp,
-                    self._attr_max_temp,
-                )
+        if fahrenheit and len(temperature_ranges) > 1:
+            self._attr_min_temp, self._attr_max_temp = temperature_ranges[1]
+        elif temperature_ranges and not fahrenheit:
+            self._attr_min_temp, self._attr_max_temp = temperature_ranges[0]
 
     def _setup_hvac_modes(self):
         """Set up available HVAC modes based on device capabilities."""
@@ -533,10 +548,13 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
     @override
     def supported_features(self) -> ClimateEntityFeature:
         """Return the list of supported features."""
-        features = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+        # Kept on in every mode so a combined mode and setpoint call reaches the entity.
+        features = (
+            ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+            | ClimateEntityFeature.TARGET_TEMPERATURE
+        )
         current_mode = self.hvac_mode
-        if current_mode not in (HVACMode.FAN_ONLY, HVACMode.DRY, HVACMode.AUTO):
-            features |= ClimateEntityFeature.TARGET_TEMPERATURE
         if current_mode != HVACMode.DRY and self.fan_modes:
             features |= ClimateEntityFeature.FAN_MODE
         if (
@@ -594,7 +612,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         mode = hvac_mode if hvac_mode is not None else self.hvac_mode
         if ATTR_TEMPERATURE in kwargs and mode in (
             HVACMode.FAN_ONLY,
@@ -627,7 +645,6 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
             return
         if hvac_mode == HVACMode.OFF:
             await self.async_turn_off()
-            self._cache_command_state(hvac_mode=hvac_mode)
             return
         # Make sure the device is on first
         power = (
@@ -766,10 +783,15 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
             puid=self._puid,
             properties={StatusKey.POWER: "0"},
         )
+        self._cache_command_state(hvac_mode=HVACMode.OFF)
 
     @callback
     @override
     def _handle_coordinator_update(self) -> None:
-        if not self._device_id or self._command_pending():
+        if not self._device_id:
+            return
+        self._apply_temperature_bounds()
+        if self._command_pending():
+            self.async_write_ha_state()
             return
         super()._handle_coordinator_update()
