@@ -478,7 +478,11 @@ class GetHistoryTool(Tool):
                     "like 'opower:electricity'. history__search_statistics finds "
                     "statistics."
                 ),
-            ): probatio.All([probatio.All(str, _statistic_id)], probatio.Length(min=1)),
+            ): probatio.All(
+                [probatio.All(str, _statistic_id)],
+                # Each entity gets at least one of the shared state change rows.
+                probatio.Length(min=1, max=_MAX_STATE_ROWS),
+            ),
             probatio.Optional(
                 "start_time",
                 description=(

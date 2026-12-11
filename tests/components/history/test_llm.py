@@ -203,6 +203,10 @@ def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
     [
         pytest.param({}, id="missing_statistic_ids"),
         pytest.param({"statistic_ids": []}, id="empty_statistic_ids"),
+        pytest.param(
+            {"statistic_ids": [f"sensor.test_{index}" for index in range(101)]},
+            id="too_many_statistic_ids",
+        ),
         pytest.param({"statistic_ids": ["not_an_entity"]}, id="invalid_id"),
         pytest.param({"statistic_ids": ["opower:"]}, id="invalid_statistic_id"),
         pytest.param({"statistic_ids": [ENTITY_ID], "period": "year"}, id="period"),
