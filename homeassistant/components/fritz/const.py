@@ -15,7 +15,7 @@ from fritzconnection.core.exceptions import (
     FritzSecurityError,
     FritzServiceError,
 )
-from requests.exceptions import ConnectionError, RequestException
+from requests.exceptions import ConnectionError, Timeout
 
 from homeassistant.const import Platform
 
@@ -87,7 +87,7 @@ FRITZ_AUTH_EXCEPTIONS = (FritzAuthorizationError, FritzSecurityError)
 
 # Errors a FRITZ!Box can cause while it is still booting: it may answer too
 # slowly or with incomplete descriptions. Setup is retried on these.
-FRITZ_SETUP_EXCEPTIONS = (*FRITZ_EXCEPTIONS, ParseError, RequestException)
+FRITZ_SETUP_EXCEPTIONS = (*FRITZ_EXCEPTIONS, ParseError, Timeout)
 
 
 CONNECTION_TYPE_LAN = "LAN"
