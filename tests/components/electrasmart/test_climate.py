@@ -29,7 +29,10 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.components.electrasmart.climate import ATTR_LAST_MODE
+from homeassistant.components.electrasmart.climate import (
+    ATTR_LAST_MODE,
+    _moment_of_this_run,
+)
 from homeassistant.components.electrasmart.const import (
     PRESET_NONE,
     PRESET_SHABAT,
@@ -4202,6 +4205,20 @@ async def test_a_setup_that_fails_keeps_no_coordinator(
 
     assert built
     assert built[0]() is None
+
+
+def test_a_moment_of_an_earlier_run_is_no_moment_of_this_one() -> None:
+    """A moment kept across a restart is not read as a newer one.
+
+    ``time.monotonic()`` starts again with the process, so a value kept from an
+    earlier run can sit ahead of this one's clock. It says nothing about this
+    run, and a mode carrying it is weighed as one the unit was told rather than
+    as one that was read later than a write of the account's.
+    """
+    assert _moment_of_this_run(None) is None
+    assert _moment_of_this_run("not a moment") is None
+    assert _moment_of_this_run(monotonic() + 1000) is None
+    assert _moment_of_this_run(42.5) == 42.5
 
 
 async def test_a_setup_cancelled_while_a_write_is_unsettled_keeps_the_state(

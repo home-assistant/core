@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 import logging
+from time import monotonic
 from typing import Any, override
 
 from electrasmart.device import ElectraAirConditioner, OperationMode
@@ -78,6 +79,9 @@ ATTR_LAST_MODE = "last_mode"
 # The Shabat capability the unit has reported, kept so a restart whose telemetry
 # omits the flag does not take the preset away.
 ATTR_SHABAT = "shabat"
+# When the mode above was read, on ``time.monotonic()``, so a mode kept across a
+# reload is weighed by its own age rather than as one the unit was merely told.
+ATTR_LAST_MODE_AT = "last_mode_at"
 
 
 @dataclass
@@ -91,14 +95,34 @@ class ElectraRestoreData(ExtraStoredData):
 
     last_mode: HVACMode | None = None
     shabat: bool = False
+    last_mode_at: float | None = None
 
     @override
     def as_dict(self) -> dict[str, Any]:
         """Return a dict representation of the extra data."""
-        return {ATTR_LAST_MODE: self.last_mode, ATTR_SHABAT: self.shabat}
+        return {
+            ATTR_LAST_MODE: self.last_mode,
+            ATTR_SHABAT: self.shabat,
+            ATTR_LAST_MODE_AT: self.last_mode_at,
+        }
 
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _moment_of_this_run(value: Any) -> float | None:
+    """Return a stored moment when it is one of this run's, and ``None`` when not.
+
+    ``time.monotonic()`` starts again with the process, so a moment kept across
+    a restart says nothing about this one. A value ahead of the clock cannot have
+    been read from it, and is taken as no moment at all rather than as a newer
+    one; a mode with no moment is weighed as one the unit was told.
+    """
+    if not isinstance(value, (int, float)) or value > monotonic():
+        return None
+
+    return float(value)
+
 
 # Coordinator is used to centralize the data updates
 PARALLEL_UPDATES = 0
@@ -200,8 +224,21 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
             return
 
         last_mode: Any = stored.get(ATTR_LAST_MODE)
-        if last_mode in HVAC_MODE_HASS_TO_ELECTRA:
-            self._device.current_mode = HVAC_MODE_HASS_TO_ELECTRA[last_mode]
+        if last_mode not in HVAC_MODE_HASS_TO_ELECTRA:
+            return
+
+        stored_at = _moment_of_this_run(stored.get(ATTR_LAST_MODE_AT))
+        # A write of the account's confirmed after this was stored is the newer
+        # of the two, and the device already carries it: it is kept, and it is a
+        # mode the unit was told rather than one it was seen in. What was stored
+        # otherwise is the newer one, and it goes on the device with the moment
+        # it was stored - the next comparison weighs the two by when each was
+        # read rather than taking it for a mode the unit was merely told.
+        confirmed = self.coordinator.mode_confirmed_after(self._device, stored_at)
+        self._device.current_mode = (
+            confirmed if confirmed is not None else HVAC_MODE_HASS_TO_ELECTRA[last_mode]
+        )
+        self._device.current_mode_at = None
 
     @callback
     @override
@@ -370,6 +407,7 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         return ElectraRestoreData(
             HVAC_MODE_ELECTRA_TO_HASS[last_mode] if last_mode is not None else None,
             self._shabat_reported,
+            monotonic() if last_mode is not None else None,
         )
 
     @override

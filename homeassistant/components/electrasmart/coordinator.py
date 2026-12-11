@@ -252,6 +252,12 @@ async def async_forget_entry(
         # registry dropped here is one an account loaded again would not share.
         # The state stays for the setup that follows to settle through it, and
         # for the cleanup that completes to drop.
+        #
+        # The cancellation is not raised on: Home Assistant resets the state of
+        # an entry whose unload raises only for an ``Exception``, so one left
+        # mid-unload stays at ``UNLOAD_IN_PROGRESS`` with no way to be loaded
+        # from it. The unload completes instead, and what this kept is on the
+        # state the setup that follows settles through.
         return
 
     entry_state.closing.discard(entry.entry_id)
@@ -309,8 +315,11 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
             device.mac: device for device in api.devices
         }
         # What a cleanup asks the registry about: the registry answers per
-        # device, and this coordinator is dropped before the state is.
-        self._entry_state.device_ids = {
+        # device, and this coordinator is dropped before the state is. The ids
+        # are added to rather than replaced: an AC this setup no longer reports
+        # can still have a write of an earlier setup on its lock, and a cleanup
+        # that no longer asks about it would drop the registry that write is on.
+        self._entry_state.device_ids |= {
             device.id for device in self._device_by_mac.values()
         }
         self._confirmed_macs: set[str] = set()
@@ -521,6 +530,17 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         devices of a setup that has ended.
         """
         return self._entry_state.live is not self
+
+    def mode_confirmed_after(
+        self, device: ElectraAirConditioner, since: float | None
+    ) -> str | None:
+        """Return the account's mode for an AC when a write confirmed it later.
+
+        ``since`` is when the mode the caller holds was read, so an answer here
+        is one an accepted write confirmed after that moment - the newer of the
+        two - and no answer means the mode the caller holds still is.
+        """
+        return self._entry_state.registry.last_confirmed_mode(device.id, since=since)
 
     def mode_to_resume_to(self, device: ElectraAirConditioner) -> str | None:
         """Return the mode an AC resumes to, for the entities to store.
