@@ -429,6 +429,15 @@ class NewAccessoryRepairFlow(RepairsFlow):
         """Show how to pair it."""
         if user_input is not None or self._entry_id is None:
             return self.async_create_entry(data={})
+        # Something else added and paired it meanwhile
+        if (
+            (entry_data := loaded_entry_data(self.hass, self._entry_id))
+            and (driver := entry_data.homekit.driver)
+            and driver.state.paired
+        ):
+            return self.async_abort(
+                reason="already_paired", description_placeholders={"name": self._name}
+            )
         # It did not start in time, or failed to
         if (pairing := _pairing_placeholders(self.hass, self._entry_id)) is None:
             return self.async_abort(
