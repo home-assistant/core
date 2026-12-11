@@ -32,6 +32,7 @@ from homeassistant.const import (
     CONF_NAME,
     MATCH_ALL,
     STATE_UNAVAILABLE,
+    Platform,
 )
 from homeassistant.core import (
     CALLBACK_TYPE,
@@ -149,6 +150,13 @@ RECONCILE_COOLDOWN = 1
 PAIRING_CODE_TIMEOUT = 10
 # Seconds a burst of changes may take before the Apple Home page hears of it
 NOTIFY_COOLDOWN = 0.2
+# The only domains whose entities work best paired on their own
+ACCESSORY_MODE_DOMAINS = (
+    Platform.CAMERA,
+    Platform.LOCK,
+    Platform.MEDIA_PLAYER,
+    Platform.REMOTE,
+)
 
 
 class SuggestionReason(StrEnum):
@@ -1514,6 +1522,15 @@ class AppleHomeManager:
 
         return await self._async_run_to_the_end(_create())
 
+    def is_new_camera(self, entity_id: str) -> bool:
+        """Return if a camera is not shared and has no options, so it streams as is."""
+        return (
+            split_entity_id(entity_id)[0] == CAMERA_DOMAIN
+            and entity_id not in self.data.entity_config
+            and entity_id not in self.accessory_entries()
+            and not self.bridges_sharing(entity_id)
+        )
+
     async def _async_create_accessory_entry(self, entity_id: str) -> HomeKitConfigEntry:
         if entry := self.accessory_entries().get(entity_id):
             return entry
@@ -1531,12 +1548,8 @@ class AppleHomeManager:
                 for entry_id in bridged_on
                 if (entry := self.hass.config_entries.async_get_entry(entry_id))
             )
-        # A new camera streams as it is; one from a bridge keeps what it used there
-        camera_defaults = (
-            not bridged_on
-            and entity_id not in self.data.entity_config
-            and split_entity_id(entity_id)[0] == CAMERA_DOMAIN
-        )
+        # One from a bridge keeps what it used there
+        camera_defaults = self.is_new_camera(entity_id)
         seeded = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
         if camera_defaults:
             self.data.entity_config[entity_id] = seeded
@@ -1918,7 +1931,7 @@ class AppleHomeManager:
             for entity_id in entities
         }
         suggestions: list[dict[str, str]] = []
-        for state in self.hass.states.async_all():
+        for state in self.hass.states.async_all(ACCESSORY_MODE_DOMAINS):
             entity_id = state.entity_id
             if (
                 entity_id in accessories
