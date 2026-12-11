@@ -913,6 +913,52 @@ async def test_a_pending_turn_off_is_not_undone_by_adaptive_lighting(
     assert len(call_turn_on) == 1
 
 
+async def test_a_redundant_on_write_does_not_leave_a_pending_turn_on(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """On=1 for a light that is already on must not let a later colour write turn it on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    assert len(call_turn_on) == 1
+
+    # The light goes off on its own, so no state event ever confirmed the On=1.
+    hass.states.async_set(
+        "light.demo",
+        STATE_OFF,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(call_turn_on) == 1
+
+
+async def test_a_brightness_turn_on_keeps_the_colour_write_that_follows(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A turn-on written as brightness alone is a pending on, like On=1."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_chars(hass, hk_driver, acc, {"brightness": 50})
+    assert len(call_turn_on) == 1
+
+    # The mocked turn_on leaves the state off, like an entity that has not
+    # caught up with the request yet.
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(call_turn_on) == 2
+
+
 @pytest.mark.usefixtures("mock_async_zeroconf")
 async def test_unpairing_disarms_adaptive_lighting(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry

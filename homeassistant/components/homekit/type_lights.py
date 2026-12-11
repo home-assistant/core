@@ -389,14 +389,22 @@ class Light(HomeAccessory):
                 return
 
         turn_on_token = None
+        wants_turn_on = False
         if has_on:
-            self._pending_turn_on = bool(char_values[CHAR_ON])
-            if char_values[CHAR_ON]:
-                self._pending_turn_on_token += 1
-                turn_on_token = self._pending_turn_on_token
-            else:
+            wants_turn_on = bool(char_values[CHAR_ON])
+            if not wants_turn_on:
                 service = LightService.TURN_OFF
             events.append(f"Set state to {char_values[CHAR_ON]}")
+        elif char_values.get(CHAR_BRIGHTNESS):
+            # Brightness alone turns a light on too.
+            wants_turn_on = True
+        if has_on or wants_turn_on:
+            # A light that is already on sends no state event to confirm the
+            # request, so a flag armed for it would never be cleared.
+            self._pending_turn_on = wants_turn_on and not entity_on
+        if wants_turn_on:
+            self._pending_turn_on_token += 1
+            turn_on_token = self._pending_turn_on_token
 
         brightness_pct = None
         if CHAR_BRIGHTNESS in char_values:
