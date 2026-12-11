@@ -294,6 +294,9 @@
     "cannot_connect": {
       "message": "An error occurred while trying to connect to the Portainer instance."
     },
+    "container_not_paused": {
+      "message": "Container {name} is not paused."
+    },
     "image_pull_failed": {
       "message": "Failed to pull image {image}. If the image is in a private registry, recreate the container instead."
     },

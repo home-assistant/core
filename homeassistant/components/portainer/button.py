@@ -25,7 +25,7 @@ from homeassistant.components.button import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PortainerConfigEntry
@@ -41,7 +41,11 @@ from .entity import (
     PortainerEndpointEntity,
     PortainerStackEntity,
 )
-from .util import async_add_entities_by_subentry, is_portainer_container
+from .util import (
+    async_add_entities_by_subentry,
+    is_portainer_container,
+    sanitize_container_name,
+)
 
 PARALLEL_UPDATES = 1
 # Library streams have no total timeout
@@ -79,6 +83,22 @@ async def _async_pull_image(
             translation_key="image_pull_failed",
             translation_placeholders={"image": image},
         ) from err
+
+
+async def _async_resume_container(
+    portainer: Portainer, endpoint_id: int, container: PortainerContainerData
+) -> None:
+    """Resume a paused container."""
+    if container.container.state != DockerContainerState.PAUSED:
+        names = container.container.names
+        if TYPE_CHECKING:
+            assert names is not None
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="container_not_paused",
+            translation_placeholders={"name": sanitize_container_name(names[0])},
+        )
+    await portainer.unpause_container(endpoint_id, container.container.id)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -179,14 +199,10 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         key="resume",
         translation_key="resume_container",
         entity_category=EntityCategory.CONFIG,
-        press_action=(
-            lambda portainer, endpoint_id, container: portainer.unpause_container(
-                endpoint_id, container.container.id
-            )
-        ),
-        available_fn=lambda container: (
-            container.container.state == DockerContainerState.PAUSED
-        ),
+        press_action=_async_resume_container,
+        # Containers are rarely paused, so the button stays available instead
+        # of being unavailable for every running or stopped container
+        available_fn=lambda _: True,
     ),
     PortainerContainerButtonDescription(
         key="recreate",

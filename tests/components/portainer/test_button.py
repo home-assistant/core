@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Any, cast
 from unittest.mock import AsyncMock, _Call, call, patch
 
+from pyportainer import DockerContainerState
 from pyportainer.exceptions import (
     PortainerAuthenticationError,
     PortainerConnectionError,
@@ -30,7 +31,7 @@ from homeassistant.components.portainer.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import CONTAINER_IMAGE_CASES, mock_container_images, setup_integration
@@ -39,6 +40,7 @@ BUTTON_DOMAIN = "button"
 UPDATE_STACK_ENTITY_ID = "button.webstack_update_stack"
 PULL_IMAGE_ENTITY_ID = "button.practical_morse_pull_image"
 RECREATE_ENTITY_ID = "button.practical_morse_recreate_container"
+RESUME_ENTITY_ID = "button.practical_morse_resume_container"
 
 
 async def test_all_button_entities_snapshot(
@@ -87,6 +89,54 @@ async def test_buttons_containers(
     )
 
     assert len(method_mock.mock_calls) == pre_calls + 1
+
+
+async def test_button_resume_paused_container(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the resume button resumes a paused container."""
+    container = next(
+        container
+        for container in mock_portainer_client.get_containers.return_value
+        if "/practical_morse" in container.names
+    )
+    container.state = DockerContainerState.PAUSED
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: RESUME_ENTITY_ID},
+        blocking=True,
+    )
+
+    mock_portainer_client.unpause_container.assert_called_once_with(1, container.id)
+
+
+async def test_button_resume_container_not_paused(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the resume button is available but refuses a container that isn't paused."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(RESUME_ENTITY_ID))
+    assert state.state != STATE_UNAVAILABLE
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: RESUME_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "container_not_paused"
+    assert exc_info.value.translation_placeholders == {"name": "practical_morse"}
+    mock_portainer_client.unpause_container.assert_not_called()
 
 
 @pytest.mark.parametrize(
