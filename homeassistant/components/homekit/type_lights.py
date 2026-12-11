@@ -350,8 +350,11 @@ class Light(HomeAccessory):
     @callback
     def _async_cancel_adaptive_writes(self) -> None:
         """Cancel the writes from the curve that are still waiting for the light."""
-        for write in tuple(self._adaptive_writes):
-            write.cancel()
+        cancelled = [write.cancel() for write in tuple(self._adaptive_writes)]
+        if any(cancelled) and self.adaptive_lighting:
+            # The controller recorded the point when it sent it, but the light
+            # never received it, so the same point has to be sendable again.
+            self.adaptive_lighting.discard_applied()
 
     @callback
     def _async_supersede_adaptive_writes(

@@ -1123,6 +1123,107 @@ async def test_curve_points_still_land_when_the_light_answers_slower_than_they_c
     ]
 
 
+async def test_a_curve_write_cancelled_by_an_off_is_sent_again_at_the_same_point(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A point the light never received is not remembered as applied."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    assert acc.adaptive_lighting is not None
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    # From here on the light takes its time over the curve, but not over the
+    # requests of the person.
+    curve_gate = asyncio.Event()
+    person_gate = asyncio.Event()
+    person_gate.set()
+    resent_gate = asyncio.Event()
+    resent_gate.set()
+    gates = [curve_gate, person_gate, resent_gate]
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gates.pop(0).wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    # The Off cancels the write that is still on its way, and the On comes back
+    # before the entity has reported off or the curve has ticked.
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    await _send_chars(hk_driver, acc, {"on": 1})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    acc.adaptive_lighting.update_now()
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert (
+        sum(LightServiceArgument.COLOR_TEMP_KELVIN in call.data for call in landed) == 1
+    )
+
+
+async def test_an_older_curve_write_cancelled_by_a_newer_one_keeps_the_newer_point(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The point that reached the light stays remembered as applied."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    assert acc.adaptive_lighting is not None
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    older_gate = asyncio.Event()
+    newer_gate = asyncio.Event()
+    newer_gate.set()
+    gates = [older_gate, newer_gate, newer_gate]
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gates.pop(0).wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    # A dimmer light moves the curve to another point, which reaches the light
+    # first and makes the older write obsolete.
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 128,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await asyncio.sleep(0)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    acc.adaptive_lighting.update_now()
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    older_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
