@@ -1,6 +1,7 @@
 """Tests for the iCloud to-do platform."""
 
 from datetime import UTC, date, datetime
+import logging
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -16,21 +17,18 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.icloud.const import CONF_INCLUDE_COMPLETED, DOMAIN
 from homeassistant.components.icloud.coordinator import (
+    MISSING_ZONE_SCAN_INTERVAL,
     REMINDERS_SCAN_INTERVAL,
     UNDECODED_TITLE,
+    _is_zone_not_found_error,
 )
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
-    TodoServices,
+    TodoService,
+    TodoServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -71,6 +69,22 @@ def _list(
     reminder_list.is_group = is_group
     reminder_list.deleted = deleted
     return reminder_list
+
+
+def _zone_not_found_error() -> RemindersApiError:
+    """Build the error pyicloud raises when the Reminders zone is missing."""
+    return RemindersApiError(
+        "Zone changes failed: ZONE_NOT_FOUND (Zone does not exist)",
+        payload={
+            "zones": [
+                {
+                    "zoneID": {"zoneName": "Reminders", "owner": "_defaultOwner"},
+                    "serverErrorCode": "ZONE_NOT_FOUND",
+                    "reason": "Zone does not exist",
+                }
+            ]
+        },
+    )
 
 
 @pytest.fixture(name="reminders")
@@ -244,8 +258,8 @@ async def test_subtasks_follow_their_parent(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -263,12 +277,12 @@ async def test_create_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Eggs",
-            ATTR_DUE_DATE: date(2024, 5, 1),
-            ATTR_DESCRIPTION: "a dozen",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Eggs",
+            TodoServiceArgument.DUE_DATE: date(2024, 5, 1),
+            TodoServiceArgument.DESCRIPTION: "a dozen",
         },
         blocking=True,
     )
@@ -296,12 +310,12 @@ async def test_update_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Milk",
-            ATTR_RENAME: "Oat milk",
-            ATTR_STATUS: "completed",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Milk",
+            TodoServiceArgument.RENAME: "Oat milk",
+            TodoServiceArgument.STATUS: "completed",
         },
         blocking=True,
     )
@@ -324,8 +338,8 @@ async def test_delete_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+        TodoService.REMOVE_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
         blocking=True,
     )
 
@@ -353,8 +367,11 @@ async def test_partial_delete_still_refreshes(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: ["Milk", "Eggs"]},
+            TodoService.REMOVE_ITEM,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                TodoServiceArgument.ITEM: ["Milk", "Eggs"],
+            },
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -376,8 +393,8 @@ async def test_api_error_raises(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+            TodoService.REMOVE_ITEM,
+            {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
             blocking=True,
         )
 
@@ -418,11 +435,11 @@ async def test_create_item_with_date_due(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Eggs",
-            ATTR_DUE_DATE: date(2024, 5, 1),
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Eggs",
+            TodoServiceArgument.DUE_DATE: date(2024, 5, 1),
         },
         blocking=True,
     )
@@ -448,11 +465,11 @@ async def test_update_item_with_datetime_due(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Milk",
-            ATTR_DUE_DATETIME: datetime(2024, 5, 1, 9, 30),
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Milk",
+            TodoServiceArgument.DUE_DATETIME: datetime(2024, 5, 1, 9, 30),
         },
         blocking=True,
     )
@@ -468,35 +485,35 @@ async def test_update_item_with_datetime_due(
     ("due_data", "expected_due", "all_day", "time_zone"),
     [
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="summer",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-12-09T13:50:00+01:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-12-09T13:50:00+01:00"},
             datetime(2026, 12, 9, 12, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="winter",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-08T23:50:00Z"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-08T23:50:00Z"},
             datetime(2026, 10, 8, 23, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="utc-previous-day",
         ),
         pytest.param(
-            {ATTR_DUE_DATE: "2026-10-09"},
+            {TodoServiceArgument.DUE_DATE: "2026-10-09"},
             datetime(2026, 10, 9),
             True,
             None,
             id="all-day",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: None},
+            {TodoServiceArgument.DUE_DATETIME: None},
             None,
             False,
             None,
@@ -523,8 +540,8 @@ async def test_item_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Eggs", **due_data},
+        TodoService.ADD_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Eggs", **due_data},
         blocking=True,
     )
 
@@ -539,8 +556,8 @@ async def test_item_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk", **due_data},
+        TodoService.UPDATE_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk", **due_data},
         blocking=True,
     )
 
@@ -554,27 +571,27 @@ async def test_item_due_time_zone(
     ("update_data", "due"),
     [
         pytest.param(
-            {ATTR_RENAME: "Oat milk"},
+            {TodoServiceArgument.RENAME: "Oat milk"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="rename",
         ),
         pytest.param(
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="status",
         ),
         pytest.param(
-            {ATTR_DESCRIPTION: "One bottle"},
+            {TodoServiceArgument.DESCRIPTION: "One bottle"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="description",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="same-instant-different-offset",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-25T02:30:00+01:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-25T02:30:00+01:00"},
             datetime(2026, 10, 25, 1, 30, tzinfo=UTC),
             id="same-instant-dst-fallback",
         ),
@@ -606,8 +623,12 @@ async def test_update_item_with_unchanged_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk", **update_data},
+        TodoService.UPDATE_ITEM,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Milk",
+            **update_data,
+        },
         blocking=True,
     )
 
@@ -637,8 +658,8 @@ async def test_nested_subtasks_follow_their_parent(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -668,8 +689,8 @@ async def test_orphaned_subtask_is_kept(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -698,8 +719,8 @@ async def test_orphan_parent_returned_after_its_child(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -726,11 +747,11 @@ async def test_update_refused_when_title_undecrypted(
     with pytest.raises(HomeAssistantError, match="could not be decrypted"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_ITEM: "Milk",
-                ATTR_STATUS: "completed",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                TodoServiceArgument.ITEM: "Milk",
+                TodoServiceArgument.STATUS: "completed",
             },
             blocking=True,
         )
@@ -751,8 +772,8 @@ async def test_missing_reminder_raises_service_error(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+            TodoService.REMOVE_ITEM,
+            {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
             blocking=True,
         )
 
@@ -779,8 +800,8 @@ async def test_undecryptable_reminders_are_left_out(
 
     items = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -829,3 +850,168 @@ async def test_entry_loads_when_reminders_fail(
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get(ENTITY_ID) is None
+
+
+async def test_zone_not_found_is_tolerated(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that an account with no Reminders zone is not an error.
+
+    The account has simply never used Reminders, so there is nothing to
+    fetch and nothing to repair: the entry loads without to-do entities
+    and the state is reported once at info level.
+    """
+    caplog.set_level(logging.INFO)
+    reminders.lists.side_effect = _zone_not_found_error()
+
+    await _setup(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(ENTITY_ID) is None
+    assert "Error fetching" not in caplog.text
+    assert "has no Reminders data" in caplog.text
+
+
+async def test_zone_not_found_logged_once(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that the missing zone is reported once, not on every poll."""
+    caplog.set_level(logging.INFO)
+    reminders.lists.side_effect = _zone_not_found_error()
+
+    await _setup(hass, config_entry)
+    assert caplog.text.count("has no Reminders data") == 1
+
+    freezer.tick(MISSING_ZONE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert caplog.text.count("has no Reminders data") == 1
+
+
+async def test_zone_not_found_backs_off_polling(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+) -> None:
+    """Test that a missing zone slows the polls down instead of failing."""
+    reminders.lists.side_effect = _zone_not_found_error()
+
+    await _setup(hass, config_entry)
+
+    coordinator = config_entry.runtime_data.reminders_coordinator
+    assert coordinator is not None
+    assert coordinator.update_interval == MISSING_ZONE_SCAN_INTERVAL
+
+
+async def test_zone_not_found_recovers(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that lists appear by themselves once Reminders is enabled."""
+    reminders.lists.side_effect = _zone_not_found_error()
+
+    await _setup(hass, config_entry)
+    assert hass.states.get(ENTITY_ID) is None
+
+    reminders.lists.side_effect = None
+    freezer.tick(MISSING_ZONE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    coordinator = config_entry.runtime_data.reminders_coordinator
+    assert coordinator is not None
+    assert coordinator.update_interval == REMINDERS_SCAN_INTERVAL
+    assert hass.states.get(ENTITY_ID) is not None
+
+
+async def test_zone_not_found_keeps_existing_entities(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a missing zone never removes lists that already exist."""
+    await _setup(hass, config_entry)
+    assert hass.states.get(ENTITY_ID) is not None
+
+    reminders.lists.side_effect = _zone_not_found_error()
+    freezer.tick(REMINDERS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entity_registry.async_get_entity_id(
+        TODO_DOMAIN, DOMAIN, f"{config_entry.unique_id}_list1"
+    )
+    assert hass.states.get(ENTITY_ID) is not None
+
+    items = await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+        return_response=True,
+    )
+    assert [item["summary"] for item in items[ENTITY_ID]["items"]] == [
+        "Milk",
+        "Bread",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("err", "expected"),
+    [
+        pytest.param(
+            RemindersApiError(
+                "Zone changes failed: ZONE_NOT_FOUND (Zone does not exist)",
+                payload={
+                    "zones": [
+                        {
+                            "zoneID": {"zoneName": "Reminders"},
+                            "serverErrorCode": "ZONE_NOT_FOUND",
+                            "reason": "Zone does not exist",
+                        }
+                    ]
+                },
+            ),
+            True,
+            id="zone_not_found",
+        ),
+        pytest.param(
+            RemindersApiError(
+                "Zone changes failed: THROTTLED",
+                payload={"zones": [{"serverErrorCode": "THROTTLED"}]},
+            ),
+            False,
+            id="other_zone_error",
+        ),
+        pytest.param(
+            RemindersApiError("HTTP 429: rate limited", payload={"retry_after": 30}),
+            False,
+            id="rate_limited",
+        ),
+        pytest.param(
+            RemindersApiError(
+                "Fetch reminder lists failed for 1 record(s)",
+                payload=[{"recordName": "r1", "serverErrorCode": "BAD_REQUEST"}],
+            ),
+            False,
+            id="record_errors",
+        ),
+        pytest.param(RemindersApiError("no payload"), False, id="none_payload"),
+        pytest.param(LookupError("gone"), False, id="no_payload_attribute"),
+    ],
+)
+def test_zone_not_found_payload_detection(err: Exception, expected: bool) -> None:
+    """Test that only the zone-not-found payload is reclassified."""
+    assert _is_zone_not_found_error(err) is expected

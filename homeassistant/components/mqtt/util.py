@@ -6,9 +6,11 @@ from functools import lru_cache
 import logging
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any
 
+from cryptography.x509 import Certificate, load_pem_x509_certificate
 import probatio
 
 from homeassistant import config as conf_util
@@ -34,7 +36,6 @@ from homeassistant.loader import async_get_integration
 from homeassistant.util.async_ import create_eager_task
 
 from .const import (
-    ATTR_DISCOVERY_PAYLOAD,
     ATTR_PAYLOAD,
     ATTR_QOS,
     ATTR_RETAIN,
@@ -46,7 +47,7 @@ from .const import (
     DEFAULT_QOS,
     DEFAULT_RETAIN,
     DOMAIN,
-    INVALID_PLATFORM_CONFIG_ISSUE_PREFIX,
+    YAML_ISSUE_PREFIXES,
 )
 from .models import DATA_MQTT, DATA_MQTT_AVAILABLE, ReceiveMessage
 
@@ -242,8 +243,9 @@ async def async_wait_for_mqtt_client(hass: HomeAssistant) -> bool:
 
     try:
         async with asyncio.timeout(AVAILABILITY_TIMEOUT):
-            # Await the client setup or an error state was received
-            return await state_reached_future
+            # Await the client setup or an error state was received,
+            # a timeout must not cancel the future for other waiters and retries
+            return await asyncio.shield(state_reached_future)
     except TimeoutError:
         return False
 
@@ -335,6 +337,19 @@ def valid_publish_topic(topic: Any) -> str:
     if "+" in validated_topic or "#" in validated_topic:
         raise probatio.Invalid("Wildcards cannot be used in topic names")
     return validated_topic
+
+
+def valid_encoding(value: Any) -> str:
+    """Validate a payload encoding, an empty string passes the raw payload."""
+    encoding = cv.string(value)
+    if not encoding:
+        return encoding
+    # An empty string skips the codec lookup, so encode a character
+    try:
+        "a".encode(encoding)
+    except LookupError as err:
+        raise probatio.Invalid(f"Unknown payload encoding '{encoding}'") from err
+    return encoding
 
 
 def entity_category_without_config(value: Any) -> EntityCategory:
@@ -441,6 +456,19 @@ def get_file_path(option: str, default: str | None = None) -> str | None:
     return str(temp_dir / option)
 
 
+def load_certificate_file(certificate_file: str) -> Certificate | None:
+    """Load a PEM encoded certificate file."""
+    try:
+        with open(certificate_file, "rb") as file:
+            data = file.read()
+    except OSError:
+        return None
+    try:
+        return load_pem_x509_certificate(data)
+    except ValueError:
+        return None
+
+
 def migrate_certificate_file_to_content(file_name_or_auto: str) -> str | None:
     """Convert certificate file or setting to config entry setting."""
     if file_name_or_auto == "auto":
@@ -458,46 +486,13 @@ def learn_more_url(platform: str) -> str:
     return f"https://www.home-assistant.io/integrations/{platform}.mqtt/"
 
 
-@callback
-def _async_device_has_entities(
-    hass: HomeAssistant, device_id: str, *, include_disabled_entities: bool
-) -> bool:
-    """Return if entities that keep the device remain.
-
-    Disabled entities only keep the device if include_disabled_entities is set,
-    or if they were discovered through device discovery, as removing the device
-    would remove them while they are still part of the device discovery payload.
-    """
-    device_discovered_disabled_entities = {
-        disabled_entity.registry_key
-        for disabled_entity in hass.data[
-            DATA_MQTT
-        ].discovery_discovered_and_disabled.values()
-        if disabled_entity.discovery_data[ATTR_DISCOVERY_PAYLOAD].device_discovery
-    }
-    return any(
-        not entry.disabled
-        or include_disabled_entities
-        or (entry.domain, entry.platform, entry.unique_id)
-        in device_discovered_disabled_entities
-        for entry in er.async_entries_for_device(
-            er.async_get(hass), device_id, include_disabled_entities=True
-        )
-    )
-
-
 async def async_cleanup_device_registry(
-    hass: HomeAssistant,
-    device_id: str | None,
-    config_entry_id: str | None,
-    *,
-    include_disabled_entities: bool = False,
+    hass: HomeAssistant, device_id: str | None, config_entry_id: str | None
 ) -> None:
     """Clean up the device registry after MQTT removal.
 
     Remove MQTT from the device registry entry if there are no remaining
-    entities, triggers, tags or child devices. With include_disabled_entities,
-    all disabled entities keep the device.
+    entities, including disabled entities, triggers, tags or child devices.
     """
     # Local import to avoid circular dependencies
     from . import device_trigger, tag  # noqa: PLC0415
@@ -511,8 +506,8 @@ async def async_cleanup_device_registry(
         and device.config_entry_id == config_entry_id
         # Removing a parent device also removes its child devices
         and not dr.async_entries_for_parent_device(device_registry, device_id)
-        and not _async_device_has_entities(
-            hass, device_id, include_disabled_entities=include_disabled_entities
+        and not er.async_entries_for_device(
+            er.async_get(hass), device_id, include_disabled_entities=True
         )
         and not await device_trigger.async_get_triggers(hass, device_id)
         and not tag.async_has_tags(hass, device_id)
@@ -520,18 +515,17 @@ async def async_cleanup_device_registry(
         device_registry.async_remove_device(device_id)
         if isinstance(device, dr.ChildDeviceEntry):
             await async_cleanup_device_registry(
-                hass,
-                device.parent_device_id,
-                config_entry_id,
-                include_disabled_entities=include_disabled_entities,
+                hass, device.parent_device_id, config_entry_id
             )
 
 
 @callback
-def async_begin_mqtt_issues_refresh(hass: HomeAssistant) -> ir.IssuesRefresh:
-    """Begin a refresh of the issues for invalid manually configured items."""
-    return ir.async_begin_issues_refresh(
-        hass, DOMAIN, issue_id_pattern=INVALID_PLATFORM_CONFIG_ISSUE_PREFIX
+def async_refresh_mqtt_issues(hass: HomeAssistant) -> ir.IssuesRefresh:
+    """Begin a refresh of the issues for manually configured items."""
+    return ir.async_refresh_issues(
+        hass,
+        DOMAIN,
+        issue_id_pattern="|".join(re.escape(prefix) for prefix in YAML_ISSUE_PREFIXES),
     )
 
 

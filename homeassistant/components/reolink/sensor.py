@@ -29,6 +29,7 @@ from homeassistant.helpers.typing import StateType
 from .entity import (
     ReolinkChannelCoordinatorEntity,
     ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
     ReolinkHostCoordinatorEntity,
     ReolinkHostEntityDescription,
 )
@@ -40,9 +41,20 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkSensorEntityDescription(
     SensorEntityDescription,
-    ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
 ):
     """A class that describes sensor entities for a camera channel."""
+
+    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
+    value: Callable[[Host, int, int | None], StateType]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReolinkHddSensorEntityDescription(
+    SensorEntityDescription,
+    ReolinkChannelEntityDescription,
+):
+    """A class that describes sensor entities for a storage device."""
 
     value: Callable[[Host, int], StateType]
 
@@ -65,8 +77,8 @@ SENSORS = (
         translation_key="ptz_pan_position",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value=lambda api, ch: api.ptz_pan_position(ch),
-        supported=lambda api, ch: api.supported(ch, "ptz_pan_position"),
+        value=lambda api, ch, sub: api.ptz_pan_position(ch, sub),
+        supported=lambda api, ch, sub: api.supported(ch, "ptz_pan_position", sub),
     ),
     ReolinkSensorEntityDescription(
         key="ptz_tilt_position",
@@ -75,8 +87,8 @@ SENSORS = (
         translation_key="ptz_tilt_position",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value=lambda api, ch: api.ptz_tilt_position(ch),
-        supported=lambda api, ch: api.supported(ch, "ptz_tilt_position"),
+        value=lambda api, ch, sub: api.ptz_tilt_position(ch, sub),
+        supported=lambda api, ch, sub: api.supported(ch, "ptz_tilt_position", sub),
     ),
     ReolinkSensorEntityDescription(
         key="battery_percent",
@@ -86,8 +98,8 @@ SENSORS = (
         device_class=SensorDeviceClass.BATTERY,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value=lambda api, ch: api.battery_percentage(ch),
-        supported=lambda api, ch: api.supported(ch, "battery"),
+        value=lambda api, ch, sub: api.battery_percentage(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "battery", sub),
     ),
     ReolinkSensorEntityDescription(
         key="battery_temperature",
@@ -99,8 +111,8 @@ SENSORS = (
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value=lambda api, ch: api.battery_temperature(ch),
-        supported=lambda api, ch: api.supported(ch, "battery"),
+        value=lambda api, ch, sub: api.battery_temperature(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "battery", sub),
     ),
     ReolinkSensorEntityDescription(
         key="battery_state",
@@ -111,8 +123,8 @@ SENSORS = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         options=[state.name for state in BatteryEnum],
-        value=lambda api, ch: BatteryEnum(api.battery_status(ch)).name,
-        supported=lambda api, ch: api.supported(ch, "battery"),
+        value=lambda api, ch, sub: BatteryEnum(api.battery_status(ch)).name,
+        supported=lambda api, ch, sub: api.supported(ch, "battery", sub),
     ),
     ReolinkSensorEntityDescription(
         key="day_night_state",
@@ -122,8 +134,8 @@ SENSORS = (
         device_class=SensorDeviceClass.ENUM,
         entity_category=EntityCategory.DIAGNOSTIC,
         options=["day", "night", "led_day"],
-        value=lambda api, ch: api.baichuan.day_night_state(ch),
-        supported=lambda api, ch: api.supported(ch, "day_night_state"),
+        value=lambda api, ch, sub: api.baichuan.day_night_state(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "day_night_state", sub),
     ),
     ReolinkSensorEntityDescription(
         key="wifi_signal",
@@ -134,8 +146,8 @@ SENSORS = (
         entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         entity_registry_enabled_default=False,
-        value=lambda api, ch: api.wifi_signal(ch),
-        supported=lambda api, ch: api.supported(ch, "wifi"),
+        value=lambda api, ch, sub: api.wifi_signal(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "wifi", sub),
     ),
     ReolinkSensorEntityDescription(
         key="person_type",
@@ -143,9 +155,10 @@ SENSORS = (
         translation_key="person_type",
         device_class=SensorDeviceClass.ENUM,
         options=YOLO_DETECT_TYPES["people"],
-        value=lambda api, ch: api.baichuan.ai_detect_type(ch, "person"),
-        supported=lambda api, ch: (
-            api.supported(ch, "ai_yolo_type") and api.supported(ch, "ai_people")
+        value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "person"),
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "ai_yolo_type", sub)
+            and api.supported(ch, "ai_people", sub)
         ),
     ),
     ReolinkSensorEntityDescription(
@@ -154,9 +167,10 @@ SENSORS = (
         translation_key="vehicle_type",
         device_class=SensorDeviceClass.ENUM,
         options=YOLO_DETECT_TYPES["vehicle"],
-        value=lambda api, ch: api.baichuan.ai_detect_type(ch, "vehicle"),
-        supported=lambda api, ch: (
-            api.supported(ch, "ai_yolo_type") and api.supported(ch, "ai_vehicle")
+        value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "vehicle"),
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "ai_yolo_type", sub)
+            and api.supported(ch, "ai_vehicle", sub)
         ),
     ),
     ReolinkSensorEntityDescription(
@@ -165,9 +179,10 @@ SENSORS = (
         translation_key="animal_type",
         device_class=SensorDeviceClass.ENUM,
         options=YOLO_DETECT_TYPES["dog_cat"],
-        value=lambda api, ch: api.baichuan.ai_detect_type(ch, "dog_cat"),
-        supported=lambda api, ch: (
-            api.supported(ch, "ai_yolo_type") and api.supported(ch, "ai_dog_cat")
+        value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "dog_cat"),
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "ai_yolo_type", sub)
+            and api.supported(ch, "ai_dog_cat", sub)
         ),
     ),
 )
@@ -200,7 +215,7 @@ HOST_SENSORS = (
 )
 
 HDD_SENSORS = (
-    ReolinkSensorEntityDescription(
+    ReolinkHddSensorEntityDescription(
         key="storage",
         cmd_key="GetHddInfo",
         native_unit_of_measurement=PERCENTAGE,
@@ -224,10 +239,11 @@ async def async_setup_entry(
     entities: list[
         ReolinkSensorEntity | ReolinkHostSensorEntity | ReolinkHddSensorEntity
     ] = [
-        ReolinkSensorEntity(reolink_data, channel, entity_description)
+        ReolinkSensorEntity(reolink_data, channel, sub_channel, entity_description)
         for entity_description in SENSORS
         for channel in reolink_data.host.api.stream_channels
-        if entity_description.supported(reolink_data.host.api, channel)
+        for sub_channel in reolink_data.host.api.sub_channels(channel)
+        if entity_description.supported(reolink_data.host.api, channel, sub_channel)
     ]
     entities.extend(
         ReolinkHostSensorEntity(reolink_data, entity_description)
@@ -252,17 +268,20 @@ class ReolinkSensorEntity(ReolinkChannelCoordinatorEntity, SensorEntity):
         self,
         reolink_data: ReolinkData,
         channel: int,
+        sub_channel: int | None,
         entity_description: ReolinkSensorEntityDescription,
     ) -> None:
         """Initialize Reolink sensor."""
         self.entity_description = entity_description
-        super().__init__(reolink_data, channel)
+        super().__init__(reolink_data, channel, sub_channel)
 
     @property
     @override
     def native_value(self) -> StateType | date | datetime | Decimal:
         """Return the value reported by the sensor."""
-        return self.entity_description.value(self._host.api, self._channel)
+        return self.entity_description.value(
+            self._host.api, self._channel, self._sub_channel
+        )
 
 
 class ReolinkHostSensorEntity(ReolinkHostCoordinatorEntity, SensorEntity):
@@ -289,13 +308,13 @@ class ReolinkHostSensorEntity(ReolinkHostCoordinatorEntity, SensorEntity):
 class ReolinkHddSensorEntity(ReolinkHostCoordinatorEntity, SensorEntity):
     """Base sensor class for Reolink storage device sensors."""
 
-    entity_description: ReolinkSensorEntityDescription
+    entity_description: ReolinkHddSensorEntityDescription
 
     def __init__(
         self,
         reolink_data: ReolinkData,
         hdd_index: int,
-        entity_description: ReolinkSensorEntityDescription,
+        entity_description: ReolinkHddSensorEntityDescription,
     ) -> None:
         """Initialize Reolink storage device sensor."""
         self.entity_description = entity_description

@@ -105,7 +105,7 @@ from homeassistant.components.zwave_js.const import (
 )
 from homeassistant.components.zwave_js.helpers import get_device_id
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 
 CONTROLLER_PATCH_PREFIX = "zwave_js_server.model.controller.Controller"
 
@@ -1695,6 +1695,7 @@ async def test_validate_dsk_and_enter_pin(
 
 async def test_provision_smart_start_node(
     hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
     integration,
     client,
@@ -1734,19 +1735,30 @@ async def test_provision_smart_start_node(
     assert msg["success"]
 
     assert len(client.async_send_command.call_args_list) == 1
+    # The entry must contain every field from the QR code
     assert client.async_send_command.call_args[0][0] == {
         "command": "controller.provision_smart_start_node",
-        "entry": ProvisioningEntry(
-            dsk="test",
-            security_classes=[SecurityClass.S2_UNAUTHENTICATED],
-            additional_properties={"name": "test"},
-        ).to_dict(),
+        "entry": {
+            "version": 1,
+            "securityClasses": [0],
+            "dsk": "test",
+            "status": 0,
+            "genericDeviceClass": 1,
+            "specificDeviceClass": 1,
+            "installerIconType": 1,
+            "manufacturerId": 1,
+            "productType": 1,
+            "productId": 1,
+            "applicationVersion": "test",
+            "name": "test",
+        },
     }
 
     client.async_send_command.reset_mock()
     client.async_send_command.return_value = {"success": True}
 
     # Test QR provisioning information with device name and area
+    area_registry.async_create("test_area")
     await ws_client.send_json(
         {
             ID: 4,
@@ -1754,6 +1766,10 @@ async def test_provision_smart_start_node(
             ENTRY_ID: entry.entry_id,
             QR_PROVISIONING_INFORMATION: {
                 **valid_qr_info,
+                SUPPORTED_PROTOCOLS: [
+                    Protocols.ZWAVE,
+                    Protocols.ZWAVE_LONG_RANGE,
+                ],
             },
             PROTOCOL: Protocols.ZWAVE_LONG_RANGE,
             DEVICE_NAME: "test_name",
@@ -1778,17 +1794,26 @@ async def test_provision_smart_start_node(
         "productType": 1,
         "productId": 1,
     }
+    # The entry must contain every field from the QR code, the picked protocol and the device ID
     assert client.async_send_command.call_args_list[1][0][0] == {
         "command": "controller.provision_smart_start_node",
-        "entry": ProvisioningEntry(
-            dsk="test",
-            security_classes=[SecurityClass.S2_UNAUTHENTICATED],
-            protocol=Protocols.ZWAVE_LONG_RANGE,
-            additional_properties={
-                "name": "test",
-                "device_id": device.id,
-            },
-        ).to_dict(),
+        "entry": {
+            "version": 1,
+            "securityClasses": [0],
+            "dsk": "test",
+            "status": 0,
+            "genericDeviceClass": 1,
+            "specificDeviceClass": 1,
+            "installerIconType": 1,
+            "manufacturerId": 1,
+            "productType": 1,
+            "productId": 1,
+            "applicationVersion": "test",
+            "supportedProtocols": [0, 1],
+            "protocol": 1,
+            "name": "test",
+            "device_id": device.id,
+        },
     }
 
     # Test QR provisioning information with S2 version throws error
@@ -1866,6 +1891,50 @@ async def test_provision_smart_start_node(
 
     assert not msg["success"]
     assert msg["error"]["code"] == ERR_NOT_LOADED
+
+
+async def test_provision_smart_start_node_unknown_area(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    integration,
+    client,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test provisioning with an unknown area creates no device and provisions nothing."""
+    entry = integration
+    ws_client = await hass_ws_client(hass)
+    client.async_send_command.return_value = {"success": True}
+
+    await ws_client.send_json_auto_id(
+        {
+            TYPE: "zwave_js/provision_smart_start_node",
+            ENTRY_ID: entry.entry_id,
+            QR_PROVISIONING_INFORMATION: {
+                VERSION: 1,
+                SECURITY_CLASSES: [0],
+                DSK: "test",
+                GENERIC_DEVICE_CLASS: 1,
+                SPECIFIC_DEVICE_CLASS: 1,
+                INSTALLER_ICON_TYPE: 1,
+                MANUFACTURER_ID: 1,
+                PRODUCT_TYPE: 1,
+                PRODUCT_ID: 1,
+                APPLICATION_VERSION: "test",
+            },
+            DEVICE_NAME: "test_name",
+            AREA_ID: "unknown",
+        }
+    )
+    msg = await ws_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == ERR_NOT_FOUND
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, "provision_test"), entry.entry_id
+    )
+    assert [
+        call[0][0]["command"] for call in client.async_send_command.call_args_list
+    ] == ["config_manager.lookup_device"]
 
 
 async def test_unprovision_smart_start_node(

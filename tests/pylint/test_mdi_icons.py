@@ -5,8 +5,8 @@ from pathlib import Path
 
 import astroid
 from pylint.testutils import UnittestLinter
-from pylint_home_assistant.checkers.mdi_icons import MdiIconsChecker
-from pylint_home_assistant.helpers.icons import clear_icons_cache
+from pylint_homeassistant.checkers.mdi_icons import MdiIconsChecker
+from pylint_homeassistant.helpers.icons import clear_icons_cache
 import pytest
 
 from . import assert_no_messages, walk_checker
@@ -47,6 +47,10 @@ def _make_integration(tmp_path: Path, icons: dict | None = None) -> Path:
         pytest.param(
             'ICON = "mdi:home"',
             id="valid_icon_constant",
+        ),
+        pytest.param(
+            'icon = "mdi:matter"',
+            id="frontend_logo",
         ),
         pytest.param(
             'device_class = "temperature"',
@@ -156,6 +160,7 @@ def test_icons_json_valid(
             },
             "services": {
                 "my_service": {"service": "mdi:cog"},
+                "my_other_service": {"service": "mdi:esphome"},
             },
         },
     )

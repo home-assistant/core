@@ -1,24 +1,40 @@
 """Allow users to set and activate scenes."""
 
+from functools import partial
 import importlib
 import logging
 from typing import Any, Final
 
 import probatio
 
-from homeassistant.components.light import ATTR_TRANSITION
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_PLATFORM, SERVICE_TURN_ON
+from homeassistant.const import CONF_PLATFORM
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DATA_COMPONENT, DOMAIN, SceneService, SceneServiceArgument
+from .const import (
+    DATA_COMPONENT,
+    DOMAIN,
+    SceneEntityStateAttribute,
+    SceneService,
+    SceneServiceArgument,
+)
 from .entity import BaseScene, Scene
 from .services import async_setup_services
 
 STATES: Final = "states"
+
+_DEPRECATED_ATTR_TRANSITION = DeprecatedConstantEnum(
+    SceneServiceArgument.TRANSITION, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(SceneService.TURN_ON, "2028.2.0")
 
 
 def _hass_domain_validator(config: dict[str, Any]) -> dict[str, Any]:
@@ -64,6 +80,7 @@ __all__ = [
     "STATES",
     "BaseScene",
     "Scene",
+    "SceneEntityStateAttribute",
     "SceneService",
     "SceneServiceArgument",
 ]
@@ -103,3 +120,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

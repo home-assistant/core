@@ -4,6 +4,7 @@
   "categories": ["water.pools_spas"],
   "codeowners": ["@garbled1", "@natekspencer"],
   "config_flow": true,
+  "connectivity": ["network"],
   "dhcp": [
     {
       "registered_devices": true
@@ -16,5 +17,5 @@
   "integration_type": "device",
   "iot_class": "local_push",
   "loggers": ["pybalboa"],
-  "requirements": ["pybalboa==1.1.3"]
+  "requirements": ["pybalboa==1.2.0"]
 }

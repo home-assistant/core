@@ -5,18 +5,18 @@ from ritualsgenie import RitualsGenieConnectionError, RoomSize
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.select import (
-    ATTR_OPTION,
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_NEXT,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_SELECT_OPTION,
+    CommonServiceArgument,
     EntityCategory,
+    TargetKey,
     UnitOfArea,
 )
 from homeassistant.core import HomeAssistant
@@ -38,7 +38,12 @@ async def test_select_entity(
     state = hass.states.get("select.genie_room_size")
     assert state
     assert state.state == str(diffuser.room_size_square_meter)
-    assert state.attributes[ATTR_OPTIONS] == ["15", "30", "60", "100"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "15",
+        "30",
+        "60",
+        "100",
+    ]
 
     entry = entity_registry.async_get("select.genie_room_size")
     assert entry
@@ -60,8 +65,11 @@ async def test_select_option(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.genie_room_size", ATTR_OPTION: "30"},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.genie_room_size",
+            SelectServiceArgument.OPTION: "30",
+        },
         blocking=True,
     )
 
@@ -71,8 +79,8 @@ async def test_select_option(hass: HomeAssistant) -> None:
     diffuser.room_size_square_meter = 30
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["select.genie_room_size"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["select.genie_room_size"]},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -96,14 +104,17 @@ async def test_select_invalid_option(hass: HomeAssistant) -> None:
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: "select.genie_room_size", ATTR_OPTION: "120"},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: "select.genie_room_size",
+                SelectServiceArgument.OPTION: "120",
+            },
             blocking=True,
         )
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["select.genie_room_size"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["select.genie_room_size"]},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -122,8 +133,8 @@ async def test_select_next_twice(hass: HomeAssistant) -> None:
     for _ in range(2):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_NEXT,
-            {ATTR_ENTITY_ID: "select.genie_room_size"},
+            SelectService.SELECT_NEXT,
+            {TargetKey.ENTITY_ID: "select.genie_room_size"},
             blocking=True,
         )
 
@@ -145,8 +156,11 @@ async def test_select_option_category_only(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: "select.genie_room_size", ATTR_OPTION: "30"},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.genie_room_size",
+            SelectServiceArgument.OPTION: "30",
+        },
         blocking=True,
     )
 
@@ -169,8 +183,11 @@ async def test_select_action_error(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: "select.genie_room_size", ATTR_OPTION: "30"},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: "select.genie_room_size",
+                SelectServiceArgument.OPTION: "30",
+            },
             blocking=True,
         )
 

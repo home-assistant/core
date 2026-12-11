@@ -1,8 +1,10 @@
 """Module to coordinate llm tools."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as dc_field
+import re
 from typing import Any, override
 
 import probatio
@@ -96,27 +98,33 @@ def async_register_api(hass: HomeAssistant, api: API) -> Callable[[], None]:
 
 
 async def async_get_api(
-    hass: HomeAssistant, api_id: str | list[str], llm_context: LLMContext
+    hass: HomeAssistant, api_id: str | Sequence[str | API], llm_context: LLMContext
 ) -> APIInstance:
     """Get an API.
 
     This returns a single APIInstance for one or more API ids, merging into
-    a single instance of necessary.
+    a single instance of necessary. The list can also hold API objects that
+    are not registered.
     """
     apis = _async_get_apis(hass)
 
     if isinstance(api_id, str):
         api_id = [api_id]
 
+    llm_apis: list[API] = []
     for key in api_id:
-        if key not in apis:
+        if isinstance(key, API):
+            llm_apis.append(key)
+        elif key in apis:
+            llm_apis.append(apis[key])
+        else:
             raise HomeAssistantError(f"API {key} not found")
 
     api: API
-    if len(api_id) == 1:
-        api = apis[api_id[0]]
+    if len(llm_apis) == 1:
+        api = llm_apis[0]
     else:
-        api = MergedAPI([apis[key] for key in api_id])
+        api = MergedAPI(llm_apis)
 
     return await async_get_authorized_api_instance(api, llm_context)
 
@@ -361,6 +369,58 @@ def async_get_match_preferences(
     )
 
 
+def rank_name_match(
+    query: str, names: Iterable[str], aliases: Iterable[str], other: Iterable[str]
+) -> int | None:
+    """Return the rank of an item for a casefolded query, or None if no match.
+
+    Rank 0 is an exact name match, rank 1 an exact alias match, rank 2 a
+    partial name match and rank 3 a partial alias match or a match on another
+    field. Each field is only read when it can still improve the rank.
+    """
+    rank = None
+    for name in names:
+        folded = name.casefold()
+        if folded == query:
+            return 0
+        if query in folded:
+            rank = 2
+    for alias in aliases:
+        folded = alias.casefold()
+        if folded == query:
+            return 1
+        if rank is None and query in folded:
+            rank = 3
+    if rank is None and any(query in value.casefold() for value in other):
+        rank = 3
+    return rank
+
+
+SHORT_ID_MIN_LENGTH = 4
+
+
+def format_short_ids(pairs: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Return a mapping of full ID to short '<prefix>:<suffix>' ID.
+
+    Short IDs reduce token usage and LLM transcription errors across tool calls.
+    The trailing suffix starts at 4 characters and expands if another item with
+    the same prefix shares that suffix.
+    """
+    # A dict, so a full ID listed twice does not keep the suffix growing forever
+    groups: defaultdict[tuple[str, str], dict[str, None]] = defaultdict(dict)
+    for prefix, full_id in pairs:
+        groups[(prefix, full_id[-SHORT_ID_MIN_LENGTH:])][full_id] = None
+
+    result: dict[str, str] = {}
+    for (prefix, _), group in groups.items():
+        length = SHORT_ID_MIN_LENGTH
+        while len(group) > 1 and len({fid[-length:] for fid in group}) < len(group):
+            length += 1
+        for fid in group:
+            result[fid] = f"{prefix}:{fid[-length:]}"
+    return result
+
+
 class IntentTool(Tool):
     """LLM Tool representing an Intent."""
 
@@ -429,6 +489,7 @@ class IntentTool(Tool):
             language=llm_context.language,
             assistant=llm_context.assistant,
             device_id=llm_context.device_id,
+            conversation_agent_id=llm_context.agent_id,
         )
         return ToolResult(data=IntentResponseDict(intent_response))
 
@@ -583,6 +644,7 @@ def selector_serializer(schema: Any) -> Any:  # noqa: C901
         schema is cv.entity_id
         or schema is cv.entity_id_or_uuid
         or schema is cv.strict_entity_id
+        or schema is cv.service
     ):
         return {"type": "string"}
     if schema is cv.boolean:
@@ -607,7 +669,7 @@ def selector_serializer(schema: Any) -> Any:  # noqa: C901
         }
 
     if isinstance(schema, selector.ConditionSelector):
-        return probatio.to_openapi(cv.CONDITIONS_SCHEMA)
+        return probatio.to_openapi(probatio.Schema([cv.CONDITION_SCHEMA]))
 
     if isinstance(schema, selector.ConstantSelector):
         return probatio.to_openapi(probatio.Schema(schema.config["value"]))
@@ -861,3 +923,24 @@ class ActionTool(Tool):
         )
 
         return ToolResult(data={"result": result})
+
+
+_PLACEHOLDER_RE = re.compile(r"{([^{}]+)}")
+
+
+def substitute_translation_placeholders(
+    text: str | None, placeholders: Mapping[str, Any] | None
+) -> str | None:
+    """Replace {key} placeholders in a translated string using a single pass.
+
+    Leaves unknown placeholders intact and avoids re-expanding placeholder
+    syntax contained inside replacement values.
+    """
+    if not text or not placeholders:
+        return text
+    return _PLACEHOLDER_RE.sub(
+        lambda match: (
+            str(val) if (val := placeholders.get(match[1])) is not None else match[0]
+        ),
+        text,
+    )

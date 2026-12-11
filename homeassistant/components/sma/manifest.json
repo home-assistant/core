@@ -4,6 +4,7 @@
   "categories": ["energy.solar_batteries"],
   "codeowners": ["@kellerza", "@rklomp", "@erwindouna"],
   "config_flow": true,
+  "connectivity": ["network"],
   "dhcp": [
     {
       "hostname": "sma*",
@@ -17,5 +18,5 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "loggers": ["pysma"],
-  "requirements": ["pysma==1.1.9"]
+  "requirements": ["pysma==1.1.16"]
 }

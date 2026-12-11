@@ -1,12 +1,14 @@
 """Test the Google Generative AI Conversation config flow."""
 
 from collections.abc import AsyncGenerator
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+import aiohttp
+from google import genai
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from requests.exceptions import Timeout
 
 from homeassistant import config_entries
 from homeassistant.components import tts
@@ -24,8 +26,10 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_TOP_K,
     CONF_TOP_P,
     CONF_USE_GOOGLE_SEARCH_TOOL,
+    CONF_VOICE,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TTS_NAME,
     DOMAIN,
@@ -33,6 +37,7 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
+    RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_STT_MODEL,
     RECOMMENDED_STT_OPTIONS,
@@ -47,6 +52,7 @@ from homeassistant.components.google_generative_ai_conversation.const import (
 from homeassistant.components.google_generative_ai_conversation.entity import (
     GoogleGenerativeAILLMBaseEntity,
 )
+from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_NAME, CONF_PROMPT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -132,10 +138,14 @@ async def test_form(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert not result["errors"]
 
+    client = await hass.async_add_executor_job(partial(genai.Client, api_key="bla"))
     with (
         patch(
-            "google.genai.models.AsyncModels.list",
+            "homeassistant.components.google_generative_ai_conversation.config_flow.genai.Client",
+            return_value=client,
         ),
+        patch.object(client.aio.models, "list", new_callable=AsyncMock),
+        patch.object(client.aio, "aclose", wraps=client.aio.aclose) as mock_aclose,
         patch(
             "homeassistant.components.google_generative_ai_conversation.async_setup_entry",
             return_value=None,
@@ -148,6 +158,8 @@ async def test_form(hass: HomeAssistant) -> None:
             },
         )
         await hass.async_block_till_done()
+
+    mock_aclose.assert_awaited_once()
 
     assert result2["type"] is FlowResultType.CREATE_ENTRY
     assert result2["data"] == {
@@ -177,6 +189,12 @@ async def test_form(hass: HomeAssistant) -> None:
             "subentry_type": "stt",
             "data": RECOMMENDED_STT_OPTIONS,
             "title": DEFAULT_STT_NAME,
+            "unique_id": None,
+        },
+        {
+            "subentry_type": "live",
+            "data": RECOMMENDED_LIVE_OPTIONS,
+            "title": DEFAULT_LIVE_NAME,
             "unique_id": None,
         },
     ]
@@ -214,6 +232,7 @@ async def test_duplicate_entry(hass: HomeAssistant) -> None:
         ("stt", RECOMMENDED_STT_OPTIONS),
         ("tts", RECOMMENDED_TTS_OPTIONS),
         ("ai_task_data", RECOMMENDED_AI_TASK_OPTIONS),
+        ("live", RECOMMENDED_LIVE_OPTIONS),
     ],
 )
 async def test_creating_subentry(
@@ -714,19 +733,23 @@ async def test_subentry_options_switching(
 @pytest.mark.parametrize(
     ("side_effect", "error"),
     [
-        (
-            API_ERROR_500,
+        pytest.param(API_ERROR_500, "cannot_connect", id="api_error_500"),
+        pytest.param(
+            TimeoutError("deadline exceeded"),
             "cannot_connect",
+            id="timeout",
         ),
-        (
-            Timeout("deadline exceeded"),
+        pytest.param(
+            aiohttp.ClientConnectionError("Cannot connect"),
             "cannot_connect",
+            id="client_connection_error",
         ),
-        (
+        pytest.param(
             CLIENT_ERROR_API_KEY_INVALID,
             "invalid_auth",
+            id="invalid_api_key",
         ),
-        (Exception, "unknown"),
+        pytest.param(Exception, "unknown", id="unexpected_exception"),
     ],
 )
 async def test_form_errors(
@@ -737,7 +760,24 @@ async def test_form_errors(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
-    with patch("google.genai.models.AsyncModels.list", side_effect=side_effect):
+    failed_client = await hass.async_add_executor_job(
+        partial(genai.Client, api_key="bla")
+    )
+    with (
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.config_flow.genai.Client",
+            return_value=failed_client,
+        ),
+        patch.object(
+            failed_client.aio.models,
+            "list",
+            new_callable=AsyncMock,
+            side_effect=side_effect,
+        ),
+        patch.object(
+            failed_client.aio, "aclose", wraps=failed_client.aio.aclose
+        ) as mock_failed_aclose,
+    ):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
@@ -747,11 +787,20 @@ async def test_form_errors(
 
     assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {"base": error}
+    mock_failed_aclose.assert_awaited_once()
 
+    valid_client = await hass.async_add_executor_job(
+        partial(genai.Client, api_key="bla")
+    )
     with (
         patch(
-            "google.genai.models.AsyncModels.list",
+            "homeassistant.components.google_generative_ai_conversation.config_flow.genai.Client",
+            return_value=valid_client,
         ),
+        patch.object(valid_client.aio.models, "list", new_callable=AsyncMock),
+        patch.object(
+            valid_client.aio, "aclose", wraps=valid_client.aio.aclose
+        ) as mock_valid_aclose,
         patch(
             "homeassistant.components.google_generative_ai_conversation.async_setup_entry",
             return_value=None,
@@ -764,6 +813,7 @@ async def test_form_errors(
             },
         )
     assert result3["type"] is FlowResultType.CREATE_ENTRY
+    mock_valid_aclose.assert_awaited_once()
 
 
 async def test_reauth_flow(hass: HomeAssistant) -> None:
@@ -815,6 +865,30 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     assert hass.config_entries.async_entries(DOMAIN)[0].data == {"api_key": "1234"}
     assert len(mock_unload_entry.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_reauth_flow_loaded_entry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the reauth flow of a loaded entry, which has an update listener."""
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "api"
+
+    with (
+        patch("google.genai.models.AsyncModels.list"),
+        patch.object(hass.config_entries, "async_reload") as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"api_key": "1234"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {"api_key": "1234"}
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
 @pytest.mark.parametrize(
@@ -871,6 +945,40 @@ async def test_reconfigure_conversation_subentry_llm_api_schema(
     assert [
         opt["value"] for opt in field_schema.config.get("options")
     ] == expected_options
+
+
+async def test_creating_live_subentry(
+    hass: HomeAssistant,
+    mock_init_component: None,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a Live agent has a voice, and no model to select."""
+    with patch("google.genai.models.AsyncModels.list") as mock_list_models:
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "live"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert {key.schema for key in result["data_schema"].schema} == {
+        CONF_NAME,
+        CONF_PROMPT,
+        CONF_LLM_HASS_API,
+        CONF_VOICE,
+    }
+    mock_list_models.assert_not_called()
+
+    options = {
+        CONF_PROMPT: "You are Mario",
+        CONF_LLM_HASS_API: ["assist"],
+        CONF_VOICE: "kore",
+    }
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_NAME: "Mock name", **options}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == options
 
 
 async def test_subentry_chat_model_labels_keep_the_full_model_id(
@@ -1076,7 +1184,7 @@ async def test_tts_sampling_options_model_switch_and_reset(
             return_value=b"wav",
         ):
             assert await entity.async_get_tts_audio(
-                "Hello", "en-US", {tts.ATTR_VOICE: "zephyr"}
+                "Hello", "en-US", {TextToSpeechCommonOption.VOICE: "zephyr"}
             ) == ("wav", b"wav")
         config = mock_genai_transport.call_args.kwargs["http_request"].data[
             "generationConfig"
@@ -1119,7 +1227,7 @@ async def test_tts_sampling_options_model_switch_and_reset(
         return_value=b"wav",
     ):
         assert await entity.async_get_tts_audio(
-            "Hello", "en-US", {tts.ATTR_VOICE: "zephyr"}
+            "Hello", "en-US", {TextToSpeechCommonOption.VOICE: "zephyr"}
         ) == ("wav", b"wav")
     config = mock_genai_transport.call_args.kwargs["http_request"].data[
         "generationConfig"
