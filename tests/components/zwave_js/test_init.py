@@ -3969,20 +3969,22 @@ async def test_store_reported_serial_port(
 
 
 @pytest.mark.parametrize(
-    ("url", "on_supervisor", "serial_number", "usb_path"),
+    ("url", "on_supervisor", "serial_number", "by_id", "usb_path"),
     [
         # A server at a loopback address runs on this machine
-        ("ws://localhost:3000", False, "533D004242", BY_ID),
-        ("ws://127.0.0.1:3000", False, "533D004242", BY_ID),
-        ("ws://[::1]:3000", False, "533D004242", BY_ID),
-        ("ws://localhost:3000", False, None, None),
-        ("ws://localhost:3000", False, "0001", None),
+        ("ws://localhost:3000", False, "533D004242", BY_ID, BY_ID),
+        ("ws://127.0.0.1:3000", False, "533D004242", BY_ID, BY_ID),
+        ("ws://[::1]:3000", False, "533D004242", BY_ID, BY_ID),
+        ("ws://localhost:3000", False, None, BY_ID, None),
+        ("ws://localhost:3000", False, "0001", BY_ID, None),
+        # The device has no by-id link
+        ("ws://localhost:3000", False, "533D004242", "/dev/ttyUSB0", None),
         # A Supervisor app runs on this machine
-        ("ws://a0d7b954-zwavejs2mqtt:3000", True, "533D004242", BY_ID),
-        ("ws://a0d7b954-zwavejs2mqtt:3000", False, "533D004242", None),
+        ("ws://a0d7b954-zwavejs2mqtt:3000", True, "533D004242", BY_ID, BY_ID),
+        ("ws://a0d7b954-zwavejs2mqtt:3000", False, "533D004242", BY_ID, None),
         # Any other server may run on another machine
-        ("ws://other-host:3000", True, "533D004242", None),
-        ("ws://192.168.1.2:3000", True, "533D004242", None),
+        ("ws://other-host:3000", True, "533D004242", BY_ID, None),
+        ("ws://192.168.1.2:3000", True, "533D004242", BY_ID, None),
     ],
 )
 async def test_store_reported_device_node(
@@ -3991,6 +3993,7 @@ async def test_store_reported_device_node(
     url: str,
     on_supervisor: bool,
     serial_number: str | None,
+    by_id: str,
     usb_path: str | None,
 ) -> None:
     """Test a reported device node is only converted for a local server."""
@@ -4023,7 +4026,7 @@ async def test_store_reported_device_node(
             "homeassistant.components.zwave_js.usb_device_from_path",
             return_value=device,
         ),
-        patch("homeassistant.components.zwave_js.get_serial_by_id", return_value=BY_ID),
+        patch("homeassistant.components.zwave_js.get_serial_by_id", return_value=by_id),
         patch(
             "homeassistant.components.zwave_js.is_hassio", return_value=on_supervisor
         ),

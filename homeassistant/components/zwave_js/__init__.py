@@ -226,7 +226,8 @@ def _local_adapter_path(port: str, local_server: bool) -> str | None:
     # A device node names the same adapter only on the machine of the server
     if not local_server:
         return None
-    return get_serial_by_id(os.path.realpath(port))
+    by_id = get_serial_by_id(os.path.realpath(port))
+    return by_id if by_id.startswith("/dev/serial/by-id/") else None
 
 
 async def _async_store_serial_port(
