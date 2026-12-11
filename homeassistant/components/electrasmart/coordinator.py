@@ -233,26 +233,29 @@ async def async_forget_entry(
     entry_state.closing.add(entry.entry_id)
 
     try:
-        while True:
-            busy = [state for state in entry_state.writes.values() if state.busy]
-            if not busy:
-                break
+        try:
+            while True:
+                busy = [state for state in entry_state.writes.values() if state.busy]
+                if not busy:
+                    break
 
-            # The counts, not the locks: a cancelled command is not on one.
-            await asyncio.gather(*(state.idle.wait() for state in busy))
+                # The counts, not the locks: a cancelled command is not on one.
+                await asyncio.gather(*(state.idle.wait() for state in busy))
 
-        await entry_state.registry.settle_all()
-    except asyncio.CancelledError:
+            await entry_state.registry.settle_all()
+        except asyncio.CancelledError:
+            entry_state.holders.discard(entry.entry_id)
+            # The commands this was waiting for are still running, so the state
+            # stays for the setup that follows to settle through, and for the
+            # cleanup that completes to drop. The cancellation is not raised on:
+            # Home Assistant resets an entry's state only for an ``Exception``,
+            # so one left mid-unload would stay at ``UNLOAD_IN_PROGRESS``.
+            return
+    finally:
+        # Whatever the settlement did, this entry is not being forgotten any
+        # more: left here, it would refuse every command it is given from now
+        # on, however many times it is loaded again.
         entry_state.closing.discard(entry.entry_id)
-        entry_state.holders.discard(entry.entry_id)
-        # The commands this was waiting for are still running, so the state
-        # stays for the setup that follows to settle through, and for the
-        # cleanup that completes to drop. The cancellation is not raised on:
-        # Home Assistant resets an entry's state only for an ``Exception``, so
-        # one left mid-unload would stay at ``UNLOAD_IN_PROGRESS``.
-        return
-
-    entry_state.closing.discard(entry.entry_id)
 
     if _loaded_again(entry_state, entry.entry_id):
         # The account was loaded again while this settled, and that entry is on

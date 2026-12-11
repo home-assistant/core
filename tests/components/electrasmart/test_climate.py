@@ -45,6 +45,7 @@ from homeassistant.components.electrasmart.const import (
 from homeassistant.components.electrasmart.coordinator import (
     ENTRY_STATES,
     async_entry_state,
+    async_forget_entry,
 )
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_TOKEN, STATE_UNAVAILABLE, Platform, TargetKey
@@ -4210,6 +4211,40 @@ async def test_a_setup_that_fails_keeps_no_coordinator(
 
     assert built
     assert built[0]() is None
+
+
+async def test_a_settlement_that_fails_does_not_leave_the_entry_refusing_commands(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A settlement that fails unexpectedly does not strand the entry.
+
+    An entry being forgotten refuses the commands given to it, and it is not
+    being forgotten any more once the forgetting is over - including when the
+    settlement raised, which leaves the entry loaded with its writes unsettled.
+    """
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+
+    with (
+        patch.object(
+            registry,
+            "settle_all",
+            AsyncMock(side_effect=RuntimeError("the settlement blew up")),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        await async_forget_entry(hass, config_entry)
+
+    # The entry is not being forgotten, so a command it is given goes out.
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 25},
+        blocking=True,
+    )
+    assert mock_api.set_state.await_count == 1
 
 
 async def test_a_moment_of_an_earlier_run_is_no_moment_of_this_one(
