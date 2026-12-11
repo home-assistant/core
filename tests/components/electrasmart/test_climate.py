@@ -4588,6 +4588,45 @@ async def test_a_mode_confirmed_after_the_snapshot_is_the_one_stored(
     assert mock_device.current_mode is OperationMode.MODE_HEAT
 
 
+async def test_a_write_confirmed_after_the_store_is_the_mode_the_unit_keeps(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    device_factory: Callable[[str, str], Mock],
+    config_entry: MockConfigEntry,
+) -> None:
+    """A write confirmed after this entity stored its mode is the newer one.
+
+    The store is written when the entry is unloaded, and an entry cannot write
+    after it has stopped - but another entry on the same account can, and a
+    moment from a previous run of Home Assistant is smaller than anything this
+    one has seen. The device then already carries the newer mode, and what was
+    stored is not put back over it.
+    """
+    mock_device.current_mode = OperationMode.MODE_COOL
+    mock_device.current_mode_at = monotonic()
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    api_cls = await _async_setup_climate(hass, config_entry, mock_api)
+    registry = api_cls.call_args.kwargs["writes"]
+    # A write of the account's is confirmed, and the clock the entity stores
+    # moments with is the one of a run that has since restarted.
+    registry.remember_confirmed_mode(mock_device.id, OperationMode.MODE_HEAT)
+
+    told = _fresh_device(device_factory, None)
+    told.current_mode = OperationMode.MODE_HEAT
+    mock_api.devices = [told]
+
+    with patch(
+        "homeassistant.components.electrasmart.climate.monotonic",
+        return_value=1000.0,
+    ):
+        await _async_reload(hass, config_entry, mock_api)
+
+    assert told.current_mode is OperationMode.MODE_HEAT, (
+        "the mode confirmed after the store is kept over what was stored"
+    )
+
+
 async def test_a_mode_the_cloud_reported_after_a_write_survives_a_second_reload(
     hass: HomeAssistant,
     mock_api: Mock,

@@ -34,6 +34,9 @@ def _mock_device(mac: str, name: str) -> Mock:
     """Return a mocked Electra AC device."""
     device = Mock(
         mac=mac,
+        # The id the account knows the AC by, so a device built again for the
+        # same unit is the same device to the library's registry.
+        id=mac,
         model="Electra A/C",
         manufactor="Electra",
         serial_number="J4B60300391",
