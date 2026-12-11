@@ -4,7 +4,7 @@ import asyncio
 from collections import defaultdict
 import contextlib
 import logging
-from typing import Any
+from typing import Any, cast
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.client import Client as ZwaveClient
@@ -30,6 +30,7 @@ from zwave_js_server.model.notification import (
 )
 from zwave_js_server.model.value import Value, ValueNotification
 
+from homeassistant.components import usb
 from homeassistant.components.hassio import AddonError, AddonManager, AddonState
 from homeassistant.components.persistent_notification import async_create
 from homeassistant.config_entries import ConfigEntryState
@@ -114,12 +115,16 @@ from .const import (
     CONF_SOCKET_PATH,
     CONF_USB_PATH,
     CONF_USE_ADDON,
+    DATA_ADDON_CONFIG_RESTORES,
+    DATA_ENTRY_REMOVALS,
     DOMAIN,
     ESPHOME_ADDON_VERSION,
     EVENT_DEVICE_ADDED_TO_REGISTRY,
     EVENT_METADATA_UPDATED,
     EVENT_VALUE_ADDED,
     EVENT_VALUE_UPDATED,
+    FLOW_BUSY_CONTEXT,
+    FLOW_STEP_RESTORE_FAILED,
     LIB_LOGGER,
     LOGGER,
     LR_ADDON_VERSION,
@@ -1328,9 +1333,48 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Remove a config entry."""
-    if not entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
-        return
+    # Only the last running removal rediscovers, also for kept flows closed meanwhile
+    removals = hass.data.setdefault(DATA_ENTRY_REMOVALS, set())
+    removals.add(entry.entry_id)
+    try:
+        await _async_remove_entry(hass, entry)
+    finally:
+        removals.discard(entry.entry_id)
+        if not removals:
+            # The removed entry may have consumed the discovery of a connected adapter
+            usb.async_rediscover(hass, DOMAIN)
 
+
+async def _async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
+    """Abort the flows of the removed entry and remove its add-on."""
+    # Abort first, so the flows can't take over the add-on config while it's removed
+    for flow in hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"entry_id": entry.entry_id}, include_uninitialized=True
+    ):
+        if (
+            cast(dict[str, Any], flow["context"]).get(FLOW_BUSY_CONTEXT)
+            or flow.get("step_id") == FLOW_STEP_RESTORE_FAILED
+        ):
+            # Aborting would cancel the flow's task, race its add-on config write
+            # or drop its backup link, so the flow is kept and rediscovers when removed
+            continue
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+
+    # The rediscovery must not compare the adapter with an unconfirmed add-on config.
+    # Wait again for restores that flows closed during the wait started.
+    while restores := {
+        task
+        for task in hass.data.get(DATA_ADDON_CONFIG_RESTORES, ())
+        if not task.done()
+    }:
+        await asyncio.wait(restores)
+
+    if entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
+        await _async_remove_addon(hass)
+
+
+async def _async_remove_addon(hass: HomeAssistant) -> None:
+    """Stop, back up and uninstall the Z-Wave JS app."""
     addon_manager: AddonManager = get_addon_manager(hass)
     try:
         await addon_manager.async_stop_addon()
