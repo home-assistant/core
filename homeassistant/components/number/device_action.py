@@ -14,15 +14,16 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
-from .const import ATTR_VALUE, DOMAIN, NumberService, NumberServiceArgument
+from .const import DOMAIN, NumberService, NumberServiceArgument
 
 ATYP_SET_VALUE = "set_value"
+CONF_VALUE = "value"
 
 _ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
         probatio.Required(CONF_TYPE): ATYP_SET_VALUE,
         probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
-        probatio.Required(ATTR_VALUE): probatio.Coerce(float),
+        probatio.Required(CONF_VALUE): probatio.Coerce(float),
     }
 )
 
@@ -70,7 +71,7 @@ async def async_call_action_from_config(
         NumberService.SET_VALUE,
         {
             TargetKey.ENTITY_ID: config[CONF_ENTITY_ID],
-            NumberServiceArgument.VALUE: config[ATTR_VALUE],
+            NumberServiceArgument.VALUE: config[CONF_VALUE],
         },
         blocking=True,
         context=context,
@@ -81,6 +82,6 @@ async def async_get_action_capabilities(
     hass: HomeAssistant, config: ConfigType
 ) -> dict[str, probatio.Schema]:
     """List action capabilities."""
-    fields = {probatio.Required(ATTR_VALUE): probatio.Coerce(float)}
+    fields = {probatio.Required(CONF_VALUE): probatio.Coerce(float)}
 
     return {"extra_fields": probatio.Schema(fields)}

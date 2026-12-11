@@ -4,6 +4,7 @@ from typing import Any, Final, override
 
 from aioairzone.common import EcoAdapt, WebServerInterface
 from aioairzone.const import (
+    AZD_API_VERSION,
     AZD_ECO_ADAPT,
     AZD_HOT_WATER,
     AZD_HUMIDITY,
@@ -58,6 +59,11 @@ WEBSERVER_INTERFACES: Final[dict[WebServerInterface, str]] = {
 }
 
 WEBSERVER_SENSOR_TYPES: Final[tuple[SensorEntityDescription, ...]] = (
+    SensorEntityDescription(
+        entity_category=EntityCategory.DIAGNOSTIC,
+        key=AZD_API_VERSION,
+        translation_key="local_api_version",
+    ),
     SensorEntityDescription(
         device_class=SensorDeviceClass.ENUM,
         entity_category=EntityCategory.DIAGNOSTIC,
