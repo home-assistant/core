@@ -1,7 +1,5 @@
 """Tests for Z-Wave JS credential management services."""
 
-from __future__ import annotations
-
 from unittest.mock import MagicMock, create_autospec
 
 import probatio
