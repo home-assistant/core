@@ -481,11 +481,14 @@ class OptionConflictRepairFlow(RepairsFlow):
             for entry_id in entry_ids
             if self.hass.config_entries.async_get_entry(entry_id)
         ]
-        if user_input is not None and user_input["entry_id"] in entry_ids:
-            await manager.async_resolve_option_conflict(
-                self._entity_id, user_input["entry_id"]
-            )
-            return self.async_create_entry(data={})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input["entry_id"] in entry_ids:
+                await manager.async_resolve_option_conflict(
+                    self._entity_id, user_input["entry_id"]
+                )
+                return self.async_create_entry(data={})
+            errors["base"] = "entry_removed"
         entries = []
         for entry_id in entry_ids:
             options = manager.entity_config_for(entry_id).get(self._entity_id, {})
@@ -510,6 +513,7 @@ class OptionConflictRepairFlow(RepairsFlow):
                     )
                 }
             ),
+            errors=errors,
             description_placeholders={"name": name, "entries": "\n".join(entries)},
         )
 
