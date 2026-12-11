@@ -345,7 +345,6 @@ class Light(HomeAccessory):
         # Bulbs on the RGBWW/RGB paths do not report color_temp_kelvin, so the
         # state update would leave the advertised characteristic stale.
         self.char_color_temp.set_value(mireds)
-        self.char_color_temp.notify()
         self._set_chars({CHAR_COLOR_TEMPERATURE: mireds})
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:

@@ -745,6 +745,25 @@ async def test_a_light_without_the_option_is_not_rebuilt_when_capabilities_appea
     assert not reloads
 
 
+async def test_an_adaptive_point_is_published_once_to_the_subscribers(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A changed colour temperature reaches the Home app as a single event."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
+
+    with patch.object(hk_driver, "publish") as publish:
+        acc.async_set_adaptive_color_temperature(300)
+
+    published = [
+        call.args[0]
+        for call in publish.call_args_list
+        if call.args[0][HAP_REPR_IID] == color_temp_iid
+    ]
+    assert [event[HAP_REPR_VALUE] for event in published] == [300]
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
