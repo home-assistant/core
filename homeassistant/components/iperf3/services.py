@@ -1,6 +1,7 @@
 """Services for the Iperf3 integration."""
 
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 import probatio
 
@@ -9,8 +10,10 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 
-from . import Iperf3ConfigEntry
 from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from . import Iperf3ConfigEntry
 
 
 class Iperf3Service(StrEnum):
