@@ -31,8 +31,8 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import SMAConfigEntry
-from .const import DOMAIN
-from .coordinator import SMADataUpdateCoordinator
+from .const import DOMAIN, PHASES
+from .coordinator import SMADataUpdateCoordinator, SMAHomeManagerCoordinator
 
 SENSOR_ENTITIES: dict[str, SensorEntityDescription] = {
     "status": SensorEntityDescription(
@@ -841,6 +841,10 @@ async def async_setup_entry(
     """Setup SMA sensors."""
     coordinator = entry.runtime_data
 
+    if isinstance(coordinator, SMAHomeManagerCoordinator):
+        await async_setup_homemanager_sensors(coordinator, async_add_entities)
+        return
+
     async_add_entities(
         SMAsensor(
             coordinator,
@@ -922,3 +926,124 @@ class SMAsensor(CoordinatorEntity[SMADataUpdateCoordinator], SensorEntity):
         """Run when entity will be removed from hass."""
         await super().async_will_remove_from_hass()
         self._sensor.enabled = False
+
+
+def _phase_sensors(phase: str) -> list[SensorEntityDescription]:
+    """Return the sensor descriptions for one phase (L1, L2 or L3)."""
+    phase_key = phase.lower()
+    return [
+        SensorEntityDescription(
+            key=f"{phase}_power_net",
+            translation_key=f"{phase_key}_power_net",
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        SensorEntityDescription(
+            key=f"{phase}_voltage",
+            translation_key=f"{phase_key}_voltage",
+            device_class=SensorDeviceClass.VOLTAGE,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        SensorEntityDescription(
+            key=f"{phase}_current",
+            translation_key=f"{phase_key}_current",
+            device_class=SensorDeviceClass.CURRENT,
+            native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+    ]
+
+
+HOMEMANAGER_SENSORS: tuple[SensorEntityDescription, ...] = (
+    SensorEntityDescription(
+        key="power_net",
+        translation_key="power_net",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="power_import",
+        translation_key="power_import",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="power_export",
+        translation_key="power_export",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="energy_import",
+        translation_key="energy_import",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    SensorEntityDescription(
+        key="energy_export",
+        translation_key="energy_export",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    SensorEntityDescription(
+        key="frequency",
+        translation_key="frequency",
+        device_class=SensorDeviceClass.FREQUENCY,
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    *(sensor for phase in PHASES for sensor in _phase_sensors(phase)),
+)
+
+
+async def async_setup_homemanager_sensors(
+    coordinator: SMAHomeManagerCoordinator,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add the Home Manager 2.0 sensor entities."""
+    async_add_entities(
+        SMAHomeManagerSensor(coordinator, description)
+        for description in HOMEMANAGER_SENSORS
+    )
+
+
+class SMAHomeManagerSensor(CoordinatorEntity[SMAHomeManagerCoordinator], SensorEntity):
+    """A sensor reading one value of the SMA Home Manager 2.0."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: SMAHomeManagerCoordinator,
+        description: SensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.serial}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, str(coordinator.serial))},
+            manufacturer="SMA",
+            model="Home Manager 2.0",
+            name=f"SMA Home Manager {coordinator.serial}",
+            serial_number=str(coordinator.serial),
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True if the Home Manager is sending telegrams."""
+        return super().available and self.coordinator.last_update_success
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the value of the sensor."""
+        return (self.coordinator.data or {}).get(self.entity_description.key)

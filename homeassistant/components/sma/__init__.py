@@ -14,21 +14,36 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import CONF_GROUP
-from .coordinator import SMADataUpdateCoordinator
+from .const import (
+    CONF_DEVICE_TYPE,
+    CONF_GROUP,
+    CONF_SERIAL,
+    DEVICE_TYPE_HOMEMANAGER,
+    DOMAIN,
+)
+from .coordinator import SMADataUpdateCoordinator, SMAHomeManagerCoordinator
+from .speedwire import async_listen
 
 PLATFORMS = [Platform.SENSOR]
 
 _LOGGER = logging.getLogger(__name__)
 
 
-type SMAConfigEntry = ConfigEntry[SMADataUpdateCoordinator]
+type SMAConfigEntry = ConfigEntry[SMADataUpdateCoordinator | SMAHomeManagerCoordinator]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SMAConfigEntry) -> None:
     """Set up sma from a config entry."""
+
+    if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_HOMEMANAGER:
+        entry.runtime_data = await async_setup_homemanager(
+            hass, entry, int(entry.data[CONF_SERIAL])
+        )
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        return
 
     protocol = "https" if entry.data[CONF_SSL] else "http"
     url = f"{protocol}://{entry.data[CONF_HOST]}"
@@ -76,3 +91,20 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SMAConfigEntry) -> Non
             )
 
     _LOGGER.debug("Migration successful")
+
+
+async def async_setup_homemanager(
+    hass: HomeAssistant, entry: SMAConfigEntry, serial: int
+) -> SMAHomeManagerCoordinator:
+    """Start listening for a Home Manager 2.0 and return its coordinator."""
+    coordinator = SMAHomeManagerCoordinator(hass, entry, serial)
+    try:
+        transport = await async_listen(coordinator.async_handle_telegram)
+    except OSError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_bind",
+        ) from err
+    entry.async_on_unload(transport.close)
+    entry.async_on_unload(coordinator.cancel_timeout)
+    return coordinator
