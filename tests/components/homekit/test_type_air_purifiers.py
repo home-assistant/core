@@ -117,7 +117,7 @@ async def test_fan_auto_manual(
     call_set_percentage = async_mock_service(hass, FAN_DOMAIN, "set_percentage")
     char_auto_iid = acc.char_target_air_purifier_state.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -138,7 +138,7 @@ async def test_fan_auto_manual(
     assert len(events) == 1
     assert events[-1].data["service"] == "set_preset_mode"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -252,7 +252,7 @@ async def test_air_purifier_single_preset_mode(
         HAP_REPR_IID
     ]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -271,7 +271,7 @@ async def test_air_purifier_single_preset_mode(
     assert len(events) == 1
     assert events[-1].data["service"] == "set_percentage"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
