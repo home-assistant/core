@@ -46,7 +46,7 @@ from .helpers import (
     lametric_exception_handler,
     media_content_id,
 )
-from .services import async_send_notification
+from .services import async_build_notification
 
 PARALLEL_UPDATES = 1
 
@@ -96,12 +96,15 @@ class LaMetricNotifyEntity(LaMetricEntity, NotifyEntity):
             )
         )
 
+    @lametric_exception_handler
     async def async_send_lametric_message(
         self, message: str, icon: str, **kwargs: Any
     ) -> None:
         """Send a message with an icon and notification options."""
-        await async_send_notification(
-            self.coordinator, kwargs, [Simple(icon=icon, text=message)]
+        await self.coordinator.lametric.notify(
+            notification=await async_build_notification(
+                self.coordinator, kwargs, [Simple(icon=icon, text=message)]
+            )
         )
         self._async_record_notification()
 

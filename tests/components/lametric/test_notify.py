@@ -415,12 +415,32 @@ async def test_send_lametric_message(
     assert state.state == "2022-09-19T12:07:30+00:00"
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "translation_key", "expected_state"),
+    [
+        pytest.param(
+            LaMetricError,
+            "invalid_response",
+            STATE_UNKNOWN,
+            id="error",
+        ),
+        pytest.param(
+            LaMetricConnectionError,
+            "communication_error",
+            STATE_UNAVAILABLE,
+            id="connection_error",
+        ),
+    ],
+)
 async def test_send_lametric_message_error(
     hass: HomeAssistant,
     mock_lametric: MagicMock,
+    side_effect: type[LaMetricError],
+    translation_key: str,
+    expected_state: str,
 ) -> None:
     """Test a failing lametric.send_message action."""
-    mock_lametric.notify.side_effect = LaMetricError("Fail to validate")
+    mock_lametric.notify.side_effect = side_effect
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
@@ -434,11 +454,11 @@ async def test_send_lametric_message_error(
         )
 
     assert err.value.translation_domain == DOMAIN
-    assert err.value.translation_key == "notification_failed"
+    assert err.value.translation_key == translation_key
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.state == STATE_UNKNOWN
+    assert state.state == expected_state
 
 
 @pytest.mark.parametrize("device_fixture", ["device_sa5_bluetooth_unavailable"])

@@ -171,6 +171,23 @@ async def async_send_notification(
     frames: list[Chart | Goal | Simple],
 ) -> None:
     """Send a notification to an LaMetric device."""
+    notification = await async_build_notification(coordinator, data, frames)
+    try:
+        await coordinator.lametric.notify(notification=notification)
+    except LaMetricError as ex:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="notification_failed",
+            translation_placeholders={"error": str(ex)},
+        ) from ex
+
+
+async def async_build_notification(
+    coordinator: LaMetricDataUpdateCoordinator,
+    data: Mapping[str, Any],
+    frames: list[Chart | Goal | Simple],
+) -> Notification:
+    """Build a notification for an LaMetric device from the action data."""
     builtin_sound: Sound | None = None
     if LaMetricServiceArgument.SOUND in data:
         snd: AlarmSound | NotificationSound | None
@@ -209,7 +226,7 @@ async def async_send_notification(
     if not has_audio(coordinator.data):
         sound = None
 
-    notification = Notification(
+    return Notification(
         icon_type=NotificationIconType(data[LaMetricServiceArgument.ICON_TYPE]),
         priority=NotificationPriority(data[LaMetricServiceArgument.PRIORITY]),
         model=Model(
@@ -218,12 +235,3 @@ async def async_send_notification(
             sound=sound,
         ),
     )
-
-    try:
-        await coordinator.lametric.notify(notification=notification)
-    except LaMetricError as ex:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="notification_failed",
-            translation_placeholders={"error": str(ex)},
-        ) from ex
