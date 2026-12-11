@@ -11,6 +11,7 @@ DOMAIN = "google_generative_ai_conversation"
 DEFAULT_TITLE = "Google Generative AI"
 
 DEFAULT_CONVERSATION_NAME = "Google AI Conversation"
+DEFAULT_EVALUATION_NAME = "Google AI Evaluation"
 DEFAULT_STT_NAME = "Google AI STT"
 DEFAULT_TTS_NAME = "Google AI TTS"
 DEFAULT_AI_TASK_NAME = "Google AI Task"
@@ -21,6 +22,7 @@ DEFAULT_STT_PROMPT = "Transcribe the attached audio"
 CONF_RECOMMENDED = "recommended"
 CONF_CHAT_MODEL = "chat_model"
 RECOMMENDED_CHAT_MODEL = "models/gemini-3.1-flash-lite"
+RECOMMENDED_EVALUATION_MODEL = "models/gemini-decision-2"
 RECOMMENDED_STT_MODEL = RECOMMENDED_CHAT_MODEL
 RECOMMENDED_TTS_MODEL = "models/gemini-3.8-flash-tts"
 RECOMMENDED_IMAGE_MODEL = "models/gemini-2.5-flash-image"
@@ -69,6 +71,10 @@ RECOMMENDED_TTS_OPTIONS = {
 
 RECOMMENDED_AI_TASK_OPTIONS = {
     CONF_RECOMMENDED: True,
+}
+
+RECOMMENDED_EVALUATION_OPTIONS = {
+    CONF_CHAT_MODEL: RECOMMENDED_EVALUATION_MODEL,
 }
 
 RECOMMENDED_LIVE_OPTIONS = {

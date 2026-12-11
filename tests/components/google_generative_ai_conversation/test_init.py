@@ -14,8 +14,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.google_generative_ai_conversation.const import (
+    CONF_CHAT_MODEL,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_EVALUATION_NAME,
     DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TITLE,
@@ -23,6 +25,7 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     DOMAIN,
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    RECOMMENDED_EVALUATION_OPTIONS,
     RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
@@ -222,10 +225,10 @@ async def test_migration_from_v1(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 5
+    assert entry.minor_version == 6
     assert not entry.options
     assert entry.title == DEFAULT_TITLE
-    assert len(entry.subentries) == 6
+    assert len(entry.subentries) == 7
     conversation_subentries = [
         subentry
         for subentry in entry.subentries.values()
@@ -482,10 +485,10 @@ async def test_migration_from_v1_disabled(
     entry = entries[0]
     assert entry.disabled_by is merged_config_entry_disabled_by
     assert entry.version == 2
-    assert entry.minor_version == 5
+    assert entry.minor_version == 6
     assert not entry.options
     assert entry.title == DEFAULT_TITLE
-    assert len(entry.subentries) == 6
+    assert len(entry.subentries) == 7
     conversation_subentries = [
         subentry
         for subentry in entry.subentries.values()
@@ -626,10 +629,10 @@ async def test_migration_from_v1_with_multiple_keys(
 
     for entry in entries:
         assert entry.version == 2
-        assert entry.minor_version == 5
+        assert entry.minor_version == 6
         assert not entry.options
         assert entry.title == DEFAULT_TITLE
-        assert len(entry.subentries) == 5
+        assert len(entry.subentries) == 6
         subentry = list(entry.subentries.values())[0]
         assert subentry.subentry_type == "conversation"
         assert subentry.data == options
@@ -731,10 +734,10 @@ async def test_migration_from_v1_with_same_keys(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 5
+    assert entry.minor_version == 6
     assert not entry.options
     assert entry.title == DEFAULT_TITLE
-    assert len(entry.subentries) == 6
+    assert len(entry.subentries) == 7
     conversation_subentries = [
         subentry
         for subentry in entry.subentries.values()
@@ -931,10 +934,10 @@ async def test_migration_from_v2_1(
     assert len(entries) == 1
     entry = entries[0]
     assert entry.version == 2
-    assert entry.minor_version == 5
+    assert entry.minor_version == 6
     assert not entry.options
     assert entry.title == DEFAULT_TITLE
-    assert len(entry.subentries) == 6
+    assert len(entry.subentries) == 7
     conversation_subentries = [
         subentry
         for subentry in entry.subentries.values()
@@ -1073,10 +1076,10 @@ async def test_migrate_entry_from_v2_2(hass: HomeAssistant) -> None:
 
     # Check version and subversion were updated
     assert entry.version == 2
-    assert entry.minor_version == 5
+    assert entry.minor_version == 6
 
-    # Check we now have conversation, tts, stt, ai_task_data and live subentries
-    assert len(entry.subentries) == 5
+    # Check we now have conversation, tts, stt, ai_task_data, live and ai_task_evaluate subentries
+    assert len(entry.subentries) == 6
 
     subentries = {
         subentry.subentry_type: subentry for subentry in entry.subentries.values()
@@ -1136,9 +1139,9 @@ async def test_migrate_entry_from_v2_4(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     assert mock_config_entry.version == 2
-    assert mock_config_entry.minor_version == 5
+    assert mock_config_entry.minor_version == 6
 
-    assert len(mock_config_entry.subentries) == 2
+    assert len(mock_config_entry.subentries) == 3
     live_subentry = next(
         subentry
         for subentry in mock_config_entry.subentries.values()
@@ -1146,6 +1149,80 @@ async def test_migrate_entry_from_v2_4(hass: HomeAssistant) -> None:
     )
     assert live_subentry.title == DEFAULT_LIVE_NAME
     assert live_subentry.data == RECOMMENDED_LIVE_OPTIONS
+
+
+async def test_migrate_entry_from_v2_5(hass: HomeAssistant) -> None:
+    """Test migration from version 2.5 adds ai_task_evaluate when missing."""
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "test-api-key"},
+        version=2,
+        minor_version=5,
+        subentries_data=[
+            {
+                "data": RECOMMENDED_CONVERSATION_OPTIONS,
+                "subentry_type": "conversation",
+                "title": DEFAULT_CONVERSATION_NAME,
+                "unique_id": None,
+            },
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.google_generative_ai_conversation.async_setup_entry",
+        return_value=None,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.version == 2
+    assert mock_config_entry.minor_version == 6
+    assert len(mock_config_entry.subentries) == 2
+
+    eval_subentry = next(
+        subentry
+        for subentry in mock_config_entry.subentries.values()
+        if subentry.subentry_type == "ai_task_evaluate"
+    )
+    assert eval_subentry.title == DEFAULT_EVALUATION_NAME
+    assert eval_subentry.data == RECOMMENDED_EVALUATION_OPTIONS
+
+
+async def test_migrate_entry_from_v2_5_existing_evaluate(
+    hass: HomeAssistant,
+) -> None:
+    """Test migration from version 2.5 keeps an existing ai_task_evaluate subentry."""
+    custom_options = {CONF_CHAT_MODEL: "models/custom-decision"}
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "test-api-key"},
+        version=2,
+        minor_version=5,
+        subentries_data=[
+            {
+                "data": custom_options,
+                "subentry_type": "ai_task_evaluate",
+                "title": "Custom Eval",
+                "unique_id": None,
+            },
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.google_generative_ai_conversation.async_setup_entry",
+        return_value=None,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.version == 2
+    assert mock_config_entry.minor_version == 6
+    assert len(mock_config_entry.subentries) == 1
+    eval_subentry = next(iter(mock_config_entry.subentries.values()))
+    assert eval_subentry.title == "Custom Eval"
+    assert eval_subentry.data == custom_options
 
 
 @pytest.mark.parametrize(
@@ -1166,7 +1243,7 @@ async def test_migrate_entry_from_v2_4(hass: HomeAssistant) -> None:
             DeviceEntryDisabler.CONFIG_ENTRY,
             RegistryEntryDisabler.CONFIG_ENTRY,
             True,
-            5,
+            6,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
@@ -1176,7 +1253,7 @@ async def test_migrate_entry_from_v2_4(hass: HomeAssistant) -> None:
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
             True,
-            5,
+            6,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.DEVICE,
@@ -1186,7 +1263,7 @@ async def test_migrate_entry_from_v2_4(hass: HomeAssistant) -> None:
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.USER,
             True,
-            5,
+            6,
             None,
             DeviceEntryDisabler.USER,
             RegistryEntryDisabler.USER,
@@ -1196,7 +1273,7 @@ async def test_migrate_entry_from_v2_4(hass: HomeAssistant) -> None:
             None,
             None,
             True,
-            5,
+            6,
             None,
             None,
             None,

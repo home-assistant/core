@@ -16,6 +16,15 @@
         'title': 'Google AI Task',
         'unique_id': None,
       }),
+      'ulid-ai-task-evaluate': dict({
+        'data': dict({
+          'chat_model': 'models/gemini-decision-2',
+        }),
+        'subentry_id': 'ulid-ai-task-evaluate',
+        'subentry_type': 'ai_task_evaluate',
+        'title': 'Google AI Evaluation',
+        'unique_id': None,
+      }),
       'ulid-conversation': dict({
         'data': dict({
           'chat_model': 'models/gemini-3.1-flash-lite',

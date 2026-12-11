@@ -15,11 +15,13 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_USE_GOOGLE_SEARCH_TOOL,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_EVALUATION_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TTS_NAME,
     DOMAIN,
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    RECOMMENDED_EVALUATION_OPTIONS,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
 )
@@ -40,7 +42,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
             "api_key": "bla",
         },
         version=2,
-        minor_version=5,
+        minor_version=6,
         subentries_data=[
             {
                 "data": RECOMMENDED_CONVERSATION_OPTIONS,
@@ -68,6 +70,13 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
                 "subentry_type": "ai_task_data",
                 "title": DEFAULT_AI_TASK_NAME,
                 "subentry_id": "ulid-ai-task",
+                "unique_id": None,
+            },
+            {
+                "data": RECOMMENDED_EVALUATION_OPTIONS,
+                "subentry_type": "ai_task_evaluate",
+                "title": DEFAULT_EVALUATION_NAME,
+                "subentry_id": "ulid-ai-task-evaluate",
                 "unique_id": None,
             },
         ],

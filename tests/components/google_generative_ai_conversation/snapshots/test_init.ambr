@@ -32,6 +32,34 @@
     DeviceRegistryEntrySnapshot({
       'area_id': None,
       'config_entry_id': <ANY>,
+      'config_subentry_id': <ConfigSubentry subentry_type='ai_task_evaluate' title='Google AI Evaluation'>,
+      'configuration_url': None,
+      'connections': set({
+      }),
+      'disabled_by': None,
+      'entry_type': <DeviceEntryType.SERVICE: 'service'>,
+      'hw_version': None,
+      'id': <ANY>,
+      'identifiers': set({
+        tuple(
+          'google_generative_ai_conversation',
+          'ulid-ai-task-evaluate',
+        ),
+      }),
+      'labels': set({
+      }),
+      'manufacturer': 'Google',
+      'model': 'gemini-decision-2',
+      'model_id': None,
+      'name': 'Google AI Evaluation',
+      'name_by_user': None,
+      'serial_number': None,
+      'sw_version': None,
+      'via_device_id': None,
+    }),
+    DeviceRegistryEntrySnapshot({
+      'area_id': None,
+      'config_entry_id': <ANY>,
       'config_subentry_id': <ConfigSubentry subentry_type='stt' title='Google AI STT'>,
       'configuration_url': None,
       'connections': set({

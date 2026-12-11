@@ -1,0 +1,123 @@
+# serializer version: 1
+# name: test_evaluate[json]
+  dict({
+    'answers': dict({
+      'attention': dict({
+        'probabilities': list([
+          0.9,
+          0.05,
+          0.05,
+        ]),
+        'score': 0.15,
+        'type': 'score',
+      }),
+      'delivered': dict({
+        'noul': 0.97,
+        'type': 'noul',
+      }),
+      'location': dict({
+        'choice': 'door',
+        'probabilities': dict({
+          'door': 0.9,
+          'other': 0.1,
+        }),
+        'type': 'choice',
+      }),
+    }),
+  })
+# ---
+# name: test_evaluate[json].1
+  dict({
+    'input': list([
+      dict({
+        'text': '{"message":"Delivered","count":2}',
+        'type': 'text',
+      }),
+    ]),
+    'model': 'models/gemini-decision-2',
+    'questions': dict({
+      'attention': dict({
+        'criteria': list([
+          'Ignore',
+          'Check soon',
+          'Act now',
+        ]),
+        'instructions': 'How urgent is this?',
+        'type': 'score',
+      }),
+      'delivered': dict({
+        'instructions': 'Was a package delivered?',
+        'type': 'noul',
+      }),
+      'location': dict({
+        'criteria': dict({
+          'door': 'By the front door',
+          'other': 'Somewhere else',
+        }),
+        'instructions': 'Where was it left?',
+        'type': 'choice',
+      }),
+    }),
+  })
+# ---
+# name: test_evaluate[text]
+  dict({
+    'answers': dict({
+      'attention': dict({
+        'probabilities': list([
+          0.9,
+          0.05,
+          0.05,
+        ]),
+        'score': 0.15,
+        'type': 'score',
+      }),
+      'delivered': dict({
+        'noul': 0.97,
+        'type': 'noul',
+      }),
+      'location': dict({
+        'choice': 'door',
+        'probabilities': dict({
+          'door': 0.9,
+          'other': 0.1,
+        }),
+        'type': 'choice',
+      }),
+    }),
+  })
+# ---
+# name: test_evaluate[text].1
+  dict({
+    'input': list([
+      dict({
+        'text': 'Delivered',
+        'type': 'text',
+      }),
+    ]),
+    'model': 'models/gemini-decision-2',
+    'questions': dict({
+      'attention': dict({
+        'criteria': list([
+          'Ignore',
+          'Check soon',
+          'Act now',
+        ]),
+        'instructions': 'How urgent is this?',
+        'type': 'score',
+      }),
+      'delivered': dict({
+        'instructions': 'Was a package delivered?',
+        'type': 'noul',
+      }),
+      'location': dict({
+        'criteria': dict({
+          'door': 'By the front door',
+          'other': 'Somewhere else',
+        }),
+        'instructions': 'Where was it left?',
+        'type': 'choice',
+      }),
+    }),
+  })
+# ---
