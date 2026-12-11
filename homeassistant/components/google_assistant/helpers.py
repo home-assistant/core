@@ -532,8 +532,9 @@ class GoogleEntity:
             return self._traits
         state = self.state
         self._traits = [
-            Trait(self.hass, state, self.config)
+            trait_
             for Trait in supported_traits_for_state(state)
+            if (trait_ := Trait(self.hass, state, self.config)).supported_by_entity()
         ]
         return self._traits
 
@@ -780,7 +781,10 @@ def async_get_google_entity_if_supported(
     features: int | None = state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
     entity = GoogleEntity(hass, config, state)
     is_supported = bool(entity.traits())
-    config.is_supported_cache[state.entity_id] = (features, is_supported)
+    # Support that depends on the entity, not just the state (e.g. a camera's
+    # HLS stream), can change without the features changing, so isn't cached
+    if not any(Trait.depends_on_entity for Trait in supported_traits_for_state(state)):
+        config.is_supported_cache[state.entity_id] = (features, is_supported)
     return entity if is_supported else None
 
 

@@ -1,9 +1,9 @@
 """YoLink Thermostat."""
 
-from typing import Any, override
+from typing import Any, cast, override
 
 from yolink.const import ATTR_DEVICE_THERMOSTAT
-from yolink.thermostat_request_builder import ThermostatRequestBuilder, ThermostatState
+from yolink.devices.thermostat import ThermostatState, YoLinkThermostat
 
 from homeassistant.components.climate import (
     FAN_AUTO,
@@ -49,7 +49,7 @@ async def async_setup_entry(
     entities = [
         YoLinkClimateEntity(config_entry, device_coordinator)
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type == ATTR_DEVICE_THERMOSTAT
+        if device_coordinator.device.type == ATTR_DEVICE_THERMOSTAT
     ]
     async_add_entities(entities)
 
@@ -66,8 +66,9 @@ class YoLinkClimateEntity(YoLinkEntity, ClimateEntity):
     ) -> None:
         """Init YoLink Thermostat."""
         super().__init__(config_entry, coordinator)
+        self._device = cast(YoLinkThermostat, coordinator.device)
         # Legacy format, kept as migrating existing unique IDs is not worth the risk
-        self._attr_unique_id = f"{coordinator.device.device_id}_climate"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
+        self._attr_unique_id = f"{coordinator.device.id}_climate"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
         self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
         self._attr_fan_modes = [FAN_ON, FAN_AUTO]
         self._attr_min_temp = -10
@@ -113,18 +114,16 @@ class YoLinkClimateEntity(YoLinkEntity, ClimateEntity):
         """Set new target hvac mode."""
         if (hvac_mode_id := HA_MODEL_2_YOLINK.get(hvac_mode)) is None:
             raise ValueError(f"Received an invalid hvac mode: {hvac_mode}")
-        await self.call_device(
-            ThermostatRequestBuilder.set_state_request(
-                ThermostatState(mode=hvac_mode_id)
-            )
+        await self.coordinator.async_execute(
+            self._device.set_state(ThermostatState(mode=hvac_mode_id))
         )
         await self.coordinator.async_refresh()
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set fan mode."""
-        await self.call_device(
-            ThermostatRequestBuilder.set_state_request(ThermostatState(fan=fan_mode))
+        await self.coordinator.async_execute(
+            self._device.set_state(ThermostatState(fan=fan_mode))
         )
         self._attr_fan_mode = fan_mode
         self.async_write_ha_state()
@@ -135,17 +134,13 @@ class YoLinkClimateEntity(YoLinkEntity, ClimateEntity):
         target_temp_low = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
         target_temp_high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
         if target_temp_low is not None:
-            await self.call_device(
-                ThermostatRequestBuilder.set_state_request(
-                    ThermostatState(lowTemp=target_temp_low)
-                )
+            await self.coordinator.async_execute(
+                self._device.set_state(ThermostatState(lowTemp=target_temp_low))
             )
             self._attr_native_target_temperature_low = target_temp_low
         if target_temp_high is not None:
-            await self.call_device(
-                ThermostatRequestBuilder.set_state_request(
-                    ThermostatState(highTemp=target_temp_high)
-                )
+            await self.coordinator.async_execute(
+                self._device.set_state(ThermostatState(highTemp=target_temp_high))
             )
             self._attr_native_target_temperature_high = target_temp_high
         await self.coordinator.async_refresh()
@@ -154,6 +149,6 @@ class YoLinkClimateEntity(YoLinkEntity, ClimateEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set preset mode."""
         eco_params = "on" if preset_mode == PRESET_ECO else "off"
-        await self.call_device(ThermostatRequestBuilder.set_eco_request(eco_params))
+        await self.coordinator.async_execute(self._device.set_eco(eco_params))
         self._attr_preset_mode = PRESET_ECO if eco_params == "on" else PRESET_NONE
         self.async_write_ha_state()
