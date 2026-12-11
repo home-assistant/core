@@ -1443,6 +1443,9 @@
     "not_a_border_router": {
       "message": "The selected device is not a Matter Thread border router."
     },
+    "not_a_wifi_network_manager": {
+      "message": "The selected device is not a Matter network infrastructure manager with Wi-Fi."
+    },
     "preset_active_not_removable": {
       "message": "The active preset cannot be removed. Select another preset first."
     },
@@ -1598,6 +1601,18 @@
     },
     "thread_pending_dataset_unsupported": {
       "message": "The border router can't change the Thread network it is part of."
+    },
+    "wifi_credentials_import_failed": {
+      "message": "Could not import the Wi-Fi credentials of the network manager."
+    },
+    "wifi_credentials_unusable": {
+      "message": "The network manager returned no usable Wi-Fi credentials."
+    },
+    "wifi_network_changed": {
+      "message": "The Wi-Fi network or passphrase of the network manager changed during the import. Try again."
+    },
+    "wifi_network_not_shared": {
+      "message": "The network manager shares no Wi-Fi network."
     }
   },
   "issues": {
