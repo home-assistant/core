@@ -25,7 +25,7 @@ requirements_test.txt @home-assistant/core
 /homeassistant/scripts/ @home-assistant/core
 /homeassistant/util/ @home-assistant/core
 /packages/hassfest/ @home-assistant/core
-/packages/pylint-home-assistant/ @home-assistant/core
+/packages/pylint-homeassistant/ @home-assistant/core
 /packages/pytest-homeassistant/ @home-assistant/core
 /script/ @home-assistant/core
 
@@ -296,8 +296,6 @@ AGENTS.md @home-assistant/core
 /tests/components/brother/ @bieniu
 /homeassistant/components/brottsplatskartan/ @gjohansson-ST
 /tests/components/brottsplatskartan/ @gjohansson-ST
-/homeassistant/components/brunt/ @eavanvalkenburg
-/tests/components/brunt/ @eavanvalkenburg
 /homeassistant/components/bryant_evolution/ @danielsmyers
 /tests/components/bryant_evolution/ @danielsmyers
 /homeassistant/components/bsblan/ @liudger
@@ -1072,8 +1070,8 @@ AGENTS.md @home-assistant/core
 /tests/components/knocki/ @joostlek @jgatto1 @JakeBosh
 /homeassistant/components/knx/ @Julius2342 @farmio @marvin-w
 /tests/components/knx/ @Julius2342 @farmio @marvin-w
-/homeassistant/components/kodi/ @OnFreund
-/tests/components/kodi/ @OnFreund
+/homeassistant/components/kodi/ @OnFreund @olympia @kel-mo
+/tests/components/kodi/ @OnFreund @olympia @kel-mo
 /homeassistant/components/kostal_plenticore/ @stegm
 /tests/components/kostal_plenticore/ @stegm
 /homeassistant/components/kraken/ @eifinger
@@ -1139,6 +1137,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/linkplay/ @Velleman
 /tests/components/linkplay/ @Velleman
 /homeassistant/components/linux_battery/ @fabaff
+/tests/components/linux_battery/ @fabaff
 /homeassistant/components/litejet/ @joncar
 /tests/components/litejet/ @joncar
 /homeassistant/components/litellm/ @luismalves
@@ -1867,6 +1866,8 @@ AGENTS.md @home-assistant/core
 /tests/components/smtp/ @tr4nt0r
 /homeassistant/components/snapcast/ @luar123
 /tests/components/snapcast/ @luar123
+/homeassistant/components/snmp/ @IsaccoBenedetti
+/tests/components/snmp/ @IsaccoBenedetti
 /homeassistant/components/snoo/ @Lash-L
 /tests/components/snoo/ @Lash-L
 /homeassistant/components/snooz/ @AustinBrunkhorst
