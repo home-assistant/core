@@ -1854,13 +1854,14 @@ async def test_homekit_async_get_integration_fails(
 
 
 @pytest.mark.parametrize(
-    ("source", "data", "issue"),
+    ("source", "data", "issue", "logged"),
     [
         # The import reports the clash, so the YAML is not asked to be removed
         pytest.param(
             SOURCE_USER,
             {CONF_NAME: "Living room", CONF_PORT: 12345},
             (DOMAIN, "deprecated_yaml_import_issue_port_name_in_use"),
+            ["Could not import the bridge Living room from YAML: port_name_in_use"],
             id="clashes_with_ui_bridge",
         ),
         pytest.param(
@@ -1872,6 +1873,7 @@ async def test_homekit_async_get_integration_fails(
                 "yaml_port": 12345,
             },
             (HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"),
+            [],
             id="renamed_on_the_page",
         ),
     ],
@@ -1880,9 +1882,11 @@ async def test_homekit_async_get_integration_fails(
 async def test_yaml_adds_no_second_entry(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
     source: str,
     data: dict[str, Any],
     issue: tuple[str, str],
+    logged: list[str],
 ) -> None:
     """Test YAML adds no bridge next to the entry that has its name or port."""
     MockConfigEntry(domain=DOMAIN, source=source, data=data).add_to_hass(hass)
@@ -1904,6 +1908,12 @@ async def test_yaml_adds_no_second_entry(
 
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert issue_registry.async_get_issue(*issue)
+    # The issue does not name the bridge
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("Could not import the bridge")
+    ] == logged
 
 
 def _raise(flow: HomeKitConfigFlow) -> ConfigFlowResult:
