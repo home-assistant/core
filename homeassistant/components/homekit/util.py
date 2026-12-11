@@ -968,6 +968,16 @@ async def async_supported_triggers(
     return supported
 
 
+async def _async_any_supported_trigger(
+    hass: HomeAssistant, triggers: list[dict[str, Any]]
+) -> bool:
+    """Return if HomeKit can add any trigger of a device."""
+    for trigger in triggers:
+        if await async_supported_triggers(hass, [trigger]):
+            return True
+    return False
+
+
 async def async_get_trigger_devices(hass: HomeAssistant) -> dict[str, str]:
     """Return the devices with triggers HomeKit can add, by name."""
     results = await device_automation.async_get_device_automations(
@@ -979,7 +989,7 @@ async def async_get_trigger_devices(hass: HomeAssistant) -> dict[str, str]:
         # A bridge skips child devices
         if (
             entry := dev_reg.async_get(device_id, include_child_devices=False)
-        ) is None or not await async_supported_triggers(hass, triggers):
+        ) is None or not await _async_any_supported_trigger(hass, triggers):
             continue
         devices[device_id] = entry.name_by_user or entry.name or device_id
     return dict(sorted(devices.items(), key=itemgetter(1)))
