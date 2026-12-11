@@ -134,7 +134,7 @@ class Light(HomeAccessory):
         self._pending_turn_off_token = 0
         # Writes computed from the transition curve, which must not outlive
         # the accessory: a reload creates a replacement that writes its own.
-        self._adaptive_write_pending = False
+        self._curve_temperature_pending = False
         self._adaptive_writes: set[asyncio.Task[None]] = set()
 
         state = self.hass.states.get(self.entity_id)
@@ -317,16 +317,16 @@ class Light(HomeAccessory):
     @callback
     def async_stop(self) -> None:
         """Cancel subscriptions and the writes that come from the curve."""
-        if self._adaptive_write_pending:
-            # Only the curve's own pending write goes: the replacement
-            # accessory writes its own point. A batch that holds a request
-            # from the Home app stays scheduled, so the person's request
-            # still reaches the light.
-            if self._event_timer:
+        if self._curve_temperature_pending:
+            # The replacement accessory writes its own point, and this one may
+            # lie outside its range, so the curve's temperature goes. What a
+            # person asked for in the same batch stays scheduled and still
+            # reaches the light.
+            self._pending_events.pop(CHAR_COLOR_TEMPERATURE, None)
+            self._curve_temperature_pending = False
+            if not self._pending_events and self._event_timer:
                 self._event_timer()
                 self._event_timer = None
-            self._pending_events = {}
-            self._adaptive_write_pending = False
         self._async_cancel_adaptive_writes()
         super().async_stop()
         if self.adaptive_lighting:
@@ -371,10 +371,8 @@ class Light(HomeAccessory):
         # Bulbs on the RGBWW/RGB paths do not report color_temp_kelvin, so the
         # state update would leave the advertised characteristic stale.
         self.char_color_temp.set_value(mireds)
-        # The batch is the curve's alone only if nothing else is waiting in it.
-        curve_only = self._adaptive_write_pending or not self._pending_events
         self._set_chars({CHAR_COLOR_TEMPERATURE: mireds})
-        self._adaptive_write_pending = curve_only
+        self._curve_temperature_pending = True
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         _LOGGER.debug("Light _set_chars: %s", char_values)
@@ -390,11 +388,11 @@ class Light(HomeAccessory):
         }
         if not char_values:
             return
-        # Anything but the curve's own write makes the pending change a person's.
-        self._adaptive_write_pending = False
         if self.adaptive_lighting and (
             char_values.keys() & {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
         ):
+            # A colour from the Home app replaces the curve's one in the batch.
+            self._curve_temperature_pending = False
             # HomeKit expects adaptive lighting to stop on a manual colour change.
             self.adaptive_lighting.notify_manual_change()
         # Newest change always wins
@@ -419,8 +417,11 @@ class Light(HomeAccessory):
         _LOGGER.debug("Coalesced _set_chars: %s", self._pending_events)
         char_values = self._pending_events
         self._pending_events = {}
-        adaptive_write = self._adaptive_write_pending
-        self._adaptive_write_pending = False
+        # The batch is the curve's alone when its temperature is all it holds.
+        adaptive_write = self._curve_temperature_pending and char_values.keys() == {
+            CHAR_COLOR_TEMPERATURE
+        }
+        self._curve_temperature_pending = False
         events = []
         service = LightService.TURN_ON
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}

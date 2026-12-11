@@ -1008,6 +1008,56 @@ async def test_a_slow_curve_write_does_not_turn_the_light_back_on_after_it_goes_
     assert not landed
 
 
+async def test_stopping_keeps_the_brightness_but_not_the_curve_it_was_batched_with(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The person's brightness is sent without the colour of the old accessory."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+    acc.async_set_adaptive_color_temperature(300)
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in call_turn_on[0].data
+
+
+async def test_stopping_keeps_the_brightness_when_the_curve_was_written_first(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The order in which the curve and the person write does not matter."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    acc.async_set_adaptive_color_temperature(300)
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in call_turn_on[0].data
+
+
+async def test_stopping_keeps_a_colour_temperature_the_person_chose_after_the_curve(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the curve's temperature is dropped: the person's own one is kept."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    acc.async_set_adaptive_color_temperature(300)
+    await _send_chars(hk_driver, acc, {"color_temp": 400})
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 2500
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
