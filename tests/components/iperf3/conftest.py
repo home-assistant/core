@@ -53,6 +53,6 @@ async def mock_iperf3_client(hass: HomeAssistant) -> AsyncGenerator[AsyncMock]:
         download = TestResult(await async_load_fixture(hass, "download.json", DOMAIN))
 
         client.run.return_value = upload
-        client.run_side_effect = [download, upload]
+        client.run.side_effect = [download, upload]
 
         yield client

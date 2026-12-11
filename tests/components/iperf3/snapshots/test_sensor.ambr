@@ -60,7 +60,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '21.12',
+    'state': '42.57',
   })
 # ---
 # name: test_setup[sensor.upload_speedtest_example_com-entry]
