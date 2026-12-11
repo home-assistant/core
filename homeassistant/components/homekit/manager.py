@@ -247,12 +247,6 @@ class AppleHomeManager:
         self._accessory_locks: dict[str, asyncio.Lock] = {}
         # Bridges a deleted button or doorbell left since the last reconcile
         self._push_pending: set[str] = set()
-        # Bridges the user adds, one at a time, so a failed one does not
-        # undo the switch to managing them that another made
-        self._user_bridge_lock = asyncio.Lock()
-        # Rule, management and sharing requests, so a bridge that is not added
-        # does not undo one made while it was being added
-        self._user_changes = 0
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -1062,14 +1056,16 @@ class AppleHomeManager:
                 data.rules = self.bridge_rules(main.entry_id)
 
     @callback
-    def _async_manage_manually(self) -> None:
+    def _async_manage_manually(self, keep: Collection[str] = ()) -> None:
         """Let the user manage the bridges, moving nothing.
 
         The main bridge takes Apple Home's rules; the others keep what they
-        have, without taking more.
+        have, without taking more, except the ones to keep the rules of.
         """
         data = self.data
         for entry_id, entities in data.bridges.items():
+            if entry_id in keep:
+                continue
             # Legacy bridges get their rules when they are converted
             if (
                 entry := self.hass.config_entries.async_get_entry(entry_id)
@@ -1508,36 +1504,15 @@ class AppleHomeManager:
         EntryNotCreated when it is not added, and then the bridges are managed
         as before.
         """
-        async with self._user_bridge_lock:
-            return await self._async_add_bridge_for_user(name, rules)
-
-    async def _async_add_bridge_for_user(
-        self, name: str | None, rules: Rules
-    ) -> HomeKitConfigEntry:
         data = self.data
+        # Under the lock, so the empty bridge is not removed as unused before
+        # the user manages the bridges
         async with self._lock:
-            # First, so the empty bridge is not removed as unused meanwhile
             switched = data.management == MANAGEMENT_AUTO and bool(data.bridges)
-            if switched:
-                self._async_manage_manually()
-                self._store.async_schedule_save()
-            changes = self._user_changes
-        try:
             entry = await self.async_create_bridge_entry(name, rules)
-        except BaseException:
-            # Also when cancelled; managing them takes only the rules of each
-            # bridge, which are not used while Home Assistant manages them
-            if (
-                switched
-                and data.management == MANAGEMENT_MANUAL
-                and self._user_changes == changes
-            ):
-                data.management = MANAGEMENT_AUTO
+            if switched:
+                self._async_manage_manually(keep=[entry.entry_id])
                 self._store.async_schedule_save()
-                # What arrived meanwhile waited under the bridges' own rules
-                self.async_schedule_reconcile()
-                self.async_notify()
-            raise
         if switched:
             # The bridge is there, so a retry must not add another one; the
             # next reconcile catches up
@@ -1742,7 +1717,6 @@ class AppleHomeManager:
                 and self.rules_preview_token(entry_id, rules, preview) != preview_token
             ):
                 raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
-            self._user_changes += 1
             if unmatched == Unmatched.KEEP:
                 rules = rules.with_always(preview.no_longer_matching)
             elif entry_id is None or self.data.management == MANAGEMENT_AUTO:
@@ -1851,7 +1825,6 @@ class AppleHomeManager:
                 != preview_token
             ):
                 raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
-            self._user_changes += 1
             if management == data.management:
                 return
             # Its rules become Apple Home's, which are not known before that
@@ -1931,7 +1904,6 @@ class AppleHomeManager:
                 # Before it stops, so a bridge whose rules pick it does not
                 # take it meanwhile
                 async with self._lock:
-                    self._user_changes += 1
                     self._async_keep_off_bridges([entity_id])
                     self._store.async_schedule_save()
             # Setups from before Apple Home can pair it more than once
@@ -1946,7 +1918,6 @@ class AppleHomeManager:
                 raise EntryNotCreated("not_set_up")
             return
         async with self._lock:
-            self._user_changes += 1
             self._async_share_by_rules(entity_id, state, share, bridged_on)
             self._store.async_schedule_save()
         await self.async_reconcile(bridged_on or self.data.bridges)

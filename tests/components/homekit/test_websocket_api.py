@@ -1,6 +1,7 @@
 """Test the Apple Home websocket API."""
 
 import asyncio
+from collections.abc import Callable, Coroutine
 from datetime import timedelta
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock, patch
@@ -5570,68 +5571,65 @@ async def test_rules_of_a_bridge_deleted_while_waiting(
         await saving
 
 
-async def test_rules_saved_while_a_bridge_is_added_keep_the_user_managing(
-    hass: HomeAssistant, ws_client: AppleHomeClient
+@pytest.mark.parametrize(
+    ("change", "management"),
+    [
+        pytest.param(
+            lambda manager: manager.async_set_rules(
+                None, Rules(domains=frozenset({"switch"})), Unmatched.KEEP
+            ),
+            MANAGEMENT_AUTO,
+            id="rules",
+        ),
+        pytest.param(
+            lambda manager: manager.async_set_management(MANAGEMENT_MANUAL),
+            MANAGEMENT_MANUAL,
+            id="management",
+        ),
+        pytest.param(
+            lambda manager: manager.async_share_entity("light.kitchen", False),
+            MANAGEMENT_AUTO,
+            id="sharing",
+        ),
+    ],
+)
+async def test_changes_wait_for_a_bridge_the_user_adds(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    change: Callable[[AppleHomeManager], Coroutine[Any, Any, None]],
+    management: str,
 ) -> None:
-    """Test rules saved while a bridge fails to be added are not undone."""
-    _set_states(hass)
-    main = await _set_up_recommended(hass, ws_client)
-    manager = hass.data[DATA_MANAGER]
-    release = asyncio.Event()
+    """Test a change made while the user adds a bridge waits for it, also when it fails.
 
-    async def _create_bridge_entry(*args: Any) -> None:
-        await release.wait()
-        raise EntryNotCreated("port_name_in_use")
-
-    rules = Rules(domains=frozenset({"switch"}))
-    with patch.object(
-        manager, "async_create_bridge_entry", side_effect=_create_bridge_entry
-    ):
-        async with manager._lock:
-            adding = hass.async_create_task(
-                manager.async_add_bridge_for_user(None, Rules.empty())
-            )
-            await asyncio.sleep(0)
-            saving = hass.async_create_task(
-                manager.async_set_rules(None, rules, Unmatched.KEEP)
-            )
-            await asyncio.sleep(0)
-        await saving
-        release.set()
-        with pytest.raises(EntryNotCreated):
-            await adding
-
-    assert manager.data.management == MANAGEMENT_MANUAL
-    assert manager.bridge_rules(main).domains == rules.domains
-
-
-async def test_bridge_not_added_reconciles_again(
-    hass: HomeAssistant, ws_client: AppleHomeClient
-) -> None:
-    """Test what arrived while a bridge failed to be added is assigned after it.
-
-    It waited under the bridges' own rules meanwhile.
+    One that fails leaves the bridges managed as before, which the change then
+    applies to.
     """
     _set_states(hass)
     await _set_up_recommended(hass, ws_client)
     manager = hass.data[DATA_MANAGER]
-    schedule = MagicMock()
+    adding = asyncio.Event()
+    release = asyncio.Event()
 
     async def _create_bridge_entry(*args: Any) -> None:
-        # Only what follows the failure counts
-        schedule.reset_mock()
-        raise EntryNotCreated("port_name_in_use")
+        adding.set()
+        await release.wait()
+        raise EntryNotCreated("not_created")
 
-    with (
-        patch.object(manager, "async_schedule_reconcile", schedule),
-        patch.object(
-            manager, "async_create_bridge_entry", side_effect=_create_bridge_entry
-        ),
-        pytest.raises(EntryNotCreated),
-    ):
-        await manager.async_add_bridge_for_user(None, Rules.empty())
+    with patch.object(manager, "async_create_bridge_entry", _create_bridge_entry):
+        add = hass.async_create_task(
+            manager.async_add_bridge_for_user(None, Rules.empty())
+        )
+        await adding.wait()
+        changing = hass.async_create_task(change(manager))
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert not changing.done()
+        release.set()
+        with pytest.raises(EntryNotCreated):
+            await add
+        await changing
 
-    schedule.assert_called_once()
+    assert manager.data.management == management
 
 
 async def test_standalone_accessory_starts_again_after_options_while_unsupported(
@@ -6041,24 +6039,6 @@ async def test_removed_accessory_has_no_move_left(
     assert hass.data[DATA_MANAGER].data.pending_moves == set()
 
 
-async def test_failed_bridge_keeps_a_management_choice_made_meanwhile(
-    hass: HomeAssistant, ws_client: AppleHomeClient
-) -> None:
-    """Test a bridge not added does not undo managing them, chosen while it was added."""
-    _set_states(hass)
-    await _set_up_recommended(hass, ws_client)
-    manager = hass.data[DATA_MANAGER]
-
-    async def _chosen_meanwhile(*args: Any) -> None:
-        await manager.async_set_management(MANAGEMENT_MANUAL)
-        raise EntryNotCreated("not_created")
-
-    with patch.object(manager, "async_create_bridge_entry", _chosen_meanwhile):
-        await ws_client.error(type="homekit/bridge/create")
-
-    assert manager.data.management == MANAGEMENT_MANUAL
-
-
 async def test_camera_not_added_keeps_options_saved_meanwhile(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
@@ -6150,24 +6130,6 @@ async def test_pausing_skips_an_entry_removed_meanwhile(
         await ws_client.command(type="homekit/set_enabled", enabled=False)
 
     assert third.runtime_data.homekit.status != STATUS_RUNNING
-
-
-async def test_failed_bridge_keeps_sharing_changed_meanwhile(
-    hass: HomeAssistant, ws_client: AppleHomeClient
-) -> None:
-    """Test a bridge not added does not undo stopping sharing while it was added."""
-    _set_states(hass)
-    await _set_up_recommended(hass, ws_client)
-    manager = hass.data[DATA_MANAGER]
-
-    async def _shared_meanwhile(*args: Any) -> None:
-        await manager.async_share_entity("light.kitchen", False)
-        raise EntryNotCreated("not_created")
-
-    with patch.object(manager, "async_create_bridge_entry", _shared_meanwhile):
-        await ws_client.error(type="homekit/bridge/create")
-
-    assert manager.data.management == MANAGEMENT_MANUAL
 
 
 async def test_stopped_accessory_does_not_wait_for_its_entity(
