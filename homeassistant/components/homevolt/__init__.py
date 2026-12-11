@@ -55,25 +55,38 @@ def _async_migrate_ct_keys(
     Newer EMS firmware reports CT clamps as pulse_ct / virtual with a separate
     function. homevolt 0.7.0 keyed those sensors by type ("Power pulse_ct"),
     0.8.0 keys them by function ("Power grid"). Map the old keys to the new
-    ones, using the entity's device to tell two clamps of one type apart.
+    ones, using the entity's device to tell two clamps of one type apart. When
+    the firmware omits the metadata, the model stored on the device is used.
     """
+    device_registry = dr.async_get(hass)
+    stored_models = {
+        identifier.split("_", 1)[1]: device.model
+        for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+        if device.model
+        for domain, identifier in device.identifiers
+        if domain == DOMAIN and "_" in identifier
+    }
     renamed_keys: dict[tuple[str, str], str] = {}
     for key, sensor in data.sensors.items():
         metadata = data.device_metadata.get(sensor.device_identifier)
-        if metadata is None or not metadata.model or " " not in key:
+        model = (metadata and metadata.model) or stored_models.get(
+            sensor.device_identifier
+        )
+        if not model or " " not in key:
             continue
         base, suffix = key.rsplit(" ", 1)
-        if suffix != metadata.model:
-            renamed_keys[(f"{base} {metadata.model}", sensor.device_identifier)] = key
+        if suffix != model:
+            renamed_keys[(f"{base} {model}", sensor.device_identifier)] = key
     if not renamed_keys:
         return
 
-    device_registry = dr.async_get(hass)
     entity_registry = er.async_get(hass)
     for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
-        if "_" not in entity.unique_id or not entity.device_id:
-            continue
-        if (device := device_registry.async_get(entity.device_id)) is None:
+        if (
+            "_" not in entity.unique_id
+            or not entity.device_id
+            or (device := device_registry.async_get(entity.device_id)) is None
+        ):
             continue
         prefix, key = entity.unique_id.split("_", 1)
         for domain, identifier in device.identifiers:

@@ -166,3 +166,39 @@ async def test_migrate_ct_keys_to_function(
         no_device.entity_id: f"{serial}_RSSI pulse_ct",
     }
     assert hass.states.get(clamp_power.entity_id).state == expected_state
+
+
+async def test_migrate_ct_keys_with_stored_model(
+    hass: HomeAssistant,
+    mock_homevolt_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the stored device model is used when the metadata is missing."""
+    serial = mock_config_entry.unique_id
+    grid = "a46dd4fffee4c540"
+    mock_homevolt_client.sensors["Power grid"] = Sensor(
+        value=-3920, type="power", device_identifier=grid
+    )
+    mock_config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{serial}_{grid}"), ("other", "kept")},
+        model="pulse_ct",
+    )
+    entity = entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{serial}_Power pulse_ct",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity.entity_id).unique_id == (
+        f"{serial}_Power grid"
+    )
+    assert hass.states.get(entity.entity_id).state == "-3920"
