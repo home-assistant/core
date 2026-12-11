@@ -9,7 +9,6 @@ from typing import Any
 import probatio
 
 from homeassistant.components import websocket_api
-from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_DEVICES,
@@ -20,7 +19,7 @@ from homeassistant.const import (
     CONF_TYPE,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import HomeAssistant, callback, split_entity_id
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.json import json_bytes, json_fragment
@@ -67,7 +66,7 @@ from .models import (
     HomeKitConfigEntry,
     entry_config,
     entry_is_accessory,
-    loaded_entry_data,
+    running_entry_data,
 )
 from .rules import (
     LocationLookup,
@@ -247,6 +246,14 @@ def _not_added(entry: HomeKitConfigEntry) -> set[str]:
     if entry.state is not ConfigEntryState.LOADED:
         return set()
     return entry.runtime_data.homekit.not_added
+
+
+def _unique_linked_sensors(entry: HomeKitConfigEntry | None) -> bool:
+    """Return if the entry links only sensors of a kind its device has one of.
+
+    One from before the setting was added links the last of each kind.
+    """
+    return entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False) if entry else True
 
 
 def _sharing_entry(
@@ -713,9 +720,7 @@ def ws_entry_unpair(
     """Remove all pairings of a bridge or accessory, so it can be paired again."""
     if (entry := _get_entry(hass, connection, msg)) is None:
         return
-    if (
-        entry_data := loaded_entry_data(hass, entry.entry_id)
-    ) is None or entry_data.homekit.status != STATUS_RUNNING:
+    if (entry_data := running_entry_data(hass, entry.entry_id)) is None:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_SUPPORTED, "Bridge is not running"
         )
@@ -820,23 +825,17 @@ def ws_entity_config_get(
     entry = _sharing_entry(hass, manager, entity_id)
     on_bridge = entry is not None and entry.entry_id in manager.data.bridges
     values = to_form(manager.data.entity_config.get(entity_id, {}))
-    # Detect as the bridge does; a disabled entry from before the setting
-    # was added still links the last sensor of each kind
-    unique_only = entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False) if entry else True
+    # Detect as the bridge does
     detected = {
         key: value
         for key, value in async_detect_linked_sensors(
-            hass, entity_id, unique_only
+            hass, entity_id, _unique_linked_sensors(entry)
         ).items()
         if key not in values
     }
     defaults = entity_option_defaults(state)
     # What sharing a camera on its own starts with
-    if (
-        entry is None
-        and state.domain == CAMERA_DOMAIN
-        and entity_id not in manager.data.entity_config
-    ):
+    if manager.is_new_camera(entity_id):
         defaults[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
     connection.send_result(
         msg["id"],
@@ -926,9 +925,7 @@ async def ws_entity_config_update(
         and not values.get(CONF_LINKED_MOTION_SENSOR)
         and CONF_LINKED_MOTION_SENSOR
         not in async_detect_linked_sensors(
-            hass,
-            entity_id,
-            entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False) if entry else True,
+            hass, entity_id, _unique_linked_sensors(entry)
         )
     ):
         connection.send_error(
@@ -938,11 +935,7 @@ async def ws_entity_config_update(
         )
         return
     # What sharing a camera on its own starts with, as the options page shows
-    seeded = (
-        entry is None
-        and split_entity_id(entity_id)[0] == CAMERA_DOMAIN
-        and entity_id not in manager.data.entity_config
-    )
+    seeded = manager.is_new_camera(entity_id)
     if seeded:
         values = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY} | values
     try:

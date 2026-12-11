@@ -18,10 +18,14 @@ from .const import (
     ERR_OPTION_CONFLICT,
     ERR_PAUSED,
     MANAGEMENT_MANUAL,
-    STATUS_RUNNING,
     Unmatched,
 )
-from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
+from .models import (
+    EntryNotCreated,
+    HomeKitConfigEntry,
+    entry_is_paired,
+    running_entry_data,
+)
 
 if TYPE_CHECKING:
     from .manager import AppleHomeManager
@@ -233,11 +237,9 @@ def _pairing_placeholders(hass: HomeAssistant, entry_id: str) -> dict[str, str] 
 
     None while it does not run, as it has no code to pair with then.
     """
-    if (
-        (entry_data := loaded_entry_data(hass, entry_id)) is None
-        or entry_data.homekit.status != STATUS_RUNNING
-        or (code := entry_data.setup_code()) is None
-    ):
+    if (entry_data := running_entry_data(hass, entry_id)) is None or (
+        code := entry_data.setup_code()
+    ) is None:
         return None
     url = entry_data.pairing_qr_url(entry_id)
     return {"code": code, "qr_code": f"![QR code]({url})" if url else ""}
@@ -316,11 +318,7 @@ class NewBridgeRepairFlow(RepairsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             # Finishing deletes the repair, and nothing raises it again
-            if (
-                (entry_data := loaded_entry_data(self.hass, self._entry_id))
-                and (driver := entry_data.homekit.driver)
-                and driver.state.paired
-            ):
+            if entry_is_paired(self.hass, self._entry_id):
                 return self.async_create_entry(data={})
             errors["base"] = "not_paired"
         bridge = _entry_title(self.hass, self._entry_id)
@@ -430,11 +428,7 @@ class NewAccessoryRepairFlow(RepairsFlow):
         if user_input is not None or self._entry_id is None:
             return self.async_create_entry(data={})
         # Something else added and paired it meanwhile
-        if (
-            (entry_data := loaded_entry_data(self.hass, self._entry_id))
-            and (driver := entry_data.homekit.driver)
-            and driver.state.paired
-        ):
+        if entry_is_paired(self.hass, self._entry_id):
             return self.async_abort(
                 reason="already_paired", description_placeholders={"name": self._name}
             )

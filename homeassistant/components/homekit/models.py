@@ -7,7 +7,12 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE, HOMEKIT_MODE_ACCESSORY
+from .const import (
+    CONF_HOMEKIT_MODE,
+    DEFAULT_HOMEKIT_MODE,
+    HOMEKIT_MODE_ACCESSORY,
+    STATUS_RUNNING,
+)
 
 if TYPE_CHECKING:
     from . import HomeKit
@@ -26,8 +31,8 @@ def entry_is_accessory(entry: HomeKitConfigEntry) -> bool:
     return mode == HOMEKIT_MODE_ACCESSORY
 
 
-class ChangeNotApplied(HomeAssistantError):
-    """A change the user confirmed was not applied, as what it does changed."""
+class _ReasonError(HomeAssistantError):
+    """An error the Apple Home page shows by its reason."""
 
     def __init__(self, reason: str) -> None:
         """Keep why, as an error code for the Apple Home page."""
@@ -35,13 +40,12 @@ class ChangeNotApplied(HomeAssistantError):
         self.reason = reason
 
 
-class EntryNotCreated(HomeAssistantError):
+class EntryNotCreated(_ReasonError):
     """The bridge or accessory entry an action needs could not be created."""
 
-    def __init__(self, reason: str) -> None:
-        """Keep why, as an error code for the Apple Home page."""
-        super().__init__(reason)
-        self.reason = reason
+
+class ChangeNotApplied(_ReasonError):
+    """A change the user confirmed was not applied, as what it does changed."""
 
 
 @dataclass
@@ -74,3 +78,21 @@ def loaded_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | 
     if entry is None or entry.state is not ConfigEntryState.LOADED:
         return None
     return entry.runtime_data
+
+
+def entry_is_paired(hass: HomeAssistant, entry_id: str) -> bool:
+    """Return if a loaded bridge or accessory is paired."""
+    return bool(
+        (entry_data := loaded_entry_data(hass, entry_id))
+        and (driver := entry_data.homekit.driver)
+        and driver.state.paired
+    )
+
+
+def running_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | None:
+    """Return the runtime data of a bridge or accessory that runs."""
+    if (
+        entry_data := loaded_entry_data(hass, entry_id)
+    ) and entry_data.homekit.status == STATUS_RUNNING:
+        return entry_data
+    return None
