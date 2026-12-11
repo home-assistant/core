@@ -8,6 +8,11 @@ from unittest.mock import MagicMock, Mock, patch
 
 from propcache.api import cached_property
 import pytest
+from pytest_homeassistant.common import (
+    MockModule,
+    extract_stack_to_frame,
+    mock_integration,
+)
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.deprecation import (
@@ -28,8 +33,6 @@ from homeassistant.helpers.deprecation import (
 )
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.frame import MissingIntegrationFrame, ReportBehavior
-
-from tests.common import MockModule, extract_stack_to_frame, mock_integration
 
 
 class MockBaseClassDeprecatedProperty:
@@ -561,6 +564,45 @@ def test_check_if_deprecated_constant_integration_not_found(
         logging.WARNING,
         f"TEST_CONSTANT is a deprecated {description}{extra_msg}",
     ) not in caplog.record_tuples
+
+
+def test_check_if_deprecated_constant_warns_once_per_caller(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test check_if_deprecated_constant warns once per caller."""
+    module_name = "config.custom_components.hue.light"
+    module_globals = {
+        "__name__": module_name,
+        "_DEPRECATED_TEST_CONSTANT": DeprecatedConstant("value", "NEW_CONSTANT", None),
+    }
+    filename = "/home/paulus/config/custom_components/hue/light.py"
+
+    with (
+        patch.dict(sys.modules, {module_name: Mock(__file__=filename)}),
+        patch(
+            "homeassistant.helpers.frame.get_current_frame",
+            return_value=extract_stack_to_frame(
+                [Mock(filename=filename, lineno="23", line="self.name")]
+            ),
+        ),
+    ):
+        for _ in range(2):
+            value = check_if_deprecated_constant("TEST_CONSTANT", module_globals)
+            assert value == "value"
+        assert len(caplog.record_tuples) == 1
+
+        # A different caller is warned about separately
+        check_if_deprecated_constant("TEST_CONSTANT", module_globals)
+        assert len(caplog.record_tuples) == 2
+
+    assert set(caplog.record_tuples) == {
+        (
+            module_name,
+            logging.WARNING,
+            "The deprecated constant TEST_CONSTANT was used from hue. Use NEW_CONSTANT"
+            " instead, please report it to the author of the 'hue' custom integration",
+        )
+    }
 
 
 def test_test_check_if_deprecated_constant_invalid(

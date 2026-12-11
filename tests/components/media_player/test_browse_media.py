@@ -3,6 +3,7 @@
 from unittest.mock import Mock, patch
 
 import pytest
+from pytest_homeassistant.common import mock_component
 
 from homeassistant.components.media_player.browse_media import (
     async_process_play_media_url,
@@ -12,8 +13,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.network import NoURLAvailableError
-
-from tests.common import mock_component
 
 
 @pytest.fixture(name="mock_sign_path")
@@ -71,6 +70,23 @@ async def test_process_play_media_url(hass: HomeAssistant, mock_sign_path) -> No
     )
 
     # Test skip signing URLs if they are known to require no auth
+    # Uploaded images are public and have long-lived cache headers. A fresh
+    # authSig on each resolution would prevent browser-cache reuse.
+    assert (
+        async_process_play_media_url(hass, "/api/image/serve/abc/original")
+        == "http://example.local:8123/api/image/serve/abc/original"
+    )
+    assert (
+        async_process_play_media_url(
+            hass, "/api/image/serve/abc/original", allow_relative_url=True
+        )
+        == "/api/image/serve/abc/original"
+    )
+    # Other image endpoints must still be signed.
+    assert (
+        async_process_play_media_url(hass, "/api/image_proxy/image.test")
+        == "http://example.local:8123/api/image_proxy/image.test?authSig=bla"
+    )
     assert (
         async_process_play_media_url(hass, "/api/tts_proxy/bla")
         == "http://example.local:8123/api/tts_proxy/bla"

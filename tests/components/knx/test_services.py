@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_capture_events
 from xknx.telegram.apci import GroupValueResponse, GroupValueWrite
 
 from homeassistant.components.knx import async_unload_entry as knx_async_unload_entry
@@ -13,8 +14,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .conftest import KNXTestKit
-
-from tests.common import async_capture_events
 
 
 @pytest.mark.parametrize(
@@ -422,7 +421,9 @@ async def test_reload_service(
             "homeassistant.components.knx.async_unload_entry",
             wraps=knx_async_unload_entry,
         ) as mock_unload_entry,
-        patch("homeassistant.components.knx.async_setup_entry") as mock_setup_entry,
+        patch(
+            "homeassistant.components.knx.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
     ):
         await hass.services.async_call(
             DOMAIN,

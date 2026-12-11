@@ -7,6 +7,7 @@
   ],
   "codeowners": ["@sdb9696"],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "dependencies": ["ffmpeg"],
   "dhcp": [
     {
@@ -35,5 +36,5 @@
   "iot_class": "cloud_polling",
   "loggers": ["ring_doorbell"],
   "quality_scale": "bronze",
-  "requirements": ["ring-doorbell==0.9.14"]
+  "requirements": ["ring-doorbell==0.11.0"]
 }

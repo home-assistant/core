@@ -11,7 +11,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
-from . import DOMAIN, RfxtrxConfigEntry
+from . import RfxtrxConfigEntry
+from .const import DOMAIN
 from .helpers import async_get_device_object
 
 CONF_DATA = "data"
@@ -93,8 +94,6 @@ async def async_call_action_from_config(
     context: Context | None,
 ) -> None:
     """Execute a device action."""
-    config = ACTION_SCHEMA(config)
-
     entries: list[RfxtrxConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
     if not entries:
         raise HomeAssistantError("RFXtrx is not connected, cannot send command")

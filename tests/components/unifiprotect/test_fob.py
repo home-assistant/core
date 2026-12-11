@@ -27,7 +27,7 @@ from uiprotect.data.types import EventButtonType
 from uiprotect.websocket import WebsocketState
 
 from homeassistant.components.unifiprotect.const import ATTR_EVENT_ID
-from homeassistant.const import ATTR_ATTRIBUTION, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import Event as HAEvent, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
@@ -168,7 +168,7 @@ async def test_fob_entities_created(
     state = hass.states.get(BATTERY_SENSOR)
     assert state is not None
     assert state.state == "80"
-    assert state.attributes[ATTR_ATTRIBUTION]
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION]
 
     # Signal strength is a diagnostic sensor, disabled by default.
     assert hass.states.get(SIGNAL_SENSOR) is None
@@ -657,15 +657,11 @@ def _readopt_with_add_frame(ufp: MockUFPFixture, fob: Mock, readopted: Mock) -> 
 
 def _readopt_during_outage(ufp: MockUFPFixture, fob: Mock, readopted: Mock) -> None:
     """Re-adopt the fob while the devices websocket is down."""
-
-    async def resync_public_bootstrap() -> Mock:
-        ufp.api.public_bootstrap.fobs = {readopted.id: readopted}
-        return ufp.api.public_bootstrap
-
-    ufp.api.update_public.side_effect = resync_public_bootstrap
     assert ufp.devices_ws_state_subscription is not None
     ufp.devices_ws_state_subscription(WebsocketState.DISCONNECTED)
     ufp.devices_ws_state_subscription(WebsocketState.CONNECTED)
+    ufp.api.public_bootstrap.fobs = {readopted.id: readopted}
+    ufp.public_resync(added=[readopted], removed=[fob])
 
 
 @pytest.mark.parametrize(

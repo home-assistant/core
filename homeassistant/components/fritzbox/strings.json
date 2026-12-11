@@ -71,9 +71,9 @@
   "entity": {
     "binary_sensor": {
       "alarm": { "name": "Alarm" },
-      "device_lock": { "name": "Button lock via UI" },
+      "device_lock": { "name": "Button lock on device" },
       "holiday_active": { "name": "Holiday mode" },
-      "lock": { "name": "Button lock on device" },
+      "lock": { "name": "Button lock via UI" },
       "summer_active": { "name": "Summer mode" },
       "window_open": { "name": "Open window detected" }
     },
@@ -119,6 +119,22 @@
     },
     "manual_switching_disabled": {
       "message": "Can't toggle switch while manual switching is disabled for the device."
+    }
+  },
+  "services": {
+    "set_window_close": {
+      "description": "Notify the device about a closed window, taking over the internal detection.",
+      "name": "Notify closed window"
+    },
+    "set_window_open": {
+      "description": "Notify the device about an open window, taking over the internal detection.",
+      "fields": {
+        "duration": {
+          "description": "Duration that the device will assume an open window. Afterwards the device will return to normal schedule. At most 24h.",
+          "name": "Window open duration"
+        }
+      },
+      "name": "Notify open window"
     }
   }
 }

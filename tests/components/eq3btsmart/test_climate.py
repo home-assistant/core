@@ -5,28 +5,27 @@ from unittest.mock import MagicMock, patch
 from eq3btsmart.const import Eq3Event
 from eq3btsmart.exceptions import Eq3Exception
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import generate_ble_device
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.eq3btsmart.const import (
     DOMAIN,
     SIGNAL_THERMOSTAT_CONNECTED,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, CONF_MAC, Platform
+from homeassistant.const import CONF_MAC, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import MAC
-
-from tests.common import MockConfigEntry
-from tests.components.bluetooth import generate_ble_device
 
 ENTITY_ID = "climate.aa_bb_cc_dd_ee_ff"
 
@@ -71,14 +70,19 @@ async def test_set_temperature_failed(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 22.0},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22.0},
             blocking=True,
         )
 
     assert exc_info.value.translation_key == "set_temperature_failed"
     mock_thermostat.async_set_temperature.assert_awaited_once_with(22.0)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 20.0
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 20.0
+    )
 
 
 async def test_set_hvac_mode_failed(
@@ -90,8 +94,11 @@ async def test_set_hvac_mode_failed(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.AUTO},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+            },
             blocking=True,
         )
 

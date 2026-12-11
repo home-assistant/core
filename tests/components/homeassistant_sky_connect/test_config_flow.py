@@ -4,6 +4,7 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.hassio import AddonInfo, AddonState
 from homeassistant.components.homeassistant_hardware import (
@@ -34,8 +35,6 @@ from homeassistant.setup import async_setup_component
 
 from .common import USB_DATA_SKY, USB_DATA_ZBT1
 
-from tests.common import MockConfigEntry
-
 
 @pytest.fixture(name="supervisor")
 def mock_supervisor_fixture() -> Generator[None]:
@@ -52,7 +51,7 @@ def setup_entry_fixture() -> Generator[AsyncMock]:
     """Mock entry setup."""
     with patch(
         "homeassistant.components.homeassistant_sky_connect.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -410,15 +409,8 @@ async def test_options_flow_multipan_uninstall(
         ),
     ):
         result = await hass.config_entries.options.async_init(config_entry.entry_id)
-        assert result["type"] is FlowResultType.MENU
-        assert result["step_id"] == "addon_menu"
-        assert "uninstall_addon" in result["menu_options"]
-
-        # Pick the uninstall option
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={"next_step_id": "uninstall_addon"},
-        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "uninstall_addon"
 
         # Check the box
         result = await hass.config_entries.options.async_configure(

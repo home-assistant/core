@@ -4,13 +4,13 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from unittest.mock import patch
 
+from pytest_homeassistant.common import MockConfigEntry
+
 from homeassistant.components.dunehd.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-
-from tests.common import MockConfigEntry
 
 CONFIG_HOSTNAME = {CONF_HOST: "dunehd-host"}
 CONFIG_IP = {CONF_HOST: "10.10.10.12"}
@@ -22,7 +22,7 @@ DUNEHD_STATE = {"protocol_version": "4", "player_state": "navigator"}
 def _patch_success() -> Generator[None]:
     """Patch the Dune HD player to respond and skip entry setup."""
     with (
-        patch("homeassistant.components.dunehd.async_setup_entry"),
+        patch("homeassistant.components.dunehd.async_setup_entry", return_value=None),
         patch("pdunehd.DuneHDPlayer.update_state", return_value=DUNEHD_STATE),
     ):
         yield
@@ -146,7 +146,7 @@ async def test_duplicate_error(hass: HomeAssistant) -> None:
 async def test_create_entry(hass: HomeAssistant) -> None:
     """Test that the user step works."""
     with (
-        patch("homeassistant.components.dunehd.async_setup_entry"),
+        patch("homeassistant.components.dunehd.async_setup_entry", return_value=None),
         patch("pdunehd.DuneHDPlayer.update_state", return_value=DUNEHD_STATE),
     ):
         result = await hass.config_entries.flow.async_init(
@@ -169,7 +169,7 @@ async def test_create_entry(hass: HomeAssistant) -> None:
 async def test_create_entry_with_ipv6_address(hass: HomeAssistant) -> None:
     """Test that the user step works with device IPv6 address.."""
     with (
-        patch("homeassistant.components.dunehd.async_setup_entry"),
+        patch("homeassistant.components.dunehd.async_setup_entry", return_value=None),
         patch("pdunehd.DuneHDPlayer.update_state", return_value=DUNEHD_STATE),
     ):
         result = await hass.config_entries.flow.async_init(

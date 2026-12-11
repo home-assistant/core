@@ -1,40 +1,47 @@
 """Support to enter a value into a text box."""
 
 from dataclasses import dataclass
+from functools import partial
 import logging
 from typing import Any, override
 
 import probatio
 
-from homeassistant.const import (  # noqa: F401
-    ATTR_MODE,
+from homeassistant.const import (
     CONF_ICON,
     CONF_ID,
     CONF_MODE,
     CONF_NAME,
     CONF_UNIT_OF_MEASUREMENT,
     MAX_LENGTH_STATE_STATE,
-    SERVICE_RELOAD,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
 
-from .const import (  # noqa: F401
-    ATTR_VALUE,
+from .const import (
+    _DEPRECATED_ATTR_VALUE as _DEPRECATED_ATTR_VALUE,
+    _DEPRECATED_SERVICE_SET_VALUE as _DEPRECATED_SERVICE_SET_VALUE,
     CONF_INITIAL,
     CONF_MAX,
     CONF_MIN,
     CONF_PATTERN,
-    CONF_VALUE,
     DATA_INPUT_TEXT,
     DOMAIN,
-    SERVICE_SET_VALUE,
+    InputTextService,
+    InputTextServiceArgument,
 )
 from .entity import InputText
 from .services import async_setup_services
+
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(InputTextService.RELOAD, "2028.2.0")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,9 +52,6 @@ CONF_MAX_VALUE = 100
 MODE_TEXT = "text"
 MODE_PASSWORD = "password"
 
-ATTR_MIN = "min"
-ATTR_MAX = "max"
-ATTR_PATTERN = CONF_PATTERN
 
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
@@ -68,6 +72,16 @@ STORAGE_FIELDS: VolDictType = {
         [MODE_TEXT, MODE_PASSWORD]
     ),
 }
+
+__all__ = [
+    "ATTR_VALUE",
+    "DOMAIN",
+    "SERVICE_RELOAD",
+    "SERVICE_SET_VALUE",
+    "STORAGE_FIELDS",
+    "InputTextService",
+    "InputTextServiceArgument",
+]
 
 
 def _cv_input_text(config: dict[str, Any]) -> dict[str, Any]:
@@ -182,3 +196,9 @@ class InputTextStorageCollection(collection.DictStorageCollection):
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
         return {CONF_ID: item[CONF_ID]} | update_data
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

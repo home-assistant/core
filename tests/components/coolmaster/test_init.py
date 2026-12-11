@@ -2,6 +2,9 @@
 
 from unittest.mock import patch
 
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
+
 from homeassistant.components.climate import HVACMode
 from homeassistant.components.coolmaster.const import DOMAIN
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -10,9 +13,6 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .conftest import CoolMasterNetMock
-
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
 
 
 def _mock_config_entry(host: str) -> MockConfigEntry:
@@ -28,12 +28,23 @@ def _mock_config_entry(host: str) -> MockConfigEntry:
 
 
 async def test_load_entry(
-    hass: HomeAssistant, load_int: ConfigEntry, unit_count: int
+    hass: HomeAssistant,
+    load_int: ConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    unit_count: int,
 ) -> None:
     """Test Coolmaster initial load."""
     # 4 units times 4 entities (climate, binary_sensor, sensor, button).
     assert hass.states.async_entity_ids_count() == unit_count * 4
     assert load_int.state is ConfigEntryState.LOADED
+
+    # The unit ID survives as the device's serial number even if a user
+    # renames the device, since the device's name field is user-editable.
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{load_int.entry_id}-L1.100"), load_int.entry_id
+    )
+    assert device is not None
+    assert device.serial_number == "L1.100"
 
 
 async def test_unload_entry(

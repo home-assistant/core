@@ -4,19 +4,13 @@ from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from switchbot import LockStatus, SwitchbotOperationError
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
+from switchbot import LockStatus, SwitchbotLockUltra, SwitchbotOperationError
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_LOCK,
-    SERVICE_OPEN,
-    SERVICE_UNLOCK,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -30,9 +24,6 @@ from . import (
     LOCK_VISION_SERVICE_INFO,
     WOLOCKPRO_SERVICE_INFO,
 )
-
-from tests.common import MockConfigEntry
-from tests.components.bluetooth import inject_bluetooth_service_info
 
 
 @pytest.mark.parametrize(
@@ -50,7 +41,7 @@ from tests.components.bluetooth import inject_bluetooth_service_info
 )
 @pytest.mark.parametrize(
     ("service", "mock_method"),
-    [(SERVICE_UNLOCK, "unlock"), (SERVICE_LOCK, "lock")],
+    [(LockService.UNLOCK, "unlock"), (LockService.LOCK, "lock")],
 )
 async def test_lock_services(
     hass: HomeAssistant,
@@ -73,14 +64,14 @@ async def test_lock_services(
         **{mock_method: mocked_instance},
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         entity_id = "lock.test_name"
 
         await hass.services.async_call(
             LOCK_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -102,7 +93,7 @@ async def test_lock_services(
 )
 @pytest.mark.parametrize(
     ("service", "mock_method"),
-    [(SERVICE_UNLOCK, "unlock_without_unlatch"), (SERVICE_OPEN, "unlock")],
+    [(LockService.UNLOCK, "unlock_without_unlatch"), (LockService.OPEN, "unlock")],
 )
 async def test_lock_services_with_night_latch_enabled(
     hass: HomeAssistant,
@@ -126,14 +117,14 @@ async def test_lock_services_with_night_latch_enabled(
         **{mock_method: mocked_instance},
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         entity_id = "lock.test_name"
 
         await hass.services.async_call(
             LOCK_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -155,7 +146,7 @@ async def test_lock_ultra_max_entities(
         update=AsyncMock(return_value=None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("lock.test_name") is not None
     assert hass.states.get("binary_sensor.test_name") is not None
@@ -174,9 +165,9 @@ async def test_lock_ultra_max_entities(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_LOCK, "lock"),
-        (SERVICE_OPEN, "unlock"),
-        (SERVICE_UNLOCK, "unlock_without_unlatch"),
+        (LockService.LOCK, "lock"),
+        (LockService.OPEN, "unlock"),
+        (LockService.UNLOCK, "unlock_without_unlatch"),
     ],
 )
 async def test_exception_handling_lock_service(
@@ -201,13 +192,13 @@ async def test_exception_handling_lock_service(
         **{mock_method: AsyncMock(side_effect=exception)},
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         with pytest.raises(HomeAssistantError, match=error_message):
             await hass.services.async_call(
                 LOCK_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: entity_id},
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -228,7 +219,7 @@ async def test_lock_ultra_half_lock_state_shows_locked(
         get_lock_status=MagicMock(return_value=LockStatus.HALF_LOCKED),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         lock_state = hass.states.get("lock.test_name")
         assert lock_state is not None
@@ -260,7 +251,7 @@ async def test_lock_ultra_half_locked_binary_sensor(
         get_lock_status=MagicMock(return_value=lock_status),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         sensor_state = hass.states.get("binary_sensor.test_name_half_locked")
         assert sensor_state is not None
@@ -282,7 +273,7 @@ async def test_non_lock_ultra_no_half_locked_binary_sensor(
         update=AsyncMock(return_value=None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         assert hass.states.get("binary_sensor.test_name_half_locked") is None
 
@@ -303,8 +294,34 @@ async def test_lock_ultra_half_locked_binary_sensor_unknown(
         get_lock_status=MagicMock(return_value=None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         sensor_state = hass.states.get("binary_sensor.test_name_half_locked")
         assert sensor_state is not None
         assert sensor_state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("sensor_type", "service_info"),
+    [
+        ("lock_ultra", LOCK_ULTRA_SERVICE_INFO),
+        ("lock_ultra_max", LOCK_ULTRA_MAX_SERVICE_INFO),
+    ],
+)
+async def test_lock_ultra_uses_lock_ultra_class(
+    hass: HomeAssistant,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+    sensor_type: str,
+    service_info: BluetoothServiceInfoBleak,
+) -> None:
+    """Test Lock Ultra and Ultra Max use the class that reads their basic info."""
+    inject_bluetooth_service_info(hass, service_info)
+
+    entry = mock_entry_encrypted_factory(sensor_type=sensor_type)
+    entry.add_to_hass(hass)
+
+    with patch.object(SwitchbotLockUltra, "update", AsyncMock(return_value=None)):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert isinstance(entry.runtime_data.device, SwitchbotLockUltra)

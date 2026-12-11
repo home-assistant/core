@@ -2,51 +2,35 @@
 
 from collections.abc import Generator
 from datetime import datetime, time, timedelta
+import errno
 from unittest import mock
 from unittest.mock import MagicMock, patch
 
 from miio import DeviceException
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
-    ATTR_FAN_SPEED_LIST,
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_CLEAN_SPOT,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SEND_COMMAND,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
-    SERVICE_STOP,
     VacuumActivity,
+    VacuumEntityCapabilityAttribute,
+    VacuumEntityStateAttribute,
+    VacuumService,
 )
 from homeassistant.components.xiaomi_miio.const import (
     CONF_FLOW_TYPE,
     DOMAIN,
     MODELS_VACUUM,
 )
-from homeassistant.components.xiaomi_miio.services import (
-    SERVICE_CLEAN_SEGMENT,
-    SERVICE_CLEAN_ZONE,
-    SERVICE_GOTO,
-    SERVICE_MOVE_REMOTE_CONTROL,
-    SERVICE_MOVE_REMOTE_CONTROL_STEP,
-    SERVICE_START_REMOTE_CONTROL,
-    SERVICE_STOP_REMOTE_CONTROL,
-)
+from homeassistant.components.xiaomi_miio.services import XiaomiMiioService
 from homeassistant.components.xiaomi_miio.vacuum import ATTR_ERROR, ATTR_TIMERS
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_DEVICE,
     CONF_HOST,
     CONF_MAC,
@@ -55,6 +39,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     UnitOfRatio,
 )
 from homeassistant.core import HomeAssistant
@@ -63,8 +48,6 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import TEST_MAC
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 # calls made when device status is requested
 STATUS_CALLS = [
@@ -246,9 +229,17 @@ async def test_xiaomi_vacuum_battery_sensor(
     state = hass.states.get(battery_entity_id)
     assert state is not None
     assert state.state == "32"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.BATTERY
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfRatio.PERCENTAGE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.BATTERY
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfRatio.PERCENTAGE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_entry = entity_registry.async_get(battery_entity_id)
     assert entity_entry is not None
@@ -269,7 +260,7 @@ async def test_xiaomi_vacuum_battery_sensor(
     assert vacuum_state is not None
     assert "battery_level" not in vacuum_state.attributes
     assert "battery_icon" not in vacuum_state.attributes
-    assert vacuum_state.attributes[ATTR_SUPPORTED_FEATURES] == 14140
+    assert vacuum_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 14140
 
     mock_mirobo_is_on.status().battery = 64
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=60))
@@ -347,8 +338,33 @@ async def test_xiaomi_vacuum_battery_sensor_missing(
     assert state.state == STATE_UNKNOWN
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "message"),
+    [
+        pytest.param(
+            DeviceException("dummy exception"),
+            "Error fetching test_vacuum_cleaner_error data: dummy exception",
+            id="device_exception",
+        ),
+        pytest.param(
+            OSError(errno.ENETUNREACH, "Network is unreachable"),
+            "Error fetching test_vacuum_cleaner_error data: "
+            "[Errno 101] Network is unreachable",
+            id="network_unreachable",
+        ),
+        pytest.param(
+            TimeoutError,
+            "Timeout fetching test_vacuum_cleaner_error data",
+            id="timeout",
+        ),
+    ],
+)
 async def test_xiaomi_exceptions(
-    hass: HomeAssistant, mock_mirobo_is_on: MagicMock
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mock_mirobo_is_on: MagicMock,
+    side_effect: Exception | type[Exception],
+    message: str,
 ) -> None:
     """Test error logging on exceptions."""
     entity_name = "test_vacuum_cleaner_error"
@@ -365,7 +381,7 @@ async def test_xiaomi_exceptions(
     assert_availability(True)
 
     # Second update causes an exception, which should be logged
-    mock_mirobo_is_on.status.side_effect = DeviceException("dummy exception")
+    mock_mirobo_is_on.status.side_effect = side_effect
     future = dt_util.utcnow() + timedelta(seconds=60)
     async_fire_time_changed(hass, future)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -381,6 +397,8 @@ async def test_xiaomi_exceptions(
 
     assert_availability(False)
     assert mock_mirobo_is_on.status.call_count == 1
+    assert caplog.text.count(message) == 1
+    assert "Unexpected error" not in caplog.text
 
 
 async def test_xiaomi_vacuum_services(
@@ -394,7 +412,7 @@ async def test_xiaomi_vacuum_services(
     state = hass.states.get(entity_id)
 
     assert state.state == VacuumActivity.ERROR
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 14140
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 14140
     assert state.attributes.get(ATTR_ERROR) == "Error message"
     assert state.attributes.get(ATTR_TIMERS) == [
         {
@@ -411,7 +429,7 @@ async def test_xiaomi_vacuum_services(
 
     # Call services
     await hass.services.async_call(
-        VACUUM_DOMAIN, SERVICE_START, {"entity_id": entity_id}, blocking=True
+        VACUUM_DOMAIN, VacuumService.START, {"entity_id": entity_id}, blocking=True
     )
     mock_mirobo_is_got_error.assert_has_calls(
         [mock.call.resume_or_start()], any_order=True
@@ -420,35 +438,38 @@ async def test_xiaomi_vacuum_services(
     mock_mirobo_is_got_error.reset_mock()
 
     await hass.services.async_call(
-        VACUUM_DOMAIN, SERVICE_PAUSE, {"entity_id": entity_id}, blocking=True
+        VACUUM_DOMAIN, VacuumService.PAUSE, {"entity_id": entity_id}, blocking=True
     )
     mock_mirobo_is_got_error.assert_has_calls([mock.call.pause()], any_order=True)
     mock_mirobo_is_got_error.assert_has_calls(STATUS_CALLS, any_order=True)
     mock_mirobo_is_got_error.reset_mock()
 
     await hass.services.async_call(
-        VACUUM_DOMAIN, SERVICE_STOP, {"entity_id": entity_id}, blocking=True
+        VACUUM_DOMAIN, VacuumService.STOP, {"entity_id": entity_id}, blocking=True
     )
     mock_mirobo_is_got_error.assert_has_calls([mock.call.stop()], any_order=True)
     mock_mirobo_is_got_error.assert_has_calls(STATUS_CALLS, any_order=True)
     mock_mirobo_is_got_error.reset_mock()
 
     await hass.services.async_call(
-        VACUUM_DOMAIN, SERVICE_RETURN_TO_BASE, {"entity_id": entity_id}, blocking=True
+        VACUUM_DOMAIN,
+        VacuumService.RETURN_TO_BASE,
+        {"entity_id": entity_id},
+        blocking=True,
     )
     mock_mirobo_is_got_error.assert_has_calls([mock.call.home()], any_order=True)
     mock_mirobo_is_got_error.assert_has_calls(STATUS_CALLS, any_order=True)
     mock_mirobo_is_got_error.reset_mock()
 
     await hass.services.async_call(
-        VACUUM_DOMAIN, SERVICE_LOCATE, {"entity_id": entity_id}, blocking=True
+        VACUUM_DOMAIN, VacuumService.LOCATE, {"entity_id": entity_id}, blocking=True
     )
     mock_mirobo_is_got_error.assert_has_calls([mock.call.find()], any_order=True)
     mock_mirobo_is_got_error.assert_has_calls(STATUS_CALLS, any_order=True)
     mock_mirobo_is_got_error.reset_mock()
 
     await hass.services.async_call(
-        VACUUM_DOMAIN, SERVICE_CLEAN_SPOT, {"entity_id": entity_id}, blocking=True
+        VACUUM_DOMAIN, VacuumService.CLEAN_SPOT, {"entity_id": entity_id}, blocking=True
     )
     mock_mirobo_is_got_error.assert_has_calls([mock.call.spot()], any_order=True)
     mock_mirobo_is_got_error.assert_has_calls(STATUS_CALLS, any_order=True)
@@ -456,7 +477,7 @@ async def test_xiaomi_vacuum_services(
 
     await hass.services.async_call(
         VACUUM_DOMAIN,
-        SERVICE_SEND_COMMAND,
+        VacuumService.SEND_COMMAND,
         {"entity_id": entity_id, "command": "raw"},
         blocking=True,
     )
@@ -468,7 +489,7 @@ async def test_xiaomi_vacuum_services(
 
     await hass.services.async_call(
         VACUUM_DOMAIN,
-        SERVICE_SEND_COMMAND,
+        VacuumService.SEND_COMMAND,
         {"entity_id": entity_id, "command": "raw", "params": {"k1": 2}},
         blocking=True,
     )
@@ -487,13 +508,13 @@ async def test_xiaomi_vacuum_services(
     ("service", "service_data", "device_method", "device_method_call"),
     [
         (
-            SERVICE_START_REMOTE_CONTROL,
+            XiaomiMiioService.VACUUM_REMOTE_CONTROL_START,
             {ATTR_ENTITY_ID: "vacuum.test_vacuum_cleaner_2"},
             "manual_start",
             mock.call(),
         ),
         (
-            SERVICE_MOVE_REMOTE_CONTROL,
+            XiaomiMiioService.VACUUM_REMOTE_CONTROL_MOVE,
             {
                 ATTR_ENTITY_ID: "vacuum.test_vacuum_cleaner_2",
                 "duration": 1000,
@@ -504,7 +525,7 @@ async def test_xiaomi_vacuum_services(
             mock.call(duration=1000, rotation=-40, velocity=-0.1),
         ),
         (
-            SERVICE_STOP_REMOTE_CONTROL,
+            XiaomiMiioService.VACUUM_REMOTE_CONTROL_STOP,
             {
                 ATTR_ENTITY_ID: "vacuum.test_vacuum_cleaner_2",
             },
@@ -512,7 +533,7 @@ async def test_xiaomi_vacuum_services(
             mock.call(),
         ),
         (
-            SERVICE_MOVE_REMOTE_CONTROL_STEP,
+            XiaomiMiioService.VACUUM_REMOTE_CONTROL_MOVE_STEP,
             {
                 ATTR_ENTITY_ID: "vacuum.test_vacuum_cleaner_2",
                 "duration": 2000,
@@ -523,7 +544,7 @@ async def test_xiaomi_vacuum_services(
             mock.call(duration=2000, rotation=120, velocity=0.1),
         ),
         (
-            SERVICE_CLEAN_ZONE,
+            XiaomiMiioService.VACUUM_CLEAN_ZONE,
             {
                 ATTR_ENTITY_ID: "vacuum.test_vacuum_cleaner_2",
                 "zone": [[123, 123, 123, 123]],
@@ -533,7 +554,7 @@ async def test_xiaomi_vacuum_services(
             mock.call([[123, 123, 123, 123, 2]]),
         ),
         (
-            SERVICE_GOTO,
+            XiaomiMiioService.VACUUM_GOTO,
             {
                 ATTR_ENTITY_ID: "vacuum.test_vacuum_cleaner_2",
                 "x_coord": 25500,
@@ -543,7 +564,7 @@ async def test_xiaomi_vacuum_services(
             mock.call(x_coord=25500, y_coord=26500),
         ),
         (
-            SERVICE_CLEAN_SEGMENT,
+            XiaomiMiioService.VACUUM_CLEAN_SEGMENT,
             {
                 ATTR_ENTITY_ID: "vacuum.test_vacuum_cleaner_2",
                 "segments": ["1", "2"],
@@ -552,7 +573,7 @@ async def test_xiaomi_vacuum_services(
             mock.call(segments=[int(i) for i in ("1", "2")]),
         ),
         (
-            SERVICE_CLEAN_SEGMENT,
+            XiaomiMiioService.VACUUM_CLEAN_SEGMENT,
             {
                 ATTR_ENTITY_ID: "vacuum.test_vacuum_cleaner_2",
                 "segments": 1,
@@ -579,7 +600,7 @@ async def test_xiaomi_specific_services(
     # Check state attributes
     state = hass.states.get(entity_id)
     assert state.state == VacuumActivity.CLEANING
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 14140
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 14140
     assert state.attributes.get(ATTR_ERROR) is None
     assert state.attributes.get(ATTR_TIMERS) == [
         {
@@ -618,15 +639,15 @@ async def test_xiaomi_vacuum_fanspeeds(
     entity_id = await setup_component(hass, entity_name)
 
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_FAN_SPEED) == "Silent"
-    fanspeeds = state.attributes.get(ATTR_FAN_SPEED_LIST)
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == "Silent"
+    fanspeeds = state.attributes.get(VacuumEntityCapabilityAttribute.FAN_SPEED_LIST)
     for speed in ("Silent", "Standard", "Medium", "Turbo"):
         assert speed in fanspeeds
 
     # Set speed service:
     await hass.services.async_call(
         VACUUM_DOMAIN,
-        SERVICE_SET_FAN_SPEED,
+        VacuumService.SET_FAN_SPEED,
         {"entity_id": entity_id, "fan_speed": 60},
         blocking=True,
     )
@@ -640,7 +661,7 @@ async def test_xiaomi_vacuum_fanspeeds(
 
     await hass.services.async_call(
         VACUUM_DOMAIN,
-        SERVICE_SET_FAN_SPEED,
+        VacuumService.SET_FAN_SPEED,
         {"entity_id": entity_id, "fan_speed": "Medium"},
         blocking=True,
     )
@@ -653,7 +674,7 @@ async def test_xiaomi_vacuum_fanspeeds(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             VACUUM_DOMAIN,
-            SERVICE_SET_FAN_SPEED,
+            VacuumService.SET_FAN_SPEED,
             {"entity_id": entity_id, "fan_speed": "invent"},
             blocking=True,
         )

@@ -11,14 +11,13 @@ from marantz_rs232 import (
     V2007Source,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.marantz_rs232.const import DOMAIN
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 
 from . import MOCK_DEVICE
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
@@ -62,7 +61,7 @@ def mock_receiver(
         input_source=V2007Source.TV,
     )
 
-    async def connect() -> None:
+    async def connect(*, strict: bool = True) -> None:
         receiver.connected = True
 
     async def disconnect() -> None:

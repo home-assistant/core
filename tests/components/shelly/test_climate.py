@@ -12,28 +12,26 @@ from aioshelly.const import (
 )
 from aioshelly.exceptions import DeviceConnectionError, InvalidAuthError, RpcCallError
 import pytest
+from pytest_homeassistant.common import (
+    async_load_json_object_fixture,
+    async_mock_restore_state_shutdown_restart,
+    mock_restore_cache,
+    mock_restore_cache_with_extra_data,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_LOW,
     PRESET_NONE,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HUMIDITY,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.components.humidifier import ATTR_HUMIDITY
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
 from homeassistant.components.shelly.climate import (
     PRESET_FROST_PROTECTION,
     ShellyClimateExtraStoredData,
@@ -46,11 +44,10 @@ from homeassistant.components.shelly.const import (
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, State
@@ -59,6 +56,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceRegistry
 from homeassistant.helpers.entity_registry import EntityRegistry
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
+from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import (
     METRIC_SYSTEM,
     US_CUSTOMARY_SYSTEM,
@@ -74,13 +72,6 @@ from . import (
     register_entity,
 )
 from .conftest import MOCK_STATUS_COAP
-
-from tests.common import (
-    async_load_json_object_fixture,
-    async_mock_restore_state_shutdown_restart,
-    mock_restore_cache,
-    mock_restore_cache_with_extra_data,
-)
 
 SENSOR_BLOCK_ID = 3
 DEVICE_BLOCK_ID = 4
@@ -127,8 +118,11 @@ async def test_climate_hvac_mode(
     # Test set hvac mode heat
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     mock_block_device.set_thermostat_state.assert_called_once_with(
@@ -144,8 +138,11 @@ async def test_climate_hvac_mode(
     # Test set hvac mode off
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
 
@@ -192,8 +189,11 @@ async def test_climate_hvac_mode_off_remembers_target(
     for hvac_mode in (HVACMode.OFF, HVACMode.HEAT):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: hvac_mode},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: hvac_mode,
+            },
             blocking=True,
         )
 
@@ -217,13 +217,13 @@ async def test_climate_set_temperature(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_TEMPERATURE] == 4
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 4
 
     # Test set temperature
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 23},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 23},
         blocking=True,
     )
 
@@ -245,8 +245,8 @@ async def test_climate_set_temperature(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 20},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 20},
         blocking=True,
     )
 
@@ -270,13 +270,16 @@ async def test_climate_set_preset_mode(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
     # Test set Profile2
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: "Profile2"},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: "Profile2",
+        },
         blocking=True,
     )
 
@@ -288,13 +291,16 @@ async def test_climate_set_preset_mode(
     mock_block_device.mock_update()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_PRESET_MODE] == "Profile2"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "Profile2"
 
     # Set preset to none
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_NONE},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_NONE,
+        },
         blocking=True,
     )
 
@@ -305,7 +311,7 @@ async def test_climate_set_preset_mode(
     mock_block_device.mock_update()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_NONE
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
 
 async def test_block_restored_climate(
@@ -345,7 +351,7 @@ async def test_block_restored_climate(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.OFF
-    assert state.attributes.get(ATTR_TEMPERATURE) == 4.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 4.0
 
     # Partial update, should not change state
     mock_block_device.mock_update()
@@ -353,7 +359,7 @@ async def test_block_restored_climate(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.OFF
-    assert state.attributes.get(ATTR_TEMPERATURE) == 4.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 4.0
 
     # Make device online
     monkeypatch.setattr(mock_block_device, "initialized", True)
@@ -362,13 +368,16 @@ async def test_block_restored_climate(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.OFF
-    assert state.attributes.get(ATTR_TEMPERATURE) == 4.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 4.0
 
     # Test set hvac mode heat, target temp should be set to last target temp (22)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     mock_block_device.set_thermostat_state.assert_called_once_with(
@@ -380,7 +389,7 @@ async def test_block_restored_climate(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.HEAT
-    assert state.attributes.get(ATTR_TEMPERATURE) == 22.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 22.0
 
 
 async def test_block_restored_climate_us_customary(
@@ -417,8 +426,8 @@ async def test_block_restored_climate_us_customary(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.OFF
-    assert state.attributes.get(ATTR_TEMPERATURE) == 39
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) == 67
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 39
+    assert state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE) == 67
 
     # Partial update, should not change state
     mock_block_device.mock_update()
@@ -426,8 +435,8 @@ async def test_block_restored_climate_us_customary(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.OFF
-    assert state.attributes.get(ATTR_TEMPERATURE) == 39
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) == 67
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 39
+    assert state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE) == 67
 
     # Make device online
     monkeypatch.setattr(mock_block_device, "initialized", True)
@@ -438,14 +447,17 @@ async def test_block_restored_climate_us_customary(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.OFF
-    assert state.attributes.get(ATTR_TEMPERATURE) == 39
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) == 65
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 39
+    assert state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE) == 65
 
     # Test set hvac mode heat, target temp should be set to last target temp (10.0/50)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     mock_block_device.set_thermostat_state.assert_called_once_with(
@@ -457,7 +469,7 @@ async def test_block_restored_climate_us_customary(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.HEAT
-    assert state.attributes.get(ATTR_TEMPERATURE) == 50
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 50
 
 
 # Extra data saved before 2026.11 only holds the last target temperature
@@ -589,15 +601,24 @@ async def test_block_restored_climate_temperature_unit(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.HEAT
-    assert state.attributes.get(ATTR_TEMPERATURE) == expected_target
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) == expected_current
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == expected_target
+    )
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE)
+        == expected_current
+    )
 
     # Turning off while asleep stores the restored target for the next HEAT
     for hvac_mode in (HVACMode.OFF, HVACMode.HEAT):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: hvac_mode},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.HVAC_MODE: hvac_mode,
+            },
             blocking=True,
         )
     mock_block_device.set_thermostat_state.assert_called_with(
@@ -655,8 +676,8 @@ async def test_block_restored_climate_no_last_state(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.OFF
-    assert state.attributes.get(ATTR_TEMPERATURE) is None
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE) is None
 
 
 async def test_block_restored_climate_unavailable(
@@ -719,8 +740,11 @@ async def test_block_restored_climate_set_preset_before_online(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: "Profile1"},
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: "Profile1",
+            },
             blocking=True,
         )
 
@@ -753,8 +777,11 @@ async def test_block_set_mode_connection_error(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
             blocking=True,
         )
 
@@ -782,8 +809,11 @@ async def test_block_set_mode_auth_error(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
 
@@ -857,7 +887,7 @@ async def test_device_not_calibrated(
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test to create an issue when the device is not calibrated."""
-    await init_integration(hass, 1, sleep_period=1000, model=MODEL_VALVE)
+    entry = await init_integration(hass, 1, sleep_period=1000, model=MODEL_VALVE)
 
     # Make device online
     mock_block_device.mock_online()
@@ -873,9 +903,12 @@ async def test_device_not_calibrated(
     mock_block_device.mock_update()
     await hass.async_block_till_done()
 
-    assert issue_registry.async_get_issue(
-        domain=DOMAIN, issue_id=f"not_calibrated_{MOCK_MAC}"
+    assert (
+        issue := issue_registry.async_get_issue(
+            domain=DOMAIN, issue_id=f"not_calibrated_{MOCK_MAC}"
+        )
     )
+    assert issue.config_entry_id == entry.entry_id
 
     # The device has been calibrated
     monkeypatch.setattr(
@@ -911,14 +944,17 @@ async def test_rpc_climate_hvac_mode(
     mock_rpc_device.mock_update()
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
-    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 44.4
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 44.4
 
     monkeypatch.setitem(mock_rpc_device.status["thermostat:0"], "enable", False)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
     mock_rpc_device.mock_update()
@@ -944,10 +980,12 @@ async def test_rpc_climate_without_humidity(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 23
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 12.3
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
-    assert ATTR_CURRENT_HUMIDITY not in state.attributes
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 23
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 12.3
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
+    assert ClimateEntityStateAttribute.CURRENT_HUMIDITY not in state.attributes
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-thermostat:0"
@@ -962,20 +1000,20 @@ async def test_rpc_climate_set_temperature(
     await init_integration(hass, 2, model=MODEL_WALL_DISPLAY)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_TEMPERATURE] == 23
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 23
 
     monkeypatch.setitem(mock_rpc_device.status["thermostat:0"], "target_C", 28)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 28},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 28},
         blocking=True,
     )
     mock_rpc_device.mock_update()
 
     mock_rpc_device.climate_set_target_temperature.assert_called_once_with(0, 28)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_TEMPERATURE] == 28
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 28
 
 
 async def test_rpc_climate_hvac_mode_cool(
@@ -991,7 +1029,9 @@ async def test_rpc_climate_hvac_mode_cool(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.COOLING
+    )
 
 
 @pytest.mark.parametrize(
@@ -1026,7 +1066,7 @@ async def test_rpc_climate_hvac_action_inverted_output(
     await init_integration(hass, 2, model=MODEL_WALL_DISPLAY)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_HVAC_ACTION] == expected_action
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
 
 
 async def test_wall_display_thermostat_mode(
@@ -1109,8 +1149,8 @@ async def test_blu_trv_climate_set_temperature(
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 28},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 28},
         blocking=True,
     )
     mock_blu_trv.mock_update()
@@ -1118,7 +1158,82 @@ async def test_blu_trv_climate_set_temperature(
     mock_blu_trv.blu_trv_set_target_temperature.assert_called_once_with(200, 28.0)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_TEMPERATURE] == 28
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 28
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        (
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+        ),
+        (ClimateService.TURN_ON, {}),
+    ],
+)
+async def test_blu_trv_climate_heat_mode(
+    hass: HomeAssistant,
+    mock_blu_trv: Mock,
+    service: str,
+    data: dict[str, Any],
+) -> None:
+    """Accept the fixed heat mode without sending a device command."""
+    await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    mock_blu_trv.reset_mock()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: "climate.trv_name", **data},
+        blocking=True,
+    )
+
+    assert not mock_blu_trv.mock_calls
+    assert (state := hass.states.get("climate.trv_name"))
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 17.1
+
+
+@pytest.mark.parametrize("hvac_mode", [HVACMode.OFF, HVACMode.COOL, HVACMode.AUTO])
+async def test_blu_trv_climate_unsupported_mode(
+    hass: HomeAssistant, mock_blu_trv: Mock, hvac_mode: HVACMode
+) -> None:
+    """Reject modes the thermostat does not support."""
+    await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    mock_blu_trv.reset_mock()
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.trv_name",
+                ClimateServiceArgument.HVAC_MODE: hvac_mode,
+            },
+            blocking=True,
+        )
+
+    assert not mock_blu_trv.mock_calls
+
+
+async def test_blu_trv_climate_scene(hass: HomeAssistant, mock_blu_trv: Mock) -> None:
+    """Restore a scene's temperature after accepting its heat mode."""
+    await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert await async_setup_component(hass, SCENE_DOMAIN, {})
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        SCENE_DOMAIN,
+        SceneService.APPLY,
+        {
+            "entities": {
+                "climate.trv_name": {"state": HVACMode.HEAT, "temperature": 19.5}
+            }
+        },
+        blocking=True,
+    )
+
+    mock_blu_trv.blu_trv_set_target_temperature.assert_awaited_once_with(200, 19.5)
 
 
 async def test_blu_trv_climate_disabled(
@@ -1134,7 +1249,7 @@ async def test_blu_trv_climate_disabled(
     await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_TEMPERATURE] == 17.1
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 17.1
 
     monkeypatch.setitem(
         mock_blu_trv.config[f"{BLU_TRV_IDENTIFIER}:200"], "enable", False
@@ -1142,7 +1257,7 @@ async def test_blu_trv_climate_disabled(
     mock_blu_trv.mock_update()
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_blu_trv_climate_hvac_action(
@@ -1158,13 +1273,15 @@ async def test_blu_trv_climate_hvac_action(
     await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
 
     monkeypatch.setitem(mock_blu_trv.status[f"{BLU_TRV_IDENTIFIER}:200"], "pos", 10)
     mock_blu_trv.mock_update()
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
 
 
 @pytest.mark.parametrize(
@@ -1196,8 +1313,11 @@ async def test_blu_trv_set_target_temp_exc(
     with pytest.raises(HomeAssistantError, match=error):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: "climate.trv_name", ATTR_TEMPERATURE: 28},
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: "climate.trv_name",
+                ClimateServiceArgument.TEMPERATURE: 28,
+            },
             blocking=True,
         )
 
@@ -1213,8 +1333,11 @@ async def test_blu_trv_set_target_temp_auth_error(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: "climate.trv_name", ATTR_TEMPERATURE: 28},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: "climate.trv_name",
+            ClimateServiceArgument.TEMPERATURE: 28,
+        },
         blocking=True,
     )
 
@@ -1258,8 +1381,11 @@ async def test_rpc_linkedgo_st802_thermostat(
     # Test HVAC mode cool
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+        },
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["enum:201"], "value", "cool")
@@ -1273,8 +1399,8 @@ async def test_rpc_linkedgo_st802_thermostat(
     # Test set temperature
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 25},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 25},
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["number:203"], "value", 25)
@@ -1282,14 +1408,14 @@ async def test_rpc_linkedgo_st802_thermostat(
 
     mock_rpc_device.number_set.assert_called_once_with(203, 25.0)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes.get(ATTR_TEMPERATURE) == 25
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 25
 
     # Test set humidity
     mock_rpc_device.number_set.reset_mock()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HUMIDITY,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HUMIDITY: 66},
+        ClimateService.SET_HUMIDITY,
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.HUMIDITY: 66},
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["number:202"], "value", 66)
@@ -1297,14 +1423,17 @@ async def test_rpc_linkedgo_st802_thermostat(
 
     mock_rpc_device.number_set.assert_called_once_with(202, 66.0)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes.get(ATTR_HUMIDITY) == 66
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_HUMIDITY) == 66
 
     # Anti-Freeze preset mode
     mock_rpc_device.boolean_set.reset_mock()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_PRESET_MODE: PRESET_FROST_PROTECTION},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.PRESET_MODE: PRESET_FROST_PROTECTION,
+        },
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["boolean:200"], "value", True)
@@ -1312,14 +1441,17 @@ async def test_rpc_linkedgo_st802_thermostat(
 
     mock_rpc_device.boolean_set.assert_called_once_with(200, True)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_FROST_PROTECTION
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == PRESET_FROST_PROTECTION
+    )
 
     # Test set fan mode
     mock_rpc_device.enum_set.reset_mock()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_FAN_MODE: FAN_LOW},
+        ClimateService.SET_FAN_MODE,
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.FAN_MODE: FAN_LOW},
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["enum:200"], "value", "low")
@@ -1327,14 +1459,17 @@ async def test_rpc_linkedgo_st802_thermostat(
 
     mock_rpc_device.enum_set.assert_called_once_with(200, "low")
     assert (state := hass.states.get(entity_id))
-    assert state.attributes.get(ATTR_FAN_MODE) == FAN_LOW
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) == FAN_LOW
 
     # Test HVAC mode off
     mock_rpc_device.boolean_set.reset_mock()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["boolean:201"], "value", False)
@@ -1346,21 +1481,24 @@ async def test_rpc_linkedgo_st802_thermostat(
 
     # Test current temperature update
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 25.1
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 25.1
 
     mutate_rpc_device_status(monkeypatch, mock_rpc_device, "number:201", "value", 22.4)
     mock_rpc_device.mock_update()
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.4
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.4
 
     # Test HVAC mode heat (not floor_heating)
     mock_rpc_device.boolean_set.reset_mock()
     mock_rpc_device.enum_set.reset_mock()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["boolean:201"], "value", True)
@@ -1403,7 +1541,7 @@ async def test_rpc_linkedgo_st802_thermostat_floor_heating(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.COOL,
         HVACMode.DRY,
@@ -1413,8 +1551,11 @@ async def test_rpc_linkedgo_st802_thermostat_floor_heating(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["enum:201"], "value", "floor_heating")
@@ -1452,8 +1593,8 @@ async def test_rpc_linkedgo_st1820_thermostat(
     # Test set temperature
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 25},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 25},
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["number:202"], "value", 25)
@@ -1461,14 +1602,17 @@ async def test_rpc_linkedgo_st1820_thermostat(
 
     mock_rpc_device.number_set.assert_called_once_with(202, 25.0)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes.get(ATTR_TEMPERATURE) == 25
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 25
 
     # Anti-Freeze preset mode
     mock_rpc_device.boolean_set.reset_mock()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_PRESET_MODE: PRESET_FROST_PROTECTION},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.PRESET_MODE: PRESET_FROST_PROTECTION,
+        },
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["boolean:200"], "value", True)
@@ -1476,14 +1620,20 @@ async def test_rpc_linkedgo_st1820_thermostat(
 
     mock_rpc_device.boolean_set.assert_called_once_with(200, True)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_FROST_PROTECTION
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == PRESET_FROST_PROTECTION
+    )
 
     # Test HVAC mode off
     mock_rpc_device.boolean_set.reset_mock()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
     monkeypatch.setitem(mock_rpc_device.status["boolean:202"], "value", False)

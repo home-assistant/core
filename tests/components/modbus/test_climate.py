@@ -1,15 +1,9 @@
 """The tests for the Modbus climate component."""
 
 import pytest
+from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_SWING_MODE,
-    ATTR_SWING_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_DIFFUSE,
@@ -21,21 +15,19 @@ from homeassistant.components.climate import (
     FAN_OFF,
     FAN_ON,
     FAN_TOP,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     SWING_BOTH,
     SWING_HORIZONTAL,
     SWING_OFF,
     SWING_ON,
     SWING_VERTICAL,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.modbus.const import (
     CONF_CLIMATES,
     CONF_CURRENT_TEMP_OFFSET,
@@ -93,8 +85,6 @@ from homeassistant.components.modbus.const import (
     DataType,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
     CONF_ADDRESS,
     CONF_NAME,
     CONF_OFFSET,
@@ -104,6 +94,8 @@ from homeassistant.const import (
     CONF_TEMPERATURE_UNIT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
@@ -111,8 +103,6 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .conftest import TEST_ENTITY_NAME, ReadResult
-
-from tests.common import mock_restore_cache_with_extra_data
 
 ENTITY_ID = f"{CLIMATE_DOMAIN}.{TEST_ENTITY_NAME}".replace(" ", "_")
 
@@ -320,12 +310,24 @@ async def test_config_climate(hass: HomeAssistant, mock_modbus) -> None:
 async def test_config_hvac_mode_register(hass: HomeAssistant, mock_modbus) -> None:
     """Run configuration test for HVAC mode register."""
     state = hass.states.get(ENTITY_ID)
-    assert HVACMode.OFF in state.attributes[ATTR_HVAC_MODES]
-    assert HVACMode.HEAT in state.attributes[ATTR_HVAC_MODES]
-    assert HVACMode.COOL in state.attributes[ATTR_HVAC_MODES]
-    assert HVACMode.HEAT_COOL in state.attributes[ATTR_HVAC_MODES]
-    assert HVACMode.AUTO in state.attributes[ATTR_HVAC_MODES]
-    assert HVACMode.FAN_ONLY in state.attributes[ATTR_HVAC_MODES]
+    assert HVACMode.OFF in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    assert (
+        HVACMode.HEAT in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
+    assert (
+        HVACMode.COOL in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
+    assert (
+        HVACMode.HEAT_COOL
+        in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
+    assert (
+        HVACMode.AUTO in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
+    assert (
+        HVACMode.FAN_ONLY
+        in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
 
 
 @pytest.mark.parametrize(
@@ -357,16 +359,20 @@ async def test_config_hvac_mode_register(hass: HomeAssistant, mock_modbus) -> No
 async def test_config_fan_mode_register(hass: HomeAssistant, mock_modbus) -> None:
     """Run configuration test for Fan mode register."""
     state = hass.states.get(ENTITY_ID)
-    assert FAN_ON in state.attributes[ATTR_FAN_MODES]
-    assert FAN_OFF in state.attributes[ATTR_FAN_MODES]
-    assert FAN_AUTO in state.attributes[ATTR_FAN_MODES]
-    assert FAN_LOW in state.attributes[ATTR_FAN_MODES]
-    assert FAN_MEDIUM in state.attributes[ATTR_FAN_MODES]
-    assert FAN_HIGH in state.attributes[ATTR_FAN_MODES]
-    assert FAN_TOP not in state.attributes[ATTR_FAN_MODES]
-    assert FAN_MIDDLE not in state.attributes[ATTR_FAN_MODES]
-    assert FAN_DIFFUSE not in state.attributes[ATTR_FAN_MODES]
-    assert FAN_FOCUS not in state.attributes[ATTR_FAN_MODES]
+    assert FAN_ON in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    assert FAN_OFF in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    assert FAN_AUTO in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    assert FAN_LOW in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    assert FAN_MEDIUM in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    assert FAN_HIGH in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    assert FAN_TOP not in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    assert (
+        FAN_MIDDLE not in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    )
+    assert (
+        FAN_DIFFUSE not in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+    )
+    assert FAN_FOCUS not in state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
 
 
 @pytest.mark.parametrize(
@@ -397,11 +403,16 @@ async def test_config_fan_mode_register(hass: HomeAssistant, mock_modbus) -> Non
 async def test_config_swing_mode_register(hass: HomeAssistant, mock_modbus) -> None:
     """Run configuration test for Fan mode register."""
     state = hass.states.get(ENTITY_ID)
-    assert SWING_ON in state.attributes[ATTR_SWING_MODES]
-    assert SWING_OFF in state.attributes[ATTR_SWING_MODES]
-    assert SWING_BOTH in state.attributes[ATTR_SWING_MODES]
-    assert SWING_HORIZONTAL in state.attributes[ATTR_SWING_MODES]
-    assert SWING_VERTICAL in state.attributes[ATTR_SWING_MODES]
+    assert SWING_ON in state.attributes[ClimateEntityCapabilityAttribute.SWING_MODES]
+    assert SWING_OFF in state.attributes[ClimateEntityCapabilityAttribute.SWING_MODES]
+    assert SWING_BOTH in state.attributes[ClimateEntityCapabilityAttribute.SWING_MODES]
+    assert (
+        SWING_HORIZONTAL
+        in state.attributes[ClimateEntityCapabilityAttribute.SWING_MODES]
+    )
+    assert (
+        SWING_VERTICAL in state.attributes[ClimateEntityCapabilityAttribute.SWING_MODES]
+    )
 
 
 @pytest.mark.parametrize(
@@ -423,8 +434,10 @@ async def test_config_swing_mode_register(hass: HomeAssistant, mock_modbus) -> N
 async def test_config_hvac_onoff_register(hass: HomeAssistant, mock_modbus) -> None:
     """Run configuration test for On/Off register."""
     state = hass.states.get(ENTITY_ID)
-    assert HVACMode.OFF in state.attributes[ATTR_HVAC_MODES]
-    assert HVACMode.AUTO in state.attributes[ATTR_HVAC_MODES]
+    assert HVACMode.OFF in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    assert (
+        HVACMode.AUTO in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
 
 
 @pytest.mark.parametrize(
@@ -446,8 +459,10 @@ async def test_config_hvac_onoff_register(hass: HomeAssistant, mock_modbus) -> N
 async def test_config_hvac_onoff_coil(hass: HomeAssistant, mock_modbus) -> None:
     """Run configuration test for On/Off coil."""
     state = hass.states.get(ENTITY_ID)
-    assert HVACMode.OFF in state.attributes[ATTR_HVAC_MODES]
-    assert HVACMode.AUTO in state.attributes[ATTR_HVAC_MODES]
+    assert HVACMode.OFF in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    assert (
+        HVACMode.AUTO in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
 
 
 @pytest.mark.parametrize(
@@ -472,8 +487,8 @@ async def test_hvac_onoff_values(hass: HomeAssistant, mock_modbus) -> None:
     """Run configuration test for On/Off register values."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -482,8 +497,8 @@ async def test_hvac_onoff_values(hass: HomeAssistant, mock_modbus) -> None:
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        ClimateService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -511,8 +526,8 @@ async def test_hvac_onoff_coil(hass: HomeAssistant, mock_modbus) -> None:
     """Run configuration test for On/Off coil values."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -521,8 +536,8 @@ async def test_hvac_onoff_coil(hass: HomeAssistant, mock_modbus) -> None:
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        ClimateService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -677,8 +692,8 @@ async def test_service_climate_update(
     mock_modbus_ha.read_holding_registers.return_value = ReadResult(register_words)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -795,8 +810,8 @@ async def test_hvac_onoff_coil_update(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -847,8 +862,8 @@ async def test_hvac_onoff_coil_transition_update(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -860,8 +875,8 @@ async def test_hvac_onoff_coil_transition_update(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -914,8 +929,8 @@ async def test_hvac_onoff_register_transition_update(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -929,8 +944,8 @@ async def test_hvac_onoff_register_transition_update(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -1020,12 +1035,15 @@ async def test_service_climate_action_update(
     mock_modbus_ha.read_holding_registers.return_value = ReadResult(register_words)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_HVAC_ACTION] == result
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+        == result
+    )
 
 
 @pytest.mark.parametrize(
@@ -1138,12 +1156,15 @@ async def test_service_climate_fan_update(
     mock_modbus_ha.read_holding_registers.return_value = ReadResult(register_words)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FAN_MODE] == result
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.FAN_MODE]
+        == result
+    )
 
 
 @pytest.mark.parametrize(
@@ -1281,12 +1302,15 @@ async def test_service_climate_swing_update(
     mock_modbus_ha.read_holding_registers.return_value = ReadResult(register_words)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_SWING_MODE] == result
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.SWING_MODE]
+        == result
+    )
 
 
 @pytest.mark.parametrize(
@@ -1377,10 +1401,10 @@ async def test_service_climate_set_temperature(
     mock_modbus_ha.read_holding_registers.return_value = ReadResult(result)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_TEMPERATURE: temperature,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: temperature,
         },
         blocking=True,
     )
@@ -1488,10 +1512,10 @@ async def test_service_set_hvac_mode(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
+        ClimateService.SET_HVAC_MODE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_HVAC_MODE: hvac_mode,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: hvac_mode,
         },
         blocking=True,
     )
@@ -1551,10 +1575,10 @@ async def test_service_set_fan_mode(
     mock_modbus_ha.read_holding_registers.return_value = ReadResult(result)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
+        ClimateService.SET_FAN_MODE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_FAN_MODE: fan_mode,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.FAN_MODE: fan_mode,
         },
         blocking=True,
     )
@@ -1614,17 +1638,17 @@ async def test_service_set_swing_mode(
     mock_modbus_ha.read_holding_registers.return_value = ReadResult(result)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_SWING_MODE,
+        ClimateService.SET_SWING_MODE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_SWING_MODE: swing_mode,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.SWING_MODE: swing_mode,
         },
         blocking=True,
     )
 
 
 test_value = State(ENTITY_ID, 35)
-test_value.attributes = {ATTR_TEMPERATURE: 37}
+test_value.attributes = {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 37}
 
 
 # Due to fact that modbus now reads imidiatly after connect and the
@@ -1658,7 +1682,7 @@ async def test_restore_state_climate(
     """Run test for sensor restore state."""
     state = hass.states.get(ENTITY_ID)
     assert state.state == HVACMode.AUTO
-    assert state.attributes[ATTR_TEMPERATURE] == 37
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 37
 
 
 @pytest.mark.parametrize(
@@ -1670,7 +1694,7 @@ async def test_restore_state_climate(
                     ENTITY_ID,
                     HVACMode.AUTO,
                     {
-                        ATTR_TEMPERATURE: 17,
+                        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17,
                         "temperature_unit": UnitOfTemperature.CELSIUS,
                     },
                 ),
@@ -1693,7 +1717,7 @@ async def test_restore_state_climate(
                     ENTITY_ID,
                     HVACMode.AUTO,
                     {
-                        ATTR_TEMPERATURE: 17,
+                        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17,
                         "temperature_unit": UnitOfTemperature.CELSIUS,
                     },
                 ),
@@ -1716,7 +1740,7 @@ async def test_restore_state_climate(
                     ENTITY_ID,
                     HVACMode.AUTO,
                     {
-                        ATTR_TEMPERATURE: 63,
+                        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63,
                         "temperature_unit": UnitOfTemperature.FAHRENHEIT,
                     },
                 ),
@@ -1739,7 +1763,7 @@ async def test_restore_state_climate(
                     ENTITY_ID,
                     HVACMode.AUTO,
                     {
-                        ATTR_TEMPERATURE: 63,
+                        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63,
                         "temperature_unit": UnitOfTemperature.FAHRENHEIT,
                     },
                 ),
@@ -1757,7 +1781,13 @@ async def test_restore_state_climate(
             id="fahrenheit_to_fahrenheit",
         ),
         pytest.param(
-            (State(ENTITY_ID, HVACMode.AUTO, {ATTR_TEMPERATURE: 17}),),
+            (
+                State(
+                    ENTITY_ID,
+                    HVACMode.AUTO,
+                    {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17},
+                ),
+            ),
             {
                 CONF_CLIMATES: [
                     {
@@ -1771,7 +1801,13 @@ async def test_restore_state_climate(
             id="legacy_to_celsius",
         ),
         pytest.param(
-            (State(ENTITY_ID, HVACMode.AUTO, {ATTR_TEMPERATURE: 17}),),
+            (
+                State(
+                    ENTITY_ID,
+                    HVACMode.AUTO,
+                    {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17},
+                ),
+            ),
             {
                 CONF_CLIMATES: [
                     {
@@ -1792,7 +1828,7 @@ async def test_restore_temperature_unit(hass: HomeAssistant) -> None:
     """Test restoration uses the saved unit, falling back to the configured unit."""
     # The fixture does not poll, so the restored target temperature is kept.
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_TEMPERATURE] == 17
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 17
 
 
 @pytest.fixture(name="stored_climate_data")
@@ -1807,7 +1843,7 @@ def stored_climate_data_fixture(hass: HomeAssistant) -> None:
                     ENTITY_ID,
                     HVACMode.AUTO,
                     {
-                        ATTR_TEMPERATURE: 99,
+                        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 99,
                         "temperature_unit": UnitOfTemperature.FAHRENHEIT,
                     },
                 ),
@@ -1842,7 +1878,7 @@ def stored_climate_data_fixture(hass: HomeAssistant) -> None:
 async def test_restore_temperature_from_extra_data(hass: HomeAssistant) -> None:
     """Test the target temperature is restored from the stored native value."""
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_TEMPERATURE] == 77
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 77
 
 
 @pytest.mark.parametrize(
@@ -1975,8 +2011,8 @@ async def test_update_current_temp_scale_and_offset(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -2081,8 +2117,8 @@ async def test_update_target_temp_scale_and_offset(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()

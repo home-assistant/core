@@ -2,6 +2,7 @@
 
 import csv
 import dataclasses
+from functools import partial
 import logging
 import os
 from typing import Any, Self, cast
@@ -9,41 +10,41 @@ from typing import Any, Self, cast
 import probatio
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import color as color_util
 
 from .const import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_BRIGHTNESS_STEP,
-    ATTR_BRIGHTNESS_STEP_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_NAME,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_FLASH,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_PROFILE,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
-    ATTR_WHITE,
-    ATTR_XY_COLOR,
+    _DEPRECATED_ATTR_BRIGHTNESS as _DEPRECATED_ATTR_BRIGHTNESS,
+    _DEPRECATED_ATTR_BRIGHTNESS_PCT as _DEPRECATED_ATTR_BRIGHTNESS_PCT,
+    _DEPRECATED_ATTR_BRIGHTNESS_STEP as _DEPRECATED_ATTR_BRIGHTNESS_STEP,
+    _DEPRECATED_ATTR_BRIGHTNESS_STEP_PCT as _DEPRECATED_ATTR_BRIGHTNESS_STEP_PCT,
+    _DEPRECATED_ATTR_COLOR_MODE as _DEPRECATED_ATTR_COLOR_MODE,
+    _DEPRECATED_ATTR_COLOR_NAME as _DEPRECATED_ATTR_COLOR_NAME,
+    _DEPRECATED_ATTR_COLOR_TEMP_KELVIN as _DEPRECATED_ATTR_COLOR_TEMP_KELVIN,
+    _DEPRECATED_ATTR_EFFECT as _DEPRECATED_ATTR_EFFECT,
+    _DEPRECATED_ATTR_EFFECT_LIST as _DEPRECATED_ATTR_EFFECT_LIST,
+    _DEPRECATED_ATTR_FLASH as _DEPRECATED_ATTR_FLASH,
+    _DEPRECATED_ATTR_HS_COLOR as _DEPRECATED_ATTR_HS_COLOR,
+    _DEPRECATED_ATTR_MAX_COLOR_TEMP_KELVIN as _DEPRECATED_ATTR_MAX_COLOR_TEMP_KELVIN,
+    _DEPRECATED_ATTR_MIN_COLOR_TEMP_KELVIN as _DEPRECATED_ATTR_MIN_COLOR_TEMP_KELVIN,
+    _DEPRECATED_ATTR_PROFILE as _DEPRECATED_ATTR_PROFILE,
+    _DEPRECATED_ATTR_RGB_COLOR as _DEPRECATED_ATTR_RGB_COLOR,
+    _DEPRECATED_ATTR_RGBW_COLOR as _DEPRECATED_ATTR_RGBW_COLOR,
+    _DEPRECATED_ATTR_RGBWW_COLOR as _DEPRECATED_ATTR_RGBWW_COLOR,
+    _DEPRECATED_ATTR_SUPPORTED_COLOR_MODES as _DEPRECATED_ATTR_SUPPORTED_COLOR_MODES,
+    _DEPRECATED_ATTR_TRANSITION as _DEPRECATED_ATTR_TRANSITION,
+    _DEPRECATED_ATTR_WHITE as _DEPRECATED_ATTR_WHITE,
+    _DEPRECATED_ATTR_XY_COLOR as _DEPRECATED_ATTR_XY_COLOR,
     COLOR_GROUP,
     COLOR_MODES_BRIGHTNESS,
     COLOR_MODES_COLOR,
@@ -73,6 +74,8 @@ from .const import (
     LightEntityCapabilityAttribute,
     LightEntityFeature,
     LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from .entity import LightEntity, LightEntityDescription
 from .helper import (
@@ -93,6 +96,10 @@ from .services import async_setup_services
 ENTITY_ID_FORMAT = DOMAIN + ".{}"
 PLATFORM_SCHEMA = cv.PLATFORM_SCHEMA
 PLATFORM_SCHEMA_BASE = cv.PLATFORM_SCHEMA_BASE
+
+_DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(LightService.TOGGLE, "2028.2.0")
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(LightService.TURN_OFF, "2028.2.0")
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(LightService.TURN_ON, "2028.2.0")
 
 
 __all__ = [
@@ -152,6 +159,8 @@ __all__ = [
     "LightEntityDescription",
     "LightEntityFeature",
     "LightEntityStateAttribute",
+    "LightService",
+    "LightServiceArgument",
     "Profiles",
     "brightness_supported",
     "color_supported",
@@ -197,14 +206,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
-    return await hass.data[DATA_COMPONENT].async_setup_entry(entry)
+    if not await hass.data[DATA_COMPONENT].async_setup_entry(entry):
+        raise ConfigEntryError(
+            translation_domain=HOMEASSISTANT_DOMAIN,
+            translation_key="platform_setup_failed",
+            translation_placeholders={"platform": entry.domain, "domain": DOMAIN},
+        )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)
 
 
 def _coerce_none(value: str) -> None:
@@ -329,7 +343,9 @@ class Profiles:
                 if not state_on or not params:
                     self.apply_profile(name, params)
                 elif self.data[name].transition is not None:
-                    params.setdefault(ATTR_TRANSITION, self.data[name].transition)
+                    params.setdefault(
+                        LightServiceArgument.TRANSITION, self.data[name].transition
+                    )
 
     @callback
     def apply_profile(self, name: str, params: dict[str, Any]) -> None:
@@ -338,21 +354,27 @@ class Profiles:
             return
 
         color_attributes = (
-            ATTR_COLOR_NAME,
-            ATTR_COLOR_TEMP_KELVIN,
-            ATTR_HS_COLOR,
-            ATTR_RGB_COLOR,
-            ATTR_RGBW_COLOR,
-            ATTR_RGBWW_COLOR,
-            ATTR_XY_COLOR,
-            ATTR_WHITE,
+            LightServiceArgument.COLOR_NAME,
+            LightServiceArgument.COLOR_TEMP_KELVIN,
+            LightServiceArgument.HS_COLOR,
+            LightServiceArgument.RGB_COLOR,
+            LightServiceArgument.RGBW_COLOR,
+            LightServiceArgument.RGBWW_COLOR,
+            LightServiceArgument.XY_COLOR,
+            LightServiceArgument.WHITE,
         )
 
         if profile.hs_color is not None and not any(
             color_attribute in params for color_attribute in color_attributes
         ):
-            params[ATTR_HS_COLOR] = profile.hs_color
+            params[LightServiceArgument.HS_COLOR] = profile.hs_color
         if profile.brightness is not None:
-            params.setdefault(ATTR_BRIGHTNESS, profile.brightness)
+            params.setdefault(LightServiceArgument.BRIGHTNESS, profile.brightness)
         if profile.transition is not None:
-            params.setdefault(ATTR_TRANSITION, profile.transition)
+            params.setdefault(LightServiceArgument.TRANSITION, profile.transition)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

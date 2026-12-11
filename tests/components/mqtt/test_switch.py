@@ -5,19 +5,8 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
-from homeassistant.components import switch
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_DEVICE_CLASS,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
-from homeassistant.core import HomeAssistant, State
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message, mock_restore_cache
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -47,10 +36,15 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message, mock_restore_cache
+from homeassistant.components import switch
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.switch import SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
+from homeassistant.core import HomeAssistant, State
+
 from tests.components.switch import common
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 DEFAULT_CONFIG = {
     DOMAIN: {switch.DOMAIN: {"name": "test", "command_topic": "test-topic"}}
@@ -102,8 +96,8 @@ async def test_controlling_state_via_topic(
 
     state = hass.states.get("switch.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "1")
 
@@ -148,7 +142,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("switch.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "switch.test")
 
@@ -189,7 +183,7 @@ async def test_sending_inital_state_and_optimistic(
 
     state = hass.states.get("switch.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -220,7 +214,7 @@ async def test_sending_mqtt_commands_with_command_template(
 
     state = hass.states.get("switch.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "switch.test")
 
@@ -377,7 +371,7 @@ async def test_custom_state_payload(
 
     state = hass.states.get("switch.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "HIGH")
 
@@ -659,7 +653,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         switch.DOMAIN,
         DEFAULT_CONFIG,
-        switch.SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
     )
 
 
@@ -667,14 +661,14 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            switch.SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "command_topic",
             None,
             "ON",
             None,
         ),
         (
-            switch.SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "command_topic",
             None,
             "OFF",

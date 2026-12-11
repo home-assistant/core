@@ -6,21 +6,21 @@ from unittest.mock import MagicMock
 from aiohttp import ClientError
 from opengarage.errors import ResponseError, TransportError, UnsupportedFeatureError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import light
+from homeassistant.components.light import LightService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_OPEN,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 ENTITY_ID = "light.garage_abcdef_light"
 
@@ -51,11 +51,11 @@ async def test_light_entity(
 @pytest.mark.parametrize(
     ("service", "requested", "reported", "expected", "result"),
     [
-        (light.SERVICE_TURN_ON, True, 1, STATE_ON, 1),
-        (light.SERVICE_TURN_OFF, False, 0, STATE_OFF, 1),
-        (light.SERVICE_TURN_ON, True, 0, STATE_OFF, 1),
-        (light.SERVICE_TURN_ON, True, 1, STATE_ON, None),
-        (light.SERVICE_TURN_OFF, False, 0, STATE_OFF, None),
+        (LightService.TURN_ON, True, 1, STATE_ON, 1),
+        (LightService.TURN_OFF, False, 0, STATE_OFF, 1),
+        (LightService.TURN_ON, True, 0, STATE_OFF, 1),
+        (LightService.TURN_ON, True, 1, STATE_ON, None),
+        (LightService.TURN_OFF, False, 0, STATE_OFF, None),
     ],
 )
 async def test_light_controls_refresh_device_state(
@@ -77,7 +77,7 @@ async def test_light_controls_refresh_device_state(
     }
 
     await hass.services.async_call(
-        light.DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        light.DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     mock_opengarage.set_light.assert_awaited_once_with(requested)
@@ -102,8 +102,8 @@ async def test_light_controls_refresh_during_cooldown(
 
     await hass.services.async_call(
         light.DOMAIN,
-        light.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert (state := hass.states.get(ENTITY_ID))
@@ -118,8 +118,8 @@ async def test_light_controls_refresh_during_cooldown(
 
     await hass.services.async_call(
         light.DOMAIN,
-        light.SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -165,8 +165,8 @@ async def test_light_control_error_surfaces_to_user(
     with pytest.raises(HomeAssistantError, match=message):
         await hass.services.async_call(
             light.DOMAIN,
-            light.SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -198,8 +198,8 @@ async def test_light_network_error(
     with pytest.raises(HomeAssistantError, match="device is unavailable") as exc_info:
         await hass.services.async_call(
             light.DOMAIN,
-            light.SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -239,8 +239,8 @@ async def test_light_empty_result_requires_confirmed_state(
     with pytest.raises(HomeAssistantError, match="Unable to confirm the requested"):
         await hass.services.async_call(
             light.DOMAIN,
-            light.SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -262,8 +262,8 @@ async def test_light_noop_cannot_use_cached_confirmation(
     }
     await hass.services.async_call(
         light.DOMAIN,
-        light.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert (state := hass.states.get(ENTITY_ID))
@@ -276,8 +276,8 @@ async def test_light_noop_cannot_use_cached_confirmation(
     with pytest.raises(HomeAssistantError, match="Unable to confirm the requested"):
         await hass.services.async_call(
             light.DOMAIN,
-            light.SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 

@@ -1,19 +1,12 @@
 """Support for schedules in Home Assistant."""
 
 from dataclasses import dataclass
+from functools import partial
 from typing import override
 
 import probatio
 
-from homeassistant.const import (  # noqa: F401
-    ATTR_EDITABLE,
-    CONF_ICON,
-    CONF_ID,
-    CONF_NAME,
-    SERVICE_RELOAD,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import CONF_ID, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.collection import (
@@ -24,22 +17,20 @@ from homeassistant.helpers.collection import (
     YamlCollection,
     sync_entity_lifecycle,
 )
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from .const import (  # noqa: F401
-    ATTR_NEXT_EVENT,
-    CONF_ALL_DAYS,
-    CONF_DATA,
-    CONF_FROM,
-    CONF_TO,
+from .const import (
+    _DEPRECATED_ATTR_NEXT_EVENT as _DEPRECATED_ATTR_NEXT_EVENT,
     DATA_SCHEDULE,
     DOMAIN,
     LOGGER,
-    SERVICE_GET,
     WEEKDAY_TO_CONF,
-    ScheduleEntityCapabilityAttribute,
     ScheduleEntityStateAttribute,
 )
 from .entity import Schedule
@@ -60,6 +51,16 @@ CONFIG_SCHEMA = probatio.Schema(
     {DOMAIN: cv.schema_with_slug_keys(probatio.All(BASE_SCHEMA | SCHEDULE_SCHEMA))},
     extra=probatio.ALLOW_EXTRA,
 )
+
+__all__ = [
+    "ATTR_NEXT_EVENT",
+    "BASE_SCHEMA",
+    "DOMAIN",
+    "STORAGE_SCHEDULE_SCHEMA",
+    "WEEKDAY_TO_CONF",
+    "Schedule",
+    "ScheduleEntityStateAttribute",
+]
 
 
 @dataclass(slots=True)
@@ -142,3 +143,9 @@ class ScheduleStorageCollection(DictStorageCollection):
         if data := await super()._async_load_data():
             data["items"] = [STORAGE_SCHEMA(item) for item in data["items"]]
         return data
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

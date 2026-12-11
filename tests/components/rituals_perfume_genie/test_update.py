@@ -5,30 +5,27 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from ritualsgenie import RitualsGenieResponseError
 
 from homeassistant.components.rituals_perfume_genie.const import DOMAIN
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
+    UpdateEntityStateAttribute,
+    UpdateService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
     EntityCategory,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .common import init_integration, mock_config_entry, mock_diffuser
-
-from tests.common import async_fire_time_changed
 
 ENTITY_ID = "update.genie_firmware"
 
@@ -52,8 +49,8 @@ async def test_up_to_date(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "5.4 (127)"
-    assert state.attributes[ATTR_LATEST_VERSION] == "5.4 (127)"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "5.4 (127)"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "5.4 (127)"
 
     entry = entity_registry.async_get(ENTITY_ID)
     assert entry
@@ -80,7 +77,9 @@ async def test_update_available_by_firmware_id(hass: HomeAssistant) -> None:
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_LATEST_VERSION] == "5.4-rc4 (130)"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "5.4-rc4 (130)"
+    )
 
 
 async def test_update_same_version_other_build(hass: HomeAssistant) -> None:
@@ -99,11 +98,14 @@ async def test_update_same_version_other_build(hass: HomeAssistant) -> None:
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "5.4 (127)"
-    assert state.attributes[ATTR_LATEST_VERSION] == "5.4 (130)"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "5.4 (127)"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "5.4 (130)"
 
     await hass.services.async_call(
-        UPDATE_DOMAIN, SERVICE_INSTALL, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        UPDATE_DOMAIN,
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
 
     client.update_firmware.assert_called_once()
@@ -143,8 +145,8 @@ async def test_no_firmware_info(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_INSTALLED_VERSION] is None
-    assert state.attributes[ATTR_LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
 
 
 @pytest.mark.parametrize(
@@ -172,18 +174,24 @@ async def test_install(
     client = await init_integration(hass, config_entry, [diffuser])
 
     await hass.services.async_call(
-        UPDATE_DOMAIN, SERVICE_INSTALL, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        UPDATE_DOMAIN,
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
 
     client.update_firmware.assert_called_once_with(diffuser.hub_hash)
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     # While installing, another install isn't started.
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            UPDATE_DOMAIN, SERVICE_INSTALL, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
     client.update_firmware.assert_called_once()
 
@@ -191,7 +199,7 @@ async def test_install(
     await _tick(hass, freezer, timedelta(minutes=5))
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     diffuser.version = "5.5"
     diffuser.firmware_id = newest_firmware_id
@@ -200,8 +208,8 @@ async def test_install(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_INSTALLED_VERSION] == installed
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == installed
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, "lot123"), config_entry.entry_id
@@ -226,7 +234,10 @@ async def test_install_timeout(
     )
 
     await hass.services.async_call(
-        UPDATE_DOMAIN, SERVICE_INSTALL, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        UPDATE_DOMAIN,
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
 
     await _tick(hass, freezer, timedelta(minutes=30))
@@ -234,7 +245,7 @@ async def test_install_timeout(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 async def test_install_incomparable_versions(
@@ -255,7 +266,10 @@ async def test_install_incomparable_versions(
     )
 
     await hass.services.async_call(
-        UPDATE_DOMAIN, SERVICE_INSTALL, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        UPDATE_DOMAIN,
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
 
     await _tick(hass, freezer, timedelta(minutes=5))
@@ -263,7 +277,7 @@ async def test_install_incomparable_versions(
     assert "AwesomeVersionCompareException" not in caplog.text
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
 
 async def test_install_failed(hass: HomeAssistant) -> None:
@@ -284,10 +298,13 @@ async def test_install_failed(hass: HomeAssistant) -> None:
 
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
-            UPDATE_DOMAIN, SERVICE_INSTALL, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
 
     assert exc_info.value.translation_key == "firmware_update_failed"
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False

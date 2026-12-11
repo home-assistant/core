@@ -7,7 +7,7 @@ import socket
 from unittest.mock import ANY, AsyncMock, Mock, call, patch
 
 import pytest
-from samsungctl.exceptions import AccessDenied, UnhandledResponse
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 from samsungtvws.async_remote import SamsungTVWSAsyncRemote
 from samsungtvws.exceptions import (
     ConnectionFailure,
@@ -61,7 +61,6 @@ from homeassistant.helpers.service_info.ssdp import (
     SsdpServiceInfo,
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-from homeassistant.setup import async_setup_component
 
 from .const import (
     ENTRYDATA_ENCRYPTED_WEBSOCKET,
@@ -71,8 +70,6 @@ from .const import (
     MOCK_SSDP_DATA_MAIN_TV_AGENT_ST,
     MOCK_SSDP_DATA_RENDERING_CONTROL_ST,
 )
-
-from tests.common import MockConfigEntry, async_load_json_object_fixture
 
 RESULT_ALREADY_CONFIGURED = "already_configured"
 RESULT_ALREADY_IN_PROGRESS = "already_in_progress"
@@ -105,15 +102,14 @@ MOCK_DEVICE_INFO = {
     "id": "123",
 }
 
-AUTODETECT_LEGACY = {
-    "name": "HomeAssistant",
-    "description": "HomeAssistant",
-    "id": "ha.component.samsung",
-    "method": METHOD_LEGACY,
-    "port": LEGACY_PORT,
-    "host": "10.20.43.21",
-    "timeout": TIMEOUT_REQUEST,
-}
+AUTODETECT_LEGACY = call(
+    "10.20.43.21",
+    port=LEGACY_PORT,
+    name="HomeAssistant",
+    description="HomeAssistant",
+    remote_id="ha.component.samsung",
+    timeout=TIMEOUT_REQUEST,
+)
 AUTODETECT_WEBSOCKET_SSL = {
     "host": "10.20.43.21",
     "name": "HomeAssistant",
@@ -131,7 +127,9 @@ DEVICEINFO_WEBSOCKET_SSL = {
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
 
-@pytest.mark.usefixtures("remote_legacy", "rest_api_failing")
+@pytest.mark.usefixtures(
+    "remote_legacy", "rest_api_failing", "remote_encrypted_websocket_failing"
+)
 async def test_user_legacy(hass: HomeAssistant) -> None:
     """Test starting a flow by user."""
     # show form
@@ -169,13 +167,13 @@ async def test_user_legacy(hass: HomeAssistant) -> None:
     assert result["result"].unique_id is None
 
 
-@pytest.mark.usefixtures("rest_api_failing")
+@pytest.mark.usefixtures("rest_api_failing", "remote_encrypted_websocket_failing")
 async def test_user_legacy_does_not_ok_first_time(hass: HomeAssistant) -> None:
     """Test starting a flow by user."""
     # show form
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=AccessDenied("Boom"),
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=UnauthorizedError("Boom"),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -187,7 +185,9 @@ async def test_user_legacy_does_not_ok_first_time(hass: HomeAssistant) -> None:
             result["flow_id"], user_input=MOCK_USER_DATA
         )
 
-    with patch("homeassistant.components.samsungtv.bridge.Remote"):
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open"
+    ):
         # entry was added
         result3 = await hass.config_entries.flow.async_configure(
             result2["flow_id"], user_input={}
@@ -210,7 +210,8 @@ async def test_user_legacy_does_not_ok_first_time(hass: HomeAssistant) -> None:
 async def test_user_websocket(hass: HomeAssistant) -> None:
     """Test starting a flow by user."""
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote", side_effect=OSError("Boom")
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=ConnectionFailure("Boom"),
     ):
         # show form
         result = await hass.config_entries.flow.async_init(
@@ -284,6 +285,45 @@ async def test_user_encrypted_websocket(
     assert result4["data"][CONF_TOKEN] == "037739871315caef138547b03e348b72"
     assert result4["data"][CONF_SESSION_ID] == "1"
     assert result4["result"].unique_id == "223da676-497a-4e06-9507-5e27ec4f0fb3"
+
+
+@pytest.mark.usefixtures("remote_encrypted_websocket", "rest_api_failing")
+async def test_user_encrypted_websocket_without_rest_api(
+    hass: HomeAssistant,
+) -> None:
+    """Test an H/J model without the REST api pairs via the encrypted port."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "homeassistant.components.samsungtv.config_flow.SamsungTVEncryptedWSAsyncAuthenticator",
+        autospec=True,
+    ) as authenticator_mock:
+        authenticator_mock.return_value.try_pin.return_value = (
+            "037739871315caef138547b03e348b72"
+        )
+        authenticator_mock.return_value.get_session_id_and_close.return_value = "1"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=MOCK_USER_DATA
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "encrypted_pairing"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_PIN: "1234"}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "10.20.43.21"
+    assert result["data"][CONF_HOST] == "10.20.43.21"
+    assert result["data"][CONF_METHOD] == METHOD_ENCRYPTED_WEBSOCKET
+    assert result["data"][CONF_MODEL] is None
+    assert result["data"][CONF_PORT] == 8000
+    assert result["data"][CONF_TOKEN] == "037739871315caef138547b03e348b72"
+    assert result["data"][CONF_SESSION_ID] == "1"
+    assert result["result"].unique_id is None
 
 
 @pytest.mark.usefixtures("rest_api", "remote_encrypted_websocket")
@@ -434,7 +474,7 @@ async def test_user_websocket_k_series_encrypted_also_cannot_connect(
     assert result2["reason"] == RESULT_CANNOT_CONNECT
 
 
-@pytest.mark.usefixtures("rest_api_failing")
+@pytest.mark.usefixtures("rest_api_failing", "remote_encrypted_websocket_failing")
 async def test_user_legacy_missing_auth(hass: HomeAssistant) -> None:
     """Test starting a flow by user with authentication."""
     result = await hass.config_entries.flow.async_init(
@@ -445,8 +485,8 @@ async def test_user_legacy_missing_auth(hass: HomeAssistant) -> None:
     assert not result["errors"]
 
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=AccessDenied("Boom"),
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=UnauthorizedError("Boom"),
     ):
         # legacy device missing authentication
         result = await hass.config_entries.flow.async_configure(
@@ -458,8 +498,8 @@ async def test_user_legacy_missing_auth(hass: HomeAssistant) -> None:
         assert result["errors"] == {"base": "auth_missing"}
 
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=OSError,
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=ConnectionFailure,
     ):
         # legacy device fails to connect after auth failed
         result2 = await hass.config_entries.flow.async_configure(
@@ -469,7 +509,7 @@ async def test_user_legacy_missing_auth(hass: HomeAssistant) -> None:
         assert result2["reason"] == RESULT_CANNOT_CONNECT
 
 
-@pytest.mark.usefixtures("rest_api_failing")
+@pytest.mark.usefixtures("rest_api_failing", "remote_encrypted_websocket_failing")
 async def test_user_legacy_not_supported(hass: HomeAssistant) -> None:
     """Test starting a flow by user for not supported device."""
     result = await hass.config_entries.flow.async_init(
@@ -480,8 +520,8 @@ async def test_user_legacy_not_supported(hass: HomeAssistant) -> None:
     assert not result["errors"]
 
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=UnhandledResponse("Boom"),
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=ResponseError("Boom"),
     ):
         # legacy device not supported
         result = await hass.config_entries.flow.async_configure(
@@ -503,8 +543,8 @@ async def test_user_websocket_not_supported(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote.open",
@@ -533,8 +573,8 @@ async def test_user_websocket_access_denied(
 
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote.open",
@@ -562,8 +602,8 @@ async def test_user_websocket_auth_retry(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote.open",
@@ -579,8 +619,8 @@ async def test_user_websocket_auth_retry(hass: HomeAssistant) -> None:
     assert result["errors"] == {"base": "auth_missing"}
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote.open",
@@ -598,7 +638,7 @@ async def test_user_websocket_auth_retry(hass: HomeAssistant) -> None:
     assert result["result"].unique_id == "be9554b9-c9fb-41f4-8920-22da015376a4"
 
 
-@pytest.mark.usefixtures("rest_api_failing")
+@pytest.mark.usefixtures("rest_api_failing", "remote_encrypted_websocket_failing")
 async def test_user_not_successful(hass: HomeAssistant) -> None:
     """Test starting a flow by user but no connection found."""
     result = await hass.config_entries.flow.async_init(
@@ -610,8 +650,8 @@ async def test_user_not_successful(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote.open",
@@ -625,7 +665,7 @@ async def test_user_not_successful(hass: HomeAssistant) -> None:
         assert result["reason"] == RESULT_CANNOT_CONNECT
 
 
-@pytest.mark.usefixtures("rest_api_failing")
+@pytest.mark.usefixtures("rest_api_failing", "remote_encrypted_websocket_failing")
 async def test_user_not_successful_2(hass: HomeAssistant) -> None:
     """Test starting a flow by user but no connection found."""
     result = await hass.config_entries.flow.async_init(
@@ -637,8 +677,8 @@ async def test_user_not_successful_2(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote.open",
@@ -652,7 +692,9 @@ async def test_user_not_successful_2(hass: HomeAssistant) -> None:
         assert result["reason"] == RESULT_CANNOT_CONNECT
 
 
-@pytest.mark.usefixtures("remote_legacy", "rest_api_failing")
+@pytest.mark.usefixtures(
+    "remote_legacy", "rest_api_failing", "remote_encrypted_websocket_failing"
+)
 async def test_ssdp(hass: HomeAssistant) -> None:
     """Test starting a flow from discovery."""
     # confirm to add the entry
@@ -693,7 +735,9 @@ async def test_ssdp_no_manufacturer(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     "data", [MOCK_SSDP_DATA_MAIN_TV_AGENT_ST, MOCK_SSDP_DATA_RENDERING_CONTROL_ST]
 )
-@pytest.mark.usefixtures("remote_legacy", "rest_api_failing")
+@pytest.mark.usefixtures(
+    "remote_legacy", "rest_api_failing", "remote_encrypted_websocket_failing"
+)
 async def test_ssdp_legacy_not_remote_control_receiver_udn(
     hass: HomeAssistant, data: SsdpServiceInfo
 ) -> None:
@@ -705,7 +749,9 @@ async def test_ssdp_legacy_not_remote_control_receiver_udn(
     assert result["reason"] == RESULT_NOT_SUPPORTED
 
 
-@pytest.mark.usefixtures("remote_legacy", "rest_api_failing")
+@pytest.mark.usefixtures(
+    "remote_legacy", "rest_api_failing", "remote_encrypted_websocket_failing"
+)
 async def test_ssdp_noprefix(hass: HomeAssistant) -> None:
     """Test discovery flow when friendly name has no [TV] prefix."""
     ssdp_data = deepcopy(MOCK_SSDP_DATA)
@@ -734,12 +780,14 @@ async def test_ssdp_noprefix(hass: HomeAssistant) -> None:
     assert result["result"].unique_id == "068e7781-006e-1000-bbbf-84a4668d8423"
 
 
-@pytest.mark.usefixtures("remote_websocket", "rest_api_failing")
+@pytest.mark.usefixtures(
+    "remote_websocket", "rest_api_failing", "remote_encrypted_websocket_failing"
+)
 async def test_ssdp_legacy_missing_auth(hass: HomeAssistant) -> None:
     """Test starting a flow from discovery with authentication."""
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=AccessDenied("Boom"),
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=UnauthorizedError("Boom"),
     ):
         # confirm to add the entry
         result = await hass.config_entries.flow.async_init(
@@ -756,7 +804,9 @@ async def test_ssdp_legacy_missing_auth(hass: HomeAssistant) -> None:
         assert result["step_id"] == "pairing"
         assert result["errors"] == {"base": "auth_missing"}
 
-    with patch("homeassistant.components.samsungtv.bridge.Remote"):
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open"
+    ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input={}
         )
@@ -770,7 +820,9 @@ async def test_ssdp_legacy_missing_auth(hass: HomeAssistant) -> None:
     assert result["result"].unique_id == "068e7781-006e-1000-bbbf-84a4668d8423"
 
 
-@pytest.mark.usefixtures("remote_websocket", "rest_api_failing")
+@pytest.mark.usefixtures(
+    "remote_websocket", "rest_api_failing", "remote_encrypted_websocket_failing"
+)
 async def test_ssdp_legacy_not_supported(hass: HomeAssistant) -> None:
     """Test starting a flow from discovery for not supported device."""
     with patch(
@@ -921,13 +973,53 @@ async def test_ssdp_encrypted_websocket_not_supported(
         assert result["reason"] == RESULT_NOT_SUPPORTED
 
 
+@pytest.mark.usefixtures("remote_encrypted_websocket", "rest_api_failing")
+async def test_ssdp_encrypted_websocket_without_rest_api(
+    hass: HomeAssistant,
+) -> None:
+    """Test an H/J model without the REST api discovered via ssdp pairs via the encrypted port."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_SSDP},
+        data=MOCK_SSDP_DATA_RENDERING_CONTROL_ST,
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm"
+
+    with patch(
+        "homeassistant.components.samsungtv.config_flow.SamsungTVEncryptedWSAsyncAuthenticator",
+        autospec=True,
+    ) as authenticator_mock:
+        authenticator_mock.return_value.try_pin.return_value = (
+            "037739871315caef138547b03e348b72"
+        )
+        authenticator_mock.return_value.get_session_id_and_close.return_value = "1"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={}
+        )
+        assert result["step_id"] == "encrypted_pairing"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_PIN: "1234"}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "UE55H6400"
+    assert result["data"][CONF_HOST] == "10.10.12.34"
+    assert result["data"][CONF_METHOD] == METHOD_ENCRYPTED_WEBSOCKET
+    assert result["data"][CONF_MODEL] == "UE55H6400"
+    assert result["data"][CONF_PORT] == 8000
+    assert result["result"].unique_id == "09896802-00a0-1000-adfd-84a4668d8423"
+
+
 @pytest.mark.usefixtures("rest_api_failing")
 async def test_ssdp_websocket_cannot_connect(hass: HomeAssistant) -> None:
     """Test starting a flow from discovery and we cannot connect."""
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVEncryptedWSAsyncRemote.start_listening",
@@ -966,8 +1058,8 @@ async def test_ssdp_not_successful(hass: HomeAssistant) -> None:
     """Test starting a flow from discovery but no device found."""
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote.open",
@@ -998,8 +1090,8 @@ async def test_ssdp_not_successful_2(hass: HomeAssistant) -> None:
     """Test starting a flow from discovery but no device found."""
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote.open",
@@ -1337,8 +1429,8 @@ async def test_autodetect_websocket(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote"
@@ -1384,10 +1476,8 @@ async def test_autodetect_websocket(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("remote_encrypted_websocket_failing")
-async def test_websocket_no_mac(hass: HomeAssistant, mac_address: Mock) -> None:
-    """Test for send key with autodetection of protocol."""
-    mac_address.return_value = "gg:ee:tt:mm:aa:cc"
-
+async def test_websocket_no_mac(hass: HomeAssistant) -> None:
+    """Test websocket setup when the device info has no mac address."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
@@ -1397,8 +1487,8 @@ async def test_websocket_no_mac(hass: HomeAssistant, mac_address: Mock) -> None:
 
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+            side_effect=ConnectionFailure("Boom"),
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote"
@@ -1432,7 +1522,7 @@ async def test_websocket_no_mac(hass: HomeAssistant, mac_address: Mock) -> None:
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert result["data"][CONF_METHOD] == "websocket"
         assert result["data"][CONF_TOKEN] == "123456789"
-        assert result["data"][CONF_MAC] == "gg:ee:tt:mm:aa:cc"
+        assert result["data"][CONF_MAC] is None
         assert result["data"][CONF_PORT] == 8002
         remote_websocket.assert_called_once_with(**AUTODETECT_WEBSOCKET_SSL)
         rest_api_class.assert_called_once_with(**DEVICEINFO_WEBSOCKET_SSL)
@@ -1440,10 +1530,10 @@ async def test_websocket_no_mac(hass: HomeAssistant, mac_address: Mock) -> None:
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
-    assert entries[0].data[CONF_MAC] == "gg:ee:tt:mm:aa:cc"
+    assert entries[0].data[CONF_MAC] is None
 
 
-@pytest.mark.usefixtures("rest_api_failing")
+@pytest.mark.usefixtures("rest_api_failing", "remote_encrypted_websocket_failing")
 async def test_autodetect_auth_missing(hass: HomeAssistant) -> None:
     """Test for send key with autodetection of protocol."""
     result = await hass.config_entries.flow.async_init(
@@ -1454,9 +1544,10 @@ async def test_autodetect_auth_missing(hass: HomeAssistant) -> None:
     assert not result["errors"]
 
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=AccessDenied("Boom"),
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote",
+        autospec=True,
     ) as remote:
+        remote.return_value.open.side_effect = UnauthorizedError("Boom")
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input=MOCK_USER_DATA
         )
@@ -1467,10 +1558,13 @@ async def test_autodetect_auth_missing(hass: HomeAssistant) -> None:
 
         assert remote.call_count == 2
         assert remote.call_args_list == [
-            call(AUTODETECT_LEGACY),
-            call(AUTODETECT_LEGACY),
+            AUTODETECT_LEGACY,
+            AUTODETECT_LEGACY,
         ]
-    with patch("homeassistant.components.samsungtv.bridge.Remote", side_effect=OSError):
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=ConnectionFailure,
+    ):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {},
@@ -1480,7 +1574,7 @@ async def test_autodetect_auth_missing(hass: HomeAssistant) -> None:
         assert result2["reason"] == RESULT_CANNOT_CONNECT
 
 
-@pytest.mark.usefixtures("rest_api_failing")
+@pytest.mark.usefixtures("rest_api_failing", "remote_encrypted_websocket_failing")
 async def test_autodetect_not_supported(hass: HomeAssistant) -> None:
     """Test for send key with autodetection of protocol."""
     result = await hass.config_entries.flow.async_init(
@@ -1491,19 +1585,22 @@ async def test_autodetect_not_supported(hass: HomeAssistant) -> None:
     assert not result["errors"]
 
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=[UnhandledResponse("Boom")],
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote",
+        autospec=True,
     ) as remote:
+        remote.return_value.open.side_effect = ResponseError("Boom")
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input=MOCK_USER_DATA
         )
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == RESULT_NOT_SUPPORTED
         assert remote.call_count == 1
-        assert remote.call_args_list == [call(AUTODETECT_LEGACY)]
+        assert remote.call_args_list == [AUTODETECT_LEGACY]
 
 
-@pytest.mark.usefixtures("remote_legacy", "rest_api_failing")
+@pytest.mark.usefixtures(
+    "remote_legacy", "rest_api_failing", "remote_encrypted_websocket_failing"
+)
 async def test_autodetect_legacy(hass: HomeAssistant) -> None:
     """Test for send key with autodetection of protocol."""
     result = await hass.config_entries.flow.async_init(
@@ -1523,6 +1620,7 @@ async def test_autodetect_legacy(hass: HomeAssistant) -> None:
     assert result["data"][CONF_PORT] == LEGACY_PORT
 
 
+@pytest.mark.usefixtures("remote_encrypted_websocket_failing")
 async def test_autodetect_none(hass: HomeAssistant) -> None:
     """Test for send key with autodetection of protocol."""
     result = await hass.config_entries.flow.async_init(
@@ -1534,14 +1632,15 @@ async def test_autodetect_none(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote",
-            side_effect=OSError("Boom"),
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote",
+            autospec=True,
         ) as remote,
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVAsyncRest.rest_device_info",
             side_effect=ResponseError,
         ) as rest_device_info,
     ):
+        remote.return_value.open.side_effect = ConnectionFailure("Boom")
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input=MOCK_USER_DATA
         )
@@ -1549,7 +1648,7 @@ async def test_autodetect_none(hass: HomeAssistant) -> None:
         assert result["reason"] == RESULT_CANNOT_CONNECT
         assert remote.call_count == 1
         assert remote.call_args_list == [
-            call(AUTODETECT_LEGACY),
+            AUTODETECT_LEGACY,
         ]
         assert rest_device_info.call_count == 2
 
@@ -1567,7 +1666,7 @@ async def test_update_old_entry(hass: HomeAssistant) -> None:
     assert entry is config_entries_domain[0]
     assert not entry.unique_id
 
-    assert await async_setup_component(hass, DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(entry.entry_id) is True
     await hass.async_block_till_done()
 
     # failed as already configured
@@ -1664,7 +1763,9 @@ async def test_update_missing_mac_unique_id_added_from_zeroconf(
     assert entry.unique_id == "be9554b9-c9fb-41f4-8920-22da015376a4"
 
 
-@pytest.mark.usefixtures("remote_legacy", "rest_api_failing")
+@pytest.mark.usefixtures(
+    "remote_legacy", "rest_api_failing", "remote_encrypted_websocket_failing"
+)
 async def test_update_missing_model_added_from_ssdp(
     hass: HomeAssistant, mock_setup_entry: AsyncMock
 ) -> None:
@@ -1986,8 +2087,7 @@ async def test_update_legacy_missing_mac_from_dhcp_no_unique_id(
     entry.add_to_hass(hass)
     with (
         patch(
-            "homeassistant.components.samsungtv.bridge.Remote.__enter__",
-            return_value=True,
+            "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
         ),
         patch(
             "homeassistant.components.samsungtv.bridge.SamsungTVEncryptedWSAsyncRemote.start_listening",

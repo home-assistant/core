@@ -4,21 +4,16 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_mikrotik_entry
 from .const import BRIDGE1_INTERFACE, ETHER1_INTERFACE, INTERFACE_DATA, WLAN1_INTERFACE
-
-from tests.common import snapshot_platform
 
 WIFI1_INTERFACE = {
     ".id": "*4",
@@ -91,14 +86,14 @@ async def test_switch_no_matching_interfaces(
     [
         pytest.param(
             STATE_ON,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "/interface/disable",
             STATE_OFF,
             id="turn_off",
         ),
         pytest.param(
             STATE_OFF,
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "/interface/enable",
             STATE_ON,
             id="turn_on",
@@ -138,7 +133,7 @@ async def test_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 

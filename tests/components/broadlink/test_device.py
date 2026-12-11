@@ -8,7 +8,7 @@ import pytest
 from homeassistant.components.broadlink.const import BROADLINK_DATA, DOMAIN
 from homeassistant.components.broadlink.device import get_domains
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_FRIENDLY_NAME, Platform
+from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -76,10 +76,7 @@ async def test_device_setup_authentication_error(hass: HomeAssistant) -> None:
     assert mock_forward.call_count == 0
     assert mock_init.call_count == 1
     assert mock_init.mock_calls[0][2]["context"]["source"] == "reauth"
-    assert mock_init.mock_calls[0][2]["data"] == {
-        "name": device.name,
-        **device.get_entry_data(),
-    }
+    assert mock_init.mock_calls[0][2]["data"] == device.get_entry_data()
 
 
 async def test_device_setup_network_timeout(hass: HomeAssistant) -> None:
@@ -232,10 +229,7 @@ async def test_device_setup_update_authentication_error(hass: HomeAssistant) -> 
     assert mock_forward.call_count == 0
     assert mock_init.call_count == 1
     assert mock_init.mock_calls[0][2]["context"]["source"] == "reauth"
-    assert mock_init.mock_calls[0][2]["data"] == {
-        "name": device.name,
-        **device.get_entry_data(),
-    }
+    assert mock_init.mock_calls[0][2]["data"] == device.get_entry_data()
 
 
 async def test_device_setup_update_broadlink_exception(hass: HomeAssistant) -> None:
@@ -321,7 +315,7 @@ async def test_device_setup_registry(
     for entry in er.async_entries_for_device(entity_registry, device_entry.id):
         assert (
             hass.states.get(entry.entity_id)
-            .attributes[ATTR_FRIENDLY_NAME]
+            .attributes[EntityStateAttribute.FRIENDLY_NAME]
             .startswith(device.name)
         )
 
@@ -424,6 +418,6 @@ async def test_device_update_listener(
     for entry in er.async_entries_for_device(entity_registry, device_entry.id):
         assert (
             hass.states.get(entry.entity_id)
-            .attributes[ATTR_FRIENDLY_NAME]
+            .attributes[EntityStateAttribute.FRIENDLY_NAME]
             .startswith("New Name")
         )

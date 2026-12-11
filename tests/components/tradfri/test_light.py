@@ -4,34 +4,28 @@ import json
 from typing import Any
 
 import pytest
-from pytradfri.const import ATTR_DEVICE_STATE, ATTR_LIGHT_CONTROL, ATTR_REACHABLE_STATE
+from pytest_homeassistant.common import load_fixture
+from pytradfri.const import (
+    ATTR_DEVICE_STATE,
+    ATTR_ID,
+    ATTR_LIGHT_CONTROL,
+    ATTR_REACHABLE_STATE,
+)
 from pytradfri.device import Device
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.tradfri.const import DOMAIN
-from homeassistant.const import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 
 from .common import CommandStore, setup_integration
-
-from tests.common import load_fixture
 
 
 @pytest.fixture(scope="module")
@@ -44,6 +38,14 @@ def bulb_w() -> str:
 def bulb_ws() -> str:
     """Return a bulb WS response."""
     return load_fixture("bulb_ws.json", DOMAIN)
+
+
+@pytest.fixture(scope="module")
+def bulb_ws_without_values(bulb_ws: str) -> str:
+    """Return a bulb WS response whose control reports no values."""
+    response = json.loads(bulb_ws)
+    response[ATTR_LIGHT_CONTROL] = [{ATTR_ID: 0}]
+    return json.dumps(response)
 
 
 @pytest.fixture(scope="module")
@@ -73,41 +75,48 @@ def bulb_cws_color_temp() -> str:
             "bulb_w",
             "light.test_w",
             {
-                ATTR_BRIGHTNESS: 250,
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS],
-                ATTR_COLOR_MODE: ColorMode.BRIGHTNESS,
+                LightEntityStateAttribute.BRIGHTNESS: 250,
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                    ColorMode.BRIGHTNESS
+                ],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.BRIGHTNESS,
             },
         ),
         (
             "bulb_ws",
             "light.test_ws",
             {
-                ATTR_BRIGHTNESS: 250,
-                ATTR_COLOR_TEMP_KELVIN: 2500,
-                ATTR_MAX_COLOR_TEMP_KELVIN: 4000,
-                ATTR_MIN_COLOR_TEMP_KELVIN: 2202,
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
-                ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+                LightEntityStateAttribute.BRIGHTNESS: 250,
+                LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2500,
+                LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 4000,
+                LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2202,
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                    ColorMode.COLOR_TEMP
+                ],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.COLOR_TEMP,
             },
         ),
         (
             "bulb_cws",
             "light.test_cws",
             {
-                ATTR_BRIGHTNESS: 250,
-                ATTR_HS_COLOR: (29.812, 65.252),
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-                ATTR_COLOR_MODE: ColorMode.HS,
+                LightEntityStateAttribute.BRIGHTNESS: 250,
+                LightEntityStateAttribute.HS_COLOR: (29.812, 65.252),
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.HS,
             },
         ),
         (
             "bulb_cws_color_temp",
             "light.test_cws_color_temp",
             {
-                ATTR_BRIGHTNESS: 250,
-                ATTR_HS_COLOR: (29.812, 65.252),
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP, ColorMode.HS],
-                ATTR_COLOR_MODE: ColorMode.HS,
+                LightEntityStateAttribute.BRIGHTNESS: 250,
+                LightEntityStateAttribute.HS_COLOR: (29.812, 65.252),
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                    ColorMode.COLOR_TEMP,
+                    ColorMode.HS,
+                ],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.HS,
             },
         ),
     ],
@@ -291,7 +300,7 @@ async def test_turn_on(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {"entity_id": entity_id, **service_data, **transition},
         blocking=True,
     )
@@ -335,7 +344,7 @@ async def test_turn_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
+        LightService.TURN_OFF,
         {"entity_id": entity_id, **transition},
         blocking=True,
     )
@@ -354,10 +363,18 @@ async def test_turn_off(
     ("transition", "transition_payload"),
     [
         pytest.param({}, {}, id="no_transition"),
-        pytest.param({ATTR_TRANSITION: 0}, {"5712": 0}, id="transition_0"),
-        pytest.param({ATTR_TRANSITION: 0.5}, {"5712": 5}, id="transition_0.5"),
-        pytest.param({ATTR_TRANSITION: 1}, {"5712": 10}, id="transition_1"),
-        pytest.param({ATTR_TRANSITION: 1.5}, {"5712": 15}, id="transition_1.5"),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 0}, {"5712": 0}, id="transition_0"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 0.5}, {"5712": 5}, id="transition_0.5"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1}, {"5712": 10}, id="transition_1"
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1.5}, {"5712": 15}, id="transition_1.5"
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -366,7 +383,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_ws",
             "light.test_ws",
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [{"3311": [{"5711": 250}]}],
             {"5851": 200},
             id="ikea_white_spectrum",
@@ -374,7 +391,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_ws_philips",
             "light.test_ws",
-            {ATTR_COLOR_TEMP_KELVIN: 4000},
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
             [],
             {"5851": 200, "5711": 250},
             id="philips_white_spectrum",
@@ -382,7 +399,7 @@ async def test_turn_off(
         pytest.param(
             "bulb_cws",
             "light.test_cws",
-            {ATTR_HS_COLOR: [0, 100]},
+            {LightServiceArgument.HS_COLOR: [0, 100]},
             [],
             {"5851": 200, "5707": 0, "5708": 65279},
             id="ikea_color",
@@ -407,10 +424,10 @@ async def test_turn_on_commands(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             "entity_id": entity_id,
-            ATTR_BRIGHTNESS: 200,
+            LightServiceArgument.BRIGHTNESS: 200,
             **service_data,
             **transition,
         },
@@ -432,13 +449,25 @@ async def test_turn_on_commands(
     ("transition", "light_payload"),
     [
         pytest.param({}, {"5850": 0}, id="no_transition"),
-        pytest.param({ATTR_TRANSITION: 0}, {"5851": 0, "5712": 0}, id="transition_0"),
         pytest.param(
-            {ATTR_TRANSITION: 0.5}, {"5851": 0, "5712": 5}, id="transition_0.5"
+            {LightServiceArgument.TRANSITION: 0},
+            {"5851": 0, "5712": 0},
+            id="transition_0",
         ),
-        pytest.param({ATTR_TRANSITION: 1}, {"5851": 0, "5712": 10}, id="transition_1"),
         pytest.param(
-            {ATTR_TRANSITION: 1.5}, {"5851": 0, "5712": 15}, id="transition_1.5"
+            {LightServiceArgument.TRANSITION: 0.5},
+            {"5851": 0, "5712": 5},
+            id="transition_0.5",
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1},
+            {"5851": 0, "5712": 10},
+            id="transition_1",
+        ),
+        pytest.param(
+            {LightServiceArgument.TRANSITION: 1.5},
+            {"5851": 0, "5712": 15},
+            id="transition_1.5",
         ),
     ],
 )
@@ -455,7 +484,7 @@ async def test_turn_off_commands(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
+        LightService.TURN_OFF,
         {"entity_id": "light.test_w", **transition},
         blocking=True,
     )
@@ -464,3 +493,40 @@ async def test_turn_off_commands(
         (command.method, command.path, command.data)
         for command in command_store.sent_commands
     ] == [("put", device.path, {"3311": [light_payload]})]
+
+
+@pytest.mark.parametrize("device", ["bulb_ws_without_values"], indirect=True)
+async def test_light_without_values(
+    hass: HomeAssistant,
+    command_store: CommandStore,
+    device: Device,
+    bulb_ws: str,
+) -> None:
+    """Test a light whose control reports no values and later recovers."""
+    entity_id = "light.test_ws"
+    await setup_integration(hass)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
+
+    await command_store.trigger_observe_callback(
+        hass,
+        device,
+        {ATTR_LIGHT_CONTROL: json.loads(bulb_ws)[ATTR_LIGHT_CONTROL]},
+    )
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_ON
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 250
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 2500

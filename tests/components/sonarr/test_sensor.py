@@ -6,18 +6,17 @@ from unittest.mock import MagicMock
 from aiopyarr import ArrException
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     UnitOfInformation,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 UPCOMING_ENTITY_ID = f"{SENSOR_DOMAIN}.sonarr_upcoming"
 
@@ -49,32 +48,35 @@ async def test_sensors(
 
     state = hass.states.get("sensor.sonarr_commands")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "commands"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "commands"
     assert state.state == "2"
 
     state = hass.states.get("sensor.sonarr_disk_space")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "263.10"
 
     state = hass.states.get("sensor.sonarr_queue")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "episodes"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "episodes"
     assert state.state == "1"
 
     state = hass.states.get("sensor.sonarr_shows")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "series"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "series"
     assert state.state == "1"
 
     state = hass.states.get("sensor.sonarr_upcoming")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "episodes"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "episodes"
     assert state.state == "1"
 
     state = hass.states.get("sensor.sonarr_wanted")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "episodes"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "episodes"
     assert state.state == "2"
 
 

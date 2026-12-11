@@ -1,11 +1,19 @@
 """The test for light device automation."""
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import attr
 import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    mock_integration,
+    mock_platform,
+)
+from pytest_homeassistant.typing import WebSocketGenerator
 from pytest_unordered import unordered
 
 from homeassistant import loader
@@ -14,7 +22,10 @@ from homeassistant.components.device_automation import (
     DOMAIN,
     DeviceAutomationType,
     InvalidDeviceAutomationConfig,
+    action as device_action,
+    condition as device_condition,
     toggle_entity,
+    trigger as device_trigger,
 )
 from homeassistant.components.device_automation.helpers import (
     _resolve_device_id,
@@ -26,6 +37,7 @@ from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import (
     area_registry as ar,
+    config_validation as cv,
     device_registry as dr,
     entity_registry as er,
 )
@@ -33,9 +45,6 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import IntegrationNotFound
 from homeassistant.requirements import RequirementsNotFound
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry, MockModule, mock_integration, mock_platform
-from tests.typing import WebSocketGenerator
 
 
 @attr.s(frozen=True, slots=True)
@@ -1032,7 +1041,7 @@ async def test_automation_with_integration_without_device_action(
             automation.DOMAIN: {
                 "alias": "hello",
                 "trigger": {"platform": "event", "event_type": "test_event1"},
-                "action": {"device_id": "", "domain": "test"},
+                "action": {"device_id": "abc123", "domain": "test"},
             }
         },
     )
@@ -1288,6 +1297,197 @@ async def test_automation_with_child_device(
     module.async_attach_trigger.assert_awaited_once()
 
 
+_NOT_LOADED_VALIDATORS = [
+    pytest.param(
+        "device_trigger",
+        "async_validate_trigger_config",
+        device_trigger.TRIGGER_SCHEMA,
+        DeviceAutomationType.TRIGGER,
+        {"platform": "device", "type": "turned_on"},
+        id="trigger",
+    ),
+    pytest.param(
+        "device_condition",
+        "async_validate_condition_config",
+        cv.DEVICE_CONDITION_SCHEMA,
+        DeviceAutomationType.CONDITION,
+        {"condition": "device", "type": "is_on"},
+        id="condition",
+    ),
+    pytest.param(
+        "device_action",
+        "async_validate_action_config",
+        cv.DEVICE_ACTION_SCHEMA,
+        DeviceAutomationType.ACTION,
+        {"type": "turn_on"},
+        id="action",
+    ),
+]
+
+
+@pytest.mark.usefixtures("fake_integration")
+@pytest.mark.parametrize(
+    ("platform", "dynamic_validator", "schema", "automation_type", "base_config"),
+    _NOT_LOADED_VALIDATORS,
+)
+@pytest.mark.parametrize(
+    "entry_state",
+    [
+        ConfigEntryState.NOT_LOADED,
+        ConfigEntryState.SETUP_ERROR,
+        ConfigEntryState.SETUP_RETRY,
+    ],
+)
+async def test_static_schema_used_when_config_entry_not_loaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    platform: str,
+    dynamic_validator: str,
+    schema: probatio.Schema,
+    automation_type: DeviceAutomationType,
+    base_config: ConfigType,
+    entry_state: ConfigEntryState,
+) -> None:
+    """Test the static schema replaces a skipped dynamic validator."""
+    module = hass.data[loader.DATA_COMPONENTS][f"fake_integration.{platform}"]
+    mock_dynamic_validator = AsyncMock()
+    setattr(module, dynamic_validator, mock_dynamic_validator)
+
+    config_entry = MockConfigEntry(domain="fake_integration", data={})
+    config_entry.mock_state(hass, entry_state)
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    entity_entry = entity_registry.async_get_or_create(
+        "fake_integration", "test", "5678", device_id=device_entry.id
+    )
+    config = {
+        **base_config,
+        "device_id": device_entry.id,
+        "domain": "fake_integration",
+        "entity_id": entity_entry.id,
+    }
+
+    assert (
+        await async_validate_device_automation_config(
+            hass, dict(config), schema, automation_type
+        )
+        == config
+    )
+
+    with pytest.raises(probatio.Invalid, match=r"one of \[.*\] at 'type'"):
+        await async_validate_device_automation_config(
+            hass, config | {"type": "bogus"}, schema, automation_type
+        )
+
+    with pytest.raises(probatio.Invalid, match="at 'type'"):
+        await async_validate_device_automation_config(
+            hass,
+            {key: value for key, value in config.items() if key != "type"},
+            schema,
+            automation_type,
+        )
+
+    mock_dynamic_validator.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("platform", "dynamic_validator", "schema", "automation_type", "base_config"),
+    _NOT_LOADED_VALIDATORS,
+)
+async def test_no_static_schema_when_config_entry_not_loaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    platform: str,
+    dynamic_validator: str,
+    schema: probatio.Schema,
+    automation_type: DeviceAutomationType,
+    base_config: ConfigType,
+) -> None:
+    """Test a platform with only a dynamic validator is validated by the base schema."""
+    hass.config.components.add("fake_integration")
+    mock_dynamic_validator = AsyncMock()
+    mock_platform(
+        hass,
+        f"fake_integration.{platform}",
+        Mock(**{dynamic_validator: mock_dynamic_validator}, spec=[dynamic_validator]),
+    )
+
+    config_entry = MockConfigEntry(domain="fake_integration", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    config = {
+        **base_config,
+        "device_id": device_entry.id,
+        "domain": "fake_integration",
+        "type": "bogus",
+    }
+
+    assert (
+        await async_validate_device_automation_config(
+            hass, dict(config), schema, automation_type
+        )
+        == config
+    )
+
+    mock_dynamic_validator.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("fake_integration")
+async def test_automation_with_invalid_trigger_config_entry_not_loaded(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an invalid trigger is rejected at validation when the entry is not loaded."""
+    module = hass.data[loader.DATA_COMPONENTS]["fake_integration.device_trigger"]
+    module.async_attach_trigger = AsyncMock()
+    module.async_validate_trigger_config = AsyncMock()
+
+    config_entry = MockConfigEntry(domain="fake_integration", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    entity_entry = entity_registry.async_get_or_create(
+        "fake_integration", "test", "5678", device_id=device_entry.id
+    )
+
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "alias": "hello",
+                "trigger": {
+                    "platform": "device",
+                    "device_id": device_entry.id,
+                    "domain": "fake_integration",
+                    "entity_id": entity_entry.id,
+                    "type": "bogus",
+                },
+                "action": {"service": "test.automation", "entity_id": "hello.world"},
+            }
+        },
+    )
+
+    assert (
+        "Automation with alias 'hello' failed to setup triggers and has been disabled: "
+        "expected type to be one of"
+    ) in caplog.text
+    assert "Error setting up trigger" not in caplog.text
+    module.async_validate_trigger_config.assert_not_awaited()
+    module.async_attach_trigger.assert_not_awaited()
+
+
 async def test_automation_with_integration_without_device_trigger(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1317,7 +1517,7 @@ async def test_automation_with_integration_without_device_trigger(
 BAD_AUTOMATIONS = [
     (
         {"device_id": "very_unique", "domain": "light"},
-        "required key not provided at 'entity_id'",
+        "required key not provided at '{path}entity_id'",
     ),
     (
         {"device_id": "wrong", "domain": "light"},
@@ -1333,11 +1533,23 @@ BAD_AUTOMATIONS = [
     ),
     (
         {"device_id": "very_unique", "domain": "light"},
-        "required key not provided at 'entity_id'",
+        "required key not provided at '{path}entity_id'",
     ),
     (
         {"device_id": "very_unique", "domain": "light", "entity_id": "wrong"},
         "Unknown entity 'wrong'",
+    ),
+    (
+        {"device_id": "", "domain": ""},
+        "required value is empty at '{path}device_id'",
+    ),
+    (
+        {"device_id": "", "domain": "light"},
+        "required value is empty at '{path}device_id'",
+    ),
+    (
+        {"device_id": "very_unique", "domain": ""},
+        "required value is empty at '{path}domain'",
     ),
 ]
 
@@ -1364,7 +1576,141 @@ BAD_TRIGGERS = [
         "Unknown entity 'wrong'",
     ),
     ({"domain": "light"}, "required key not provided at '{path}device_id'"),
+    (
+        {"device_id": "", "domain": ""},
+        "required value is empty at '{path}device_id'",
+    ),
+    (
+        {"device_id": "", "domain": "light"},
+        "required value is empty at '{path}device_id'",
+    ),
+    (
+        {"device_id": "very_unique", "domain": ""},
+        "required value is empty at '{path}domain'",
+    ),
 ]
+
+
+_ENABLED_PARAMS = [
+    pytest.param({}, True, id="no_enabled"),
+    pytest.param({"enabled": True}, True, id="enabled_true"),
+    pytest.param({"enabled": False}, False, id="enabled_false"),
+    pytest.param({"enabled": "{{ true }}"}, True, id="enabled_template_true"),
+    pytest.param({"enabled": "{{ false }}"}, False, id="enabled_template_false"),
+]
+
+
+@pytest.mark.parametrize(("enabled_config", "enabled"), _ENABLED_PARAMS)
+async def test_automation_with_device_action_enabled(
+    hass: HomeAssistant,
+    service_calls: list[ServiceCall],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    enabled_config: ConfigType,
+    enabled: bool,
+) -> None:
+    """Test the enabled option of a device action."""
+    config_entry = MockConfigEntry(domain="test", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    entity_entry = entity_registry.async_get_or_create(
+        "light", "test", "5678", device_id=device_entry.id
+    )
+
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "alias": "hello",
+                "trigger": {"platform": "event", "event_type": "test_event1"},
+                "action": [
+                    {
+                        "device_id": device_entry.id,
+                        "domain": "light",
+                        "entity_id": entity_entry.id,
+                        "type": "turn_on",
+                        **enabled_config,
+                    },
+                    {"service": "test.automation"},
+                ],
+            }
+        },
+    )
+    assert hass.states.get("automation.hello").state == STATE_ON
+
+    hass.bus.async_fire("test_event1")
+    await hass.async_block_till_done()
+
+    assert [(call.domain, call.service) for call in service_calls] == [
+        *[("light", "turn_on")] * int(enabled),
+        ("test", "automation"),
+    ]
+
+
+@pytest.mark.parametrize(("enabled_config", "enabled"), _ENABLED_PARAMS)
+@pytest.mark.parametrize(
+    "condition_key",
+    [
+        pytest.param("condition", id="condition"),
+        pytest.param("action", id="condition_action"),
+    ],
+)
+async def test_automation_with_device_condition_enabled(
+    hass: HomeAssistant,
+    service_calls: list[ServiceCall],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    condition_key: str,
+    enabled_config: ConfigType,
+    enabled: bool,
+) -> None:
+    """Test the enabled option of a device condition."""
+    config_entry = MockConfigEntry(domain="test", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    entity_entry = entity_registry.async_get_or_create(
+        "light", "test", "5678", device_id=device_entry.id
+    )
+    hass.states.async_set(entity_entry.entity_id, STATE_OFF)
+
+    config: dict[str, Any] = {
+        "alias": "hello",
+        "trigger": {"platform": "event", "event_type": "test_event1"},
+        "condition": [],
+        "action": [{"service": "test.automation"}],
+    }
+    config[condition_key].insert(
+        0,
+        {
+            "condition": "device",
+            "device_id": device_entry.id,
+            "domain": "light",
+            "entity_id": entity_entry.id,
+            "type": "is_on",
+            **enabled_config,
+        },
+    )
+    assert await async_setup_component(
+        hass, automation.DOMAIN, {automation.DOMAIN: config}
+    )
+    assert hass.states.get("automation.hello").state == STATE_ON
+
+    # The condition is false, the action only runs if the condition is disabled
+    hass.bus.async_fire("test_event1")
+    await hass.async_block_till_done()
+    assert len(service_calls) == int(not enabled)
+
+    hass.states.async_set(entity_entry.entity_id, STATE_ON)
+    hass.bus.async_fire("test_event1")
+    await hass.async_block_till_done()
+    assert len(service_calls) == int(not enabled) + 1
 
 
 @patch("homeassistant.helpers.device_registry.DeviceEntry", MockDeviceEntry)
@@ -1398,7 +1744,7 @@ async def test_automation_with_bad_action(
         },
     )
 
-    assert expected_error.format(path="actions[0].") in caplog.text
+    assert expected_error.format(path="action.") in caplog.text
 
 
 @patch("homeassistant.helpers.device_registry.DeviceEntry", MockDeviceEntry)
@@ -1432,7 +1778,7 @@ async def test_automation_with_bad_condition_action(
         },
     )
 
-    assert expected_error.format(path="actions[0].") in caplog.text
+    assert expected_error.format(path="action.") in caplog.text
 
 
 @patch("homeassistant.helpers.device_registry.DeviceEntry", MockDeviceEntry)
@@ -1466,7 +1812,7 @@ async def test_automation_with_bad_condition(
         },
     )
 
-    assert expected_error.format(path="conditions[0].") in caplog.text
+    assert expected_error.format(path="condition.") in caplog.text
 
 
 async def test_automation_with_sub_condition(
@@ -1632,8 +1978,7 @@ async def test_automation_with_bad_sub_condition(
         },
     )
 
-    path = "conditions[0].conditions[0]."
-    assert expected_error.format(path=path) in caplog.text
+    assert expected_error.format(path="condition.conditions[0].") in caplog.text
 
 
 @patch("homeassistant.helpers.device_registry.DeviceEntry", MockDeviceEntry)
@@ -1666,7 +2011,7 @@ async def test_automation_with_bad_trigger(
         },
     )
 
-    assert expected_error.format(path="") in caplog.text
+    assert expected_error.format(path="trigger.") in caplog.text
 
 
 async def test_websocket_device_not_found(
@@ -1954,6 +2299,112 @@ async def test_validate_config_rewrites_composite_device_id(
         DeviceAutomationType.TRIGGER,
     )
     assert validated["device_id"] == device_fake.id
+
+
+@pytest.mark.parametrize(
+    ("validator", "base_config"),
+    [
+        pytest.param(
+            device_trigger.async_validate_trigger_config,
+            {"platform": "device"},
+            id="trigger",
+        ),
+        pytest.param(
+            device_condition.DeviceCondition.async_validate_complete_config,
+            {"condition": "device"},
+            id="condition",
+        ),
+        pytest.param(device_action.async_validate_action_config, {}, id="action"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("config", "path"),
+    [
+        pytest.param(
+            {"device_id": "", "domain": ""},
+            ["device_id"],
+            id="empty_device_id_and_domain",
+        ),
+        pytest.param(
+            {"device_id": "", "domain": "light"}, ["device_id"], id="empty_device_id"
+        ),
+        pytest.param(
+            {"device_id": "abc123", "domain": ""}, ["domain"], id="empty_domain"
+        ),
+    ],
+)
+async def test_validate_config_empty_device_id_or_domain(
+    hass: HomeAssistant,
+    validator: Callable[[HomeAssistant, ConfigType], Awaitable[ConfigType]],
+    base_config: ConfigType,
+    config: ConfigType,
+    path: list[str],
+) -> None:
+    """Test an empty device ID or domain is reported as an empty required value."""
+    with pytest.raises(probatio.RequiredFieldInvalid) as excinfo:
+        await validator(hass, base_config | config)
+
+    assert excinfo.value.error_message == "required value is empty"
+    assert excinfo.value.path == path
+    assert excinfo.value.code == "required"
+
+
+@pytest.mark.parametrize(
+    ("validator", "base_config"),
+    [
+        pytest.param(
+            device_trigger.async_validate_trigger_config,
+            {"platform": "device"},
+            id="trigger",
+        ),
+        pytest.param(
+            device_condition.DeviceCondition.async_validate_complete_config,
+            {"condition": "device"},
+            id="condition",
+        ),
+        pytest.param(device_action.async_validate_action_config, {}, id="action"),
+    ],
+)
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param(1, id="int"),
+        pytest.param(-1, id="negative_int"),
+        pytest.param(True, id="bool"),
+        pytest.param(["light.kitchen"], id="list"),
+        pytest.param({"light": "kitchen"}, id="dict"),
+    ],
+)
+async def test_validate_config_non_string_entity_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    validator: Callable[[HomeAssistant, ConfigType], Awaitable[ConfigType]],
+    base_config: ConfigType,
+    entity_id: Any,
+) -> None:
+    """Test a non-string entity ID is a validation error."""
+    config_entry = MockConfigEntry(domain="fake_integration")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+
+    with pytest.raises(probatio.TypeInvalid) as excinfo:
+        await validator(
+            hass,
+            base_config
+            | {
+                "device_id": device.id,
+                "domain": "light",
+                "entity_id": entity_id,
+                "type": "turned_on",
+            },
+        )
+
+    assert excinfo.value.error_message == "expected str"
+    assert excinfo.value.path == ["entity_id"]
+    assert excinfo.value.code == "type"
 
 
 def _mock_device_trigger_platform(hass: HomeAssistant, domain: str) -> None:

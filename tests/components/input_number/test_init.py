@@ -1,40 +1,34 @@
 """The tests for the Input number component."""
 
 from collections.abc import Awaitable, Callable
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
 import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+    mock_restore_cache,
+    mock_restore_cache_with_extra_data,
+)
+from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components.input_number import (
-    ATTR_VALUE,
-    DOMAIN,
-    SERVICE_DECREMENT,
-    SERVICE_INCREMENT,
-    SERVICE_RELOAD,
-    SERVICE_SET_VALUE,
+from homeassistant.components import input_number
+from homeassistant.components.input_number import DOMAIN
+from homeassistant.components.input_number.const import (
+    InputNumberEntityStateAttribute,
+    InputNumberService,
+    InputNumberServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_EDITABLE,
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-)
+from homeassistant.const import CONF_NAME, EntityStateAttribute, TargetKey
 from homeassistant.core import Context, CoreState, HomeAssistant, State
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
-
-from tests.common import (
-    MockUser,
-    mock_restore_cache,
-    mock_restore_cache_with_extra_data,
-)
-from tests.typing import WebSocketGenerator
 
 
 @pytest.fixture
@@ -80,8 +74,8 @@ async def set_value(hass: HomeAssistant, entity_id: str, value: str) -> None:
     """
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+        InputNumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, InputNumberServiceArgument.VALUE: value},
         blocking=True,
     )
 
@@ -92,7 +86,10 @@ async def increment(hass: HomeAssistant, entity_id: str) -> None:
     This is a legacy helper method. Do not use it for new tests.
     """
     await hass.services.async_call(
-        DOMAIN, SERVICE_INCREMENT, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        DOMAIN,
+        InputNumberService.INCREMENT,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
 
 
@@ -102,7 +99,10 @@ async def decrement(hass: HomeAssistant, entity_id: str) -> None:
     This is a legacy helper method. Do not use it for new tests.
     """
     await hass.services.async_call(
-        DOMAIN, SERVICE_DECREMENT, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        DOMAIN,
+        InputNumberService.DECREMENT,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
 
 
@@ -278,11 +278,11 @@ async def test_unit_of_measurement(hass: HomeAssistant) -> None:
 
     state = hass.states.get("input_number.with_unit")
     assert state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
 
     state = hass.states.get("input_number.without_unit")
     assert state
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
 
 
 async def test_device_class(hass: HomeAssistant) -> None:
@@ -306,16 +306,16 @@ async def test_device_class(hass: HomeAssistant) -> None:
 
     state = hass.states.get("input_number.with_device_class")
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == "temperature"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "temperature"
 
     state = hass.states.get("input_number.unitless_device_class")
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == "aqi"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "aqi"
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
 
     state = hass.states.get("input_number.without_device_class")
     assert state
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
 
 async def test_set_value_unit_conversion(hass: HomeAssistant) -> None:
@@ -340,7 +340,7 @@ async def test_set_value_unit_conversion(hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert float(state.state) == 68
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°F"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°F"
     assert state.attributes["min"] == 32
     assert state.attributes["max"] == 104
 
@@ -601,13 +601,13 @@ async def test_reload(
         with pytest.raises(Unauthorized):
             await hass.services.async_call(
                 DOMAIN,
-                SERVICE_RELOAD,
+                InputNumberService.RELOAD,
                 blocking=True,
                 context=Context(user_id=hass_read_only_user.id),
             )
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            InputNumberService.RELOAD,
             blocking=True,
             context=Context(user_id=hass_admin_user.id),
         )
@@ -634,8 +634,8 @@ async def test_load_from_storage(hass: HomeAssistant, storage_setup) -> None:
     assert await storage_setup()
     state = hass.states.get(f"{DOMAIN}.from_storage")
     assert float(state.state) == 0  # initial is not supported when loading from storage
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "from storage"
-    assert state.attributes.get(ATTR_EDITABLE)
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "from storage"
+    assert state.attributes.get(InputNumberEntityStateAttribute.EDITABLE)
 
 
 async def test_editable_state_attribute(hass: HomeAssistant, storage_setup) -> None:
@@ -656,12 +656,12 @@ async def test_editable_state_attribute(hass: HomeAssistant, storage_setup) -> N
 
     state = hass.states.get(f"{DOMAIN}.from_storage")
     assert float(state.state) == 0
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "from storage"
-    assert state.attributes.get(ATTR_EDITABLE)
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "from storage"
+    assert state.attributes.get(InputNumberEntityStateAttribute.EDITABLE)
 
     state = hass.states.get(f"{DOMAIN}.from_yaml")
     assert float(state.state) == 5
-    assert not state.attributes.get(ATTR_EDITABLE)
+    assert not state.attributes.get(InputNumberEntityStateAttribute.EDITABLE)
 
 
 async def test_ws_list(
@@ -695,7 +695,7 @@ async def test_ws_list(
     assert len(result) == 1
     assert storage_ent in result
     assert yaml_ent not in result
-    assert result[storage_ent][ATTR_NAME] == "from storage"
+    assert result[storage_ent][CONF_NAME] == "from storage"
 
 
 async def test_ws_delete(
@@ -822,7 +822,7 @@ async def test_ws_update_device_class(
     assert resp["result"] == {"id": "from_storage"} | updated_settings
 
     state = hass.states.get(input_entity_id)
-    assert state.attributes[ATTR_DEVICE_CLASS] == "temperature"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "temperature"
 
     await client.send_json_auto_id(
         {"type": f"{DOMAIN}/update", f"{DOMAIN}_id": "from_storage", **settings}
@@ -831,7 +831,7 @@ async def test_ws_update_device_class(
     assert resp["success"]
 
     state = hass.states.get(input_entity_id)
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     await client.send_json_auto_id(
         {
@@ -890,7 +890,7 @@ async def test_number_does_not_enforce_device_class_units(
     state = hass.states.get(f"{DOMAIN}.from_storage")
     assert state
     assert float(state.state) == 0
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "hPa"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "hPa"
     assert (
         "is using native unit of measurement 'hPa' which is not a valid unit "
         "for the device class ('temperature') it is using"
@@ -928,7 +928,7 @@ async def test_ws_create_unit_conversion(
 
     state = hass.states.get(input_entity_id)
     assert float(state.state) == 68
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°F"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°F"
     assert state.attributes["min"] == 32
     assert state.attributes["max"] == 104
 
@@ -954,7 +954,7 @@ async def test_ws_create_unit_conversion(
 
     state = hass.states.get(input_entity_id)
     assert float(state.state) == 30
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
     assert state.attributes["max"] == 40
 
 
@@ -1001,7 +1001,7 @@ async def test_ws_update_drops_incompatible_display_unit(
     await hass.async_block_till_done()
     state = hass.states.get(input_entity_id)
     assert float(state.state) == 32
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°F"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°F"
 
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
@@ -1017,7 +1017,9 @@ async def test_ws_update_drops_incompatible_display_unit(
 
     state = hass.states.get(input_entity_id)
     assert float(state.state) == 0
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
 
     # The native unit is used again, so setting a value needs no conversion
     await set_value(hass, input_entity_id, "10")
@@ -1072,10 +1074,47 @@ async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            InputNumberService.RELOAD,
             blocking=True,
             context=Context(user_id=hass_admin_user.id),
         )
         await hass.async_block_till_done()
 
     assert count_start == len(hass.states.async_entity_ids())
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(input_number, id="input_number"),
+        pytest.param(input_number.const, id="input_number.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(InputNumberServiceArgument.VALUE, "ATTR_", id="ATTR_VALUE"),
+        pytest.param(InputNumberService.DECREMENT, "SERVICE_", id="SERVICE_DECREMENT"),
+        pytest.param(InputNumberService.INCREMENT, "SERVICE_", id="SERVICE_INCREMENT"),
+        pytest.param(InputNumberService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, input_number, InputNumberService.RELOAD, "SERVICE_", "2028.2.0"
+    )

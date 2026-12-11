@@ -1,11 +1,10 @@
 """Tests for Z-Wave JS credential management services."""
 
-from __future__ import annotations
-
 from unittest.mock import MagicMock, create_autospec
 
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 from zwave_js_server.const.command_class.access_control import (
     SetCredentialResult,
     SetUserResult,
@@ -23,12 +22,10 @@ from zwave_js_server.model.node import Node
 
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import get_device_id
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import ATTR_ENTITY_ID, CommonServiceArgument
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-
-from tests.common import MockConfigEntry, MockUser
 
 
 def _mock_access_control(
@@ -139,7 +136,7 @@ async def test_set_user_new_user_auto_find(
         DOMAIN,
         "set_user",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "user_name": "Alice",
             "user_type": "general",
             "active": True,
@@ -185,7 +182,7 @@ async def test_set_user_existing_user(
         DOMAIN,
         "set_user",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "user_id": 5,
             "user_name": "Bob",
         },
@@ -231,7 +228,7 @@ async def test_set_user_no_slots(
             DOMAIN,
             "set_user",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -272,7 +269,7 @@ async def test_set_user_new_user_with_credential(
         DOMAIN,
         "set_user",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "user_name": "Alice",
             "user_type": "general",
             "active": True,
@@ -324,7 +321,7 @@ async def test_set_user_rolls_back_on_credential_failure(
             DOMAIN,
             "set_user",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -366,7 +363,7 @@ async def test_set_user_rollback_failure_still_raises_credential_error(
             DOMAIN,
             "set_user",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -431,7 +428,7 @@ async def test_set_user_new_user_credential_slot_allocation(
         DOMAIN,
         "set_user",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "user_name": "Bob",
             "credential_type": "pin_code",
             "credential_data": "5678",
@@ -497,7 +494,7 @@ async def test_set_user_existing_user_with_credential(
         DOMAIN,
         "set_user",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "user_id": 5,
             "user_name": "Bob",
             "credential_type": "pin_code",
@@ -551,7 +548,7 @@ async def test_set_user_existing_user_explicit_credential_slot(
         DOMAIN,
         "set_user",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "user_id": 5,
             "credential_type": "pin_code",
             "credential_data": "5678",
@@ -593,7 +590,7 @@ async def test_set_user_invalid_pin(
             DOMAIN,
             "set_user",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -629,7 +626,7 @@ async def test_set_user_requires_credential_on_user_code_cc(
             DOMAIN,
             "set_user",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -663,7 +660,7 @@ async def test_delete_user(
         DOMAIN,
         "delete_user",
         {
-            ATTR_ENTITY_ID: _lock_entity_id(
+            CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                 entity_registry,
                 device_registry,
                 client,
@@ -693,7 +690,7 @@ async def test_delete_all_users(
         DOMAIN,
         "delete_all_users",
         {
-            ATTR_ENTITY_ID: _lock_entity_id(
+            CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                 entity_registry,
                 device_registry,
                 client,
@@ -728,7 +725,7 @@ async def test_get_credential_capabilities(
     result = await hass.services.async_call(
         DOMAIN,
         "get_credential_capabilities",
-        {ATTR_ENTITY_ID: entity_id},
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
         return_response=True,
     )
@@ -775,7 +772,7 @@ async def test_get_credential_capabilities_not_supported(
             DOMAIN,
             "get_credential_capabilities",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -832,7 +829,7 @@ async def test_get_users(
     result = await hass.services.async_call(
         DOMAIN,
         "get_users",
-        {ATTR_ENTITY_ID: entity_id},
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
         return_response=True,
     )
@@ -878,7 +875,7 @@ async def test_set_credential_auto_slot(
         DOMAIN,
         "set_credential",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "user_id": 2,
             "credential_type": "pin_code",
             "credential_data": "1234",
@@ -916,7 +913,7 @@ async def test_set_credential_explicit_slot(
         DOMAIN,
         "set_credential",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "credential_type": "pin_code",
             "credential_data": "5678",
             "user_id": 3,
@@ -960,7 +957,7 @@ async def test_set_credential_multi_target(
         DOMAIN,
         "set_credential",
         {
-            ATTR_ENTITY_ID: [entity_1, entity_2],
+            CommonServiceArgument.ENTITY_ID: [entity_1, entity_2],
             "user_id": 1,
             "credential_type": "pin_code",
             "credential_data": "1234",
@@ -1014,7 +1011,7 @@ async def test_set_user_rejection_raises(
             DOMAIN,
             "set_user",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1091,7 +1088,7 @@ async def test_set_credential_rejection_raises(
             DOMAIN,
             "set_credential",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1129,7 +1126,7 @@ async def test_set_credential_requires_user_id(
             DOMAIN,
             "set_credential",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1167,7 +1164,7 @@ async def test_set_credential_type_not_supported(
             DOMAIN,
             "set_credential",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1219,7 +1216,7 @@ async def test_set_credential_no_available_slots(
             DOMAIN,
             "set_credential",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1266,7 +1263,7 @@ async def test_set_credential_pin_not_digits(
             DOMAIN,
             "set_credential",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1310,7 +1307,7 @@ async def test_set_credential_password_allows_non_digits(
         DOMAIN,
         "set_credential",
         {
-            ATTR_ENTITY_ID: entity_id,
+            CommonServiceArgument.ENTITY_ID: entity_id,
             "user_id": 1,
             "credential_type": "password",
             "credential_data": "s3cret!",
@@ -1344,7 +1341,7 @@ async def test_set_credential_length_validation(
             DOMAIN,
             "set_credential",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1387,7 +1384,7 @@ async def test_delete_credential(
         DOMAIN,
         "delete_credential",
         {
-            ATTR_ENTITY_ID: _lock_entity_id(
+            CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                 entity_registry,
                 device_registry,
                 client,
@@ -1427,7 +1424,7 @@ async def test_delete_all_credentials(
         DOMAIN,
         "delete_all_credentials",
         {
-            ATTR_ENTITY_ID: _lock_entity_id(
+            CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                 entity_registry,
                 device_registry,
                 client,
@@ -1503,7 +1500,7 @@ async def test_delete_user_rejects_oversize_user_id(
             DOMAIN,
             "delete_user",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1537,7 +1534,7 @@ async def test_mutation_supports_multi_target(
         DOMAIN,
         "delete_user",
         {
-            ATTR_ENTITY_ID: [
+            CommonServiceArgument.ENTITY_ID: [
                 _lock_entity_id(
                     entity_registry,
                     device_registry,
@@ -1605,7 +1602,7 @@ async def test_get_users_supports_multi_target(
     result = await hass.services.async_call(
         DOMAIN,
         "get_users",
-        {ATTR_ENTITY_ID: [entity_1, entity_2]},
+        {CommonServiceArgument.ENTITY_ID: [entity_1, entity_2]},
         blocking=True,
         return_response=True,
     )
@@ -1743,7 +1740,7 @@ async def test_server_error_wrapped_with_translation_key(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **extra_payload},
+            {CommonServiceArgument.ENTITY_ID: entity_id, **extra_payload},
             blocking=True,
             return_response=returns_response,
         )
@@ -1779,7 +1776,7 @@ async def test_delete_all_credentials_failure_wrapped(
             DOMAIN,
             "delete_all_credentials",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1831,7 +1828,7 @@ async def test_delete_all_credentials_partial_failure(
             DOMAIN,
             "delete_all_credentials",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1880,7 +1877,7 @@ async def test_delete_all_credentials_single_failure_unwrapped(
             DOMAIN,
             "delete_all_credentials",
             {
-                ATTR_ENTITY_ID: _lock_entity_id(
+                CommonServiceArgument.ENTITY_ID: _lock_entity_id(
                     entity_registry,
                     device_registry,
                     client,
@@ -1945,7 +1942,7 @@ async def test_service_access_control_not_supported(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {CommonServiceArgument.ENTITY_ID: entity_id, **service_data},
             blocking=True,
             return_response=returns_response,
         )
@@ -2007,7 +2004,7 @@ async def test_service_requires_admin(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {CommonServiceArgument.ENTITY_ID: entity_id, **service_data},
             blocking=True,
             return_response=returns_response,
             context=Context(user_id=hass_read_only_user.id),

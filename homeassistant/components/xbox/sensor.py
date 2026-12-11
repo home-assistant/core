@@ -16,7 +16,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import CONF_NAME, EntityCategory, UnitOfInformation
+from homeassistant.const import EntityCategory, UnitOfInformation
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -80,7 +80,9 @@ class XboxStorageDeviceSensorEntityDescription(
     value_fn: Callable[[StorageDevice], StateType]
 
 
-def now_playing_attributes(person: Person, title: Title | None) -> dict[str, Any]:
+def now_playing_attributes(
+    person: Person, title: Title | None, total_achievements: int | None
+) -> dict[str, Any]:
     """Attributes of the currently played title."""
     attributes: dict[str, Any] = {
         "short_description": None,
@@ -89,8 +91,10 @@ def now_playing_attributes(person: Person, title: Title | None) -> dict[str, Any
         "publisher": None,
         "release_date": None,
         "min_age": None,
-        "achievements": None,
-        "gamerscore": None,
+        "achievements_unlocked": None,
+        "achievements_total": None,
+        "gamerscore_current": None,
+        "gamerscore_total": None,
         "progress": None,
         "platform": None,
     }
@@ -141,14 +145,13 @@ def now_playing_attributes(person: Person, title: Title | None) -> dict[str, Any
     if (achievement := title.achievement) is not None:
         attributes.update(
             {
-                "achievements": (
-                    f"{achievement.current_achievements}"
-                    f" / {achievement.total_achievements}"
+                "achievements_unlocked": achievement.current_achievements,
+                "achievements_total": (
+                    total_achievements or achievement.total_achievements
                 ),
-                "gamerscore": (
-                    f"{achievement.current_gamerscore} / {achievement.total_gamerscore}"
-                ),
-                "progress": f"{int(achievement.progress_percentage)} %",
+                "gamerscore_current": achievement.current_gamerscore,
+                "gamerscore_total": achievement.total_gamerscore,
+                "progress": int(achievement.progress_percentage),
             }
         )
 
@@ -321,7 +324,6 @@ async def async_setup_entry(
                 ]
             )
             devices_added |= new_devices
-        devices_added &= set(consoles.data)
 
     config_entry.async_on_unload(consoles.async_add_listener(add_entities))
     add_entities()
@@ -364,7 +366,7 @@ class XboxStorageDeviceSensorEntity(
             f"{console.id}_{storage_device.storage_device_id}_{entity_description.key}"
         )
         self._attr_translation_placeholders = {
-            CONF_NAME: storage_device.storage_device_name
+            "name": storage_device.storage_device_name
         }
 
         self._attr_device_info = DeviceInfo(
@@ -389,6 +391,15 @@ class XboxStorageDeviceSensorEntity(
                 if d.storage_device_id == self._storage_device.storage_device_id
             ),
             None,
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the entity is available."""
+        return (
+            super().available
+            and self.coordinator.data.get(self._console.id) is not None
         )
 
     @property

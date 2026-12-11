@@ -2,7 +2,7 @@
 
 import astroid
 from pylint.testutils import UnittestLinter
-from pylint_home_assistant.checkers.flow_start_helpers import FlowStartHelpersChecker
+from pylint_homeassistant.checkers.flow_start_helpers import FlowStartHelpersChecker
 import pytest
 
 from . import assert_no_messages, walk_checker
@@ -39,7 +39,7 @@ result = await hass.config_entries.flow.async_init(
     DOMAIN, context={"source": config_entries.SOURCE_REAUTH}
 )
 """,
-            "tests.common",
+            "pytest_homeassistant.common",
             id="outside_integration_tests",
         ),
         pytest.param(

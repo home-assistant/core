@@ -6,6 +6,8 @@ from pyinsteon.constants import DeviceAction
 from pyinsteon.topics import DEVICE_LIST_CHANGED
 from pyinsteon.utils import publish_topic
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import insteon
 from homeassistant.components.insteon.api import async_load_api
@@ -30,9 +32,6 @@ from .const import MOCK_USER_INPUT_PLM
 from .mock_devices import MockDevices
 from .mock_setup import async_mock_setup
 
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
-
 
 async def test_get_config(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
@@ -56,6 +55,7 @@ async def test_get_config(
         assert result["engine_version"] == "unknown"
         assert result["firmware"] == 0x00
         assert result["buttons"] == {"1": "on_off_switch"}
+        assert result["controller_groups"] == [1]
 
 
 async def test_get_device_with_buttons(
@@ -80,6 +80,7 @@ async def test_get_device_with_buttons(
         result = msg["result"]
 
         assert result["address"] == "33.33.33"
+        assert result["controller_groups"] == list(range(1, 9))
         assert result["buttons"] == {
             "1": "dimmable_light_main",
             "2": "on_off_switch_b",

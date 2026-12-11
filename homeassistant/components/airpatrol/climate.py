@@ -10,14 +10,14 @@ from homeassistant.components.climate import (
     SWING_ON,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import AirPatrolConfigEntry
-from .coordinator import AirPatrolDataUpdateCoordinator
+from .coordinator import AirPatrolConfigEntry, AirPatrolDataUpdateCoordinator
 from .entity import AirPatrolEntity
 
 PARALLEL_UPDATES = 0
@@ -149,8 +149,8 @@ class AirPatrolClimate(AirPatrolEntity, ClimateEntity):
         """Set new target temperature."""
         params = self.params.copy()
 
-        if ATTR_TEMPERATURE in kwargs:
-            temp = kwargs[ATTR_TEMPERATURE]
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            temp = kwargs[ClimateServiceArgument.TEMPERATURE]
             params["PumpTemp"] = f"{temp:.3f}"
 
         await self._async_set_params(params)

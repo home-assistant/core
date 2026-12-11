@@ -8,31 +8,33 @@ from unittest.mock import AsyncMock, patch
 from aioonkyo import Code, Instruction, Kind, Zone, command, query, status
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.onkyo.coordinator import POWER_ON_QUERY_DELAY, Channel
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from . import DISCONNECT, receive_messages, setup_integration
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 ENTITY_ID = "switch.tx_nr7100_mute_front_left"
 
@@ -137,7 +139,7 @@ async def test_availability(hass: HomeAssistant, read_queue: asyncio.Queue) -> N
     ("action", "message"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             command.ChannelMuting(
                 front_left=command.ChannelMuting.Param.ON,
                 front_right=command.ChannelMuting.Param.ON,
@@ -145,7 +147,7 @@ async def test_availability(hass: HomeAssistant, read_queue: asyncio.Queue) -> N
             ),
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             command.ChannelMuting(
                 front_right=command.ChannelMuting.Param.ON,
                 center=command.ChannelMuting.Param.ON,
@@ -163,7 +165,7 @@ async def test_actions(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert writes[0] == message
@@ -213,8 +215,8 @@ async def test_update_entity(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 

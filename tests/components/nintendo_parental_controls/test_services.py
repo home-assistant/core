@@ -4,20 +4,18 @@ from datetime import time
 from typing import Any
 from unittest.mock import AsyncMock
 
+from pynintendoparental.enum import ExtraPlayingTimeStatus
 from pynintendoparental.exceptions import (
     BedtimeOutOfRangeError,
     ExtraPlayingTimeActiveError,
+    ExtraPlayingTimeRequestError,
     InvalidDeviceStateError,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.nintendo_parental_controls.const import (
-    ATTR_BEDTIME_END,
-    ATTR_BEDTIME_START,
-    ATTR_BONUS_TIME,
-    ATTR_DAY_OF_WEEK,
-    ATTR_MAX_PLAY_TIME,
     BEDTIME_ALARM_DISABLE,
     BEDTIME_ALARM_MAX,
     BEDTIME_ALARM_MIN,
@@ -26,17 +24,20 @@ from homeassistant.components.nintendo_parental_controls.const import (
     DOMAIN,
 )
 from homeassistant.components.nintendo_parental_controls.services import (
-    NintendoParentalServices,
+    NintendoParentalService,
+    NintendoParentalServiceArgument,
 )
-from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID, CONF_PIN
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, Context, HomeAssistant
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 from .const import PLAYER_ENTITY_ID
-
-from tests.common import MockConfigEntry, MockUser
 
 
 async def test_add_bonus_time(
@@ -54,78 +55,133 @@ async def test_add_bonus_time(
     assert device_entry
     await hass.services.async_call(
         DOMAIN,
-        NintendoParentalServices.ADD_BONUS_TIME,
+        NintendoParentalService.ADD_BONUS_TIME,
         {
-            ATTR_DEVICE_ID: device_entry.id,
-            ATTR_BONUS_TIME: 15,
+            CommonServiceArgument.DEVICE_ID: device_entry.id,
+            NintendoParentalServiceArgument.BONUS_TIME: 15,
         },
         blocking=True,
     )
     assert len(mock_nintendo_device.add_extra_time.mock_calls) == 1
 
 
+@pytest.mark.usefixtures("mock_nintendo_client")
+async def test_add_bonus_time_refused(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_device: AsyncMock,
+) -> None:
+    """Test add bonus time raises when Nintendo refuses the request."""
+    mock_nintendo_device.add_extra_time.side_effect = ExtraPlayingTimeRequestError(
+        ExtraPlayingTimeStatus.OVERTIME_ERROR, {}
+    )
+    await setup_integration(hass, mock_config_entry)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "testdevid"), mock_config_entry.entry_id
+    )
+    assert device_entry
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            NintendoParentalService.ADD_BONUS_TIME,
+            {
+                CommonServiceArgument.DEVICE_ID: device_entry.id,
+                NintendoParentalServiceArgument.BONUS_TIME: 15,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "add_bonus_time_failed"
+    assert err.value.translation_placeholders == {"status": "OVERTIME_ERROR"}
+
+
 @pytest.mark.parametrize(
     ("service", "payload", "return_response", "exception_domain", "exception_key"),
     [
         (
-            NintendoParentalServices.ADD_BONUS_TIME,
-            {ATTR_DEVICE_ID: "invalid_device", ATTR_BONUS_TIME: 15},
+            NintendoParentalService.ADD_BONUS_TIME,
+            {
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
+                NintendoParentalServiceArgument.BONUS_TIME: 15,
+            },
             False,
             HOMEASSISTANT_DOMAIN,
             "service_device_not_found",
         ),
         (
-            NintendoParentalServices.UPDATE_PIN_CODE,
-            {ATTR_DEVICE_ID: "invalid_device", CONF_PIN: "1234"},
+            NintendoParentalService.UPDATE_PIN_CODE,
+            {
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
+                NintendoParentalServiceArgument.PIN: "1234",
+            },
             False,
             HOMEASSISTANT_DOMAIN,
             "service_device_not_found",
         ),
         (
-            NintendoParentalServices.UPDATE_PIN_CODE,
-            {ATTR_DEVICE_ID: "invalid_device", CONF_PIN: "123"},
+            NintendoParentalService.UPDATE_PIN_CODE,
+            {
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
+                NintendoParentalServiceArgument.PIN: "123",
+            },
             False,
             DOMAIN,
             "invalid_pin_length",
         ),
         (
-            NintendoParentalServices.UPDATE_PIN_CODE,
-            {ATTR_DEVICE_ID: "invalid_device", CONF_PIN: "123456789"},
+            NintendoParentalService.UPDATE_PIN_CODE,
+            {
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
+                NintendoParentalServiceArgument.PIN: "123456789",
+            },
             False,
             DOMAIN,
             "invalid_pin_length",
         ),
         (
-            NintendoParentalServices.UPDATE_PIN_CODE,
-            {ATTR_DEVICE_ID: "invalid_device", CONF_PIN: "0000"},
+            NintendoParentalService.UPDATE_PIN_CODE,
+            {
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
+                NintendoParentalServiceArgument.PIN: "0000",
+            },
             False,
             HOMEASSISTANT_DOMAIN,
             "service_device_not_found",
         ),
         (
-            NintendoParentalServices.UPDATE_PIN_CODE,
-            {ATTR_DEVICE_ID: "invalid_device", CONF_PIN: "abc"},
+            NintendoParentalService.UPDATE_PIN_CODE,
+            {
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
+                NintendoParentalServiceArgument.PIN: "abc",
+            },
             False,
             DOMAIN,
             "invalid_pin_length",
         ),
         (
-            NintendoParentalServices.DEVICE_USAGE_REPORT,
-            {ATTR_DEVICE_ID: "invalid_device"},
+            NintendoParentalService.DEVICE_USAGE_REPORT,
+            {CommonServiceArgument.DEVICE_ID: "invalid_device"},
             True,
             HOMEASSISTANT_DOMAIN,
             "service_device_not_found",
         ),
         (
-            NintendoParentalServices.PLAYER_USAGE_REPORT,
-            {ATTR_DEVICE_ID: "invalid_device", ATTR_ENTITY_ID: PLAYER_ENTITY_ID},
+            NintendoParentalService.PLAYER_USAGE_REPORT,
+            {
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
+                CommonServiceArgument.ENTITY_ID: PLAYER_ENTITY_ID,
+            },
             True,
             HOMEASSISTANT_DOMAIN,
             "service_device_not_found",
         ),
         (
-            NintendoParentalServices.UPDATE_DAILY_RESTRICTIONS,
-            {ATTR_DEVICE_ID: "invalid_device", ATTR_DAY_OF_WEEK: "monday"},
+            NintendoParentalService.UPDATE_DAILY_RESTRICTIONS,
+            {
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
+                NintendoParentalServiceArgument.DAY_OF_WEEK: "monday",
+            },
             False,
             HOMEASSISTANT_DOMAIN,
             "service_device_not_found",
@@ -136,7 +192,7 @@ async def test_service_no_device_exceptions(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_nintendo_client: AsyncMock,
-    service: NintendoParentalServices,
+    service: NintendoParentalService,
     payload: dict[str, Any],
     return_response: bool,
     exception_domain: str,
@@ -156,11 +212,15 @@ async def test_service_no_device_exceptions(
     ("service", "payload", "exception_key"),
     [
         (
-            NintendoParentalServices.ADD_BONUS_TIME,
-            {ATTR_BONUS_TIME: 15},
+            NintendoParentalService.ADD_BONUS_TIME,
+            {NintendoParentalServiceArgument.BONUS_TIME: 15},
             "invalid_device",
         ),
-        (NintendoParentalServices.UPDATE_PIN_CODE, {CONF_PIN: 1234}, "invalid_device"),
+        (
+            NintendoParentalService.UPDATE_PIN_CODE,
+            {NintendoParentalServiceArgument.PIN: 1234},
+            "invalid_device",
+        ),
     ],
 )
 async def test_service_invalid_device_exceptions(
@@ -168,7 +228,7 @@ async def test_service_invalid_device_exceptions(
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
     mock_nintendo_client: AsyncMock,
-    service: NintendoParentalServices,
+    service: NintendoParentalService,
     payload: dict[str, Any],
     exception_key: str,
 ) -> None:
@@ -185,7 +245,7 @@ async def test_service_invalid_device_exceptions(
             service,
             {
                 **payload,
-                ATTR_DEVICE_ID: device_entry.id,
+                CommonServiceArgument.DEVICE_ID: device_entry.id,
             },
             blocking=True,
         )
@@ -208,10 +268,10 @@ async def test_update_pin_code(
     assert device_entry
     await hass.services.async_call(
         DOMAIN,
-        NintendoParentalServices.UPDATE_PIN_CODE,
+        NintendoParentalService.UPDATE_PIN_CODE,
         {
-            ATTR_DEVICE_ID: device_entry.id,
-            CONF_PIN: "1234",
+            CommonServiceArgument.DEVICE_ID: device_entry.id,
+            NintendoParentalServiceArgument.PIN: "1234",
         },
         blocking=True,
     )
@@ -222,18 +282,18 @@ async def test_update_pin_code(
     ("service", "payload", "func"),
     [
         (
-            NintendoParentalServices.UPDATE_PIN_CODE,
+            NintendoParentalService.UPDATE_PIN_CODE,
             {
-                CONF_PIN: "1234",
+                NintendoParentalServiceArgument.PIN: "1234",
             },
             "set_new_pin",
         ),
         (
-            NintendoParentalServices.UPDATE_DAILY_RESTRICTIONS,
+            NintendoParentalService.UPDATE_DAILY_RESTRICTIONS,
             {
-                ATTR_DAY_OF_WEEK: "monday",
-                ATTR_BEDTIME_START: "20:00",
-                ATTR_BEDTIME_END: "22:00",
+                NintendoParentalServiceArgument.DAY_OF_WEEK: "monday",
+                NintendoParentalServiceArgument.BEDTIME_START: "20:00",
+                NintendoParentalServiceArgument.BEDTIME_END: "22:00",
             },
             "set_daily_restrictions",
         ),
@@ -246,7 +306,7 @@ async def test_service_requires_admin(
     mock_config_entry: MockConfigEntry,
     mock_nintendo_client: AsyncMock,
     mock_nintendo_device: AsyncMock,
-    service: NintendoParentalServices,
+    service: NintendoParentalService,
     payload: dict[str, Any],
     func: str,
 ) -> None:
@@ -260,7 +320,7 @@ async def test_service_requires_admin(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {**payload, ATTR_DEVICE_ID: device_entry.id},
+            {**payload, CommonServiceArgument.DEVICE_ID: device_entry.id},
             blocking=True,
             context=Context(user_id=hass_read_only_user.id),
         )
@@ -286,8 +346,11 @@ async def test_get_player_application_report(
     assert player_entity
     response = await hass.services.async_call(
         DOMAIN,
-        NintendoParentalServices.PLAYER_USAGE_REPORT,
-        {ATTR_DEVICE_ID: device_entry.id, ATTR_ENTITY_ID: PLAYER_ENTITY_ID},
+        NintendoParentalService.PLAYER_USAGE_REPORT,
+        {
+            CommonServiceArgument.DEVICE_ID: device_entry.id,
+            CommonServiceArgument.ENTITY_ID: PLAYER_ENTITY_ID,
+        },
         blocking=True,
         return_response=True,
     )
@@ -313,9 +376,9 @@ async def test_get_device_application_report(
     assert player_entity
     response = await hass.services.async_call(
         DOMAIN,
-        NintendoParentalServices.DEVICE_USAGE_REPORT,
+        NintendoParentalService.DEVICE_USAGE_REPORT,
         {
-            ATTR_DEVICE_ID: device_entry.id,
+            CommonServiceArgument.DEVICE_ID: device_entry.id,
         },
         blocking=True,
         return_response=True,
@@ -327,15 +390,17 @@ async def test_get_device_application_report(
     ("service", "payload", "return_response", "exception_domain", "exception_key"),
     [
         (
-            NintendoParentalServices.PLAYER_USAGE_REPORT,
-            {ATTR_ENTITY_ID: "sensor.not_found"},
+            NintendoParentalService.PLAYER_USAGE_REPORT,
+            {CommonServiceArgument.ENTITY_ID: "sensor.not_found"},
             True,
             DOMAIN,
             "invalid_entity",
         ),
         (
-            NintendoParentalServices.PLAYER_USAGE_REPORT,
-            {ATTR_ENTITY_ID: "sensor.home_assistant_test_screen_time_remaining"},
+            NintendoParentalService.PLAYER_USAGE_REPORT,
+            {
+                CommonServiceArgument.ENTITY_ID: "sensor.home_assistant_test_screen_time_remaining"
+            },
             True,
             DOMAIN,
             "invalid_player",
@@ -347,7 +412,7 @@ async def test_player_service_failures(
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
     mock_nintendo_client: AsyncMock,
-    service: NintendoParentalServices,
+    service: NintendoParentalService,
     payload: dict[str, Any],
     return_response: bool,
     exception_domain: str,
@@ -363,7 +428,7 @@ async def test_player_service_failures(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_DEVICE_ID: device_entry.id, **payload},
+            {CommonServiceArgument.DEVICE_ID: device_entry.id, **payload},
             blocking=True,
             return_response=return_response,
         )
@@ -386,13 +451,13 @@ async def test_update_daily_restrictions(
     assert device_entry
     await hass.services.async_call(
         DOMAIN,
-        NintendoParentalServices.UPDATE_DAILY_RESTRICTIONS,
+        NintendoParentalService.UPDATE_DAILY_RESTRICTIONS,
         {
-            ATTR_DEVICE_ID: device_entry.id,
-            ATTR_DAY_OF_WEEK: "monday",
-            ATTR_BEDTIME_START: time(21, 0, 0),
-            ATTR_BEDTIME_END: time(9, 0, 0),
-            ATTR_MAX_PLAY_TIME: 360,
+            CommonServiceArgument.DEVICE_ID: device_entry.id,
+            NintendoParentalServiceArgument.DAY_OF_WEEK: "monday",
+            NintendoParentalServiceArgument.BEDTIME_START: time(21, 0, 0),
+            NintendoParentalServiceArgument.BEDTIME_END: time(9, 0, 0),
+            NintendoParentalServiceArgument.MAX_PLAY_TIME: 360,
         },
         blocking=True,
     )
@@ -456,11 +521,11 @@ async def test_update_daily_restrictions_exceptions(
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             DOMAIN,
-            NintendoParentalServices.UPDATE_DAILY_RESTRICTIONS,
+            NintendoParentalService.UPDATE_DAILY_RESTRICTIONS,
             {
-                ATTR_DEVICE_ID: device_entry.id,
-                ATTR_DAY_OF_WEEK: "monday",
-                ATTR_MAX_PLAY_TIME: 360,
+                CommonServiceArgument.DEVICE_ID: device_entry.id,
+                NintendoParentalServiceArgument.DAY_OF_WEEK: "monday",
+                NintendoParentalServiceArgument.MAX_PLAY_TIME: 360,
             },
             blocking=True,
         )

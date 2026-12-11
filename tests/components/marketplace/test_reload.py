@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.marketplace.base import MarketplaceManager
 from homeassistant.components.marketplace.const import DOMAIN
@@ -30,9 +32,6 @@ from homeassistant.util import dt as dt_util
 
 from . import get_marketplace
 from .const import REPOSITORY_INTEGRATION_ID, REPOSITORY_PLUGIN_ID
-
-from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.typing import WebSocketGenerator
 
 CUSTOM_REPOSITORY = "hacs-test-org/integration-basic-custom"
 # An update of code this run already runs, it waits for a restart
@@ -285,6 +284,7 @@ async def test_removed_repository_repair_reads_as_a_sentence(
         DOMAIN, f"removed_{REPOSITORY_INTEGRATION_ID}"
     )
     assert issue is not None
+    assert issue.config_entry_id == marketplace.configuration.config_entry.entry_id
     assert issue.translation_key == translation_key
     assert (
         issue.translation_placeholders
@@ -362,6 +362,7 @@ async def test_restart_repair_follows_a_new_repository_id(
 ) -> None:
     """Test the repair a reload reads the pending restart from moves along."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
     with patch(KNOWN_TO_THE_LOADER):
         await repository.async_install_repository()
     old_issue = f"restart_required_{REPOSITORY_INTEGRATION_ID}_{repository.ref}"
@@ -370,9 +371,11 @@ async def test_restart_repair_follows_a_new_repository_id(
     marketplace.async_set_repository_id(repository, "999999")
 
     assert issue_registry.async_get_issue(DOMAIN, old_issue) is None
-    assert issue_registry.async_get_issue(
+    issue = issue_registry.async_get_issue(
         DOMAIN, f"restart_required_999999_{repository.ref}"
     )
+    assert issue is not None
+    assert issue.translation_key == "restart_required_update"
 
 
 @pytest.mark.parametrize(

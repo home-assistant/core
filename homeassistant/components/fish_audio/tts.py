@@ -1,10 +1,12 @@
 """TTS platform for the Fish Audio integration."""
 
 from collections.abc import AsyncGenerator
+from enum import StrEnum
 import logging
 from typing import Any, override
 
 from fishaudio.exceptions import APIError, RateLimitError, WebSocketError
+from fishaudio.types import LatencyMode
 
 from homeassistant.components.tts import (
     TextToSpeechEntity,
@@ -18,7 +20,6 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import FishAudioConfigEntry
 from .const import (
     CONF_BACKEND,
     CONF_LATENCY,
@@ -31,9 +32,19 @@ from .const import (
     TTS_SUPPORTED_LANGUAGES,
 )
 from .error import UnexpectedError
+from .types import FishAudioConfigEntry
 
 PARALLEL_UPDATES = 1
 _LOGGER = logging.getLogger(__name__)
+
+
+class FishAudioTextToSpeechOption(StrEnum):
+    """Store keys for the Fish Audio text-to-speech options."""
+
+    BACKEND = "backend"
+    LATENCY = "latency"
+    SPEED = "speed"
+    VOICE_ID = "voice_id"
 
 
 async def async_setup_entry(
@@ -60,7 +71,12 @@ class FishAudioTTSEntity(TextToSpeechEntity):
     """Fish Audio TTS entity."""
 
     _attr_has_entity_name = True
-    _attr_supported_options = [CONF_VOICE_ID, CONF_BACKEND, CONF_LATENCY, CONF_SPEED]
+    _attr_supported_options = [
+        FishAudioTextToSpeechOption.VOICE_ID,
+        FishAudioTextToSpeechOption.BACKEND,
+        FishAudioTextToSpeechOption.LATENCY,
+        FishAudioTextToSpeechOption.SPEED,
+    ]
 
     def __init__(self, entry: FishAudioConfigEntry, sub_entry: ConfigSubentry) -> None:
         """Initialize the TTS entity."""
@@ -69,7 +85,9 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         self._attr_unique_id = sub_entry.subentry_id
         # Configured speed must be a default option so it is part of the TTS cache key.
         self._attr_default_options = {
-            CONF_SPEED: sub_entry.data.get(CONF_SPEED, DEFAULT_SPEED)
+            FishAudioTextToSpeechOption.SPEED: sub_entry.data.get(
+                CONF_SPEED, DEFAULT_SPEED
+            )
         }
         title = sub_entry.title
         backend = sub_entry.data[CONF_BACKEND]
@@ -95,14 +113,22 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         """Return a list of supported languages."""
         return TTS_SUPPORTED_LANGUAGES
 
-    def _get_options(self, options: dict[str, Any]) -> tuple[str, str, str, float]:
-        voice_id = options.get(CONF_VOICE_ID, self.sub_entry.data.get(CONF_VOICE_ID))
-        backend = options.get(CONF_BACKEND, self.sub_entry.data.get(CONF_BACKEND))
-        latency = options.get(
-            CONF_LATENCY, self.sub_entry.data.get(CONF_LATENCY, "balanced")
+    def _get_options(
+        self, options: dict[str, Any]
+    ) -> tuple[str, str, LatencyMode, float]:
+        voice_id = options.get(
+            FishAudioTextToSpeechOption.VOICE_ID, self.sub_entry.data.get(CONF_VOICE_ID)
+        )
+        backend = options.get(
+            FishAudioTextToSpeechOption.BACKEND, self.sub_entry.data.get(CONF_BACKEND)
+        )
+        latency: LatencyMode = options.get(
+            FishAudioTextToSpeechOption.LATENCY,
+            self.sub_entry.data.get(CONF_LATENCY, "balanced"),
         )
         speed = options.get(
-            CONF_SPEED, self.sub_entry.data.get(CONF_SPEED, DEFAULT_SPEED)
+            FishAudioTextToSpeechOption.SPEED,
+            self.sub_entry.data.get(CONF_SPEED, DEFAULT_SPEED),
         )
 
         if voice_id is None:

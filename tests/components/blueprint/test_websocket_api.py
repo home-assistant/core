@@ -6,16 +6,15 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockUser
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import WebSocketGenerator
 import yaml
 
 from homeassistant.components.blueprint import DOMAIN
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml import UndefinedSubstitution, parse_yaml
-
-from tests.common import MockUser
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import WebSocketGenerator
 
 
 @pytest.fixture
@@ -287,7 +286,6 @@ async def test_save_blueprint(
             "      selector:\n"
             "        number:\n"
             "          mode: box\n"
-            "          step: 1.0\n"
             "  source_url: https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml\n"
             "triggers:\n"
             "  trigger: event\n"
@@ -310,7 +308,6 @@ async def test_save_blueprint(
             "      selector:\n"
             "        number:\n"
             "          mode: box\n"
-            "          step: 1.0\n"
             "  source_url: https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml\n"
             "triggers:\n"
             "  trigger: event\n"
@@ -353,7 +350,14 @@ async def test_save_existing_file_override(
     """Test saving blueprints."""
 
     client = await hass_ws_client(hass)
-    with patch("pathlib.Path.write_text") as write_mock:
+    with (
+        patch("pathlib.Path.write_text") as write_mock,
+        patch(
+            "homeassistant.config.load_yaml_config_file",
+            autospec=True,
+            return_value={},
+        ) as load_config_mock,
+    ):
         await client.send_json_auto_id(
             {
                 "type": "blueprint/save",
@@ -366,6 +370,10 @@ async def test_save_existing_file_override(
         )
 
         msg = await client.receive_json()
+        # The override reloads the automations in a background task
+        await hass.async_block_till_done()
+
+    load_config_mock.assert_called_once()
 
     assert msg["success"]
     assert msg["result"] == {"overrides_existing": True}
@@ -374,7 +382,6 @@ async def test_save_existing_file_override(
             "name": "name",
             "domain": "automation",
             "source_url": "https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/test_event_service.yaml",
-            "input": {},
         }
     }
 

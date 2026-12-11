@@ -1,40 +1,34 @@
 """Support to select an option from a list."""
 
 from dataclasses import dataclass
+from functools import partial
 import logging
 from typing import Any, cast, override
 
 import probatio
 
-from homeassistant.components.select import (  # noqa: F401
-    ATTR_OPTION,
-    ATTR_OPTIONS,
-    SERVICE_SELECT_FIRST,
-    SERVICE_SELECT_LAST,
-    SERVICE_SELECT_NEXT,
-    SERVICE_SELECT_OPTION,
-    SERVICE_SELECT_PREVIOUS,
-)
-from homeassistant.const import (  # noqa: F401
-    ATTR_EDITABLE,
-    CONF_ICON,
-    CONF_ID,
-    CONF_NAME,
-    CONF_OPTIONS,
-    SERVICE_RELOAD,
-)
+from homeassistant.components.select import SelectEntityCapabilityAttribute
+from homeassistant.const import CONF_ICON, CONF_ID, CONF_NAME, CONF_OPTIONS
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
 
-from .const import (  # noqa: F401
+from .const import (
+    _DEPRECATED_SERVICE_SET_OPTIONS as _DEPRECATED_SERVICE_SET_OPTIONS,
     CONF_INITIAL,
     DATA_INPUT_SELECT,
     DOMAIN,
-    SERVICE_SET_OPTIONS,
+    InputSelectService,
+    InputSelectServiceArgument,
 )
 from .entity import InputSelect
 from .services import async_setup_services
@@ -44,6 +38,50 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
 STORAGE_VERSION_MINOR = 2
+
+_DEPRECATED_ATTR_OPTION = DeprecatedConstantEnum(
+    InputSelectServiceArgument.OPTION, "2028.2.0"
+)
+_DEPRECATED_ATTR_OPTIONS = DeprecatedConstant(
+    SelectEntityCapabilityAttribute.OPTIONS,
+    "SelectEntityCapabilityAttribute.OPTIONS or InputSelectServiceArgument.OPTIONS",
+    "2028.2.0",
+)
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(
+    InputSelectService.RELOAD, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SELECT_FIRST = DeprecatedConstantEnum(
+    InputSelectService.SELECT_FIRST, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SELECT_LAST = DeprecatedConstantEnum(
+    InputSelectService.SELECT_LAST, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SELECT_NEXT = DeprecatedConstantEnum(
+    InputSelectService.SELECT_NEXT, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SELECT_OPTION = DeprecatedConstantEnum(
+    InputSelectService.SELECT_OPTION, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SELECT_PREVIOUS = DeprecatedConstantEnum(
+    InputSelectService.SELECT_PREVIOUS, "2028.2.0"
+)
+
+__all__ = [
+    "ATTR_OPTION",
+    "ATTR_OPTIONS",
+    "DOMAIN",
+    "SERVICE_RELOAD",
+    "SERVICE_SELECT_FIRST",
+    "SERVICE_SELECT_LAST",
+    "SERVICE_SELECT_NEXT",
+    "SERVICE_SELECT_OPTION",
+    "SERVICE_SELECT_PREVIOUS",
+    "SERVICE_SET_OPTIONS",
+    "STORAGE_FIELDS",
+    "InputSelect",
+    "InputSelectService",
+    "InputSelectServiceArgument",
+]
 
 
 def _unique(options: Any) -> Any:
@@ -123,8 +161,8 @@ class InputSelectStore(Store):
         if old_major_version == 1:
             if old_minor_version < 2:
                 for item in old_data["items"]:
-                    options = item[ATTR_OPTIONS]
-                    item[ATTR_OPTIONS] = _remove_duplicates(
+                    options = item[CONF_OPTIONS]
+                    item[CONF_OPTIONS] = _remove_duplicates(
                         options, item.get(CONF_NAME)
                     )
         return old_data
@@ -201,3 +239,9 @@ class InputSelectStorageCollection(collection.DictStorageCollection):
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
         return {CONF_ID: item[CONF_ID]} | update_data
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

@@ -7,6 +7,7 @@ import time
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 from PyViCare.PyViCareDeviceConfig import PyViCareDeviceConfig
 from PyViCare.PyViCareService import ViCareDeviceAccessor, readFeature
 
@@ -20,8 +21,6 @@ from homeassistant.setup import async_setup_component
 
 from . import MODULE, setup_integration
 
-from tests.common import MockConfigEntry, load_json_object_fixture
-
 
 @dataclass
 class Fixture:
@@ -32,6 +31,7 @@ class Fixture:
     # Opt-in shared gateway serial; defaults to a per-fixture gateway when unset.
     gateway_id: str | None = None
     online: bool = True
+    device_id: str | None = None
 
 
 class MockPyViCare:
@@ -46,7 +46,7 @@ class MockPyViCare:
         self.services: dict[str, MockViCareService] = {}
         for idx, fixture in enumerate(fixtures):
             gateway_id = fixture.gateway_id or f"gateway{idx}"
-            device_id = f"deviceId{idx}"
+            device_id = fixture.device_id or f"deviceId{idx}"
             service = self.services.setdefault(
                 gateway_id, MockViCareService(fixture.roles)
             )
@@ -57,6 +57,8 @@ class MockPyViCare:
                     service,
                     "Vitovalor"
                     if fixture.data_file.endswith("VitoValor.json")
+                    else "Vitoligno300C"
+                    if fixture.data_file.endswith("Vitoligno300C.json")
                     else f"model{idx}",
                     "Online" if fixture.online else "Offline",
                     roles=list(fixture.roles),
@@ -199,5 +201,5 @@ async def mock_vicare_room_sensors(
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
-    with patch(f"{MODULE}.async_setup_entry", return_value=True) as mock_setup_entry:
+    with patch(f"{MODULE}.async_setup_entry", return_value=None) as mock_setup_entry:
         yield mock_setup_entry
