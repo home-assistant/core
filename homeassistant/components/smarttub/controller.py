@@ -111,14 +111,12 @@ class SmartTubController:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="auth_failed"
             ) from err
-        except (APIError, TimeoutError) as err:
+        except (APIError, TimeoutError, client_exceptions.ClientError) as err:
             failed_polls = self._failed_polls.get(spa.id, 0) + 1
             self._failed_polls[spa.id] = failed_polls
             previous = self._last_data.get(spa.id)
             if previous is None or failed_polls > MAX_STALE_POLLS:
-                if isinstance(err, APIError):
-                    raise UpdateFailed(err) from err
-                raise
+                raise UpdateFailed(err) from err
             _LOGGER.debug(
                 "Poll for %s failed (%d in a row), keeping last data: %r",
                 get_spa_name(spa),

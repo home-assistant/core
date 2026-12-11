@@ -1,7 +1,5 @@
 """Conftest for the KNX integration."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Generator, Iterator
 import contextlib
