@@ -701,6 +701,97 @@ async def test_new_container_callback(
     ) > len(entities)
 
 
+async def test_container_departs_and_returns(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a container that is gone for a poll keeps its entities when it returns."""
+    await setup_integration(hass, mock_config_entry)
+    entity_count = len(
+        er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
+    )
+    containers = mock_portainer_client.get_containers.return_value
+
+    # The container is stopped and removed, like `docker run --rm`
+    mock_portainer_client.get_containers.return_value = [
+        container
+        for container in containers
+        if "/focused_einstein" not in container.names
+    ]
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("sensor.focused_einstein_cpu_usage_total"))
+    assert state.state == STATE_UNAVAILABLE
+
+    # The container is created again under the same name
+    mock_portainer_client.get_containers.return_value = containers
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "does not generate unique IDs" not in caplog.text
+    assert (state := hass.states.get("sensor.focused_einstein_cpu_usage_total"))
+    assert state.state != STATE_UNAVAILABLE
+    assert (
+        len(
+            er.async_entries_for_config_entry(
+                entity_registry, mock_config_entry.entry_id
+            )
+        )
+        == entity_count
+    )
+
+
+async def test_removed_container_device_returns(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a container is added again after its stale device was removed."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_integration(hass, mock_config_entry)
+    containers = mock_portainer_client.get_containers.return_value
+
+    mock_portainer_client.get_containers.return_value = [
+        container
+        for container in containers
+        if "/focused_einstein" not in container.names
+    ]
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{mock_config_entry.entry_id}_1_focused_einstein"),
+        mock_config_entry.entry_id,
+    )
+    assert device_entry is not None
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device_entry.id)
+    assert response["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.focused_einstein_cpu_usage_total") is None
+
+    mock_portainer_client.get_containers.return_value = containers
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("sensor.focused_einstein_cpu_usage_total"))
+    assert state.state != STATE_UNAVAILABLE
+    assert entity_registry.async_get("sensor.focused_einstein_cpu_usage_total")
+
+
 async def test_swarm_stacks_fetched_by_swarm_id(
     hass: HomeAssistant,
     mock_portainer_client: AsyncMock,
