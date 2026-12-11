@@ -448,9 +448,14 @@ class SynologyDSMFlowHandler(ConfigFlow, domain=DOMAIN):
         return await self.async_validate_input_create_entry(user_input, step_id=step)
 
     async def async_step_2sa(
-        self, user_input: dict[str, Any], errors: dict[str, str] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
+        errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Enter 2SA code to anthenticate."""
+        if user_input is None:
+            # The form is shown again, the credentials are already saved
+            user_input = {}
         if not self.saved_user_input:
             self.saved_user_input = user_input
 
