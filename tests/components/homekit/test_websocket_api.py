@@ -5384,6 +5384,30 @@ async def test_rules_not_saved_when_their_preview_changed(
     assert (await ws_client.overview())["rules"] == Rules().as_dict()
 
 
+async def test_rules_not_saved_when_others_were_previewed(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test saving rules is refused with the token of other rules that show the same."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    # Neither shares anything here, so both previews show the same
+    preview = await ws_client.command(
+        type="homekit/rules/preview",
+        rules=Rules(domains=frozenset({"fan"})).as_dict(),
+    )
+
+    assert (
+        await ws_client.error(
+            type="homekit/rules/update",
+            rules=Rules(domains=frozenset({"vacuum"})).as_dict(),
+            unmatched="remove",
+            preview=preview["token"],
+        )
+        == "preview_outdated"
+    )
+    assert (await ws_client.overview())["rules"] == Rules().as_dict()
+
+
 async def test_management_not_switched_when_its_preview_changed(
     hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
 ) -> None:
