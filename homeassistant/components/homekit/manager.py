@@ -686,13 +686,12 @@ class AppleHomeManager:
             self.data.entity_config[entity_id] = config
         else:
             self.data.entity_config.pop(entity_id, None)
-        # The options saved here are the ones it uses, also on a bridge from
-        # before that had its own
+        # These options replace the ones an older bridge had for the entity
         for overrides in self.data.entity_config_overrides.values():
             overrides.pop(entity_id, None)
         self._store.async_schedule_save()
         await self.async_push_entity_config()
-        # Show as comes from the options
+        # The page shows Show as from these options
         self.async_notify()
 
     async def async_push_entity_config(self) -> None:
