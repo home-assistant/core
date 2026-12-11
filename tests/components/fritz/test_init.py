@@ -121,7 +121,7 @@ async def test_setup_auth_fail(hass: HomeAssistant, error) -> None:
     [*FRITZ_SETUP_EXCEPTIONS, ReadTimeout],
 )
 async def test_setup_fail(hass: HomeAssistant, error) -> None:
-    """Test starting a flow by user with an already configured device."""
+    """Test setup is retried when connecting to the device fails."""
 
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
