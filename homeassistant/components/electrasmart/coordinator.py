@@ -509,20 +509,24 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         """Return the mode an AC resumes to, for the entities to store.
 
         The device carries the mode of the snapshot it was built from, and the
-        mode the account confirmed is the newer answer only while the state the
-        API serves has not caught up with a write that went out since that
-        snapshot was read. Once it has, the mode the device reports is the one
-        the AC is in - whatever an earlier write of ours left, which is what a
-        mark of its own does not say. A device the cloud reports no mode for,
-        which is an off and idle unit, has the account's either way.
+        account carries the one its last accepted write confirmed. The library
+        orders the two: it answers the account's mode only when a write confirmed
+        it after the moment the snapshot was read, so what it returns is the
+        newer of them rather than whichever the caller happens to hold.
+
+        A device the cloud reports no mode for - an off and idle unit - has the
+        account's whatever the moment, because the read reported none to weigh.
         """
         mode = device.get_last_mode()
-        if mode is None or (
-            device.mac in self._unreconciled_macs
-            and not self.api.state_is_settled(device, since=self._read_at)
-        ):
-            return self._entry_state.registry.last_confirmed_mode(device.id) or mode
-        return mode
+        if mode is None:
+            return self._entry_state.registry.last_confirmed_mode(device.id)
+
+        return (
+            self._entry_state.registry.last_confirmed_mode(
+                device.id, since=self._read_at
+            )
+            or mode
+        )
 
     def async_reconcile_after_a_write(self, mac: str) -> None:
         """Read an AC back once a write of another coordinator has landed.

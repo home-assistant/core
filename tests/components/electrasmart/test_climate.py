@@ -4500,31 +4500,27 @@ async def test_the_state_of_an_account_goes_when_the_entry_that_took_it_goes(
     assert api_cls_third.call_args.kwargs["writes"] is not registry
 
 
-async def test_a_snapshot_that_caught_up_keeps_the_mode_the_device_reports(
+async def test_a_mode_confirmed_after_the_snapshot_is_the_one_stored(
     hass: HomeAssistant,
     mock_api: Mock,
     mock_device: Mock,
     config_entry: MockConfigEntry,
 ) -> None:
-    """A mode the account confirmed is not stored over one the device reports.
+    """The account's mode is stored over the snapshot's when it is the newer one.
 
-    A mark says a write may have gone out since the snapshot was read, not that
-    one landed: where the state the API serves has caught up, the mode the
-    device reports is the one the AC is in, and an earlier write of ours is the
-    older answer rather than the newer one.
+    A write of ours accepted after the devices were read leaves a mode that read
+    cannot carry, and the library is what says so: it answers the account's mode
+    only when a write confirmed it after that moment, so the caller stores the
+    newer of the two rather than weighing them itself.
     """
     mock_device.current_mode = None
     mock_device.get_last_mode = Mock(return_value=OperationMode.MODE_COOL)
     mock_device.get_shabat_mode = Mock(return_value=None)
-    # The state the API serves has not caught up with a write when the devices
-    # are fetched, so the snapshot is marked as possibly predating one.
-    mock_api.state_is_settled = Mock(return_value=False)
     api_cls = await _async_setup_climate(hass, config_entry, mock_api)
     registry = api_cls.call_args.kwargs["writes"]
-    # A write of ours was accepted, and the API has caught up by the time the
-    # entity stores the mode.
+    # A write of ours was accepted after the devices were read, so the account
+    # holds a mode the snapshot cannot carry.
     registry.remember_confirmed_mode(mock_device.id, OperationMode.MODE_HEAT)
-    mock_api.state_is_settled = Mock(return_value=True)
 
     with (
         patch(
@@ -4540,7 +4536,7 @@ async def test_a_snapshot_that_caught_up_keeps_the_mode_the_device_reports(
         )
         await hass.async_block_till_done()
 
-    assert mock_device.current_mode is OperationMode.MODE_COOL
+    assert mock_device.current_mode is OperationMode.MODE_HEAT
 
 
 @pytest.mark.usefixtures("temperature", "freezer")
