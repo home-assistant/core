@@ -28,7 +28,7 @@ from homeassistant.components.alexa_devices.coordinator import SCAN_INTERVAL
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
     TodoItemStatus,
-    TodoServices,
+    TodoService,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
@@ -165,7 +165,7 @@ async def test_add_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TargetKey.ENTITY_ID: entity_id, "item": "New Task"},
         blocking=True,
     )
@@ -218,7 +218,7 @@ async def test_concurrent_writes_keep_the_newest_answer(
         *[
             hass.services.async_call(
                 TODO_DOMAIN,
-                TodoServices.ADD_ITEM,
+                TodoService.ADD_ITEM,
                 {TargetKey.ENTITY_ID: entity_id, "item": item},
                 blocking=True,
             )
@@ -270,7 +270,7 @@ async def test_pushed_event_survives_a_refresh(
     write = asyncio.create_task(
         hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TargetKey.ENTITY_ID: entity_id, "item": "Written task"},
             blocking=True,
         )
@@ -330,7 +330,7 @@ async def test_delete_todo_item(
     # Delete item_2
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TargetKey.ENTITY_ID: entity_id, "item": ["item_2"]},
         blocking=True,
     )
@@ -373,7 +373,7 @@ async def test_delete_todo_items_partial_failure(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TargetKey.ENTITY_ID: entity_id, "item": ["item_2", "item_3"]},
             blocking=True,
         )
@@ -402,7 +402,7 @@ async def test_update_todo_item(
     # Update item_2 (ACTIVE -> COMPLETE)
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -420,7 +420,7 @@ async def test_update_todo_item(
     mock_amazon_devices_client.set_todo_list_item_checked_status.reset_mock()
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -439,7 +439,7 @@ async def test_update_todo_item(
     mock_amazon_devices_client.rename_todo_list_item.reset_mock()
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -460,7 +460,7 @@ async def test_update_todo_item(
     mock_amazon_devices_client.rename_todo_list_item.reset_mock()
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -504,7 +504,7 @@ async def test_update_todo_item_refreshes_state(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -794,7 +794,7 @@ async def test_todo_event_keeps_amazon_order(
 
     response = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {TargetKey.ENTITY_ID: MOCK_TODO_LIST_ENTITY_ID},
         blocking=True,
         return_response=True,
