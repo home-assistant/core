@@ -78,9 +78,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzConfigEntry) -> Non
             translation_key="error_upnp_disabled",
         )
 
-    # A booting box can serve tr64desc.xml before igddesc.xml. fritzconnection
-    # then drops the UPnP IGD services without an error, but in router mode the
-    # sensor and binary_sensor platforms need WANIPConn1 to set up, so wait for it.
+    # A booting box may not serve igddesc.xml yet while tr64desc.xml already
+    # works. fritzconnection then drops the UPnP IGD services without an error,
+    # but in router mode the sensor and binary_sensor platforms need WANIPConn1
+    # to set up, so wait for it.
     if (
         avm_wrapper.device_is_router
         and "WANIPConn1" not in avm_wrapper.connection.services

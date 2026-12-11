@@ -204,7 +204,7 @@
       "message": "Error connecting to the FRITZ!Box: {error}"
     },
     "error_igd_services_missing": {
-      "message": "The FRITZ!Box does not offer its UPnP IGD services yet. It is probably still starting up."
+      "message": "The FRITZ!Box does not offer its UPnP IGD services. It may still be starting up; if this persists, make sure 'Transmit status information over UPnP' is enabled on the FRITZ!Box."
     },
     "error_parse_device_info": {
       "message": "Error parsing device info. Please check the system event log of your FRITZ!Box for malformed data and clear the event list."
