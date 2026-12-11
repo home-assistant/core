@@ -52,6 +52,18 @@ MOCK_ENTRY_MODBUS_DATA = {
     "connection_type": "modbus",
 }
 
+MOCK_ENTRY_MODBUS_S1155_DATA = {
+    **MOCK_FLOW_MODBUS_USERDATA,
+    "connection_type": "modbus",
+}
+
+NEW_MODBUS_CONNECTION = {"modbus_url": "tcp://127.0.0.2:502", "modbus_unit": 1}
+
+MOCK_ENTRY_MODBUS_S1155_NEW_CONNECTION_DATA = {
+    **MOCK_ENTRY_MODBUS_S1155_DATA,
+    **NEW_MODBUS_CONNECTION,
+}
+
 
 async def _get_connection_form(
     hass: HomeAssistant, connection_type: str
@@ -462,3 +474,120 @@ async def test_already_configured_while_connecting(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure(hass: HomeAssistant, coils: dict[int, Any]) -> None:
+    """Test changing the Modbus connection updates the entry and keeps the model."""
+    coils[40022] = 1
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_ENTRY_MODBUS_S1155_DATA,
+        title="S1155 at 127.0.0.1",
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert "model" not in result["data_schema"].schema
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], NEW_MODBUS_CONNECTION
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == MOCK_ENTRY_MODBUS_S1155_NEW_CONNECTION_DATA
+    assert entry.title == "S1155 at 127.0.0.1"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        pytest.param(ReadException(), "read", id="read"),
+        pytest.param(Exception(), "unknown", id="unknown"),
+    ],
+)
+async def test_reconfigure_errors(
+    hass: HomeAssistant, mock_connection: Mock, exception: Exception, error: str
+) -> None:
+    """Test a failed connection shows an error and leaves the entry unchanged."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_ENTRY_MODBUS_S1155_DATA)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    mock_connection.verify_connectivity.side_effect = exception
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], NEW_MODBUS_CONNECTION
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+    assert entry.data == MOCK_ENTRY_MODBUS_S1155_DATA
+
+    mock_connection.verify_connectivity.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], NEW_MODBUS_CONNECTION
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_already_configured(hass: HomeAssistant) -> None:
+    """Test the connection of another entry can't be taken over."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_ENTRY_MODBUS_S1155_DATA)
+    entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_ENTRY_MODBUS_S1155_NEW_CONNECTION_DATA,
+    ).add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], NEW_MODBUS_CONNECTION
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == MOCK_ENTRY_MODBUS_S1155_DATA
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_already_configured_while_connecting(
+    hass: HomeAssistant, mock_connection: Mock
+) -> None:
+    """Test another entry added with the same connection during validation."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_ENTRY_MODBUS_S1155_DATA)
+    entry.add_to_hass(hass)
+
+    async def _added_by_another_flow() -> None:
+        MockConfigEntry(
+            domain=DOMAIN,
+            data=MOCK_ENTRY_MODBUS_S1155_NEW_CONNECTION_DATA,
+        ).add_to_hass(hass)
+
+    mock_connection.verify_connectivity = AsyncMock(side_effect=_added_by_another_flow)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], NEW_MODBUS_CONNECTION
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == MOCK_ENTRY_MODBUS_S1155_DATA
+
+
+async def test_reconfigure_nibegw_unsupported(hass: HomeAssistant) -> None:
+    """Test a NibeGW connection can't be reconfigured."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_ENTRY_NIBEGW_DATA)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_nibegw_unsupported"
