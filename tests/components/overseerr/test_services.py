@@ -76,6 +76,31 @@ async def test_service_get_requests_no_meta(
         assert request["media"] == {}
 
 
+async def test_service_get_requests_not_modified(
+    hass: HomeAssistant,
+    mock_overseerr_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the get_requests service with a request nobody modified yet."""
+    mock_overseerr_client.get_requests.return_value = [
+        dataclasses.replace(request, modified_by=None)
+        for request in mock_overseerr_client.get_requests.return_value
+    ]
+
+    await setup_integration(hass, mock_config_entry)
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        OverseerrService.GET_REQUESTS,
+        {CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id},
+        blocking=True,
+        return_response=True,
+    )
+    for request in response["requests"]:
+        assert request["modified_by"] is None
+        assert "avatar_e_tag" not in request["requested_by"]
+
+
 async def test_service_search_media(
     hass: HomeAssistant,
     mock_overseerr_client: AsyncMock,
