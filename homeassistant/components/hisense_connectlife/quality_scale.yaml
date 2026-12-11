@@ -49,11 +49,11 @@ rules:
   devices: done
   diagnostics: todo
   discovery-update-info:
-    status: exempt
-    comment: Devices are cloud-only and cannot be discovered on the LAN.
+    status: todo
+    comment: LAN discovery is not implemented. A discovered device should start the cloud login flow.
   discovery:
-    status: exempt
-    comment: Devices are cloud-only and cannot be discovered on the LAN.
+    status: todo
+    comment: LAN discovery is not implemented. A discovered device should start the cloud login flow.
   docs-data-update: todo
   docs-examples: todo
   docs-known-limitations: todo

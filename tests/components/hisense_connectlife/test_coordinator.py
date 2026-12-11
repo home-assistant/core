@@ -1,5 +1,6 @@
 """Test the Hisense ConnectLife coordinator."""
 
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 from connectlife_cloud.exceptions import (
@@ -123,3 +124,48 @@ async def test_get_device(
     assert coordinator.get_device(DEVICE_ID) is mock_device
     assert coordinator.get_device(PUID) is mock_device
     assert coordinator.get_device("missing") is None
+
+
+async def test_unavailable_is_logged_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: MagicMock,
+    mock_device: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test availability changes are logged once."""
+    caplog.set_level(logging.INFO)
+    mock_config_entry.add_to_hass(hass)
+    coordinator = HisenseDataUpdateCoordinator(hass, mock_config_entry, mock_api_client)
+    mock_device.is_online = True
+
+    coordinator.async_set_updated_data({DEVICE_ID: mock_device})
+    coordinator.async_set_updated_data({})
+    coordinator.async_set_updated_data({})
+
+    missing = [
+        record
+        for record in caplog.records
+        if record.name.endswith("hisense_connectlife.coordinator")
+        and "no longer reported" in record.message
+    ]
+    assert len(missing) == 1
+    assert missing[0].levelno == logging.INFO
+
+    caplog.clear()
+    coordinator.async_set_updated_data({DEVICE_ID: mock_device})
+    assert "available again" in caplog.text
+
+    caplog.clear()
+    mock_device.is_online = False
+    coordinator.async_set_updated_data({DEVICE_ID: mock_device})
+    coordinator.async_set_updated_data({DEVICE_ID: mock_device})
+
+    offline = [
+        record
+        for record in caplog.records
+        if record.name.endswith("hisense_connectlife.coordinator")
+        and "offline" in record.message
+    ]
+    assert len(offline) == 1
+    assert offline[0].levelno == logging.INFO

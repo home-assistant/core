@@ -7,12 +7,6 @@ import time
 from typing import Any, override
 
 from connectlife_cloud import DeviceInfo as HisenseDeviceInfo
-from connectlife_cloud.mode_converter import (
-    find_device_value_for_ha_fan_mode,
-    find_device_value_for_ha_mode,
-    get_ha_fan_mode_string,
-    get_ha_mode_string,
-)
 
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
@@ -30,7 +24,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
@@ -68,6 +62,64 @@ HA_FAN_STR_TO_CONST = {
 
 # Reverse mapping: HA constant to string format
 HA_FAN_CONST_TO_STR = {v: k for k, v in HA_FAN_STR_TO_CONST.items()}
+
+
+def _ha_mode_string(description: str) -> str | None:
+    """Map a device mode description to a Home Assistant HVAC mode."""
+    lowered = description.lower()
+    if "自动" in description or "auto" in lowered:
+        return HVACMode.AUTO
+    if "制冷" in description or "cool" in lowered:
+        return HVACMode.COOL
+    if "制热" in description or "heat" in lowered:
+        return HVACMode.HEAT
+    if "除湿" in description or "dry" in lowered:
+        return HVACMode.DRY
+    if "送风" in description or "fan" in lowered:
+        return HVACMode.FAN_ONLY
+    if "关" in description or "off" in lowered:
+        return HVACMode.OFF
+    return None
+
+
+def _ha_fan_mode_string(description: str) -> str | None:
+    """Map a device fan description to a Home Assistant fan mode."""
+    lowered = description.lower()
+    if description == "自动" or lowered == "auto":
+        return "auto"
+    if description == "超低" or "ultra low" in lowered:
+        return "ultra_low"
+    if description == "低" or lowered == "low":
+        return "low"
+    if description == "中" or lowered in {"medium", "med"}:
+        return "medium"
+    if description == "高" or lowered == "high":
+        return "high"
+    if description == "超高" or "ultra high" in lowered:
+        return "ultra_high"
+    if "medium_low" in lowered or "medium low" in lowered:
+        return "medium_low"
+    if "medium_high" in lowered or "medium high" in lowered:
+        return "medium_high"
+    return None
+
+
+def _device_value_for_ha_mode(value_map: dict[str, str], ha_mode: str) -> str | None:
+    """Return the device code for a Home Assistant HVAC mode."""
+    for key, description in value_map.items():
+        if _ha_mode_string(description) == ha_mode:
+            return key
+    return None
+
+
+def _device_value_for_ha_fan_mode(
+    value_map: dict[str, str], ha_fan_mode: str
+) -> str | None:
+    """Return the device code for a Home Assistant fan mode."""
+    for key, description in value_map.items():
+        if _ha_fan_mode_string(description) == ha_fan_mode:
+            return key
+    return None
 
 
 async def async_setup_entry(
@@ -110,9 +162,10 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
     ) -> None:
         """Initialize the climate entity."""
         super().__init__(coordinator)
-        self._coordinator = coordinator
-        self._device_id: str | None = device.puid
-        self._attr_unique_id = device.device_id or self._device_id
+        # deviceId identifies the appliance. puid is only the control API id.
+        self._device_id = device.device_id
+        self._puid = device.puid
+        self._attr_unique_id = device.device_id
 
         # Set device-specific attributes
         self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
@@ -133,10 +186,9 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         self._cached_hvac_mode = HVACMode.OFF
         self._cached_fan_mode: str | None = None
         self._cached_swing_mode = SWING_OFF
-        self._unavailable_logged = False
 
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id or device.puid)},
+            identifiers={(DOMAIN, device.device_id)},
             name=device.name,
             manufacturer="Hisense",
             model=f"{device.type_name} ({device.feature_name})",
@@ -152,10 +204,9 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         self._attr_fan_modes = None
         self._attr_swing_modes = None
         device_type = device.get_device_type()
-        device_id = device.device_id or self._device_id
-        if device_id:
-            self._parser = coordinator.api_client.parsers.get(device_id)
-            self.static_data = coordinator.api_client.static_data.get(device_id)
+        if device.device_id:
+            self._parser = coordinator.api_client.parsers.get(device.device_id)
+            self.static_data = coordinator.api_client.static_data.get(device.device_id)
 
         if device_type:
             self._current_type_code = device_type.type_code
@@ -231,7 +282,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
             # Use library function to convert mode strings
             available_ha_modes = set()
             for key in work_mode_attr.value_map:
-                ha_mode_str = get_ha_mode_string(work_mode_attr.value_map, key)
+                ha_mode_str = _ha_mode_string(work_mode_attr.value_map[key])
                 if ha_mode_str:
                     try:
                         ha_mode = HVACMode(ha_mode_str)
@@ -269,7 +320,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         if fan_speed_attr and fan_speed_attr.value_map:
             # Use library function to convert fan mode strings and map to HA constants
             for key in fan_speed_attr.value_map:
-                ha_fan_mode_str = get_ha_fan_mode_string(fan_speed_attr.value_map, key)
+                ha_fan_mode_str = _ha_fan_mode_string(fan_speed_attr.value_map[key])
                 if ha_fan_mode_str and ha_fan_mode_str in HA_FAN_STR_TO_CONST:
                     ha_fan_const = HA_FAN_STR_TO_CONST[ha_fan_mode_str]
                     if ha_fan_const not in fan_modes:
@@ -327,28 +378,30 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         _LOGGER.debug("Available swing modes: %s", swing_modes)
 
     @property
-    def _device(self) -> HisenseDeviceInfo | None:
-        """Get current device data from coordinator."""
-        if not self._device_id:
-            return None
-        device = self._coordinator.get_device(self._device_id)
-        if device:
-            _LOGGER.debug(
-                "Retrieved device %s with status: %s", self._device_id, device.status
-            )
-        return device
+    def _has_device(self) -> bool:
+        """Return whether coordinator data still contains this device."""
+        return (
+            self._device_id is not None
+            and self.coordinator.data is not None
+            and self._device_id in self.coordinator.data
+        )
+
+    @property
+    def _device(self) -> HisenseDeviceInfo:
+        """Return the device. Only valid when `_has_device` is true."""
+        return self.coordinator.data[self._device_id]
 
     @property
     @override
     def available(self) -> bool:
         """Return if entity is available."""
-        return super().available and self._device is not None and self._device.is_online
+        return super().available and self._has_device and self._device.is_online
 
     @property
     @override
     def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
-        if not self._device:
+        if not self._has_device:
             return None
         temp = self._device.get_status_value(StatusKey.TEMPERATURE)
         return float(temp) if temp else None
@@ -357,7 +410,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
     @override
     def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
-        if not self._device:
+        if not self._has_device:
             return None
         temp = self._device.get_status_value(StatusKey.TARGET_TEMP)
         return float(temp) if temp else None
@@ -368,7 +421,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         """Return hvac operation mode."""
         if self._command_pending():
             return self._cached_hvac_mode
-        if not self._device:
+        if not self._has_device:
             return HVACMode.OFF
 
         power = self._device.get_status_value(StatusKey.POWER)
@@ -382,10 +435,11 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         _LOGGER.debug("Current device %s mode %s", self._current_feature_code, mode)
 
         # Try to map the mode using the device parser
-        if hasattr(self, "_parser") and self._parser:
+        if self._parser:
             work_mode_attr = self._parser.attributes.get(StatusKey.MODE)
             if work_mode_attr and work_mode_attr.value_map:
-                ha_mode_str = get_ha_mode_string(work_mode_attr.value_map, mode)
+                description = work_mode_attr.value_map.get(mode)
+                ha_mode_str = _ha_mode_string(description) if description else None
                 if ha_mode_str:
                     try:
                         return HVACMode(ha_mode_str)
@@ -407,7 +461,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         """Return the fan setting."""
         if self._command_pending() and self._cached_fan_mode is not None:
             return self._cached_fan_mode
-        if not self._device:
+        if not self._has_device:
             return None
 
         fan_mode = self._device.get_status_value(StatusKey.FAN_SPEED)
@@ -415,10 +469,13 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
             return FAN_AUTO  # Default to auto
 
         # Try to map using device parser
-        if hasattr(self, "_parser") and self._parser:
+        if self._parser:
             fan_attr = self._parser.attributes.get(StatusKey.FAN_SPEED)
             if fan_attr and fan_attr.value_map:
-                ha_fan_mode_str = get_ha_fan_mode_string(fan_attr.value_map, fan_mode)
+                description = fan_attr.value_map.get(fan_mode)
+                ha_fan_mode_str = (
+                    _ha_fan_mode_string(description) if description else None
+                )
                 if ha_fan_mode_str and ha_fan_mode_str in HA_FAN_STR_TO_CONST:
                     return HA_FAN_STR_TO_CONST[ha_fan_mode_str]
 
@@ -444,7 +501,7 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         """Return the swing setting."""
         if self._command_pending() and self._cached_swing_mode is not None:
             return self._cached_swing_mode
-        if not self._device:
+        if not self._has_device:
             return None
         _LOGGER.debug(
             "Swing mode change %s with status: %s",
@@ -556,251 +613,163 @@ class HisenseClimate(CoordinatorEntity[HisenseDataUpdateCoordinator], ClimateEnt
         if temperature is None:
             return
 
-        device_id = self._device_id
-        if not device_id:
+        if not self._puid:
             return
-        try:
-            await self._coordinator.async_control_device(
-                puid=device_id,
-                properties={StatusKey.TARGET_TEMP: str(temperature)},
-            )
-        except HomeAssistantError:
-            raise
-        except Exception as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="control_failed",
-            ) from err
+        await self.coordinator.async_control_device(
+            puid=self._puid,
+            properties={StatusKey.TARGET_TEMP: str(temperature)},
+        )
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
-        if not self._device_id:
+        if not self._puid:
             return
-        try:
-            if hvac_mode == HVACMode.OFF:
-                await self.async_turn_off()
-                self._cache_command_state(hvac_mode=hvac_mode)
-                return
-            # Make sure the device is on first
-            power = (
-                self._device.get_status_value(StatusKey.POWER) if self._device else None
+        if hvac_mode == HVACMode.OFF:
+            await self.async_turn_off()
+            self._cache_command_state(hvac_mode=hvac_mode)
+            return
+        # Make sure the device is on first
+        power = (
+            self._device.get_status_value(StatusKey.POWER) if self._has_device else None
+        )
+        if not power or power == "0":
+            await self.async_turn_on()
+
+        hisense_mode: str | None = None
+        mode_str = str(hvac_mode).lower().replace("hvacmode.", "")
+        if self._parser:
+            work_mode_attr = self._parser.attributes.get(StatusKey.MODE)
+            if work_mode_attr and work_mode_attr.value_map:
+                hisense_mode = _device_value_for_ha_mode(
+                    work_mode_attr.value_map, mode_str
+                )
+        power = (
+            self._device.get_status_value(StatusKey.POWER) if self._has_device else None
+        )
+        if power == "0":
+            await self.coordinator.async_control_device(
+                puid=self._puid,
+                properties={
+                    StatusKey.POWER: "1",  # Turn on
+                    StatusKey.MODE: hisense_mode or mode_str,  # Sync set mode
+                },
             )
-            if not power or power == "0":
-                await self.async_turn_on()
-
-            # Find the Hisense mode value for this HA mode
-            hisense_mode: str | None = None
-
-            # Convert HVACMode enum to string (e.g., HVACMode.COOL -> "cool")
-            mode_str = str(hvac_mode).lower().replace("hvacmode.", "")
-
-            # Try to map using device parser with library function
-            if hasattr(self, "_parser") and self._parser:
-                work_mode_attr = self._parser.attributes.get(StatusKey.MODE)
-                if work_mode_attr and work_mode_attr.value_map:
-                    hisense_mode = find_device_value_for_ha_mode(
-                        work_mode_attr.value_map, mode_str
-                    )
-            power = (
-                self._device.get_status_value(StatusKey.POWER) if self._device else None
+            self._cache_command_state(hvac_mode=hvac_mode)
+            return
+        if hisense_mode:
+            _LOGGER.debug(
+                "Setting HVAC mode to %s (Hisense value: %s)",
+                hvac_mode,
+                hisense_mode,
             )
-            device_id = self._device_id
-            if power == "0" and device_id:
-                await self._coordinator.async_control_device(
-                    puid=device_id,
-                    properties={
-                        StatusKey.POWER: "1",  # Turn on
-                        StatusKey.MODE: hisense_mode or mode_str,  # Sync set mode
-                    },
-                )
-                self._cache_command_state(hvac_mode=hvac_mode)
-                return
-            if hisense_mode and device_id:
-                _LOGGER.debug(
-                    "Setting HVAC mode to %s (Hisense value: %s)",
-                    hvac_mode,
-                    hisense_mode,
-                )
-                await self._coordinator.async_control_device(
-                    puid=device_id,
-                    properties={StatusKey.MODE: hisense_mode},
-                )
-                self._cache_command_state(hvac_mode=hvac_mode)
-            else:
-                _LOGGER.error(
-                    "Could not find Hisense mode value for HA mode: %s", hvac_mode
-                )
-        except HomeAssistantError:
-            raise
-        except Exception as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="control_failed",
-            ) from err
+            await self.coordinator.async_control_device(
+                puid=self._puid,
+                properties={StatusKey.MODE: hisense_mode},
+            )
+            self._cache_command_state(hvac_mode=hvac_mode)
+        else:
+            _LOGGER.error(
+                "Could not find Hisense mode value for HA mode: %s", hvac_mode
+            )
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
-        if not self._device_id:
+        if not self._puid:
             return
 
-        try:
-            # Map HA fan mode constant to standard string using the global mapping
-            ha_fan_mode_str = HA_FAN_CONST_TO_STR.get(fan_mode, fan_mode.lower())
-
-            # Find the Hisense fan mode value using library function
-            hisense_fan_mode: str | None = None
-            if hasattr(self, "_parser") and self._parser:
-                fan_attr = self._parser.attributes.get(StatusKey.FAN_SPEED)
-                if fan_attr and fan_attr.value_map:
-                    hisense_fan_mode = find_device_value_for_ha_fan_mode(
-                        fan_attr.value_map, ha_fan_mode_str
-                    )
-
-            # Fallback to the fan mode as is
-            if not hisense_fan_mode:
-                hisense_fan_mode = fan_mode
-
-            _LOGGER.debug(
-                "Setting fan mode to %s (Hisense value: %s)", fan_mode, hisense_fan_mode
-            )
-            device_id = self._device_id
-            if device_id:
-                await self._coordinator.async_control_device(
-                    puid=device_id,
-                    properties={StatusKey.FAN_SPEED: hisense_fan_mode},
+        ha_fan_mode_str = HA_FAN_CONST_TO_STR.get(fan_mode, fan_mode.lower())
+        hisense_fan_mode: str | None = None
+        if self._parser:
+            fan_attr = self._parser.attributes.get(StatusKey.FAN_SPEED)
+            if fan_attr and fan_attr.value_map:
+                hisense_fan_mode = _device_value_for_ha_fan_mode(
+                    fan_attr.value_map, ha_fan_mode_str
                 )
-                self._cache_command_state(fan_mode=fan_mode)
-        except HomeAssistantError:
-            raise
-        except Exception as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="control_failed",
-            ) from err
+        if not hisense_fan_mode:
+            hisense_fan_mode = fan_mode
+
+        _LOGGER.debug(
+            "Setting fan mode to %s (Hisense value: %s)", fan_mode, hisense_fan_mode
+        )
+        await self.coordinator.async_control_device(
+            puid=self._puid,
+            properties={StatusKey.FAN_SPEED: hisense_fan_mode},
+        )
+        self._cache_command_state(fan_mode=fan_mode)
 
     @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         """Set new target swing operation."""
-        if not self._device_id:
+        if not self._puid:
             return
-        try:
-            properties: dict[str, str] = {}
+        properties: dict[str, str] = {}
 
-            # Determine vertical and horizontal swing settings based on mode
-            if swing_mode == SWING_OFF:
-                properties[StatusKey.SWING] = "0"
-                properties[StatusKey.HORIZONTAL_SWING] = "0"
-            elif swing_mode == SWING_VERTICAL:
-                properties[StatusKey.SWING] = "1"
-                properties[StatusKey.HORIZONTAL_SWING] = "0"
-            elif swing_mode == SWING_HORIZONTAL:
-                properties[StatusKey.SWING] = "0"
-                properties[StatusKey.HORIZONTAL_SWING] = "1"
-            elif swing_mode == SWING_BOTH:
-                properties[StatusKey.SWING] = "1"
-                properties[StatusKey.HORIZONTAL_SWING] = "1"
+        if swing_mode == SWING_OFF:
+            properties[StatusKey.SWING] = "0"
+            properties[StatusKey.HORIZONTAL_SWING] = "0"
+        elif swing_mode == SWING_VERTICAL:
+            properties[StatusKey.SWING] = "1"
+            properties[StatusKey.HORIZONTAL_SWING] = "0"
+        elif swing_mode == SWING_HORIZONTAL:
+            properties[StatusKey.SWING] = "0"
+            properties[StatusKey.HORIZONTAL_SWING] = "1"
+        elif swing_mode == SWING_BOTH:
+            properties[StatusKey.SWING] = "1"
+            properties[StatusKey.HORIZONTAL_SWING] = "1"
 
-            # Check which properties are supported by the device
-            if hasattr(self, "_parser") and self._parser:
-                # Only include properties that are supported by the device
-                supported_properties: dict[str, str] = {}
-
-                if StatusKey.SWING in properties and self._parser.attributes.get(
-                    StatusKey.SWING
-                ):
-                    supported_properties[StatusKey.SWING] = properties[StatusKey.SWING]
-
-                if StatusKey.HORIZONTAL_SWING in properties and (
-                    self._parser.attributes.get(StatusKey.HORIZONTAL_SWING)
-                ):
-                    supported_properties[StatusKey.HORIZONTAL_SWING] = properties[
-                        StatusKey.HORIZONTAL_SWING
-                    ]
-
-                # Send the command if we have supported properties
-                device_id = self._device_id
-                if supported_properties and device_id:
-                    _LOGGER.debug(
-                        "Setting swing mode to %s with properties: %s",
-                        swing_mode,
-                        supported_properties,
-                    )
-                    await self._coordinator.async_control_device(
-                        puid=device_id,
-                        properties=supported_properties,
-                    )
-                    self._cache_command_state(swing_mode=swing_mode)
-
-        except HomeAssistantError:
-            raise
-        except Exception as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="control_failed",
-            ) from err
+        if not self._parser:
+            return
+        supported_properties: dict[str, str] = {}
+        if StatusKey.SWING in properties and self._parser.attributes.get(
+            StatusKey.SWING
+        ):
+            supported_properties[StatusKey.SWING] = properties[StatusKey.SWING]
+        if StatusKey.HORIZONTAL_SWING in properties and self._parser.attributes.get(
+            StatusKey.HORIZONTAL_SWING
+        ):
+            supported_properties[StatusKey.HORIZONTAL_SWING] = properties[
+                StatusKey.HORIZONTAL_SWING
+            ]
+        if not supported_properties:
+            return
+        _LOGGER.debug(
+            "Setting swing mode to %s with properties: %s",
+            swing_mode,
+            supported_properties,
+        )
+        await self.coordinator.async_control_device(
+            puid=self._puid,
+            properties=supported_properties,
+        )
+        self._cache_command_state(swing_mode=swing_mode)
 
     @override
     async def async_turn_on(self) -> None:
         """Turn the entity on."""
-        device_id = self._device_id
-        if not device_id:
+        if not self._puid:
             return
-        try:
-            _LOGGER.debug("Turning on device %s", device_id)
-            await self._coordinator.async_control_device(
-                puid=device_id,
-                properties={StatusKey.POWER: "1"},
-            )
-        except HomeAssistantError:
-            raise
-        except Exception as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="control_failed",
-            ) from err
+        _LOGGER.debug("Turning on device %s", self._device_id)
+        await self.coordinator.async_control_device(
+            puid=self._puid,
+            properties={StatusKey.POWER: "1"},
+        )
 
     @override
     async def async_turn_off(self) -> None:
         """Turn the entity off."""
-        device_id = self._device_id
-        if not device_id:
+        if not self._puid:
             return
-        try:
-            _LOGGER.debug("Turning off device %s", device_id)
-            await self._coordinator.async_control_device(
-                puid=device_id,
-                properties={StatusKey.POWER: "0"},
-            )
-        except HomeAssistantError:
-            raise
-        except Exception as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="control_failed",
-            ) from err
+        _LOGGER.debug("Turning off device %s", self._device_id)
+        await self.coordinator.async_control_device(
+            puid=self._puid,
+            properties={StatusKey.POWER: "0"},
+        )
 
     @callback
     @override
     def _handle_coordinator_update(self) -> None:
-        device_id = self._device_id
-        if not device_id:
+        if not self._device_id or self._command_pending():
             return
-        device = self._coordinator.get_device(device_id)
-        self._log_availability(device)
-        if not self._command_pending():
-            super()._handle_coordinator_update()
-
-    def _log_availability(self, device: HisenseDeviceInfo | None) -> None:
-        """Log once when the device becomes unavailable or returns."""
-        unavailable = device is None or not device.is_online
-        if unavailable == self._unavailable_logged:
-            return
-        device_id = self._device_id
-        if unavailable:
-            reason = "it is no longer reported" if device is None else "it is offline"
-            _LOGGER.info("Device %s is unavailable because %s", device_id, reason)
-        else:
-            _LOGGER.info("Device %s is available again", device_id)
-        self._unavailable_logged = unavailable
+        super()._handle_coordinator_update()

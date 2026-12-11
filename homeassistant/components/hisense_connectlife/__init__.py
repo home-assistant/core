@@ -10,26 +10,17 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     OAuth2TokenRequestReauthError,
 )
-from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
     OAuth2Session,
     async_get_config_entry_implementation,
 )
-from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .coordinator import HisenseConnectLifeConfigEntry, HisenseDataUpdateCoordinator
 
-CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-
 PLATFORMS: list[Platform] = [Platform.CLIMATE]
-
-
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the Hisense ConnectLife component."""
-    return True
 
 
 async def _async_ensure_token_valid(oauth_session: OAuth2Session) -> None:
@@ -71,12 +62,10 @@ async def async_setup_entry(
         token=async_token_getter,
         session=async_get_clientsession(hass),
     )
+    # Also runs when this setup attempt fails.
+    entry.async_on_unload(api_client.async_cleanup)
     coordinator = HisenseDataUpdateCoordinator(hass, entry, api_client)
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except ConfigEntryAuthFailed, ConfigEntryNotReady:
-        await api_client.async_cleanup()
-        raise
+    await coordinator.async_config_entry_first_refresh()
 
     await coordinator.async_setup_websocket()
     entry.runtime_data = coordinator

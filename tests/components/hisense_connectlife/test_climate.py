@@ -1,7 +1,6 @@
 """Tests for the Hisense climate platform."""
 
 from datetime import timedelta
-import logging
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -74,7 +73,7 @@ def mock_device():
 def mock_coordinator(mock_device):
     """Mock a coordinator."""
     coordinator = MagicMock()
-    coordinator.data = {PUID: mock_device}
+    coordinator.data = {DEVICE_ID: mock_device}
     coordinator.get_device = MagicMock(return_value=mock_device)
     coordinator.async_control_device = AsyncMock()
     coordinator.api_client = MagicMock()
@@ -137,10 +136,8 @@ async def test_climate_initialization(entity: HisenseClimate) -> None:
     assert entity.max_temp == 30
 
 
-async def test_climate_initialization_falls_back_to_puid_for_parser(
-    mock_coordinator, mock_device
-) -> None:
-    """Test parser lookup falls back to the device puid when device_id is missing."""
+async def test_parser_requires_device_id(mock_coordinator, mock_device) -> None:
+    """Test the parser is not resolved from puid when device_id is missing."""
     mock_device.device_id = None
     mock_coordinator.api_client.parsers = {
         PUID: mock_coordinator.api_client.parsers[DEVICE_ID]
@@ -148,7 +145,8 @@ async def test_climate_initialization_falls_back_to_puid_for_parser(
 
     entity = HisenseClimate(mock_coordinator, mock_device)
 
-    assert entity._parser is mock_coordinator.api_client.parsers[PUID]
+    assert entity._parser is None
+    assert entity.unique_id is None
 
 
 async def test_current_temperature(entity) -> None:
@@ -300,48 +298,6 @@ async def test_handle_coordinator_update_under_cooldown(
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=6))
         await hass.async_block_till_done()
         mock_super.assert_called_once()
-
-
-async def test_unavailable_is_logged_once(
-    entity: HisenseClimate, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Test availability changes are logged once."""
-    caplog.set_level(logging.INFO)
-
-    entity.coordinator.get_device.return_value = None
-    entity._handle_coordinator_update()
-    entity._handle_coordinator_update()
-
-    missing = [
-        record
-        for record in caplog.records
-        if record.name == "homeassistant.components.hisense_connectlife.climate"
-        and "no longer reported" in record.message
-    ]
-    assert len(missing) == 1
-    assert missing[0].levelno == logging.INFO
-
-    caplog.clear()
-    online = MagicMock()
-    online.is_online = True
-    entity.coordinator.get_device.return_value = online
-    entity._handle_coordinator_update()
-
-    assert "available again" in caplog.text
-
-    caplog.clear()
-    online.is_online = False
-    entity._handle_coordinator_update()
-    entity._handle_coordinator_update()
-
-    offline = [
-        record
-        for record in caplog.records
-        if record.name == "homeassistant.components.hisense_connectlife.climate"
-        and "offline" in record.message
-    ]
-    assert len(offline) == 1
-    assert offline[0].levelno == logging.INFO
 
 
 async def test_handle_coordinator_update_after_cooldown(entity) -> None:
@@ -603,7 +559,7 @@ async def test_heat_mode_omitted_when_disabled(mock_coordinator, mock_device) ->
 async def test_invalid_mode_string_is_skipped(entity: HisenseClimate) -> None:
     """Test an unrecognized mode string is ignored."""
     with patch(
-        "homeassistant.components.hisense_connectlife.climate.get_ha_mode_string",
+        "homeassistant.components.hisense_connectlife.climate._ha_mode_string",
         return_value="nope",
     ):
         entity._setup_hvac_modes()
@@ -676,7 +632,7 @@ async def test_horizontal_swing_without_vertical(entity: HisenseClimate) -> None
 
 async def test_state_when_device_is_missing(entity: HisenseClimate) -> None:
     """Test properties when the coordinator no longer has the device."""
-    entity.coordinator.get_device.return_value = None
+    entity.coordinator.data.pop(entity._device_id, None)
 
     assert entity.available is False
     assert entity.current_temperature is None
@@ -687,10 +643,10 @@ async def test_state_when_device_is_missing(entity: HisenseClimate) -> None:
 
 
 async def test_state_without_device_id(entity: HisenseClimate) -> None:
-    """Test the device lookup stops when the id is missing."""
+    """Test the device is absent when the id is missing."""
     entity._device_id = None
 
-    assert entity._device is None
+    assert entity.available is False
 
 
 async def test_hvac_mode_without_mode_value(entity: HisenseClimate) -> None:
@@ -759,8 +715,8 @@ async def test_set_temperature_without_value(entity: HisenseClimate) -> None:
 
 
 async def test_commands_without_device_id(entity: HisenseClimate) -> None:
-    """Test commands return when the device id is missing."""
-    entity._device_id = None
+    """Test commands return when the control id is missing."""
+    entity._puid = None
 
     await entity.async_set_temperature(**{ATTR_TEMPERATURE: 20})
     await entity.async_set_hvac_mode(HVACMode.COOL)
@@ -772,10 +728,9 @@ async def test_commands_without_device_id(entity: HisenseClimate) -> None:
     entity.coordinator.async_control_device.assert_not_awaited()
 
 
-@pytest.mark.parametrize("error", [HomeAssistantError("failed"), RuntimeError("boom")])
-async def test_set_temperature_errors(entity: HisenseClimate, error: Exception) -> None:
-    """Test temperature command failures are raised as Home Assistant errors."""
-    entity.coordinator.async_control_device.side_effect = error
+async def test_set_temperature_errors(entity: HisenseClimate) -> None:
+    """Test temperature command failures propagate from the coordinator."""
+    entity.coordinator.async_control_device.side_effect = HomeAssistantError("failed")
 
     with pytest.raises(HomeAssistantError):
         await entity.async_set_temperature(**{ATTR_TEMPERATURE: 20})
@@ -797,7 +752,7 @@ async def test_set_hvac_mode_turns_device_on(entity: HisenseClimate) -> None:
 
 async def test_command_errors(entity: HisenseClimate) -> None:
     """Test command failures are raised as Home Assistant errors."""
-    entity.coordinator.async_control_device.side_effect = RuntimeError("boom")
+    entity.coordinator.async_control_device.side_effect = HomeAssistantError("failed")
 
     with pytest.raises(HomeAssistantError):
         await entity.async_set_hvac_mode(HVACMode.HEAT)

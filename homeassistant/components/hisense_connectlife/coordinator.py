@@ -42,12 +42,36 @@ class HisenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, DeviceInfo]])
             update_interval=timedelta(seconds=UPDATE_INTERVAL),
         )
         self.api_client = api_client
+        self._unavailable_devices: set[str] = set()
+
+    def _log_availability(self, devices: dict[str, DeviceInfo]) -> None:
+        """Log once when a device becomes unavailable or returns."""
+        previous = self.data or {}
+        for device_id in set(previous) - set(devices):
+            if device_id in self._unavailable_devices:
+                continue
+            _LOGGER.info(
+                "Device %s is unavailable because it is no longer reported", device_id
+            )
+            self._unavailable_devices.add(device_id)
+
+        for device_id, device in devices.items():
+            if device.is_online:
+                if device_id not in self._unavailable_devices:
+                    continue
+                _LOGGER.info("Device %s is available again", device_id)
+                self._unavailable_devices.discard(device_id)
+                continue
+            if device_id in self._unavailable_devices:
+                continue
+            _LOGGER.info("Device %s is unavailable because it is offline", device_id)
+            self._unavailable_devices.add(device_id)
 
     @override
     async def _async_update_data(self) -> dict[str, DeviceInfo]:
         """Fetch devices from the API."""
         try:
-            return await self.api_client.async_get_devices()
+            devices = await self.api_client.async_get_devices()
         except ConnectLifeCloudAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -58,6 +82,15 @@ class HisenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, DeviceInfo]])
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
             ) from err
+        self._log_availability(devices)
+        return devices
+
+    @callback
+    @override
+    def async_set_updated_data(self, data: dict[str, DeviceInfo]) -> None:
+        """Apply a pushed device list and log availability changes."""
+        self._log_availability(data)
+        super().async_set_updated_data(data)
 
     async def async_setup_websocket(self) -> None:
         """Start the WebSocket; polling continues if it cannot connect."""
@@ -101,8 +134,7 @@ class HisenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, DeviceInfo]])
 
     @override
     async def async_shutdown(self) -> None:
-        """Disconnect the API client and stop the coordinator."""
-        await self.api_client.async_cleanup()
+        """Stop the coordinator. The API client is closed via async_on_unload."""
         await super().async_shutdown()
 
     @callback
