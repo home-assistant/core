@@ -21,11 +21,7 @@ from homeassistant.components.sma.const import (
     DOMAIN,
 )
 from homeassistant.components.sma.speedwire import HomeManagerTelegram, parse_telegram
-from homeassistant.config_entries import (
-    SOURCE_RECONFIGURE,
-    SOURCE_USER,
-    ConfigEntryState,
-)
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -258,7 +254,7 @@ async def test_homemanager_already_configured(hass: HomeAssistant) -> None:
 
 
 async def test_homemanager_sensors_update_from_telegram(
-    hass: HomeAssistant, mock_listener: MagicMock
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_listener: MagicMock
 ) -> None:
     """Telegrams from the configured serial update the sensors."""
     entry = MockConfigEntry(
@@ -287,10 +283,8 @@ async def test_homemanager_sensors_update_from_telegram(
     )
     await hass.async_block_till_done()
 
-    registry = er.async_get(hass)
-
     def _state(unique_id: str) -> str | None:
-        entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
         assert entity_id is not None
         state = hass.states.get(entity_id)
         return state.state if state else None
@@ -303,7 +297,7 @@ async def test_homemanager_sensors_update_from_telegram(
 
 
 async def test_homemanager_ignores_other_serials(
-    hass: HomeAssistant, mock_listener: MagicMock
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_listener: MagicMock
 ) -> None:
     """Telegrams from another Home Manager do not change this entry."""
     entry = MockConfigEntry(
@@ -323,14 +317,15 @@ async def test_homemanager_ignores_other_serials(
     )
     await hass.async_block_till_done()
 
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{SERIAL}_power_import")
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{SERIAL}_power_import"
+    )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == "unavailable"
 
 
 async def test_homemanager_unavailable_without_any_telegram(
-    hass: HomeAssistant, mock_listener: MagicMock
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_listener: MagicMock
 ) -> None:
     """A Home Manager that is offline at startup leaves its sensors unavailable."""
     entry = MockConfigEntry(
@@ -342,8 +337,9 @@ async def test_homemanager_unavailable_without_any_telegram(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{SERIAL}_power_import")
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{SERIAL}_power_import"
+    )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == "unavailable"
 
@@ -357,10 +353,7 @@ async def test_homemanager_reconfigure_aborts(hass: HomeAssistant) -> None:
     )
     entry.add_to_hass(hass)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
-    )
+    result = await entry.start_reconfigure_flow(hass)
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_homemanager"
@@ -419,7 +412,7 @@ def test_parse_telegram_ignores_counter_on_unknown_channel() -> None:
 def test_protocol_forwards_valid_telegram() -> None:
     """The datagram protocol passes parsed telegrams to its callback."""
     received: list[HomeManagerTelegram] = []
-    protocol = speedwire._SpeedwireProtocol(received.append)  # noqa: SLF001
+    protocol = speedwire._SpeedwireProtocol(received.append)
 
     protocol.datagram_received(
         _telegram(SERIAL, _actual(1, 100)), ("192.168.178.116", 9522)
@@ -432,7 +425,7 @@ def test_protocol_forwards_valid_telegram() -> None:
 def test_protocol_drops_malformed_telegram() -> None:
     """A telegram that fails to decode is dropped without raising."""
     received: list[HomeManagerTelegram] = []
-    protocol = speedwire._SpeedwireProtocol(received.append)  # noqa: SLF001
+    protocol = speedwire._SpeedwireProtocol(received.append)
 
     with patch(
         "homeassistant.components.sma.speedwire.parse_telegram",
@@ -448,9 +441,7 @@ def test_create_multicast_socket_joins_group_on_each_address() -> None:
     with patch("homeassistant.components.sma.speedwire.socket.socket") as socket_cls:
         sock = socket_cls.return_value
 
-        result = speedwire._create_multicast_socket(  # noqa: SLF001
-            ["192.168.1.10", "10.0.0.5"]
-        )
+        result = speedwire._create_multicast_socket(["192.168.1.10", "10.0.0.5"])
 
     assert result is sock
     sock.bind.assert_called_once_with(("", speedwire.SPEEDWIRE_PORT))
@@ -483,9 +474,7 @@ def test_create_multicast_socket_skips_failing_interface() -> None:
 
         sock.setsockopt.side_effect = _setsockopt
 
-        result = speedwire._create_multicast_socket(  # noqa: SLF001
-            ["192.168.1.10", "10.0.0.5"]
-        )
+        result = speedwire._create_multicast_socket(["192.168.1.10", "10.0.0.5"])
 
     assert result is sock
     sock.close.assert_not_called()
@@ -498,7 +487,7 @@ def test_create_multicast_socket_fails_without_any_interface() -> None:
         sock.setsockopt.side_effect = [None, None, OSError("no multicast")]
 
         with pytest.raises(OSError):
-            speedwire._create_multicast_socket(["192.168.1.10"])  # noqa: SLF001
+            speedwire._create_multicast_socket(["192.168.1.10"])
 
     sock.close.assert_called_once()
 
@@ -577,7 +566,10 @@ async def test_homemanager_setup_retries_when_bind_fails(
 
 
 async def test_homemanager_unavailable_after_timeout(
-    hass: HomeAssistant, mock_listener: MagicMock, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_listener: MagicMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Sensors stay available for 60 s after the latest telegram, then go unavailable."""
     entry = MockConfigEntry(
@@ -589,8 +581,9 @@ async def test_homemanager_unavailable_after_timeout(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{SERIAL}_power_import")
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{SERIAL}_power_import"
+    )
     assert entity_id is not None
 
     push = mock_listener.call_args.args[1]
