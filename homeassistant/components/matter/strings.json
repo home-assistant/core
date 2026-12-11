@@ -1361,6 +1361,9 @@
     "not_a_border_router": {
       "message": "The selected device is not a Matter Thread border router."
     },
+    "not_a_wifi_network_manager": {
+      "message": "The selected device is not a Matter network infrastructure manager with Wi-Fi."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
     },
@@ -1387,6 +1390,18 @@
     },
     "thread_router_unavailable": {
       "message": "The border router is no longer available."
+    },
+    "wifi_credentials_import_failed": {
+      "message": "Could not import the Wi-Fi credentials of the network manager."
+    },
+    "wifi_credentials_unusable": {
+      "message": "The network manager returned no usable Wi-Fi credentials."
+    },
+    "wifi_network_changed": {
+      "message": "The Wi-Fi network or passphrase of the network manager changed during the import. Try again."
+    },
+    "wifi_network_not_shared": {
+      "message": "The network manager shares no Wi-Fi network."
     }
   },
   "issues": {

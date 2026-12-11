@@ -31,6 +31,7 @@ from .thread_border_router import (
     get_active_dataset_timestamp,
     get_border_router_endpoints,
 )
+from .wifi_credentials import async_import_credentials, is_wifi_network_manager
 
 ID = "id"
 TYPE = "type"
@@ -59,6 +60,7 @@ def async_register_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_subscribe_network_topology)
     websocket_api.async_register_command(hass, websocket_network_capabilities)
     websocket_api.async_register_command(hass, websocket_import_thread_dataset)
+    websocket_api.async_register_command(hass, websocket_import_wifi_credentials)
 
 
 def async_get_node(
@@ -517,11 +519,18 @@ async def websocket_network_capabilities(
 
     A border router is imported from while it reports a network.
     """
-    routers = _border_routers(*get_device_endpoints(hass, msg[DEVICE_ID]))
+    node, endpoints = get_device_endpoints(hass, msg[DEVICE_ID])
+    routers = _border_routers(node, endpoints)
     has_network = len(routers) == 1 and get_active_dataset_timestamp(
         routers[0]
     ) not in (None, NullValue)
-    connection.send_result(msg[ID], {"import_thread_dataset": has_network})
+    connection.send_result(
+        msg[ID],
+        {
+            "import_thread_dataset": has_network,
+            "import_wifi_credentials": len(_wifi_network_managers(endpoints)) == 1,
+        },
+    )
 
 
 @websocket_api.require_admin
@@ -546,4 +555,45 @@ async def websocket_import_thread_dataset(
     """
     endpoint = _border_router(hass, msg[DEVICE_ID])
     await matter.config_entry.runtime_data.thread_datasets.async_import(endpoint)
+    connection.send_result(msg[ID])
+
+
+def _wifi_network_managers(endpoints: list[MatterEndpoint]) -> list[MatterEndpoint]:
+    """Return the Wi-Fi network manager endpoints among those of a device."""
+    return [endpoint for endpoint in endpoints if is_wifi_network_manager(endpoint)]
+
+
+def _wifi_network_manager(hass: HomeAssistant, ha_device_id: str) -> MatterEndpoint:
+    """Return the Wi-Fi network manager endpoint a device stands for."""
+    managers = _wifi_network_managers(get_device_endpoints(hass, ha_device_id)[1])
+    if len(managers) != 1:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="not_a_wifi_network_manager"
+        )
+    return managers[0]
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/import_wifi_credentials",
+        probatio.Required(DEVICE_ID): str,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_import_wifi_credentials(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Hand the Wi-Fi credentials of a network manager to the Matter server.
+
+    For administrators only, like matter/set_wifi_credentials: they replace
+    the server's.
+    """
+    endpoint = _wifi_network_manager(hass, msg[DEVICE_ID])
+    await async_import_credentials(matter.matter_client, endpoint)
     connection.send_result(msg[ID])
