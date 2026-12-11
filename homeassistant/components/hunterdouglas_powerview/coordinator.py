@@ -139,9 +139,15 @@ class PowerviewScheduleUpdateCoordinator(DataUpdateCoordinator[dict[int, Automat
             self._scene_data = None
         schedules: dict[int, Automation] = {}
         for schedule_id, automation in data.processed.items():
-            if (scene := scenes.get(automation.scene_id)) is not None:
-                automation.set_associated_scene_data(scene)
-                schedules[schedule_id] = automation
+            if (scene := scenes.get(automation.scene_id)) is None:
+                _LOGGER.debug(
+                    "Skipping PowerView schedule %s because scene %s is missing",
+                    schedule_id,
+                    automation.scene_id,
+                )
+                continue
+            automation.set_associated_scene_data(scene)
+            schedules[schedule_id] = automation
         return schedules
 
     async def async_set_schedule_state(self, schedule_id: int, enabled: bool) -> None:
