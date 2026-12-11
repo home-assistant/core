@@ -599,8 +599,16 @@ class SonosSpeaker:
             return
 
         self.event_stats.process(event)
-        self.hass.async_add_executor_job(
-            self.media.update_media_from_event, event.variables
+        self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_update_media_from_event(event.variables),
+            "sonos media update",
+        )
+
+    async def _async_update_media_from_event(self, variables: dict[str, Any]) -> None:
+        """Update media from an event, then schedule a position re-poll."""
+        await self.hass.async_add_executor_job(
+            self.media.update_media_from_event, variables
         )
         self._async_schedule_position_poll()
 

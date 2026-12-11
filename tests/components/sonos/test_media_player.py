@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 import logging
+import threading
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
@@ -1912,6 +1913,50 @@ async def test_position_repolled_after_transport_change(
         state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
         == dt_util.utcnow()
     )
+
+
+async def test_position_repoll_waits_for_event_update(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    async_autosetup_sonos,
+    media_event: SonosMockEvent,
+    current_track_info: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a slow event update cannot overwrite the position re-poll."""
+    entity_id = "media_player.zone_a"
+    release = threading.Event()
+    stale_track_info = current_track_info | {"position": "00:00:00"}
+
+    def slow_track_info() -> dict[str, Any]:
+        release.wait(5)
+        return stale_track_info
+
+    soco.get_current_track_info.side_effect = slow_track_info
+    poll_count = soco.get_current_track_info.call_count
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done()
+
+    # The event update is still waiting on the speaker, so nothing is re-polled
+    freezer.tick(3)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert soco.get_current_track_info.call_count == poll_count + 1
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 0
+
+    soco.get_current_track_info.side_effect = None
+    soco.get_current_track_info.return_value = current_track_info | {
+        "position": "00:00:45"
+    }
+    freezer.tick(2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 45
 
 
 async def test_position_repoll_failure(
