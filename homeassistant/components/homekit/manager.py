@@ -922,6 +922,12 @@ class AppleHomeManager:
             return None
         return entry_id or self.data.main_bridge
 
+    def _rule_scopes(self, skip: Collection[str] = ()) -> list[str | None]:
+        """Return each set of rules that applies: Apple Home's, or every bridge's."""
+        if self.data.management == MANAGEMENT_AUTO:
+            return [None]
+        return [entry_id for entry_id in self.data.bridges if entry_id not in skip]
+
     def rules_for(self, entry_id: str | None) -> Rules:
         """Return the rules a bridge follows; None means Apple Home as a whole."""
         if (rules_entry := self._rules_entry(entry_id)) is None:
@@ -1726,14 +1732,7 @@ class AppleHomeManager:
         Bridges that share an entity already keep it.
         """
         lookup = LocationLookup(self.hass)
-        targets: list[str | None]
-        if self.data.management == MANAGEMENT_AUTO:
-            targets = [None]
-        else:
-            targets = [
-                entry_id for entry_id in self.data.bridges if entry_id not in skip
-            ]
-        for target in targets:
+        for target in self._rule_scopes(skip):
             rules = self.rules_for(target)
             shared = set() if target is None else set(self.data.bridges[target])
             picked = [
