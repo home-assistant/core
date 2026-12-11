@@ -19,6 +19,7 @@ from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
@@ -42,12 +43,14 @@ STEP_MANUAL_DATA_SCHEMA = probatio.Schema(
 )
 
 
-async def _async_validate_input(data: dict[str, Any]) -> str:
+async def _async_validate_input(hass: HomeAssistant, data: dict[str, Any]) -> str:
     """Validate the user input allows us to connect, and return the controller ID."""
     host = data[CONF_HOST]
 
     try:
-        state = await TouchlineController(url=host).fetch_async()
+        state = await TouchlineController(
+            url=host, client=get_async_client(hass, verify_ssl=False)
+        ).fetch_async()
     except TouchlineError as err:
         _LOGGER.debug(
             "Error while connecting to Touchline controller at %s", host, exc_info=True
@@ -111,7 +114,7 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
 
             host = self._discovered_controllers[user_input[CONF_DEVICE]].url
             try:
-                unique_id = await _async_validate_input({CONF_HOST: host})
+                unique_id = await _async_validate_input(self.hass, {CONF_HOST: host})
             except CannotConnect:
                 return self.async_abort(reason="cannot_connect")
 
@@ -167,7 +170,7 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
             self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
 
             try:
-                unique_id = await _async_validate_input(user_input)
+                unique_id = await _async_validate_input(self.hass, user_input)
 
             except CannotConnect:
                 errors["base"] = "cannot_connect"
@@ -197,7 +200,7 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
         self._async_abort_entries_match({CONF_HOST: host})
 
         try:
-            unique_id = await _async_validate_input({CONF_HOST: host})
+            unique_id = await _async_validate_input(self.hass, {CONF_HOST: host})
         except CannotConnect:
             return self.async_abort(reason="cannot_connect")
 
