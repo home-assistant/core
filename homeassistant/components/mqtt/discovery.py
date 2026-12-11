@@ -2,7 +2,6 @@
 
 import asyncio
 from collections import deque
-from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import functools
 from itertools import chain
@@ -299,25 +298,6 @@ def _replace_topic_base(discovery_payload: MQTTDiscoveryPayload) -> None:
 
 
 @callback
-def _async_known_discovery_data(
-    hass: HomeAssistant,
-) -> Iterator[tuple[tuple[str, str], DiscoveryInfoType]]:
-    """Yield the discovery data of the disabled, discovered and pending components.
-
-    A pending component can already have entities in the entity registry, while
-    its platform is loaded after a restart.
-    """
-    mqtt_data = hass.data[DATA_MQTT]
-    for discovery_hash, disabled in mqtt_data.discovery_discovered_and_disabled.items():
-        yield discovery_hash, disabled.discovery_data
-    yield from mqtt_data.discovery_already_discovered.items()
-    for discovery_hash, pending in mqtt_data.discovery_pending_discovered.items():
-        for payload in (*pending["pending"], pending["processing"]):
-            if payload:
-                yield discovery_hash, payload.discovery_data
-
-
-@callback
 def _async_get_known_device_components(
     hass: HomeAssistant, topic: str
 ) -> set[tuple[str, str]]:
@@ -326,39 +306,27 @@ def _async_get_known_device_components(
     A pending payload is processed after the payload being processed, which is
     processed after the payload of a discovered component.
     """
+    mqtt_data = hass.data[DATA_MQTT]
     known_components = {
         discovery_hash: discovery_data[ATTR_DISCOVERY_PAYLOAD]
-        for discovery_hash, discovery_data in _async_known_discovery_data(hass)
+        for discovery_hash, discovery_data in chain(
+            (
+                (discovery_hash, disabled.discovery_data)
+                for discovery_hash, disabled in (
+                    mqtt_data.discovery_discovered_and_disabled.items()
+                )
+            ),
+            mqtt_data.discovery_already_discovered.items(),
+        )
         if discovery_data[ATTR_DISCOVERY_TOPIC] == topic
     }
-    pending_discovered = hass.data[DATA_MQTT].discovery_pending_discovered
-    for discovery_hash, pending in pending_discovered.items():
+    for discovery_hash, pending in mqtt_data.discovery_pending_discovered.items():
         # The pending payloads are queued from new to old
         for payload in (*pending["pending"], pending["processing"]):
             if payload.discovery_data[ATTR_DISCOVERY_TOPIC] == topic:
                 known_components[discovery_hash] = payload
                 break
     return {discovery_hash for discovery_hash, p in known_components.items() if p}
-
-
-@callback
-def _async_get_main_device_id(
-    hass: HomeAssistant, config_entry_id: str, device_config: Mapping[str, Any]
-) -> str | None:
-    """Return the ID of the registered main device of a validated device config."""
-    device_registry = dr.async_get(hass)
-    for identifier in device_config[CONF_IDENTIFIERS]:
-        if device := device_registry.async_get_device_by_identifier(
-            (DOMAIN, identifier), config_entry_id
-        ):
-            return device.id
-    for connection_type, value in device_config[CONF_CONNECTIONS]:
-        # The device registry normalizes the MAC address of the connection
-        if device := device_registry.async_get_device_by_connection(
-            (connection_type, value), config_entry_id
-        ):
-            return device.id
-    return None
 
 
 @callback
@@ -728,16 +696,23 @@ async def async_start(  # noqa: C901
             # Without desired components, the removals clean up all devices left
             # empty. The removals are done first, so a renamed component can keep
             # its unique ID.
-            kept_devices = (
-                KeptDevices(
-                    _async_get_main_device_id(
-                        hass, config_entry.entry_id, device_config
-                    ),
+            kept_devices = None
+            if desired_components:
+                main_devices = dr.async_get(hass).async_get_devices(
+                    identifiers={
+                        (DOMAIN, identifier)
+                        for identifier in device_config[CONF_IDENTIFIERS]
+                    },
+                    connections={
+                        (connection_type, value)
+                        for connection_type, value in device_config[CONF_CONNECTIONS]
+                    },
+                    config_entry_id=config_entry.entry_id,
+                )
+                kept_devices = KeptDevices(
+                    main_devices[0].id if main_devices else None,
                     frozenset(desired_child_identifiers),
                 )
-                if desired_components
-                else None
-            )
             origin_info = get_origin_log_string(
                 device_discovery_payload, include_url=False
             )
