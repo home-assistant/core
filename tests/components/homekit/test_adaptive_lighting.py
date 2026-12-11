@@ -922,6 +922,92 @@ async def test_a_curve_write_still_waiting_to_be_sent_is_dropped_when_the_access
     assert not call_turn_on
 
 
+async def _start_a_slow_curve_write(
+    hass: HomeAssistant, acc: Light, gates: list[asyncio.Event]
+) -> list[ServiceCall]:
+    """Leave one write from the curve waiting in light.turn_on.
+
+    Each call to the service takes the next gate and finishes when it opens, so
+    the call that comes first can be held back while later ones go through.
+    """
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gates.pop(0).wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    return landed
+
+
+async def test_a_slow_curve_write_does_not_overwrite_a_newer_colour_from_the_home_app(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The colour a person picks is the last one the light receives."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    person_gate = asyncio.Event()
+    person_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, person_gate])
+
+    await _send_chars(hk_driver, acc, {"color_temp": 400})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed] == [
+        2500
+    ]
+
+
+async def test_a_slow_curve_write_does_not_turn_the_light_back_on_after_an_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An Off from the Home app is not undone by a colour write still in flight."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate])
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(call_turn_off) == 1
+    assert not landed
+
+
+async def test_a_slow_curve_write_does_not_turn_the_light_back_on_after_it_goes_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light that reports off is not switched on by a colour write in flight."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate])
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_OFF,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert not landed
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

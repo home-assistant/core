@@ -327,8 +327,7 @@ class Light(HomeAccessory):
                 self._event_timer = None
             self._pending_events = {}
             self._adaptive_write_pending = False
-        for write in tuple(self._adaptive_writes):
-            write.cancel()
+        self._async_cancel_adaptive_writes()
         super().async_stop()
         if self.adaptive_lighting:
             self.adaptive_lighting.stop()
@@ -346,6 +345,20 @@ class Light(HomeAccessory):
         if STATE_KEY in accessory_state:
             del accessory_state[STATE_KEY]
             self.driver.async_persist()
+
+    @callback
+    def _async_cancel_adaptive_writes(self) -> None:
+        """Cancel the writes from the curve that are still waiting for the light."""
+        for write in tuple(self._adaptive_writes):
+            write.cancel()
+
+    @callback
+    def _async_supersede_adaptive_writes(
+        self, char_values: dict[str, Any], adaptive_write: bool
+    ) -> None:
+        """Drop older curve writes that a colour a person just chose makes stale."""
+        if not adaptive_write and char_values.keys() & COLOR_ONLY_CHARS:
+            self._async_cancel_adaptive_writes()
 
     @property
     def turn_off_pending(self) -> bool:
@@ -478,6 +491,8 @@ class Light(HomeAccessory):
             # clear it.
             self._pending_turn_off = state is None or state.state == STATE_ON
             self._pending_turn_off_token += 1
+            # A colour write still in flight would switch the light back on.
+            self._async_cancel_adaptive_writes()
             self.hass.async_create_task(
                 self._async_call_light_service(
                     service,
@@ -552,6 +567,7 @@ class Light(HomeAccessory):
         _LOGGER.debug(
             "Calling light service with params: %s -> %s", char_values, params
         )
+        self._async_supersede_adaptive_writes(char_values, adaptive_write)
         write = self.hass.async_create_task(
             self._async_call_light_service(
                 service,
@@ -630,6 +646,8 @@ class Light(HomeAccessory):
             self._pending_turn_on = False
         else:
             self._pending_turn_off = False
+            # The light is off: a colour write still in flight would switch it on.
+            self._async_cancel_adaptive_writes()
         color_mode = attributes.get(LightEntityStateAttribute.COLOR_MODE)
         self.char_on.set_value(int(state == STATE_ON))
         color_mode_changed = self._previous_color_mode != color_mode
