@@ -1374,9 +1374,9 @@ async def test_repository_releases(
     ]
 
 
+@pytest.mark.usefixtures("marketplace")
 async def test_repository_releases_sorted_newest_first(
     hass: HomeAssistant,
-    marketplace: MarketplaceManager,
     hass_ws_client: WebSocketGenerator,
     response_mocker: MarketplaceResponses,
 ) -> None:
