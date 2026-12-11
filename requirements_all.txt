@@ -196,7 +196,7 @@ aioairzone-cloud==0.7.5
 aioairzone==1.2.1
 
 # homeassistant.components.alexa_devices
-aioamazondevices==18.1.2
+aioamazondevices==18.2.1
 
 # homeassistant.components.ambient_network
 # homeassistant.components.ambient_station
