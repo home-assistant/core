@@ -139,6 +139,9 @@ class SMAHomeManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
         )
         self.serial = serial
         self._timeout_handle: asyncio.TimerHandle | None = None
+        # Unavailable until the first telegram from this device arrives, so a
+        # meter that is offline at startup does not show unknown values as available.
+        self.last_update_success = False
 
     @callback
     def async_handle_telegram(self, telegram: HomeManagerTelegram) -> None:

@@ -5,7 +5,8 @@
       "not_supported": "This SMA device is not supported",
       "unique_id_mismatch": "You selected a different SMA device than the one this config entry was configured with, this is not allowed.",
       "cannot_bind": "Could not listen for SMA Speedwire telegrams on this network. Check that no other program uses port 9522.",
-      "no_homemanager_found": "No SMA Home Manager 2.0 found. Make sure Speedwire data protocol is enabled on the device and that it is on the same network."
+      "no_homemanager_found": "No SMA Home Manager 2.0 found. Make sure Speedwire data protocol is enabled on the device and that it is on the same network.",
+      "reconfigure_homemanager": "An SMA Home Manager 2.0 has no settings to reconfigure. To use a different device, remove this entry and add the new device."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",

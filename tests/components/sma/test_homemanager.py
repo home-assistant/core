@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+import ipaddress
 import socket
 import struct
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -17,7 +18,11 @@ from homeassistant.components.sma.const import (
     DOMAIN,
 )
 from homeassistant.components.sma.speedwire import HomeManagerTelegram, parse_telegram
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    SOURCE_USER,
+    ConfigEntryState,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -263,7 +268,7 @@ async def test_homemanager_sensors_update_from_telegram(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    push = mock_listener.call_args.args[0]
+    push = mock_listener.call_args.args[1]
     push(
         HomeManagerTelegram(
             serial=SERIAL,
@@ -307,7 +312,7 @@ async def test_homemanager_ignores_other_serials(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    push = mock_listener.call_args.args[0]
+    push = mock_listener.call_args.args[1]
     push(
         HomeManagerTelegram(
             serial=1234567890, timestamp=1, values={"power_import": 5.0}
@@ -318,7 +323,44 @@ async def test_homemanager_ignores_other_serials(
     registry = er.async_get(hass)
     entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{SERIAL}_power_import")
     assert entity_id is not None
-    assert hass.states.get(entity_id).state == "unknown"
+    assert hass.states.get(entity_id).state == "unavailable"
+
+
+async def test_homemanager_unavailable_without_any_telegram(
+    hass: HomeAssistant, mock_listener: MagicMock
+) -> None:
+    """A Home Manager that is offline at startup leaves its sensors unavailable."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_DEVICE_TYPE: DEVICE_TYPE_HOMEMANAGER, CONF_SERIAL: str(SERIAL)},
+        unique_id=str(SERIAL),
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{SERIAL}_power_import")
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "unavailable"
+
+
+async def test_homemanager_reconfigure_aborts(hass: HomeAssistant) -> None:
+    """Reconfiguring a Home Manager entry explains that there is nothing to change."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_DEVICE_TYPE: DEVICE_TYPE_HOMEMANAGER, CONF_SERIAL: str(SERIAL)},
+        unique_id=str(SERIAL),
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_homemanager"
 
 
 async def test_homemanager_unload_closes_listener(
@@ -398,42 +440,93 @@ def test_protocol_drops_malformed_telegram() -> None:
     assert received == []
 
 
-def test_create_multicast_socket_joins_group() -> None:
-    """The socket binds the Speedwire port and joins the multicast group."""
+def test_create_multicast_socket_joins_group_on_each_address() -> None:
+    """The socket binds the Speedwire port and joins the group on every IPv4 address."""
     with patch("homeassistant.components.sma.speedwire.socket.socket") as socket_cls:
         sock = socket_cls.return_value
 
-        result = speedwire._create_multicast_socket()  # noqa: SLF001
+        result = speedwire._create_multicast_socket(  # noqa: SLF001
+            ["192.168.1.10", "10.0.0.5"]
+        )
 
     assert result is sock
     sock.bind.assert_called_once_with(("", speedwire.SPEEDWIRE_PORT))
-    membership = struct.pack(
-        "4s4s",
-        socket.inet_aton(speedwire.SPEEDWIRE_MCAST_GROUP),
-        socket.inet_aton("0.0.0.0"),
-    )
-    sock.setsockopt.assert_any_call(
-        socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership
-    )
+    for ip in ("192.168.1.10", "10.0.0.5"):
+        membership = struct.pack(
+            "4s4s",
+            socket.inet_aton(speedwire.SPEEDWIRE_MCAST_GROUP),
+            socket.inet_aton(ip),
+        )
+        sock.setsockopt.assert_any_call(
+            socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership
+        )
     sock.setblocking.assert_called_once_with(False)
+    sock.close.assert_not_called()
+
+
+def test_create_multicast_socket_skips_failing_interface() -> None:
+    """An interface that refuses the membership does not stop the others."""
+    with patch("homeassistant.components.sma.speedwire.socket.socket") as socket_cls:
+        sock = socket_cls.return_value
+        bad_ip_membership = struct.pack(
+            "4s4s",
+            socket.inet_aton(speedwire.SPEEDWIRE_MCAST_GROUP),
+            socket.inet_aton("10.0.0.5"),
+        )
+
+        def _setsockopt(level: int, option: int, value: bytes) -> None:
+            if option == socket.IP_ADD_MEMBERSHIP and value == bad_ip_membership:
+                raise OSError("no multicast on this interface")
+
+        sock.setsockopt.side_effect = _setsockopt
+
+        result = speedwire._create_multicast_socket(  # noqa: SLF001
+            ["192.168.1.10", "10.0.0.5"]
+        )
+
+    assert result is sock
+    sock.close.assert_not_called()
+
+
+def test_create_multicast_socket_fails_without_any_interface() -> None:
+    """If no interface accepts the membership, the socket is closed and OSError raised."""
+    with patch("homeassistant.components.sma.speedwire.socket.socket") as socket_cls:
+        sock = socket_cls.return_value
+        sock.setsockopt.side_effect = [None, None, OSError("no multicast")]
+
+        with pytest.raises(OSError):
+            speedwire._create_multicast_socket(["192.168.1.10"])  # noqa: SLF001
+
+    sock.close.assert_called_once()
 
 
 async def test_async_listen_returns_transport(hass: HomeAssistant) -> None:
-    """async_listen creates the datagram endpoint on the multicast socket."""
+    """async_listen creates the datagram endpoint on the IPv4 multicast socket."""
     transport = MagicMock()
     endpoint = AsyncMock(return_value=(transport, None))
     sock = MagicMock()
+    create_socket = MagicMock(return_value=sock)
     with (
         patch(
+            "homeassistant.components.sma.speedwire.async_get_enabled_source_ips",
+            AsyncMock(
+                return_value=[
+                    ipaddress.ip_address("192.168.1.10"),
+                    ipaddress.ip_address("fe80::1"),
+                ]
+            ),
+        ),
+        patch(
             "homeassistant.components.sma.speedwire._create_multicast_socket",
-            return_value=sock,
+            create_socket,
         ),
         patch.object(asyncio.get_running_loop(), "create_datagram_endpoint", endpoint),
     ):
-        result = await speedwire.async_listen(lambda _telegram: None)
+        result = await speedwire.async_listen(hass, lambda _telegram: None)
 
     assert result is transport
     assert endpoint.call_args.kwargs["sock"] is sock
+    assert list(create_socket.call_args.args[0]) == ["192.168.1.10"]
 
 
 async def test_async_discover_serials(hass: HomeAssistant) -> None:
@@ -442,6 +535,7 @@ async def test_async_discover_serials(hass: HomeAssistant) -> None:
     callbacks: list[Callable[[HomeManagerTelegram], None]] = []
 
     async def _fake_listen(
+        _hass: HomeAssistant,
         cb: Callable[[HomeManagerTelegram], None],
     ) -> MagicMock:
         callbacks.append(cb)
@@ -455,7 +549,7 @@ async def test_async_discover_serials(hass: HomeAssistant) -> None:
         patch("homeassistant.components.sma.speedwire.async_listen", _fake_listen),
         patch("homeassistant.components.sma.speedwire.asyncio.sleep", _fake_sleep),
     ):
-        serials = await speedwire.async_discover_serials(0)
+        serials = await speedwire.async_discover_serials(hass, 0)
 
     assert serials == {SERIAL, 1234567890}
     transport.close.assert_called_once()
@@ -492,7 +586,7 @@ async def test_homemanager_unavailable_after_timeout(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    push = mock_listener.call_args.args[0]
+    push = mock_listener.call_args.args[1]
     push(HomeManagerTelegram(serial=SERIAL, timestamp=1, values={"power_import": 1.0}))
     push(HomeManagerTelegram(serial=SERIAL, timestamp=2, values={"power_import": 2.0}))
     await hass.async_block_till_done()
