@@ -19,6 +19,8 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
+from .const import CONTAINER_CORE_UPDATE_UNIQUE_ID
+
 _LOGGER = logging.getLogger(__name__)
 VERSION_URL = "https://version.home-assistant.io/{channel}.json"
 UPDATE_INTERVAL = timedelta(hours=1)
@@ -99,7 +101,7 @@ class ContainerCoreUpdateEntity(
     """Show available updates without managing the container."""
 
     _attr_name = "Home Assistant Core"
-    _attr_unique_id = "home_assistant_core_container_update"
+    _attr_unique_id = CONTAINER_CORE_UPDATE_UNIQUE_ID
     _attr_title = "Home Assistant Core"
     _attr_release_summary = (
         "Home Assistant Container updates are managed externally. "

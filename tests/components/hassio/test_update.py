@@ -153,6 +153,71 @@ async def test_update_entities(
     assert state.attributes["auto_update"] is auto_update
 
 
+@pytest.mark.parametrize("object_id", ["home_assistant_core_update", "my_core_update"])
+async def test_migrate_container_core_update(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, object_id: str
+) -> None:
+    """Keep a restored Container update entity's ID and settings on HA OS."""
+    source = entity_registry.async_get_or_create(
+        "update",
+        "homeassistant",
+        "home_assistant_core_container_update",
+        suggested_object_id=object_id,
+    )
+    entity_registry.async_update_entity(source.entity_id, name="My Core updates")
+    config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
+    config_entry.add_to_hass(hass)
+
+    with patch.dict(os.environ, MOCK_ENVIRON):
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done()
+
+    migrated = entity_registry.async_get(source.entity_id)
+    assert migrated
+    assert migrated.id == source.id
+    assert migrated.platform == DOMAIN
+    assert migrated.unique_id == "home_assistant_core_version_latest"
+    assert migrated.config_entry_id == config_entry.entry_id
+    assert migrated.name == "My Core updates"
+    state = hass.states.get(source.entity_id)
+    assert state is not None
+    assert state.state == "on"
+    assert hass.states.get("update.home_assistant_core_update_2") is None
+
+
+async def test_keep_existing_supervisor_core_update(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Keep an existing Supervisor update entity when both entries are restored."""
+    source = entity_registry.async_get_or_create(
+        "update",
+        "homeassistant",
+        "home_assistant_core_container_update",
+        suggested_object_id="home_assistant_core_update",
+    )
+    config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
+    config_entry.add_to_hass(hass)
+    existing = entity_registry.async_get_or_create(
+        "update",
+        DOMAIN,
+        "home_assistant_core_version_latest",
+        config_entry=config_entry,
+        suggested_object_id="my_supervisor_core_update",
+    )
+
+    with patch.dict(os.environ, MOCK_ENVIRON):
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done()
+
+    restored = entity_registry.async_get(existing.entity_id)
+    assert restored
+    assert restored.id == existing.id
+    assert entity_registry.async_get(source.entity_id) == source
+    state = hass.states.get(existing.entity_id)
+    assert state is not None
+    assert state.state == "on"
+
+
 async def test_update_addon(hass: HomeAssistant, update_addon: AsyncMock) -> None:
     """Test updating addon update entity."""
     config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
