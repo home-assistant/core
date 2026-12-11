@@ -24,7 +24,6 @@ from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_USB,
     SOURCE_ZEROCONF,
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -170,14 +169,16 @@ ABORT_SAFE_STEPS = {
     "installation_type",
     "network_type",
     "on_supervisor",
+    "usb_supervisor_required",
     "zeroconf_confirm",
 }
 
 NETWORK_TYPE_NEW = "new"
 NETWORK_TYPE_EXISTING = "existing"
+ADD_INTEGRATION_URL = f"/config/integrations/dashboard/add?domain={DOMAIN}"
 ZWAVE_JS_SERVER_INSTRUCTIONS = (
     "https://www.home-assistant.io/integrations/zwave_js/"
-    "#advanced-installation-instructions"
+    "#setting-up-a-z-wave-server-without-using-the-z-wave-js-app"
 )
 ZWAVE_JS_UI_MIGRATION_INSTRUCTIONS = (
     "https://www.home-assistant.io/integrations/zwave_js/"
@@ -204,6 +205,10 @@ IGNORED_USB_DEVICES = {
     ("Nabu Casa", "Home Assistant Connect ZBT-1"),
     ("Nabu Casa", "ZBT-2"),
 }
+
+# Only Home Assistant can open these ports. Z-Wave JS runs in its own process
+# and reaches an ESPHome device through its Z-Wave proxy instead.
+ESPHOME_SERIAL_PROXY_SCHEME = "esphome-hass://"
 
 
 def get_manual_schema(user_input: dict[str, Any]) -> probatio.Schema:
@@ -238,6 +243,8 @@ async def async_get_usb_ports(hass: HomeAssistant) -> dict[str, str]:
     port_descriptions = {}
     for port in await usb.async_scan_serial_ports(hass):
         if (port.manufacturer, port.description) in IGNORED_USB_DEVICES:
+            continue
+        if port.device.startswith(ESPHOME_SERIAL_PROXY_SCHEME):
             continue
 
         human_name = usb.human_readable_device_name(
@@ -406,6 +413,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         self._migrating = False
         self._reconfigure_config_entry: ZwaveJSConfigEntry | None = None
         self._adapter_discovered = False
+        self._usb_supervisor_required_shown = False
         self._recommended_install = False
         self._rf_region: str | None = None
         self._entry_unloaded_by_flow = False
@@ -589,7 +597,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         self.context.update(
             {
                 "title_placeholders": {
-                    CONF_NAME: (
+                    "name": (
                         f"Network {home_id_display} at "
                         f"{discovery_info.host}:{discovery_info.port}"
                     )
@@ -624,7 +632,12 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     @override
     async def async_step_usb(self, discovery_info: UsbServiceInfo) -> ConfigFlowResult:
         """Handle USB Discovery."""
-        if not is_hassio(self.hass):
+        if discovery_info.device.startswith(ESPHOME_SERIAL_PROXY_SCHEME):
+            return self.async_abort(reason="serial_proxy_not_supported")
+        on_supervisor = is_hassio(self.hass)
+        if not on_supervisor and self._async_current_entries(include_ignore=False):
+            # A config entry means that a server is set up, and the
+            # integration can't tell which adapter the server uses.
             return self.async_abort(reason="discovery_requires_supervisor")
         if any(
             flow
@@ -666,20 +679,25 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         if vid == "10C4" and pid == "EA60" and description and "2652" in description:
             return self.async_abort(reason="not_zwave_device")
 
-        discovery_info.device = await self.hass.async_add_executor_job(
+        # Don't change the discovery info. USB discovery compares it to
+        # abort the flow when the adapter is removed.
+        dev_path = await self.hass.async_add_executor_job(
             usb.get_serial_by_id, discovery_info.device
         )
 
-        addon_info = await self._addon_setup.async_get_addon_info()
-        if (
-            addon_info.state not in (AddonState.NOT_INSTALLED, AddonState.INSTALLING)
-            and (addon_device := addon_info.options.get(CONF_ADDON_DEVICE)) is not None
-            and await self.hass.async_add_executor_job(
-                usb.get_serial_by_id, addon_device
-            )
-            == discovery_info.device
-        ):
-            return self.async_abort(reason="already_configured")
+        if on_supervisor:
+            addon_info = await self._addon_setup.async_get_addon_info()
+            if (
+                addon_info.state
+                not in (AddonState.NOT_INSTALLED, AddonState.INSTALLING)
+                and (addon_device := addon_info.options.get(CONF_ADDON_DEVICE))
+                is not None
+                and await self.hass.async_add_executor_job(
+                    usb.get_serial_by_id, addon_device
+                )
+                == dev_path
+            ):
+                return self.async_abort(reason="already_configured")
 
         await self.async_set_unique_id(
             f"{vid}:{pid}_{serial_number}_{manufacturer}_{description}"
@@ -691,7 +709,6 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             for entry in self._async_current_entries(include_ignore=True)
         ):
             return self.async_abort(reason="already_configured")
-        dev_path = discovery_info.device
         self.usb_path = dev_path
         if manufacturer == "Nabu Casa" and description == "ZWA-2 - Nabu Casa ZWA-2":
             title = "Home Assistant Connect ZWA-2"
@@ -705,7 +722,10 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 pid,
             )
             title = human_name.split(" - ")[0].strip()
-        self.context["title_placeholders"] = {CONF_NAME: title}
+        self.context["title_placeholders"] = {"name": title}
+
+        if not on_supervisor:
+            return await self.async_step_usb_supervisor_required()
 
         self._adapter_discovered = True
         if current_config_entries:
@@ -724,6 +744,30 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "usb_title": self.context["title_placeholders"][CONF_NAME],
             },
+        )
+
+    async def async_step_usb_supervisor_required(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle a USB discovery on an installation without Supervisor.
+
+        The first call shows the step, so that the discovery is shown.
+        The form is never rendered: opening the discovered flow calls the
+        step again, which tells the user how to set up the adapter instead.
+        """
+        description_placeholders = {
+            "add_integration_url": ADD_INTEGRATION_URL,
+            "server_instructions": ZWAVE_JS_SERVER_INSTRUCTIONS,
+        }
+        if not self._usb_supervisor_required_shown:
+            self._usb_supervisor_required_shown = True
+            return self.async_show_form(
+                step_id="usb_supervisor_required",
+                description_placeholders=description_placeholders,
+            )
+        return self.async_abort(
+            reason="usb_supervisor_required",
+            description_placeholders=description_placeholders,
         )
 
     async def async_step_manual(
@@ -1702,7 +1746,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         # deduplicated against a pending prompt or an ignored entry.
         placeholder_unique_id = f"esphome_{discovery_info.name}"
         if discovery_info.zwave_home_id:
-            existing_entry: ConfigEntry | None = None
+            existing_entry: ZwaveJSConfigEntry | None = None
             if (
                 (
                     current_config_entries := self._async_current_entries(
@@ -1785,7 +1829,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         self.socket_path = discovery_info.socket_path
         home_id_display = format_home_id_for_display(discovery_info.zwave_home_id)
         self.context["title_placeholders"] = {
-            CONF_NAME: f"Network {home_id_display} via {discovery_info.name} (ESPHome)"
+            "name": f"Network {home_id_display} via {discovery_info.name} (ESPHome)"
         }
         self._adapter_discovered = True
 

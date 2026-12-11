@@ -31,7 +31,7 @@ requirements_test.txt @home-assistant/core
 /homeassistant/scripts/ @home-assistant/core
 /homeassistant/util/ @home-assistant/core
 /packages/hassfest/ @home-assistant/core
-/packages/pylint-home-assistant/ @home-assistant/core
+/packages/pylint-homeassistant/ @home-assistant/core
 /packages/pytest-homeassistant/ @home-assistant/core
 /script/ @home-assistant/core
 
@@ -47,7 +47,6 @@ build.json @home-assistant/supervisor
 
 # Agent Configurations
 AGENTS.md @home-assistant/core
-CLAUDE.md @home-assistant/core
 /.agents/ @home-assistant/core
 /.claude/ @home-assistant/core
 /.gemini/ @home-assistant/core

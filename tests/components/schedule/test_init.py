@@ -1,6 +1,7 @@
 """Test for the Schedule integration."""
 
 from collections.abc import Callable, Coroutine
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -10,10 +11,13 @@ from pytest_homeassistant.common import (
     MockUser,
     async_capture_events,
     async_fire_time_changed,
+    import_and_test_deprecated_constant_enum,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import schedule
+from homeassistant.components.schedule import ScheduleEntityStateAttribute
 from homeassistant.components.schedule.const import (
     CONF_ALL_DAYS,
     CONF_DATA,
@@ -28,17 +32,16 @@ from homeassistant.components.schedule.const import (
     CONF_WEDNESDAY,
     DOMAIN,
     ScheduleEntityCapabilityAttribute,
-    ScheduleEntityStateAttribute,
 )
 from homeassistant.components.schedule.services import ScheduleService
 from homeassistant.const import (
-    CONF_ENTITY_ID,
     CONF_ICON,
     CONF_NAME,
     EVENT_STATE_CHANGED,
     STATE_OFF,
     STATE_ON,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -837,7 +840,7 @@ async def test_service_get(
         DOMAIN,
         ScheduleService.GET,
         {
-            CONF_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
         return_response=True,
@@ -873,7 +876,7 @@ async def test_service_get(
         DOMAIN,
         ScheduleService.GET,
         {
-            CONF_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
         return_response=True,
@@ -882,3 +885,19 @@ async def test_service_get(
 
     assert set(result) == CONF_ALL_DAYS
     assert result == snapshot(name=f"{entity_id}-get-after-update")
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(schedule, id="schedule"),
+        pytest.param(schedule.const, id="schedule.const"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture, module: ModuleType
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, ScheduleEntityStateAttribute.NEXT_EVENT, "ATTR_", "2028.2.0"
+    )

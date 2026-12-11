@@ -1,5 +1,7 @@
 """Provides device actions for lights."""
 
+from typing import Any
+
 import probatio
 
 from homeassistant.components.device_automation import (
@@ -14,6 +16,7 @@ from homeassistant.const import (
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_TYPE,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -22,8 +25,6 @@ from homeassistant.helpers.entity import get_supported_features
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType, VolDictType
 
 from . import (
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_FLASH,
     FLASH_SHORT,
     VALID_BRIGHTNESS_PCT,
     VALID_FLASH,
@@ -38,6 +39,9 @@ TYPE_BRIGHTNESS_INCREASE = "brightness_increase"
 TYPE_BRIGHTNESS_DECREASE = "brightness_decrease"
 TYPE_FLASH = "flash"
 
+CONF_BRIGHTNESS_PCT = "brightness_pct"
+CONF_FLASH = "flash"
+
 _ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
         probatio.Required(ATTR_ENTITY_ID): cv.entity_id_or_uuid,
@@ -50,8 +54,8 @@ _ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
                 TYPE_FLASH,
             ]
         ),
-        probatio.Optional(ATTR_BRIGHTNESS_PCT): VALID_BRIGHTNESS_PCT,
-        probatio.Optional(ATTR_FLASH): VALID_FLASH,
+        probatio.Optional(CONF_BRIGHTNESS_PCT): VALID_BRIGHTNESS_PCT,
+        probatio.Optional(CONF_FLASH): VALID_FLASH,
     }
 )
 
@@ -79,17 +83,17 @@ async def async_call_action_from_config(
         )
         return
 
-    data = {ATTR_ENTITY_ID: config[ATTR_ENTITY_ID]}
+    data: dict[str, Any] = {TargetKey.ENTITY_ID: config[ATTR_ENTITY_ID]}
 
     if config[CONF_TYPE] == TYPE_BRIGHTNESS_INCREASE:
         data[LightServiceArgument.BRIGHTNESS_STEP_PCT] = 10
     elif config[CONF_TYPE] == TYPE_BRIGHTNESS_DECREASE:
         data[LightServiceArgument.BRIGHTNESS_STEP_PCT] = -10
-    elif ATTR_BRIGHTNESS_PCT in config:
-        data[LightServiceArgument.BRIGHTNESS_PCT] = config[ATTR_BRIGHTNESS_PCT]
+    elif CONF_BRIGHTNESS_PCT in config:
+        data[LightServiceArgument.BRIGHTNESS_PCT] = config[CONF_BRIGHTNESS_PCT]
 
     if config[CONF_TYPE] == TYPE_FLASH:
-        data[LightServiceArgument.FLASH] = config.get(ATTR_FLASH, FLASH_SHORT)
+        data[LightServiceArgument.FLASH] = config.get(CONF_FLASH, FLASH_SHORT)
 
     await hass.services.async_call(
         DOMAIN, LightService.TURN_ON, data, blocking=True, context=context
@@ -149,9 +153,9 @@ async def async_get_action_capabilities(
     extra_fields: VolDictType = {}
 
     if brightness_supported(supported_color_modes):
-        extra_fields[probatio.Optional(ATTR_BRIGHTNESS_PCT)] = VALID_BRIGHTNESS_PCT
+        extra_fields[probatio.Optional(CONF_BRIGHTNESS_PCT)] = VALID_BRIGHTNESS_PCT
 
     if supported_features & LightEntityFeature.FLASH:
-        extra_fields[probatio.Optional(ATTR_FLASH)] = VALID_FLASH
+        extra_fields[probatio.Optional(CONF_FLASH)] = VALID_FLASH
 
     return {"extra_fields": probatio.Schema(extra_fields)} if extra_fields else {}

@@ -5,11 +5,7 @@ import json
 from homematicip.base.enums import DoorCommand, DoorState
 from homematicip.device import BaseDevice, FullFlushShutter
 
-from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-    CoverState,
-)
+from homeassistant.components.cover import CoverEntityStateAttribute, CoverState
 from homeassistant.components.homematicip_cloud.entity import (
     ATTR_GROUP_MEMBER_UNREACHABLE,
 )
@@ -54,7 +50,7 @@ async def test_hmip_cover_shutter(
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", 0)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     await hass.services.async_call(
         "cover",
@@ -68,7 +64,7 @@ async def test_hmip_cover_shutter(
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", 0.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     await hass.services.async_call(
         "cover", "close_cover", {"entity_id": entity_id}, blocking=True
@@ -79,7 +75,7 @@ async def test_hmip_cover_shutter(
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", 1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     await hass.services.async_call(
         "cover", "stop_cover", {"entity_id": entity_id}, blocking=True
@@ -109,8 +105,8 @@ async def test_hmip_cover_slats(
     )
 
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
     channel = hmip_device.functionalChannels[1]
     service_call_counter = len(channel.mock_calls)
 
@@ -124,8 +120,8 @@ async def test_hmip_cover_slats(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 0)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
     await hass.services.async_call(
         "cover",
@@ -139,8 +135,8 @@ async def test_hmip_cover_slats(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 0.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     await hass.services.async_call(
         "cover", "close_cover_tilt", {"entity_id": entity_id}, blocking=True
@@ -151,8 +147,8 @@ async def test_hmip_cover_slats(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     await hass.services.async_call(
         "cover", "stop_cover_tilt", {"entity_id": entity_id}, blocking=True
@@ -163,7 +159,7 @@ async def test_hmip_cover_slats(
 
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", None)
     ha_state = hass.states.get(entity_id)
-    assert not ha_state.attributes.get(ATTR_CURRENT_TILT_POSITION)
+    assert not ha_state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
 
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", None)
     ha_state = hass.states.get(entity_id)
@@ -190,8 +186,8 @@ async def test_hmip_multi_cover_slats(
     ha_state = hass.states.get(entity_id)
 
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
     channel = hmip_device.functionalChannels[4]
     service_call_counter = len(channel.mock_calls)
 
@@ -205,8 +201,8 @@ async def test_hmip_multi_cover_slats(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 0, channel=4)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
     await hass.services.async_call(
         "cover",
@@ -220,8 +216,8 @@ async def test_hmip_multi_cover_slats(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 0.5, channel=4)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     await hass.services.async_call(
         "cover", "close_cover_tilt", {"entity_id": entity_id}, blocking=True
@@ -232,8 +228,8 @@ async def test_hmip_multi_cover_slats(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 1, channel=4)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     await hass.services.async_call(
         "cover", "stop_cover_tilt", {"entity_id": entity_id}, blocking=True
@@ -244,7 +240,7 @@ async def test_hmip_multi_cover_slats(
 
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", None, channel=4)
     ha_state = hass.states.get(entity_id)
-    assert not ha_state.attributes.get(ATTR_CURRENT_TILT_POSITION)
+    assert not ha_state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
 
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", None, channel=4)
     ha_state = hass.states.get(entity_id)
@@ -267,8 +263,8 @@ async def test_hmip_blind_module(
     )
 
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 5
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 5
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
     channel = hmip_device.functionalChannels[1]
     service_call_counter = len(channel.mock_calls)
 
@@ -294,8 +290,8 @@ async def test_hmip_blind_module(
 
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
     await async_manipulate_test_data(hass, hmip_device, "primaryShadingLevel", 0.5)
     await async_manipulate_test_data(hass, hmip_device, "secondaryShadingLevel", 0.5)
@@ -317,8 +313,8 @@ async def test_hmip_blind_module(
     assert channel.mock_calls[-1][2] == {"primaryShadingLevel": 0.5}
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 50
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     await async_manipulate_test_data(hass, hmip_device, "primaryShadingLevel", 1)
     await async_manipulate_test_data(hass, hmip_device, "secondaryShadingLevel", 1)
@@ -338,8 +334,8 @@ async def test_hmip_blind_module(
 
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     await hass.services.async_call(
         "cover", "stop_cover", {"entity_id": entity_id}, blocking=True
@@ -357,7 +353,7 @@ async def test_hmip_blind_module(
 
     await async_manipulate_test_data(hass, hmip_device, "secondaryShadingLevel", None)
     ha_state = hass.states.get(entity_id)
-    assert not ha_state.attributes.get(ATTR_CURRENT_TILT_POSITION)
+    assert not ha_state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
 
     await async_manipulate_test_data(hass, hmip_device, "primaryShadingLevel", None)
     ha_state = hass.states.get(entity_id)
@@ -394,7 +390,7 @@ async def test_hmip_garage_door_tormatic(
     await async_manipulate_test_data(hass, hmip_device, "doorState", DoorState.OPEN)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     await hass.services.async_call(
         "cover", "close_cover", {"entity_id": entity_id}, blocking=True
@@ -407,7 +403,7 @@ async def test_hmip_garage_door_tormatic(
     await async_manipulate_test_data(hass, hmip_device, "doorState", DoorState.CLOSED)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     await hass.services.async_call(
         "cover", "stop_cover", {"entity_id": entity_id}, blocking=True
@@ -449,7 +445,7 @@ async def test_hmip_garage_door_hoermann(
     await async_manipulate_test_data(hass, hmip_device, "doorState", DoorState.OPEN)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     await hass.services.async_call(
         "cover", "close_cover", {"entity_id": entity_id}, blocking=True
@@ -462,7 +458,7 @@ async def test_hmip_garage_door_hoermann(
     await async_manipulate_test_data(hass, hmip_device, "doorState", DoorState.CLOSED)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     await hass.services.async_call(
         "cover", "stop_cover", {"entity_id": entity_id}, blocking=True
@@ -488,7 +484,7 @@ async def test_hmip_cover_shutter_group(
     )
 
     assert ha_state.state == "closed"
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
     service_call_counter = len(hmip_device.mock_calls)
 
     await hass.services.async_call(
@@ -500,7 +496,7 @@ async def test_hmip_cover_shutter_group(
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", 0)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     await hass.services.async_call(
         "cover",
@@ -514,7 +510,7 @@ async def test_hmip_cover_shutter_group(
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", 0.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     await hass.services.async_call(
         "cover", "close_cover", {"entity_id": entity_id}, blocking=True
@@ -525,7 +521,7 @@ async def test_hmip_cover_shutter_group(
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", 1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     # set_cover_position with position=0 must route through the same
     # slats-safe call as close_cover, otherwise the FBL slats regression
@@ -542,7 +538,7 @@ async def test_hmip_cover_shutter_group(
     await async_manipulate_test_data(hass, hmip_device, "shutterLevel", 1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     await hass.services.async_call(
         "cover", "stop_cover", {"entity_id": entity_id}, blocking=True
@@ -572,8 +568,8 @@ async def test_hmip_cover_slats_group(
     ha_state = hass.states.get(entity_id)
 
     assert ha_state.state == CoverState.CLOSED
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 0
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
     service_call_counter = len(hmip_device.mock_calls)
 
     await hass.services.async_call(
@@ -593,8 +589,8 @@ async def test_hmip_cover_slats_group(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 0)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 50
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
     await hass.services.async_call(
         "cover",
@@ -608,8 +604,8 @@ async def test_hmip_cover_slats_group(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 0.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 50
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     await hass.services.async_call(
         "cover", "close_cover_tilt", {"entity_id": entity_id}, blocking=True
@@ -620,8 +616,8 @@ async def test_hmip_cover_slats_group(
     await async_manipulate_test_data(hass, hmip_device, "slatsLevel", 1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == CoverState.OPEN
-    assert ha_state.attributes[ATTR_CURRENT_POSITION] == 50
-    assert ha_state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+    assert ha_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     await hass.services.async_call(
         "cover", "stop_cover_tilt", {"entity_id": entity_id}, blocking=True

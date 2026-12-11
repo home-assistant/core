@@ -2,11 +2,13 @@
 # name: test_entry_diagnostics
   dict({
     'info': dict({
-      'latitude': '**REDACTED**',
-      'longitude': '**REDACTED**',
+      'location': dict({
+        'latitude': '**REDACTED**',
+        'longitude': '**REDACTED**',
+        'radius': 25000,
+      }),
       'minimum_magnitude': 0.0,
       'mmi': 4,
-      'radius': 25,
       'scan_interval': 300.0,
       'unit_system': 'metric',
     }),

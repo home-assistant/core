@@ -1,7 +1,5 @@
 """Tests for the config flow no CONNECTION_CLASS checker."""
 
-from __future__ import annotations
-
 import astroid
 from pylint.checkers import BaseChecker
 from pylint.testutils.unittest_linter import UnittestLinter

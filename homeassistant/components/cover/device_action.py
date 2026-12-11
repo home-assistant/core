@@ -1,22 +1,23 @@
 """Provides device automations for Cover."""
 
+from typing import Any
+
 import probatio
 
 from homeassistant.components.device_automation import async_validate_entity_schema
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_TYPE,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.entity import get_supported_features
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
-from . import ATTR_POSITION, CoverEntityFeature
-from .const import DOMAIN, CoverService, CoverServiceArgument
+from .const import DOMAIN, CoverEntityFeature, CoverService, CoverServiceArgument
 
 CMD_ACTION_TYPES = {"open", "close", "stop", "open_tilt", "close_tilt"}
 POSITION_ACTION_TYPES = {"set_position", "set_tilt_position"}
@@ -109,7 +110,7 @@ async def async_get_action_capabilities(
     return {
         "extra_fields": probatio.Schema(
             {
-                probatio.Optional(ATTR_POSITION, default=0): probatio.All(
+                probatio.Optional("position", default=0): probatio.All(
                     probatio.Coerce(int), probatio.Percentage()
                 )
             }
@@ -124,7 +125,7 @@ async def async_call_action_from_config(
     context: Context | None,
 ) -> None:
     """Execute a device action."""
-    service_data = {ATTR_ENTITY_ID: config[CONF_ENTITY_ID]}
+    service_data: dict[str, Any] = {TargetKey.ENTITY_ID: config[CONF_ENTITY_ID]}
 
     if config[CONF_TYPE] == "open":
         service = CoverService.OPEN
