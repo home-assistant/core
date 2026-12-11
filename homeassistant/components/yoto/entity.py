@@ -198,44 +198,43 @@ class YotoAlarmEntity(YotoEntity):
                     translation_key="config_update_failed",
                 ) from err
 
-            player = self.coordinator.data.get(self._player_id)
-            raw_index = self.raw_alarm_index
-            after_alarms = player.info.config.alarms if player is not None else []
-            if raw_index is None or (
-                len(after_alarms) < before_count
-                and _alarm_fingerprint(after_alarms[raw_index])
-                != _alarm_fingerprint(before_alarm)
-            ):
-                self.coordinator.async_update_listeners()
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="alarm_not_found",
-                )
-
-            alarms = list(after_alarms)
-            updated_alarm = replace(alarms[raw_index], **changes)
-            alarms[raw_index] = updated_alarm
-            if any(alarm.time is None for alarm in alarms):
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="alarm_invalid_time",
-                )
-
             try:
-                await client.set_alarms(self._player_id, alarms)
-            except AuthenticationError as err:
-                self.coordinator.config_entry.async_start_reauth(self.hass)
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="authentication_failed",
-                ) from err
-            except YotoError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="config_update_failed",
-                ) from err
+                player = self.coordinator.data.get(self._player_id)
+                raw_index = self.raw_alarm_index
+                after_alarms = player.info.config.alarms if player is not None else []
+                if raw_index is None or (
+                    len(after_alarms) != before_count
+                    and _alarm_fingerprint(after_alarms[raw_index])
+                    != _alarm_fingerprint(before_alarm)
+                ):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="alarm_not_found",
+                    )
 
-            self.coordinator.async_update_listeners()
+                alarms = list(after_alarms)
+                alarms[raw_index] = replace(alarms[raw_index], **changes)
+                if any(alarm.time is None for alarm in alarms):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="alarm_invalid_time",
+                    )
+
+                try:
+                    await client.set_alarms(self._player_id, alarms)
+                except AuthenticationError as err:
+                    self.coordinator.config_entry.async_start_reauth(self.hass)
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="authentication_failed",
+                    ) from err
+                except YotoError as err:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="config_update_failed",
+                    ) from err
+            finally:
+                self.coordinator.async_update_listeners()
 
 
 def setup_alarm_entities(

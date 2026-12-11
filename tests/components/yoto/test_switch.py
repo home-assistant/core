@@ -19,6 +19,7 @@ from yoto_api import (
     Device,
     PlayerConfig,
     PlayerInfo,
+    YotoAPIError,
     YotoError,
     YotoPlayer,
 )
@@ -512,6 +513,97 @@ async def test_alarm_write_preserves_app_edit_and_addition(
         PLAYER_ID,
         [edited_alarm_2, replace(original_alarm_1, enabled=True), added_alarm_3],
     )
+    assert (state_3 := hass.states.get(ALARM_3_ENTITY_ID)) is not None
+    assert state_3.state == STATE_ON
+
+
+async def test_alarm_write_after_shifted_app_addition(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """An app-side addition sorting ahead of the target aborts and reconciles UI."""
+    player = mock_yoto_client.players[PLAYER_ID]
+    existing_alarm = player.info.config.alarms[0]
+    player.info.config.alarms = [existing_alarm]
+    await _setup(hass, mock_config_entry)
+
+    earlier_added_alarm = Alarm(
+        days_enabled="0000001",
+        time=time(8, 0),
+        sound_id="card-alarm-new",
+        volume=5,
+        enabled=False,
+    )
+
+    async def _simulate_shifted_addition(device_id: str) -> None:
+        mock_yoto_client.players[device_id].info.config.alarms = [
+            existing_alarm,
+            earlier_added_alarm,
+        ]
+
+    mock_yoto_client.update_player_info.side_effect = _simulate_shifted_addition
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="This alarm was modified or removed in the Yoto app",
+    ) as err:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ALARM_1_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "alarm_not_found"
+    mock_yoto_client.set_alarms.assert_not_awaited()
+    assert (state_1 := hass.states.get(ALARM_1_ENTITY_ID)) is not None
+    assert state_1.state == STATE_OFF
+    assert (state_2 := hass.states.get(ALARM_2_ENTITY_ID)) is not None
+    assert state_2.state == STATE_ON
+
+
+async def test_alarm_write_failure_notifies_pre_write_refresh(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Fresh app changes fetched before a failed set_alarms are still reflected."""
+    await _setup(hass, mock_config_entry)
+    player = mock_yoto_client.players[PLAYER_ID]
+    original_alarm_1 = player.info.config.alarms[1]
+    toggled_alarm_2 = replace(player.info.config.alarms[0], enabled=False)
+    added_alarm_3 = Alarm(
+        days_enabled="1111111",
+        time=time(10, 0),
+        sound_id="card-alarm-3",
+        volume=6,
+        enabled=True,
+    )
+
+    async def _simulate_app_changes(device_id: str) -> None:
+        mock_yoto_client.players[device_id].info.config.alarms = [
+            toggled_alarm_2,
+            original_alarm_1,
+            added_alarm_3,
+        ]
+
+    mock_yoto_client.update_player_info.side_effect = _simulate_app_changes
+    mock_yoto_client.set_alarms.side_effect = YotoAPIError("API timeout")
+
+    with pytest.raises(
+        HomeAssistantError, match="Failed to update Yoto player settings"
+    ) as err:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: ALARM_1_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "config_update_failed"
+    assert (state_2 := hass.states.get(ALARM_2_ENTITY_ID)) is not None
+    assert state_2.state == STATE_OFF
     assert (state_3 := hass.states.get(ALARM_3_ENTITY_ID)) is not None
     assert state_3.state == STATE_ON
 
