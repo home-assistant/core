@@ -118,6 +118,9 @@
           "wifi": "Wi-Fi"
         }
       },
+      "local_api_version": {
+        "name": "Local API version"
+      },
       "outdoor_temperature": {
         "name": "Outdoor temperature"
       },
