@@ -15,6 +15,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    async_mock_restore_state_shutdown_restart,
     mock_restore_cache_with_extra_data,
 )
 from pytest_homeassistant.components.infrared.common import (
@@ -35,6 +36,7 @@ from homeassistant.const import ATTR_ENTITY_ID, CONF_MODEL, Platform, UnitOfTemp
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.util import dt as dt_util
 
 from .conftest import ENTRY_ID
@@ -877,3 +879,445 @@ async def test_platforms_include_new_entities(hass: HomeAssistant) -> None:
         Platform.SELECT,
         Platform.NUMBER,
     }
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_repeated_unrelated_sends_do_not_postpone_timer_deadline(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+) -> None:
+    """Unrelated commands quantize from the requested deadline without postponing it."""
+    await _turn_on_mode(hass, HVACMode.COOL)
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {ATTR_ENTITY_ID: _entity_id(hass, "number", "timer_hours"), "value": 1.0},
+        blocking=True,
+    )
+
+    # At +10 min (50 min left -> 1.0 h), the AC's timer restarts to +70 min,
+    # but the requested deadline stays at +60 min.
+    freezer.move_to(freezer() + timedelta(minutes=10))
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {ATTR_ENTITY_ID: _CLIMATE, "temperature": 25},
+        blocking=True,
+    )
+    assert _last_command(mock_infrared_emitter_entity).timer_hours == 1.0
+
+    # At +20 min (40 min left from the requested +60 min -> 0.5 h, not 1.0 h).
+    freezer.move_to(freezer() + timedelta(minutes=10))
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {ATTR_ENTITY_ID: _CLIMATE, "temperature": 26},
+        blocking=True,
+    )
+    assert _last_command(mock_infrared_emitter_entity).timer_hours == 0.5
+
+    # The 0.5 h timer sent at +20 min expires at +50 min.
+    freezer.move_to(freezer() + timedelta(minutes=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert _state_value(hass, _CLIMATE) == HVACMode.OFF
+    assert mock_config_entry.runtime_data.ac_state.timer_hours is None
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize("bad_value", [0.1, 1.2])
+async def test_timer_rejects_unsupported_increments(
+    hass: HomeAssistant,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    bad_value: float,
+) -> None:
+    """Timer values that are not multiples of 0.5 h raise ServiceValidationError."""
+    entity_id = _entity_id(hass, "number", "timer_hours")
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {ATTR_ENTITY_ID: entity_id, "value": bad_value},
+            blocking=True,
+        )
+    assert err.value.translation_key == "invalid_timer_step"
+    assert mock_infrared_emitter_entity.send_command_calls == []
+
+
+@pytest.mark.usefixtures(
+    "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+)
+async def test_timer_number_persists_and_restores_deadline_when_climate_disabled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    hass_storage: dict[str, Any],
+) -> None:
+    """When climate is disabled, number persists deadline/expiry_power and does not restart."""
+    entity_registry.async_get_or_create(
+        Platform.CLIMATE,
+        DOMAIN,
+        ENTRY_ID,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    now = dt_util.utcnow()
+    saved_deadline = (now + timedelta(hours=1)).isoformat()
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("number.gree_ac_timer", "2.0"),
+                {
+                    "native_max_value": 24.0,
+                    "native_min_value": 0.0,
+                    "native_step": 0.5,
+                    "native_unit_of_measurement": "h",
+                    "native_value": 2.0,
+                    "timer_deadline": saved_deadline,
+                    "timer_device_deadline": saved_deadline,
+                    "timer_expiry_power": False,
+                },
+            )
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.runtime_data.timer_deadline == dt_util.parse_datetime(
+        saved_deadline
+    )
+    assert mock_config_entry.runtime_data.timer_expiry_power is False
+
+    # Saving on shutdown persists the timer deadline and expiry power on the number.
+    await async_mock_restore_state_shutdown_restart(hass)
+    stored = {
+        data["state"]["entity_id"]: data["extra_data"]
+        for data in hass_storage[RESTORE_STATE_KEY]["data"]
+    }
+    assert stored["number.gree_ac_timer"]["timer_deadline"] == saved_deadline
+    assert stored["number.gree_ac_timer"]["timer_expiry_power"] is False
+
+    # 15 minutes later (45 min left), an unrelated send quantizes to 1.0 h, not 2.0 h.
+    freezer.move_to(now + timedelta(minutes=15))
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {ATTR_ENTITY_ID: _entity_id(hass, "switch", "turbo")},
+        blocking=True,
+    )
+    assert _last_command(mock_infrared_emitter_entity).timer_hours == 1.0
+
+
+@pytest.mark.usefixtures(
+    "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+)
+@pytest.mark.parametrize("expiry_power", [False, True])
+async def test_timer_number_reconciles_overdue_when_climate_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    expiry_power: bool,
+) -> None:
+    """Overdue timers restore exact expiry power direction when climate is disabled."""
+    entity_registry.async_get_or_create(
+        Platform.CLIMATE,
+        DOMAIN,
+        ENTRY_ID,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    overdue = (dt_util.utcnow() - timedelta(minutes=15)).isoformat()
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("number.gree_ac_timer", "2.0"),
+                {
+                    "native_max_value": 24.0,
+                    "native_min_value": 0.0,
+                    "native_step": 0.5,
+                    "native_unit_of_measurement": "h",
+                    "native_value": 2.0,
+                    "timer_deadline": overdue,
+                    "timer_device_deadline": overdue,
+                    "timer_expiry_power": expiry_power,
+                },
+            )
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.runtime_data.ac_state.power is expiry_power
+    assert mock_config_entry.runtime_data.ac_state.timer_hours is None
+    assert mock_config_entry.runtime_data.timer_deadline is None
+    assert _state_value(hass, _entity_id(hass, "number", "timer_hours")) == "0.0"
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.usefixtures("init_integration")
+async def test_enabling_horizontal_swing_after_stopped_latched_vertical_sweep(
+    hass: HomeAssistant,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Stopped frame retaining swing_v_position=1 must not break horizontal swing."""
+    stopped_frame = GreeYap1fCommand(
+        power=True,
+        mode=GreeAcMode.COOL,
+        temperature=24,
+        swing_v=False,
+        swing_h=False,
+        swing_v_position=1,
+        swing_h_position=0,
+    ).get_raw_timings()
+
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=stopped_frame)
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "climate",
+        "set_swing_horizontal_mode",
+        {ATTR_ENTITY_ID: _CLIMATE, "swing_horizontal_mode": "on"},
+        blocking=True,
+    )
+    command = _last_command(mock_infrared_emitter_entity)
+    assert isinstance(command, GreeYap1fCommand)
+    assert (command.swing_v, command.swing_h) == (False, True)
+    assert command.swing_v_position == 0
+    assert command.swing_h_position == 1
+
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=stopped_frame)
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {
+            ATTR_ENTITY_ID: _entity_id(hass, "select", "swing_h_position"),
+            "option": "wide_auto",
+        },
+        blocking=True,
+    )
+    command = _last_command(mock_infrared_emitter_entity)
+    assert isinstance(command, GreeYap1fCommand)
+    assert (command.swing_v, command.swing_h) == (False, True)
+    assert command.swing_v_position == 0
+    assert command.swing_h_position == 13
+
+
+@pytest.mark.usefixtures(
+    "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+)
+async def test_vane_select_restore_does_not_restart_swing_after_climate(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+) -> None:
+    """Select restoration keeps latched stopped vane codes without turning swing on."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    _CLIMATE,
+                    HVACMode.COOL,
+                    {
+                        "temperature": 24,
+                        "fan_mode": "auto",
+                        "swing_mode": "off",
+                        "swing_horizontal_mode": "off",
+                    },
+                ),
+                {
+                    **_STORED_CLIMATE_DATA,
+                    "last_active_hvac_mode": HVACMode.COOL.value,
+                    "swing_v_position": 1,
+                    "swing_h_position": 1,
+                },
+            ),
+            (State("select.gree_ac_vertical_vane_position", "1"), {}),
+            (State("select.gree_ac_horizontal_vane_position", "auto"), {}),
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {ATTR_ENTITY_ID: _entity_id(hass, "switch", "turbo")},
+        blocking=True,
+    )
+    command = _last_command(mock_infrared_emitter_entity)
+    assert isinstance(command, GreeYap1fCommand)
+    assert (command.swing_v, command.swing_h) == (False, False)
+    assert (command.swing_v_position, command.swing_h_position) == (1, 1)
+
+
+@pytest.mark.usefixtures(
+    "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+)
+@pytest.mark.parametrize("swing_active", [False, True])
+async def test_vane_select_persists_live_swing_when_climate_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    hass_storage: dict[str, Any],
+    swing_active: bool,
+) -> None:
+    """Vane position selects persist live swing flags separately when climate is disabled."""
+    entity_registry.async_get_or_create(
+        Platform.CLIMATE,
+        DOMAIN,
+        ENTRY_ID,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("select.gree_ac_vertical_vane_position", "1"),
+                {"swing_active": swing_active},
+            ),
+            (
+                State("select.gree_ac_horizontal_vane_position", "auto"),
+                {"swing_active": swing_active},
+            ),
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await async_mock_restore_state_shutdown_restart(hass)
+    stored = {
+        data["state"]["entity_id"]: data["extra_data"]
+        for data in hass_storage[RESTORE_STATE_KEY]["data"]
+    }
+    assert stored["select.gree_ac_vertical_vane_position"] == {
+        "swing_active": swing_active
+    }
+    assert stored["select.gree_ac_horizontal_vane_position"] == {
+        "swing_active": swing_active
+    }
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {ATTR_ENTITY_ID: _entity_id(hass, "switch", "turbo")},
+        blocking=True,
+    )
+    command = _last_command(mock_infrared_emitter_entity)
+    assert isinstance(command, GreeYap1fCommand)
+    assert (command.swing_v, command.swing_h) == (swing_active, swing_active)
+    assert (command.swing_v_position, command.swing_h_position) == (1, 1)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_unrelated_send_after_requested_deadline_applies_expiry_power(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+) -> None:
+    """An unrelated send after requested deadline passes applies expiry power instead of dropping timer."""
+    await _turn_on_mode(hass, HVACMode.COOL)
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {ATTR_ENTITY_ID: _entity_id(hass, "number", "timer_hours"), "value": 1.0},
+        blocking=True,
+    )
+    freezer.move_to(freezer() + timedelta(minutes=10))
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {ATTR_ENTITY_ID: _CLIMATE, "temperature": 25},
+        blocking=True,
+    )
+    assert _last_command(mock_infrared_emitter_entity).timer_hours == 1.0
+
+    # At +65 min total, the requested 1.0h deadline passed while device expiry (+70m) has not.
+    freezer.move_to(freezer() + timedelta(minutes=55))
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {ATTR_ENTITY_ID: _CLIMATE, "temperature": 26},
+        blocking=True,
+    )
+    command = _last_command(mock_infrared_emitter_entity)
+    assert command.power is False
+    assert command.timer_hours is None
+    assert _state_value(hass, _CLIMATE) == HVACMode.OFF
+    assert mock_config_entry.runtime_data.timer_deadline is None
+    assert mock_config_entry.runtime_data.timer_device_deadline is None
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.usefixtures("init_integration")
+async def test_normalized_vane_positions_committed_to_shared_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Enabling one swing axis commits cleared inactive opposite vane position to state and select."""
+    stopped_v = GreeYap1fCommand(
+        power=True,
+        mode=GreeAcMode.COOL,
+        temperature=24,
+        swing_v=False,
+        swing_h=False,
+        swing_v_position=1,
+        swing_h_position=0,
+    ).get_raw_timings()
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=stopped_v)
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "climate",
+        "set_swing_horizontal_mode",
+        {ATTR_ENTITY_ID: _CLIMATE, "swing_horizontal_mode": "on"},
+        blocking=True,
+    )
+    assert mock_config_entry.runtime_data.ac_state.swing_v_position == 0
+    assert _state_value(hass, _entity_id(hass, "select", "swing_v_position")) == "0"
+
+    stopped_h = GreeYap1fCommand(
+        power=True,
+        mode=GreeAcMode.COOL,
+        temperature=24,
+        swing_v=False,
+        swing_h=False,
+        swing_v_position=0,
+        swing_h_position=1,
+    ).get_raw_timings()
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=stopped_h)
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "climate",
+        "set_swing_mode",
+        {ATTR_ENTITY_ID: _CLIMATE, "swing_mode": "vertical"},
+        blocking=True,
+    )
+    command = _last_command(mock_infrared_emitter_entity)
+    assert command.swing_h_position == 0
+    assert mock_config_entry.runtime_data.ac_state.swing_h_position == 0
+    assert _state_value(hass, _entity_id(hass, "select", "swing_h_position")) == "off"

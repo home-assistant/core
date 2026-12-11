@@ -126,6 +126,9 @@
     "econo_not_available": {
       "message": "Econo is only available in cool or heat mode."
     },
+    "invalid_timer_step": {
+      "message": "Timer duration must be a multiple of 0.5 hours."
+    },
     "send_failed": {
       "message": "Failed to send the infrared command."
     },

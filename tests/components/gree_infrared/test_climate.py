@@ -1349,6 +1349,7 @@ async def test_restore_data_saved(
         "fresh_air": 0,
         "timer_hours": None,
         "timer_deadline": None,
+        "timer_device_deadline": None,
         "timer_expiry_power": None,
         "is_fahrenheit": False,
         "received_fahrenheit_temperature": None,

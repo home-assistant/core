@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any, override
+from typing import Any, Self, override
 
 from infrared_protocols.commands.gree_ac import YAP1F_SWING_POSITIONS, GreeAcFreshAir
 
@@ -14,7 +14,7 @@ from homeassistant.components.select import SelectEntity, SelectEntityDescriptio
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from . import GreeAcState, GreeIrConfigEntry
 from .const import CONF_INFRARED_EMITTER_ENTITY_ID, CONF_INFRARED_RECEIVER_ENTITY_ID
@@ -63,9 +63,37 @@ def _set_swing_v_position(option: str) -> dict[str, Any]:
     return {"swing_v_position": pos, "swing_v": pos in _ACTIVE_SWING_V_POSITIONS}
 
 
+def _restore_swing_v_position(option: str) -> dict[str, Any]:
+    return {"swing_v_position": None if option == VANE_AUTO else int(option)}
+
+
 def _set_swing_h_position(option: str) -> dict[str, Any]:
     code = _OPTION_TO_HORIZONTAL_CODE[option]
     return {"swing_h_position": code, "swing_h": code in _ACTIVE_SWING_H_POSITIONS}
+
+
+def _restore_swing_h_position(option: str) -> dict[str, Any]:
+    return {"swing_h_position": _OPTION_TO_HORIZONTAL_CODE[option]}
+
+
+@dataclass(kw_only=True)
+class _GreeAcSelectExtraStoredData(ExtraStoredData):
+    """Extra data restored alongside vane position selects."""
+
+    swing_active: bool | None = None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the select extra data."""
+        return {"swing_active": self.swing_active}
+
+    @classmethod
+    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
+        """Initialize stored data from a dict."""
+        swing_active = restored.get("swing_active")
+        if swing_active is not None and not isinstance(swing_active, bool):
+            return None
+        return cls(swing_active=swing_active)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -74,6 +102,8 @@ class GreeAcSelectEntityDescription(SelectEntityDescription):
 
     value_fn: Callable[[GreeAcState], str | None]
     set_value_fn: Callable[[str], dict[str, Any]]
+    restore_value_fn: Callable[[str], dict[str, Any]] | None = None
+    swing_field: str | None = None
     clear_received_fahrenheit: bool = False
 
 
@@ -97,6 +127,8 @@ _YAP1F_SELECT_DESCRIPTIONS: tuple[GreeAcSelectEntityDescription, ...] = (
             VANE_AUTO if state.swing_v_position is None else str(state.swing_v_position)
         ),
         set_value_fn=_set_swing_v_position,
+        restore_value_fn=_restore_swing_v_position,
+        swing_field="swing_v",
     ),
     GreeAcSelectEntityDescription(
         key="swing_h_position",
@@ -104,6 +136,8 @@ _YAP1F_SELECT_DESCRIPTIONS: tuple[GreeAcSelectEntityDescription, ...] = (
         options=HORIZONTAL_POSITION_OPTIONS,
         value_fn=lambda state: _HORIZONTAL_CODE_TO_OPTION.get(state.swing_h_position),
         set_value_fn=_set_swing_h_position,
+        restore_value_fn=_restore_swing_h_position,
+        swing_field="swing_h",
     ),
     GreeAcSelectEntityDescription(
         key="display_temp",
@@ -178,6 +212,16 @@ class GreeAcSelect(GreeIrEmitterEntity, SelectEntity, RestoreEntity):
         )
         self.async_write_ha_state()
 
+    @property
+    @override
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        """Return extra data to be restored alongside vane position selects."""
+        if (swing_field := self.entity_description.swing_field) is None:
+            return None
+        return _GreeAcSelectExtraStoredData(
+            swing_active=bool(getattr(self._runtime_data.ac_state, swing_field))
+        )
+
     @override
     async def async_added_to_hass(self) -> None:
         """Restore the assumed option across restarts."""
@@ -194,7 +238,23 @@ class GreeAcSelect(GreeIrEmitterEntity, SelectEntity, RestoreEntity):
             and last_state.state in self.options
         ):
             self._attr_current_option = last_state.state
-            changes = self.entity_description.set_value_fn(last_state.state)
+            restore_fn = (
+                self.entity_description.restore_value_fn
+                or self.entity_description.set_value_fn
+            )
+            changes = restore_fn(last_state.state)
+            if (
+                (swing_field := self.entity_description.swing_field) is not None
+                and (last_extra := await self.async_get_last_extra_data()) is not None
+                and (
+                    restored_extra := _GreeAcSelectExtraStoredData.from_dict(
+                        last_extra.as_dict()
+                    )
+                )
+                is not None
+                and restored_extra.swing_active is not None
+            ):
+                changes[swing_field] = restored_extra.swing_active
             self._runtime_data.ac_state = replace(
                 self._runtime_data.ac_state, **changes
             )

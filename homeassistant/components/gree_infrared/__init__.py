@@ -165,6 +165,42 @@ class GreeAcState:
             timer_hours=command.timer_hours,
         )
 
+    def normalized_for_model(self, model: str = MODEL_GENERIC) -> Self:
+        """Return state with model-specific vane fields normalized for transmission."""
+        if model != MODEL_YAP1F:
+            return self
+
+        swing_v_pos = self.swing_v_position
+        if self.swing_v and swing_v_pos not in (*_ACTIVE_SWING_V_POSITIONS, None):
+            swing_v_pos = None
+        elif (
+            not self.swing_v
+            and self.swing_h
+            and swing_v_pos in _ACTIVE_SWING_V_POSITIONS
+        ):
+            swing_v_pos = 0
+
+        swing_h_pos = self.swing_h_position
+        if self.swing_h and swing_h_pos not in _ACTIVE_SWING_H_POSITIONS:
+            swing_h_pos = 1
+        elif (
+            not self.swing_h
+            and self.swing_v
+            and swing_h_pos in _ACTIVE_SWING_H_POSITIONS
+        ):
+            swing_h_pos = 0
+
+        if (
+            swing_v_pos == self.swing_v_position
+            and swing_h_pos == self.swing_h_position
+        ):
+            return self
+        return replace(
+            self,
+            swing_v_position=swing_v_pos,
+            swing_h_position=swing_h_pos,
+        )
+
     def to_command(self, model: str = MODEL_GENERIC) -> GreeAcCommand:
         """Build the frame carrying this state for the selected remote model."""
         if model == MODEL_YAP1F:
@@ -183,38 +219,28 @@ class GreeAcState:
             else:
                 wire_temp = max(MIN_TEMP, min(MAX_TEMP, self.temperature))
 
-            swing_v = self.swing_v
-            swing_v_pos = self.swing_v_position
-            if swing_v and swing_v_pos not in (*_ACTIVE_SWING_V_POSITIONS, None):
-                swing_v_pos = None
-
-            swing_h = self.swing_h
-            swing_h_pos = self.swing_h_position
-            if swing_h and swing_h_pos not in _ACTIVE_SWING_H_POSITIONS:
-                swing_h_pos = 1
-            elif not swing_h and swing_v and swing_h_pos in _ACTIVE_SWING_H_POSITIONS:
-                swing_h_pos = 0
+            normalized = self.normalized_for_model(model)
 
             return GreeYap1fCommand(
-                power=self.power,
-                mode=self.mode,
+                power=normalized.power,
+                mode=normalized.mode,
                 temperature=wire_temp,
-                fan=self.fan,
-                swing_v=swing_v,
-                swing_h=swing_h,
-                swing_v_position=swing_v_pos,
-                swing_h_position=swing_h_pos,
-                is_fahrenheit=self.is_fahrenheit,
-                econo=self.econo,
-                display_temp=self.display_temp,
-                turbo=self.turbo,
-                display=self.display,
-                blow=self.blow,
-                sleep=self.sleep,
-                timer_hours=self.timer_hours,
-                anion=self.anion,
-                fresh_air=self.fresh_air,
-                ifeel=self.ifeel,
+                fan=normalized.fan,
+                swing_v=normalized.swing_v,
+                swing_h=normalized.swing_h,
+                swing_v_position=normalized.swing_v_position,
+                swing_h_position=normalized.swing_h_position,
+                is_fahrenheit=normalized.is_fahrenheit,
+                econo=normalized.econo,
+                display_temp=normalized.display_temp,
+                turbo=normalized.turbo,
+                display=normalized.display,
+                blow=normalized.blow,
+                sleep=normalized.sleep,
+                timer_hours=normalized.timer_hours,
+                anion=normalized.anion,
+                fresh_air=normalized.fresh_air,
+                ifeel=normalized.ifeel,
             )
 
         return GreeAcCommand(
@@ -248,6 +274,7 @@ class GreeIrRuntimeData:
     ac_state: GreeAcState
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     timer_deadline: datetime | None = None
+    timer_device_deadline: datetime | None = None
     timer_expiry_power: bool | None = None
     timer_restored: bool = False
     ifeel_live: bool = False
@@ -325,9 +352,10 @@ class GreeIrRuntimeData:
 
     @callback
     def schedule_timer_expiry(self) -> None:
-        """Schedule automatic expiry when the active timer deadline elapses."""
+        """Schedule automatic expiry when the active device timer deadline elapses."""
         self.cancel_timer_expiry()
-        if self.timer_deadline is None:
+        target = self.timer_device_deadline or self.timer_deadline
+        if target is None:
             return
 
         @callback
@@ -340,13 +368,14 @@ class GreeIrRuntimeData:
             )
 
         self._timer_expiry_unsub = async_track_point_in_utc_time(
-            self.hass, _on_deadline, self.timer_deadline
+            self.hass, _on_deadline, target
         )
 
     @callback
     def reconcile_overdue_timer_locked(self) -> bool:
         """Apply an overdue timer transition while holding send_lock."""
-        if self.timer_deadline is None or dt_util.utcnow() < self.timer_deadline:
+        target = self.timer_device_deadline or self.timer_deadline
+        if target is None or dt_util.utcnow() < target:
             return False
         expired_power = (
             self.timer_expiry_power
@@ -355,6 +384,7 @@ class GreeIrRuntimeData:
         )
         self.ac_state = replace(self.ac_state, power=expired_power, timer_hours=None)
         self.timer_deadline = None
+        self.timer_device_deadline = None
         self.timer_expiry_power = None
         self.cancel_timer_expiry()
         self.update_ifeel_live()
@@ -378,14 +408,37 @@ class GreeIrRuntimeData:
         async with self.send_lock:
             expired = self.reconcile_overdue_timer_locked()
             resolved = changes(self.ac_state) if callable(changes) else changes
+            requested_timer_expired = (
+                not timer_changed
+                and self.timer_deadline is not None
+                and dt_util.utcnow() >= self.timer_deadline
+            )
+            expired_power = (
+                self.timer_expiry_power
+                if self.timer_expiry_power is not None
+                else not self.ac_state.power
+            )
             candidate = replace(self.ac_state, **resolved)
             if clear_received_fahrenheit:
                 candidate = replace(candidate, received_fahrenheit_temperature=None)
             if not timer_changed:
-                candidate = replace(candidate, timer_hours=self.remaining_timer_hours())
-            sent_timer_hours = candidate.timer_hours
+                if requested_timer_expired:
+                    candidate = replace(candidate, timer_hours=None)
+                    if "power" not in resolved:
+                        candidate = replace(candidate, power=expired_power)
+                else:
+                    candidate = replace(
+                        candidate, timer_hours=self.remaining_timer_hours()
+                    )
+            normalized = candidate.normalized_for_model(self.model)
+            norm_updates: dict[str, Any] = {}
+            if normalized.swing_v_position != candidate.swing_v_position:
+                norm_updates["swing_v_position"] = normalized.swing_v_position
+            if normalized.swing_h_position != candidate.swing_h_position:
+                norm_updates["swing_h_position"] = normalized.swing_h_position
+            sent_timer_hours = normalized.timer_hours
             signal_seq = self._signal_seq
-            command = candidate.to_command(self.model)
+            command = normalized.to_command(self.model)
             try:
                 await sender.async_send_ir_command(command)
             except HomeAssistantError:
@@ -396,6 +449,14 @@ class GreeIrRuntimeData:
             # may have landed while this one was going out, and the rest of what it
             # carries is not this call's to undo.
             self.ac_state = replace(self.ac_state, **resolved)
+            if norm_updates and self._signal_seq == signal_seq:
+                self.ac_state = replace(self.ac_state, **norm_updates)
+            if (
+                requested_timer_expired
+                and "power" not in resolved
+                and self._signal_seq == signal_seq
+            ):
+                self.ac_state = replace(self.ac_state, power=expired_power)
             if clear_received_fahrenheit:
                 self.ac_state = replace(
                     self.ac_state, received_fahrenheit_temperature=None
@@ -404,14 +465,18 @@ class GreeIrRuntimeData:
                 if not timer_changed:
                     self.ac_state = replace(self.ac_state, timer_hours=sent_timer_hours)
                 if self.ac_state.timer_hours is not None:
-                    # Every IR frame restarts the AC's countdown from the quantized
-                    # duration it carried, so keep HA's deadline aligned with the unit.
-                    self.timer_deadline = dt_util.utcnow() + timedelta(
+                    # Track the quantized device expiry separately from the requested
+                    # deadline so repeated unrelated sends never postpone expiry.
+                    device_deadline = dt_util.utcnow() + timedelta(
                         hours=self.ac_state.timer_hours
                     )
+                    if timer_changed or self.timer_deadline is None:
+                        self.timer_deadline = device_deadline
+                    self.timer_device_deadline = device_deadline
                     self.timer_expiry_power = not self.ac_state.power
                 else:
                     self.timer_deadline = None
+                    self.timer_device_deadline = None
                     self.timer_expiry_power = None
                 self.schedule_timer_expiry()
             self.update_ifeel_live()
@@ -467,10 +532,13 @@ class GreeIrRuntimeData:
 
         self.ac_state = state
         if state.timer_hours is not None:
-            self.timer_deadline = dt_util.utcnow() + timedelta(hours=state.timer_hours)
+            deadline = dt_util.utcnow() + timedelta(hours=state.timer_hours)
+            self.timer_deadline = deadline
+            self.timer_device_deadline = deadline
             self.timer_expiry_power = not state.power
         else:
             self.timer_deadline = None
+            self.timer_device_deadline = None
             self.timer_expiry_power = None
         self.schedule_timer_expiry()
         self.update_ifeel_live()

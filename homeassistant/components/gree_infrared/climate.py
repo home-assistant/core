@@ -95,6 +95,7 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
     fresh_air: int = int(GreeAcFreshAir.OFF)
     timer_hours: float | None = None
     timer_deadline: str | None = None
+    timer_device_deadline: str | None = None
     timer_expiry_power: bool | None = None
     is_fahrenheit: bool = False
     received_fahrenheit_temperature: int | None = None
@@ -120,6 +121,7 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
         fresh_air = restored.get("fresh_air", int(GreeAcFreshAir.OFF))
         timer_hours = restored.get("timer_hours")
         timer_deadline = restored.get("timer_deadline")
+        timer_device_deadline = restored.get("timer_device_deadline")
         timer_expiry_power = restored.get("timer_expiry_power")
         is_fahrenheit = restored.get("is_fahrenheit", False)
         received_f = restored.get("received_fahrenheit_temperature")
@@ -145,6 +147,9 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
                 )
             )
             and (timer_deadline is None or isinstance(timer_deadline, str))
+            and (
+                timer_device_deadline is None or isinstance(timer_device_deadline, str)
+            )
             and (timer_expiry_power is None or isinstance(timer_expiry_power, bool))
             and isinstance(is_fahrenheit, bool)
             and (
@@ -182,6 +187,7 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
             fresh_air=fresh_air,
             timer_hours=float(timer_hours) if timer_hours is not None else None,
             timer_deadline=timer_deadline,
+            timer_device_deadline=timer_device_deadline,
             timer_expiry_power=timer_expiry_power,
             is_fahrenheit=is_fahrenheit,
             received_fahrenheit_temperature=received_f,
@@ -360,6 +366,17 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
                     else None
                 )
             )
+            device_deadline = (
+                dt_util.as_utc(parsed)
+                if restored_extra.timer_device_deadline is not None
+                and (
+                    parsed := dt_util.parse_datetime(
+                        restored_extra.timer_device_deadline
+                    )
+                )
+                is not None
+                else deadline
+            )
             state = replace(
                 state,
                 sleep=(
@@ -401,13 +418,17 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
                 ),
             )
             self._runtime_data.timer_deadline = deadline
+            self._runtime_data.timer_device_deadline = device_deadline
             self._runtime_data.timer_expiry_power = restored_extra.timer_expiry_power
             self._runtime_data.timer_restored = True
         elif self._attr_hvac_mode in SLEEP_BLOCKED_HVAC_MODES:
             state = replace(state, sleep=False)
 
         self._runtime_data.ac_state = state
-        if self._runtime_data.timer_deadline is not None:
+        if (
+            self._runtime_data.timer_device_deadline is not None
+            or self._runtime_data.timer_deadline is not None
+        ):
             if not self._runtime_data.reconcile_overdue_timer_locked():
                 self._runtime_data.schedule_timer_expiry()
         self._runtime_data.update_ifeel_live()
@@ -429,6 +450,11 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
             timer_deadline=(
                 self._runtime_data.timer_deadline.isoformat()
                 if self._runtime_data.timer_deadline is not None
+                else None
+            ),
+            timer_device_deadline=(
+                self._runtime_data.timer_device_deadline.isoformat()
+                if self._runtime_data.timer_device_deadline is not None
                 else None
             ),
             timer_expiry_power=self._runtime_data.timer_expiry_power,
