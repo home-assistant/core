@@ -209,7 +209,7 @@ class IntegrationRepository(Repository):
                 is_fixable=True,
                 issue_domain=self.data.domain or DOMAIN,
                 severity=IssueSeverity.WARNING,
-                translation_key="restart_required",
+                translation_key=self.restart_issue_translation_key,
                 translation_placeholders={
                     "name": self.display_name,
                 },

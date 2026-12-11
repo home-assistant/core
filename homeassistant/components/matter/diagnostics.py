@@ -14,8 +14,14 @@ from .helpers import MatterConfigEntry, get_matter, get_node_from_device_entry
 
 ATTRIBUTES_TO_REDACT = {
     Objects.BasicInformation.Attributes.Location,
+    Objects.BasicInformation.Attributes.SerialNumber,
+    Objects.BasicInformation.Attributes.UniqueID,
     Objects.MeterIdentification.Attributes.PointOfDelivery,
     Objects.MeterIdentification.Attributes.MeterSerialNumber,
+    Objects.NetworkCommissioning.Attributes.Networks,
+    Objects.NetworkCommissioning.Attributes.LastNetworkID,
+    Objects.ThreadNetworkDiagnostics.Attributes.NetworkName,
+    Objects.ThreadNetworkDiagnostics.Attributes.ExtendedPanId,
 }
 SERVER_INFO_TO_REDACT = {"wifi_ssid"}
 

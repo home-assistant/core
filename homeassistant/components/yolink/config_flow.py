@@ -7,13 +7,17 @@ from typing import Any, override
 
 import probatio
 from yolink.auth_mgr import YoLinkAccessTokenAuthMgr
-from yolink.exception import YoLinkAuthFailError, YoLinkClientError
-from yolink.home_manager import async_get_home_info
+from yolink.exception import (
+    YoLinkAuthFailError,
+    YoLinkClientError,
+    YoLinkConnectionError,
+)
 from yolink.uac_auth_mgr import YoLinkUACAuthMgr
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlowResult
 from homeassistant.helpers import aiohttp_client, config_entry_oauth2_flow, selector
 
+from .api import async_get_home_info
 from .const import (
     AUTH_TYPE_OAUTH,
     AUTH_TYPE_UAC,
@@ -89,7 +93,7 @@ class OAuth2FlowHandler(
                     )
             except YoLinkAuthFailError:
                 errors["base"] = "invalid_auth"
-            except YoLinkClientError, TimeoutError:
+            except YoLinkClientError, YoLinkConnectionError, TimeoutError:
                 errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception during UAC validation")
@@ -162,7 +166,7 @@ class OAuth2FlowHandler(
                 )
         except YoLinkAuthFailError:
             return self.async_abort(reason="oauth_unauthorized")
-        except YoLinkClientError, TimeoutError:
+        except YoLinkClientError, YoLinkConnectionError, TimeoutError:
             return self.async_abort(reason="cannot_connect")
         except Exception:
             _LOGGER.exception("Unexpected exception during home lookup")

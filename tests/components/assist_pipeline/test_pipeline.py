@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator
 from contextvars import ContextVar
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 import io
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,7 @@ from homeassistant.components.assist_pipeline.conversation_helpers import (
     async_get_pipeline_conversation_data,
 )
 from homeassistant.components.assist_pipeline.default_pipeline import (
+    STREAM_RESPONSE_CHARS,
     _async_local_fallback_intent_filter,
     _DefaultPipelineProcessor,
 )
@@ -48,13 +49,11 @@ from homeassistant.components.assist_pipeline.error import (
     PipelineRunValidationError,
     TextToSpeechError,
 )
+from homeassistant.components.assist_pipeline.models import Pipeline, PipelineEventType
 from homeassistant.components.assist_pipeline.pipeline import (
     STORAGE_KEY,
     STORAGE_VERSION,
     STORAGE_VERSION_MINOR,
-    Pipeline,
-    PipelineData,
-    PipelineEventType,
     PipelineStorageCollection,
     PipelineStore,
     async_create_default_pipeline,
@@ -62,7 +61,8 @@ from homeassistant.components.assist_pipeline.pipeline import (
     async_get_pipelines,
     async_update_pipeline,
 )
-from homeassistant.components.assist_pipeline.run import _PipelineProcessorRequest
+from homeassistant.components.assist_pipeline.run import PipelineInput, PipelineRun
+from homeassistant.components.assist_pipeline.runtime import PipelineData
 from homeassistant.components.llm import LLMTools
 from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.const import MATCH_ALL, EntityStateAttribute
@@ -755,7 +755,7 @@ async def test_wake_word_detection_aborted(
     mock_stt_provider: MockSTTProvider,
     mock_wake_word_provider_entity: MockWakeWordEntity,
     init_components,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     mock_chat_session: chat_session.ChatSession,
     snapshot: SnapshotAssertion,
 ) -> None:
@@ -774,7 +774,7 @@ async def test_wake_word_detection_aborted(
     pipeline_id = pipeline_store.async_get_preferred_item()
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         session=mock_chat_session,
         device_id=None,
         stt_metadata=stt.SpeechMetadata(
@@ -786,7 +786,7 @@ async def test_wake_word_detection_aborted(
             channel=stt.AudioChannels.CHANNEL_MONO,
         ),
         stt_stream=audio_data(),
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -820,7 +820,7 @@ def test_pipeline_run_equality(hass: HomeAssistant, init_components) -> None:
         pass
 
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass)
-    run_1 = assist_pipeline.pipeline.PipelineRun(
+    run_1 = PipelineRun(
         hass,
         context=Context(),
         pipeline=pipeline,
@@ -828,7 +828,7 @@ def test_pipeline_run_equality(hass: HomeAssistant, init_components) -> None:
         end_stage=assist_pipeline.PipelineStage.TTS,
         event_callback=event_callback,
     )
-    run_2 = assist_pipeline.pipeline.PipelineRun(
+    run_2 = PipelineRun(
         hass,
         context=Context(),
         pipeline=pipeline,
@@ -862,10 +862,10 @@ async def test_pipeline_run_delegates_to_processor(
         "homeassistant.components.assist_pipeline.run._create_pipeline_processor",
         return_value=processor,
     ):
-        pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        pipeline_input = PipelineInput(
             intent_input="test input",
             session=mock_chat_session,
-            run=assist_pipeline.pipeline.PipelineRun(
+            run=PipelineRun(
                 hass,
                 context=Context(),
                 pipeline=assist_pipeline.pipeline.async_get_pipeline(hass),
@@ -877,14 +877,8 @@ async def test_pipeline_run_delegates_to_processor(
 
     await pipeline_input.execute(validate=True)
 
-    validate_request = processor.async_validate.await_args.args[0]
-    execute_request = processor.async_execute.await_args.args[0]
-    assert isinstance(validate_request, _PipelineProcessorRequest)
-    assert validate_request == execute_request
-    assert validate_request.session is pipeline_input.session
-    assert validate_request.intent_input == pipeline_input.intent_input
-    with pytest.raises(FrozenInstanceError):
-        validate_request.intent_input = "changed"
+    assert processor.async_validate.await_args.args[0] is pipeline_input
+    assert processor.async_execute.await_args.args[0] is pipeline_input
     assert [event.type for event in events] == [
         PipelineEventType.RUN_START,
         PipelineEventType.RUN_END,
@@ -901,7 +895,7 @@ async def test_text_only_run_does_not_start_debug_recording_thread(
 
     events: list[assist_pipeline.PipelineEvent] = []
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass)
-    run = assist_pipeline.pipeline.PipelineRun(
+    run = PipelineRun(
         hass,
         context=Context(),
         pipeline=pipeline,
@@ -924,7 +918,7 @@ async def test_tts_audio_output(
     hass_client: ClientSessionGenerator,
     mock_tts_entity: MockTTSProvider,
     init_components,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     mock_chat_session: chat_session.ChatSession,
     snapshot: SnapshotAssertion,
 ) -> None:
@@ -938,11 +932,11 @@ async def test_tts_audio_output(
     pipeline_id = pipeline_store.async_get_preferred_item()
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         tts_input="This is a test.",
         session=mock_chat_session,
         device_id=None,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -996,7 +990,7 @@ async def test_tts_wav_preferred_format(
     mock_tts_entity: MockTTSEntity,
     init_components,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
 ) -> None:
     """Test that preferred format options are given to the TTS system if supported."""
     client = await hass_client()
@@ -1008,11 +1002,11 @@ async def test_tts_wav_preferred_format(
     pipeline_id = pipeline_store.async_get_preferred_item()
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         tts_input="This is a test.",
         session=mock_chat_session,
         device_id=None,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1063,7 +1057,7 @@ async def test_tts_dict_preferred_format(
     mock_tts_entity: MockTTSEntity,
     init_components,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
 ) -> None:
     """Test that preferred format options are given to the TTS system if supported."""
     client = await hass_client()
@@ -1075,11 +1069,11 @@ async def test_tts_dict_preferred_format(
     pipeline_id = pipeline_store.async_get_preferred_item()
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         tts_input="This is a test.",
         session=mock_chat_session,
         device_id=None,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1133,7 +1127,7 @@ async def test_sentence_trigger_overrides_conversation_agent(
     hass: HomeAssistant,
     init_components,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
 ) -> None:
     """Test sentence triggers checked before non-default agent."""
     assert await async_setup_component(
@@ -1160,10 +1154,10 @@ async def test_sentence_trigger_overrides_conversation_agent(
     pipeline_id = pipeline_store.async_get_preferred_item()
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="test trigger sentence",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1215,7 +1209,7 @@ async def test_prefer_local_intents(
     hass: HomeAssistant,
     init_components,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
 ) -> None:
     """Test that the default agent is checked first when local intents are preferred."""
     events: list[assist_pipeline.PipelineEvent] = []
@@ -1243,10 +1237,10 @@ async def test_prefer_local_intents(
     )
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="I'd like to order a stout please",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1298,7 +1292,7 @@ async def test_prefer_local_intents(
 async def test_prefer_local_intents_match_failed(
     hass: HomeAssistant,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
 ) -> None:
     """Test that a local intent without targets leaves no trace for the agent."""
 
@@ -1323,10 +1317,10 @@ async def test_prefer_local_intents_match_failed(
     )
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="I'd like to order a stout please",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1373,7 +1367,7 @@ async def test_reply_of_agent_without_chat_log(
     hass: HomeAssistant,
     init_components,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
 ) -> None:
     """Test the speech of an agent that does not use the chat log is its reply."""
     pipeline_store = pipeline_data.pipeline_store
@@ -1384,10 +1378,10 @@ async def test_reply_of_agent_without_chat_log(
     )
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="Hello",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1427,7 +1421,7 @@ async def test_intent_continue_conversation(
     hass: HomeAssistant,
     init_components,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
 ) -> None:
     """Test that a conversation agent flagging continue conversation gets response."""
     events: list[assist_pipeline.PipelineEvent] = []
@@ -1441,10 +1435,10 @@ async def test_intent_continue_conversation(
     )
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="Set a timer",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1516,10 +1510,10 @@ async def test_intent_continue_conversation(
     # Because we did continue conversation, it should respond to the test agent again.
     events.clear()
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="Hello",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1604,10 +1598,10 @@ async def test_stt_language_used_instead_of_conversation_language(
     pipeline_id = msg["result"]["id"]
     pipeline = assist_pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="test input",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1680,10 +1674,10 @@ async def test_tts_language_used_instead_of_conversation_language(
     pipeline_id = msg["result"]["id"]
     pipeline = assist_pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="test input",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1756,10 +1750,10 @@ async def test_pipeline_language_used_instead_of_conversation_language(
     pipeline_id = msg["result"]["id"]
     pipeline = assist_pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="test input",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -1949,7 +1943,7 @@ async def test_chat_log_tts_streaming(
     mock_chat_session: chat_session.ChatSession,
     snapshot: SnapshotAssertion,
     mock_tts_entity: MockTTSEntity,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     to_stream_deltas: tuple[dict | list[str]],
     expected_chunks: int,
     chunk_text: str,
@@ -1972,10 +1966,10 @@ async def test_chat_log_tts_streaming(
     )
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="Set a timer",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -2124,7 +2118,7 @@ async def test_chat_log_tts_streaming(
 async def test_acknowledge(
     hass: HomeAssistant,
     init_components,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     mock_chat_session: chat_session.ChatSession,
     entity_registry: er.EntityRegistry,
     area_registry: ar.AreaRegistry,
@@ -2171,12 +2165,12 @@ async def test_acknowledge(
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass, pipeline_id)
 
     async def _run(text: str) -> None:
-        pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        pipeline_input = PipelineInput(
             intent_input=text,
             session=mock_chat_session,
             satellite_id=satellite.entity_id if use_satellite_entity else None,
             device_id=satellite_device.id if not use_satellite_entity else None,
-            run=assist_pipeline.pipeline.PipelineRun(
+            run=PipelineRun(
                 hass,
                 context=Context(),
                 pipeline=pipeline,
@@ -2318,7 +2312,7 @@ async def test_acknowledge(
 async def test_acknowledge_child_device_inherits_area(
     hass: HomeAssistant,
     init_components,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     mock_chat_session: chat_session.ChatSession,
     entity_registry: er.EntityRegistry,
     area_registry: ar.AreaRegistry,
@@ -2370,12 +2364,12 @@ async def test_acknowledge_child_device_inherits_area(
     events: list[assist_pipeline.PipelineEvent] = []
 
     async def _run(text: str) -> None:
-        pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        pipeline_input = PipelineInput(
             intent_input=text,
             session=mock_chat_session,
             satellite_id=satellite.entity_id if use_satellite_entity else None,
             device_id=satellite_device.id if not use_satellite_entity else None,
-            run=assist_pipeline.pipeline.PipelineRun(
+            run=PipelineRun(
                 hass,
                 context=Context(),
                 pipeline=pipeline,
@@ -2404,7 +2398,7 @@ async def test_acknowledge_child_device_inherits_area(
 async def test_acknowledge_other_agents(
     hass: HomeAssistant,
     init_components,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     mock_chat_session: chat_session.ChatSession,
     entity_registry: er.EntityRegistry,
     area_registry: ar.AreaRegistry,
@@ -2481,11 +2475,11 @@ async def test_acknowledge_other_agents(
             "homeassistant.components.assist_pipeline.default_pipeline._DefaultPipelineProcessor._get_all_targets_in_satellite_area"
         ) as get_all_targets_in_satellite_area,
     ):
-        pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        pipeline_input = PipelineInput(
             intent_input="turn on the lights",
             session=mock_chat_session,
             device_id=satellite.id,
-            run=assist_pipeline.pipeline.PipelineRun(
+            run=PipelineRun(
                 hass,
                 context=Context(),
                 pipeline=pipeline,
@@ -2504,11 +2498,11 @@ async def test_acknowledge_other_agents(
         text_to_speech.reset_mock()
         get_all_targets_in_satellite_area.reset_mock()
 
-        pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        pipeline_input = PipelineInput(
             intent_input="not processed locally",
             session=mock_chat_session,
             device_id=satellite.id,
-            run=assist_pipeline.pipeline.PipelineRun(
+            run=PipelineRun(
                 hass,
                 context=Context(),
                 pipeline=pipeline,
@@ -2532,7 +2526,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
     mock_stt_provider: MockSTTProvider,
     mock_wake_word_provider_entity: MockWakeWordEntity,
     init_components,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     mock_chat_session: chat_session.ChatSession,
 ) -> None:
     """Test VAD enabled only when requires_external_vad is True."""
@@ -2568,7 +2562,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
         mock_vad.return_value = mock_vad_instance
         mock_vad_instance.process.return_value = False  # No voice command
 
-        pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        pipeline_input = PipelineInput(
             session=mock_chat_session,
             device_id=None,
             stt_metadata=stt.SpeechMetadata(
@@ -2580,7 +2574,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
                 channel=stt.AudioChannels.CHANNEL_MONO,
             ),
             stt_stream=audio_data(),
-            run=assist_pipeline.pipeline.PipelineRun(
+            run=PipelineRun(
                 hass,
                 context=Context(),
                 pipeline=pipeline,
@@ -2618,7 +2612,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
         mock_vad_instance = Mock()
         mock_vad.return_value = mock_vad_instance
 
-        pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        pipeline_input = PipelineInput(
             session=mock_chat_session,
             device_id=None,
             stt_metadata=stt.SpeechMetadata(
@@ -2630,7 +2624,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
                 channel=stt.AudioChannels.CHANNEL_MONO,
             ),
             stt_stream=audio_data(),
-            run=assist_pipeline.pipeline.PipelineRun(
+            run=PipelineRun(
                 hass,
                 context=Context(),
                 pipeline=pipeline,
@@ -2702,7 +2696,7 @@ async def test_stt_vad_enabled_based_on_audio_processing(
 async def test_stt_vad_events_for_provider_endpointing(
     hass: HomeAssistant,
     mock_stt_provider: MockSTTProvider,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     mock_chat_session: chat_session.ChatSession,
     is_vad_enabled: bool,
     chunks_to_read: int,
@@ -2755,12 +2749,12 @@ async def test_stt_vad_events_for_provider_endpointing(
         ) as mock_get_audio_processing,
         patch.object(mock_stt_provider, "async_process_audio_stream", process_chunks),
     ):
-        pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        pipeline_input = PipelineInput(
             session=mock_chat_session,
             device_id=None,
             stt_metadata=stt_metadata,
             stt_stream=audio_data(),
-            run=assist_pipeline.pipeline.PipelineRun(
+            run=PipelineRun(
                 hass,
                 context=Context(),
                 pipeline=pipeline,
@@ -2790,6 +2784,119 @@ async def test_stt_vad_events_for_provider_endpointing(
     assert [
         event.data for event in events if event.type == PipelineEventType.STT_VAD_END
     ] == expected_vad_end_data
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_failed_intent_ends_tts_streaming(
+    hass: HomeAssistant,
+    init_components,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    cancel: bool,
+) -> None:
+    """Test a run that stops after text-to-speech started streaming ends its text."""
+    events: list[assist_pipeline.PipelineEvent] = []
+
+    pipeline = async_get_pipeline(hass)
+    await async_update_pipeline(hass, pipeline, conversation_engine="test-agent")
+    pipeline_input = PipelineInput(
+        intent_input="Set a timer",
+        session=mock_chat_session,
+        run=PipelineRun(
+            hass,
+            context=Context(),
+            pipeline=async_get_pipeline(hass),
+            start_stage=assist_pipeline.PipelineStage.INTENT,
+            end_stage=assist_pipeline.PipelineStage.TTS,
+            event_callback=events.append,
+        ),
+    )
+
+    tts_text_ended = asyncio.Event()
+
+    async def async_stream_tts_audio(
+        request: tts.TTSAudioRequest,
+    ) -> tts.TTSAudioResponse:
+        """Mock stream TTS audio."""
+
+        async def gen_data():
+            async for msg in request.message_gen:
+                yield msg.encode()
+            tts_text_ended.set()
+
+        return tts.TTSAudioResponse(extension="mp3", data_gen=gen_data())
+
+    mock_tts_entity.async_stream_tts_audio = async_stream_tts_audio
+    mock_tts_entity.async_supports_streaming_input = Mock(return_value=True)
+
+    with patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.conversation.async_get_agent_info",
+        return_value=conversation.AgentInfo(
+            id="test-agent", name="Test Agent", supports_streaming=True
+        ),
+    ):
+        await pipeline_input.validate()
+
+    streamed = asyncio.Event()
+
+    async def mock_converse(
+        hass: HomeAssistant,
+        text: str,
+        conversation_id: str | None,
+        context: Context,
+        agent_id: str,
+        **kwargs: Any,
+    ) -> conversation.ConversationResult:
+        """Stream enough text to start text-to-speech, then stop."""
+
+        async def stream_llm_response():
+            yield {"role": "assistant"}
+            yield {"content": "x" * (STREAM_RESPONSE_CHARS + 1)}
+
+        with (
+            chat_session.async_get_chat_session(
+                hass, conversation_id, context=None
+            ) as session,
+            conversation.async_get_chat_log(
+                hass,
+                session,
+                conversation.ConversationInput(
+                    text=text,
+                    context=context,
+                    conversation_id=conversation_id,
+                    device_id=None,
+                    satellite_id=None,
+                    language="en",
+                    agent_id=agent_id,
+                ),
+            ) as chat_log,
+        ):
+            async for _content in chat_log.async_add_delta_content_stream(
+                agent_id, stream_llm_response()
+            ):
+                pass
+            streamed.set()
+            if cancel:
+                await asyncio.Event().wait()
+            raise RuntimeError("The agent failed")
+
+    with patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.conversation.async_converse",
+        mock_converse,
+    ):
+        run_task = hass.async_create_task(pipeline_input.execute())
+        async with asyncio.timeout(1):
+            await streamed.wait()
+            if cancel:
+                run_task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await run_task
+            else:
+                await run_task
+            await tts_text_ended.wait()
+
+    assert any(event.data == {"tts_start_streaming": True} for event in events)
+    assert events[-1].type is assist_pipeline.PipelineEventType.RUN_END
 
 
 async def test_invalid_pipeline_does_not_create_tts_stream(
@@ -2894,18 +3001,18 @@ def _stt_to_intent_input(
     *,
     end_stage: assist_pipeline.PipelineStage = assist_pipeline.PipelineStage.INTENT,
     event_callback: assist_pipeline.PipelineEventCallback = lambda event: None,
-) -> assist_pipeline.pipeline.PipelineInput:
+) -> PipelineInput:
     """Return input for a pipeline that runs from speech-to-text to intent."""
 
     async def audio_data() -> AsyncGenerator[bytes]:
         yield make_10ms_chunk(b"part1")
         yield b""
 
-    return assist_pipeline.pipeline.PipelineInput(
+    return PipelineInput(
         session=session,
         stt_metadata=_stt_metadata(),
         stt_stream=audio_data(),
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,
@@ -2924,11 +3031,11 @@ async def test_invalid_run_keeps_follow_up_agent(
     """Test a run that fails validation leaves the follow-up to the next run."""
     conversation_data = async_get_pipeline_conversation_data(hass, mock_chat_session)
     conversation_data.continue_conversation_agent = "test-agent"
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         stt_metadata=_stt_metadata(),
         stt_stream=_audio_agent_input(),
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=async_get_pipeline(hass, AUDIO_AGENT_ID),
@@ -2969,7 +3076,7 @@ async def test_invalid_run_keeps_follow_up_agent(
 async def test_stt_prepares_intent_agents(
     hass: HomeAssistant,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
     prefer_local_intents: bool,
     continue_conversation_agent: str | None,
     prepared_intents: list[_Call],
@@ -3024,7 +3131,7 @@ async def test_stt_prepares_intent_agents(
 async def test_stt_prepares_recognition_language(
     hass: HomeAssistant,
     mock_chat_session: chat_session.ChatSession,
-    pipeline_data: assist_pipeline.pipeline.PipelineData,
+    pipeline_data: PipelineData,
 ) -> None:
     """Test the prepare loads the intents that recognition uses, and only those."""
     pipeline_id = pipeline_data.pipeline_store.async_get_preferred_item()
@@ -3194,10 +3301,10 @@ async def test_pipeline_audio_agent_text_input(
     """Test a conversation agent responds with spoken audio to text."""
     events: list[assist_pipeline.PipelineEvent] = []
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="hello",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=async_get_pipeline(hass, AUDIO_AGENT_ID),
@@ -3244,9 +3351,9 @@ async def test_pipeline_audio_agent_needs_agent(
     message: str,
 ) -> None:
     """Test the agent can only replace STT and TTS when it is part of the run."""
-    run_input = assist_pipeline.pipeline.PipelineInput(
+    run_input = PipelineInput(
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=async_get_pipeline(hass, AUDIO_AGENT_ID),
@@ -3266,10 +3373,10 @@ async def test_pipeline_audio_agent_unsupported_audio_output(
     hass: HomeAssistant, mock_chat_session: chat_session.ChatSession
 ) -> None:
     """Test response audio without a TTS engine only takes preferred format options."""
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="hello",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=async_get_pipeline(hass, AUDIO_AGENT_ID),
@@ -3908,10 +4015,10 @@ async def test_pipeline_audio_agent_skips_local_handling(
     local_response = intent.IntentResponse("en")
     local_response.async_set_speech("Handled locally")
 
-    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+    pipeline_input = PipelineInput(
         intent_input="turn on the kitchen light",
         session=mock_chat_session,
-        run=assist_pipeline.pipeline.PipelineRun(
+        run=PipelineRun(
             hass,
             context=Context(),
             pipeline=pipeline,

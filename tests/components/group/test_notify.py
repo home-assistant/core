@@ -21,7 +21,7 @@ from pytest_homeassistant.common import (
 
 from homeassistant import config as hass_config
 from homeassistant.components import notify
-from homeassistant.components.group import DOMAIN, SERVICE_RELOAD
+from homeassistant.components.group import DOMAIN, GroupService
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
     NotifyEntity,
@@ -299,7 +299,7 @@ async def test_reload_notify(hass: HomeAssistant, tmp_path: Path) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )
