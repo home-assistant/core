@@ -1,6 +1,6 @@
 """The HomeKit options of an entity, as a form for the Apple Home page."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import probatio
@@ -28,12 +28,19 @@ from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
-from homeassistant.const import ATTR_CODE, CONF_NAME, CONF_TYPE, EntityStateAttribute
+from homeassistant.const import (
+    ATTR_CODE,
+    CONF_NAME,
+    CONF_TYPE,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+)
 from homeassistant.core import State
 from homeassistant.helpers import selector
 
 from .accessories import get_accessory_type
 from .const import (
+    CAMERA_MODE_SECURE_VIDEO,
     CAMERA_MODES,
     CONF_AUDIO_CODEC,
     CONF_AUDIO_MAP,
@@ -67,6 +74,7 @@ from .const import (
     CONF_VIDEO_MAP,
     CONF_VIDEO_PACKET_SIZE,
     CONF_VIDEO_PROFILE_NAMES,
+    DEFAULT_VIDEO_CODEC,
     MAX_STREAM_COUNT,
     THRESHOLD_CO,
     THRESHOLD_CO2,
@@ -381,3 +389,64 @@ def from_form(entity_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
         or defaults[key] != value
         or (key in KEPT_CHOICES and key in config)
     }
+
+
+class OptionNotSupported(Exception):
+    """An option the entity cannot use the way it is shared."""
+
+
+class ControlsNotKnown(Exception):
+    """The media player is not loaded, so its controls are not known."""
+
+
+def validate_changes(
+    state: State,
+    saved: Mapping[str, Any],
+    changes: dict[str, Any],
+    *,
+    on_bridge: bool,
+    shared: bool,
+    new_camera: bool,
+    detect: Callable[[], Mapping[str, str]],
+) -> dict[str, Any]:
+    """Apply the changes to the saved options and return what to save.
+
+    Raises OptionNotSupported, ControlsNotKnown or probatio.Invalid.
+    """
+    if changes.get(CONF_CAMERA_MODE) == CAMERA_MODE_SECURE_VIDEO and on_bridge:
+        raise OptionNotSupported(
+            "HomeKit Secure Video needs the camera paired on its own"
+        )
+    values = to_form(saved) | changes
+    # The page can be stale, and the player can lose controls after they are saved
+    if isinstance(features := values.get(CONF_FEATURE_LIST), list) and all(
+        isinstance(feature, str) for feature in features
+    ):
+        if state.state == STATE_UNAVAILABLE:
+            if CONF_FEATURE_LIST in changes:
+                raise ControlsNotKnown(
+                    "The media player is not loaded, so its controls are not known"
+                )
+        # TVs ignore the list, and YAML can give them controls they lack
+        elif uses_feature_list(state) and (
+            unsupported := set(features) - set(get_media_player_features(state))
+        ):
+            raise probatio.Invalid(
+                f"The media player does not support {', '.join(sorted(unsupported))}"
+            )
+    # Secure Video records on motion, from a linked or a detected sensor
+    if (
+        values.get(CONF_CAMERA_MODE) == CAMERA_MODE_SECURE_VIDEO
+        and (CONF_CAMERA_MODE in changes or CONF_LINKED_MOTION_SENSOR in changes)
+        and not values.get(CONF_LINKED_MOTION_SENSOR)
+        and CONF_LINKED_MOTION_SENSOR not in detect()
+    ):
+        raise probatio.Invalid("HomeKit Secure Video needs a motion sensor")
+    # Same default as the options page shows for a camera not shared yet
+    if new_camera:
+        values = {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY} | values
+    config = from_form(state.entity_id, values)
+    # An unshared camera without options starts with copy, so keep the default
+    if not config and not shared and state.domain == CAMERA_DOMAIN:
+        config[CONF_VIDEO_CODEC] = DEFAULT_VIDEO_CODEC
+    return config
