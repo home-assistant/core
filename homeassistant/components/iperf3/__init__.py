@@ -61,19 +61,19 @@ HOST_CONFIG_SCHEMA = probatio.Schema(
 
 CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: probatio.Schema(
-            {
-                probatio.Required(CONF_HOSTS): probatio.All(
-                    probatio.EnsureList(), [HOST_CONFIG_SCHEMA]
-                ),
-                probatio.Optional(
-                    CONF_MONITORED_CONDITIONS, default=SENSOR_KEYS
-                ): probatio.All(probatio.EnsureList(), [probatio.In(SENSOR_KEYS)]),
-                probatio.Optional(
-                    CONF_SCAN_INTERVAL, default=DEFAULT_INTERVAL
-                ): probatio.All(cv.time_period, cv.positive_timedelta),
-                probatio.Optional(CONF_MANUAL, default=False): cv.boolean,
-            }
+        DOMAIN: probatio.All(
+            cv.removed(CONF_SCAN_INTERVAL, raise_if_present=False),
+            probatio.Schema(
+                {
+                    probatio.Required(CONF_HOSTS): probatio.All(
+                        probatio.EnsureList(), [HOST_CONFIG_SCHEMA]
+                    ),
+                    probatio.Optional(
+                        CONF_MONITORED_CONDITIONS, default=SENSOR_KEYS
+                    ): probatio.All(probatio.EnsureList(), [probatio.In(SENSOR_KEYS)]),
+                    probatio.Optional(CONF_MANUAL, default=False): cv.boolean,
+                }
+            ),
         )
     },
     extra=probatio.ALLOW_EXTRA,
