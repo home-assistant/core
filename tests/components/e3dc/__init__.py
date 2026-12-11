@@ -1,9 +1,15 @@
 """Tests for the E3/DC integration."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, _patch, patch
+
 from e3dc_ess_modbus.model import register
-from modbus_connection.mock import MockModbusUnit
+from modbus_connection import ModbusTcpParams
+from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 
 from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import HomeAssistant
 
 MOCK_SERIAL = "S10-12345678912"
 MOCK_MODEL = "S10 X"
@@ -99,4 +105,19 @@ def seed_power_station(unit: MockModbusUnit) -> None:
             41025: 2754,  # Inverter 0 DC power 1, in W
             41027: 1210,  # Inverter 0 DC power 3, in W
         },
+    )
+
+
+def patch_temporary_unit(connection: MockModbusConnection) -> _patch[AsyncMock]:
+    """Stand in for async_get_temporary_unit, handing out a unit on connection."""
+
+    @asynccontextmanager
+    async def _get_temporary_unit(
+        hass: HomeAssistant, params: ModbusTcpParams, unit_id: int
+    ) -> AsyncIterator[MockModbusUnit]:
+        yield connection.for_unit(unit_id)
+
+    return patch(
+        "homeassistant.components.e3dc.config_flow.async_get_temporary_unit",
+        side_effect=_get_temporary_unit,
     )

@@ -202,5 +202,26 @@
     "serial_mismatch": {
       "message": "The device at this address has serial number {found}, not {expected}. If the power station's IP address changed, reconfigure the entry."
     }
+  },
+  "issues": {
+    "not_e3dc": {
+      "description": "The device at the configured address answered, but not as an E3/DC power station in E3/DC protocol mode.\n\nOn the power station, go to **Main menu** > **Smart Functions** > **Smart Home** > **Modbus** and set **Protocol** to **E3DC**. Then reload the integration.",
+      "title": "{title} is not in E3/DC protocol mode"
+    },
+    "serial_mismatch": {
+      "fix_flow": {
+        "abort": {
+          "issue_resolved": "The power station answers with the expected serial number again.",
+          "reconfigure": "Enter the power station's new address in the reconfiguration."
+        },
+        "step": {
+          "confirm": {
+            "description": "The device at the configured address has serial number {found}, not {expected}.\n\nIf the power station's IP address changed, submit to enter its new address.",
+            "title": "Another power station answers for {title}"
+          }
+        }
+      },
+      "title": "Another power station answers for {title}"
+    }
   }
 }
