@@ -48,9 +48,10 @@ class MockConsumerEntity(
 
     @callback
     @override
-    def _handle_signal(self, signal: RadioFrequencyReceivedSignal) -> None:
+    def _handle_signal(self, signal: RadioFrequencyReceivedSignal) -> bool:
         """Store the received signal."""
         self.received_signals.append(signal)
+        return True
 
 
 @pytest.fixture

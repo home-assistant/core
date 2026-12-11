@@ -35,7 +35,7 @@ async def gpslogger_client(
 ) -> TestClient:
     """Mock client for GPSLogger (unauthenticated)."""
 
-    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    assert await async_setup_component(hass, "webhook", {})
 
     await hass.async_block_till_done()
 

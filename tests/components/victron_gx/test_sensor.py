@@ -265,6 +265,6 @@ async def test_native_unit_of_measurement_special_unit(
     await finalize_injection(victron_hub)
     await hass.async_block_till_done()
 
-    state = hass.states.get("sensor.battery_charge")
+    state = hass.states.get("sensor.battery_state_of_charge")
     assert state is not None
     assert state.attributes["unit_of_measurement"] == "%"

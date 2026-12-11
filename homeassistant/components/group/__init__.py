@@ -1,14 +1,20 @@
 """Provide the functionality to group entities."""
 
+from functools import partial
 import logging
 from typing import Any
 
 import probatio
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ENTITIES, CONF_ICON, CONF_NAME, SERVICE_RELOAD
+from homeassistant.const import CONF_ENTITIES, CONF_ICON, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.group import (
     expand_entity_ids as _expand_entity_ids,
     get_entity_ids as _get_entity_ids,
@@ -26,20 +32,23 @@ from homeassistant.helpers.typing import ConfigType
 #
 from . import config_flow as config_flow_pre_import  # noqa: F401
 from .const import (
+    _DEPRECATED_SERVICE_REMOVE as _DEPRECATED_SERVICE_REMOVE,
+    _DEPRECATED_SERVICE_SET as _DEPRECATED_SERVICE_SET,
     CONF_ALL,
     CONF_HIDE_MEMBERS,
     CONF_IGNORE_NON_NUMERIC,
     DATA_COMPONENT,
     DOMAIN,
     REG_KEY,
-    SERVICE_REMOVE,
-    SERVICE_SET,
+    GroupEntityStateAttribute,
     GroupService,
     GroupServiceArgument,
 )
 from .entity import Group
 from .registry import async_setup as async_setup_registry
 from .services import async_process_config, async_setup_services
+
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(GroupService.RELOAD, "2028.2.0")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +58,7 @@ __all__ = [
     "SERVICE_REMOVE",
     "SERVICE_SET",
     "Group",
+    "GroupEntityStateAttribute",
     "GroupService",
     "GroupServiceArgument",
     "expand_entity_ids",
@@ -198,3 +208,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
 
     return True
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

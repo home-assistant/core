@@ -4,12 +4,15 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+from aiohttp import ClientError
 from aiowithings import (
     DeviceModel,
     DeviceType,
     Goals,
     MeasurementGroup,
+    MeasurementType,
     NotificationCategory,
+    WithingsError,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -22,10 +25,13 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.components.withings import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -99,8 +105,11 @@ async def test_basal_metabolic_rate(
     state = hass.states.get(BMR_ENTITY_ID)
     assert state is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "kcal/day"
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "kcal/day"
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_basal_metabolic_rate_disabled_by_default(
@@ -346,6 +355,57 @@ async def test_measurement_sensors_created_when_existed(
 
     assert hass.states.get(entity_id).state != STATE_UNKNOWN
     assert "Platform withings does not generate unique IDs" not in caplog.text
+
+
+async def test_measurement_sensors_load_older_reading(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensors that existed before get their latest older reading."""
+    freezer.move_to("2023-10-21 12:00:00")
+    await setup_integration(hass, polling_config_entry, False)
+
+    weight = hass.states.get("sensor.henk_weight").state
+    assert weight != STATE_UNKNOWN
+
+    withings.get_measurement_in_period.reset_mock()
+    withings.get_measurement_in_period.side_effect = [
+        [],
+        load_measurements_fixture(),
+    ]
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_weight").state == weight
+    assert withings.get_measurement_in_period.call_count == 2
+    start, end, measurement_types = withings.get_measurement_in_period.call_args.args
+    assert str(start) == "2022-10-07 12:00:00+00:00"
+    assert str(end) == "2023-10-07 12:00:00+00:00"
+    assert MeasurementType.WEIGHT in measurement_types
+    # Disabled sensors are not asked for
+    assert MeasurementType.FAT_MASS_FOR_SEGMENTS not in measurement_types
+
+
+@pytest.mark.parametrize("error", [WithingsError, ClientError])
+async def test_measurement_sensors_older_reading_fails(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    error: type[Exception],
+) -> None:
+    """Test sensors stay unknown when the older readings cannot be loaded."""
+    await setup_integration(hass, polling_config_entry, False)
+
+    withings.get_measurement_in_period.side_effect = [[], error]
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert polling_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.henk_weight").state == STATE_UNKNOWN
 
 
 async def test_update_new_goals_creates_new_sensor(

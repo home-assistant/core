@@ -21,9 +21,10 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -166,7 +167,7 @@ class SwitcherClimateEntity(SwitcherEntity, ClimateEntity):
             )
 
         await self._async_control_breeze_device(
-            target_temp=int(kwargs[ATTR_TEMPERATURE])
+            target_temp=int(kwargs[ClimateServiceArgument.TEMPERATURE])
         )
 
     @override

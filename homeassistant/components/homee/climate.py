@@ -6,12 +6,12 @@ from pyHomee.const import AttributeType, NodeProfile
 from pyHomee.model import HomeeNode
 
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -194,9 +194,9 @@ class HomeeClimate(HomeeNodeEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         assert self._target_temp is not None
-        if ATTR_TEMPERATURE in kwargs:
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
             await self.async_set_homee_value(
-                self._target_temp, kwargs[ATTR_TEMPERATURE]
+                self._target_temp, kwargs[ClimateServiceArgument.TEMPERATURE]
             )
 
     @override

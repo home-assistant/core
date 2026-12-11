@@ -5,7 +5,6 @@ from unittest.mock import patch
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant import setup
 from homeassistant.components import dynalite, frontend
 from homeassistant.components.cover import DEVICE_CLASSES
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -151,6 +150,8 @@ async def test_save_config_invalid_entry(
 
 async def test_panel_registration(hass: HomeAssistant) -> None:
     """Test that the dynalite panel is registered with correct module URL format."""
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4"})
+    entry.add_to_hass(hass)
     with (
         patch(
             "homeassistant.components.dynalite.panel.locate_dir",
@@ -159,9 +160,12 @@ async def test_panel_registration(hass: HomeAssistant) -> None:
         patch(
             "homeassistant.components.dynalite.panel.get_build_id", return_value="1.2.3"
         ),
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
     ):
-        result = await setup.async_setup_component(hass, dynalite.DOMAIN, {})
-        assert result
+        assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
     panels = hass.data.get(frontend.DATA_PANELS, {})
