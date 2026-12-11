@@ -382,6 +382,25 @@ async def test_reachable_computer_without_devices_retries_setup(
     assert mock_config_entry.error_reason_translation_key == "no_devices"
 
 
+async def test_offline_computer_retries_setup_without_polling(
+    hass: HomeAssistant, mock_lhm_client: AsyncMock
+) -> None:
+    """Test that an offline computer retries setup when polling is disabled."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=VALID_CONFIG,
+        version=2,
+        minor_version=2,
+        pref_disable_polling=True,
+    )
+    mock_lhm_client.get_data.side_effect = LibreHardwareMonitorConnectionError
+
+    await init_integration(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.error_reason_translation_key == "connection_failed"
+
+
 async def test_deprecated_version_after_offline_startup_fails_entry(
     hass: HomeAssistant,
     mock_lhm_client: AsyncMock,

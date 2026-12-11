@@ -132,7 +132,10 @@ async def async_setup_entry(
     try:
         await lhm_coordinator.async_config_entry_first_refresh()
     except ConfigEntryNotReady as err:
-        if not isinstance(err.__cause__, UpdateFailedUnreachable):
+        if (
+            not isinstance(err.__cause__, UpdateFailedUnreachable)
+            or config_entry.pref_disable_polling
+        ):
             raise
         _LOGGER.info(
             "Computer %s currently not reachable, setting up without it",
