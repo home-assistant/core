@@ -965,6 +965,9 @@ async def async_supported_triggers(
                 trigger,
                 ex,
             )
+        except Exception:
+            # A bug in the validator of an integration
+            _LOGGER.exception("Unexpected error validating trigger %s", trigger)
     return supported
 
 
