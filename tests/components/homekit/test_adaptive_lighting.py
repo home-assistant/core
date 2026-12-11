@@ -764,6 +764,54 @@ async def test_an_adaptive_point_is_published_once_to_the_subscribers(
     assert [event[HAP_REPR_VALUE] for event in published] == [300]
 
 
+async def test_a_slow_adaptive_write_does_not_land_after_the_accessory_stops(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A reload must not let the old accessory's colour temperature arrive late."""
+    acc = await _setup_light(hass, hk_driver)
+    release = asyncio.Event()
+    landed: list[ServiceCall] = []
+
+    async def slow_turn_on(call: ServiceCall) -> None:
+        await release.wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", slow_turn_on)
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    acc.async_stop()
+    release.set()
+    await hass.async_block_till_done()
+
+    assert not landed
+
+
+async def test_a_slow_write_from_the_home_app_still_lands_after_the_accessory_stops(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the adaptive writes are cancelled: a person's request is kept."""
+    acc = await _setup_light(hass, hk_driver)
+    release = asyncio.Event()
+    landed: list[ServiceCall] = []
+
+    async def slow_turn_on(call: ServiceCall) -> None:
+        await release.wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", slow_turn_on)
+    await _send_chars(hk_driver, acc, {"color_temp": 300})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    acc.async_stop()
+    release.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

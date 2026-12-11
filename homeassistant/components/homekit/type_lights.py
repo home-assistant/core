@@ -1,5 +1,6 @@
 """Class to hold all light accessories."""
 
+import asyncio
 from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any, override
@@ -131,6 +132,10 @@ class Light(HomeAccessory):
         self._pending_turn_on_token = 0
         self._pending_turn_off = False
         self._pending_turn_off_token = 0
+        # Writes computed from the transition curve, which must not outlive
+        # the accessory: a reload creates a replacement that writes its own.
+        self._adaptive_write_pending = False
+        self._adaptive_writes: set[asyncio.Task[None]] = set()
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -316,6 +321,9 @@ class Light(HomeAccessory):
             self._event_timer()
             self._event_timer = None
         self._pending_events = {}
+        self._adaptive_write_pending = False
+        for write in tuple(self._adaptive_writes):
+            write.cancel()
         super().async_stop()
         if self.adaptive_lighting:
             self.adaptive_lighting.stop()
@@ -346,6 +354,7 @@ class Light(HomeAccessory):
         # state update would leave the advertised characteristic stale.
         self.char_color_temp.set_value(mireds)
         self._set_chars({CHAR_COLOR_TEMPERATURE: mireds})
+        self._adaptive_write_pending = True
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         _LOGGER.debug("Light _set_chars: %s", char_values)
@@ -361,6 +370,8 @@ class Light(HomeAccessory):
         }
         if not char_values:
             return
+        # Anything but the curve's own write makes the pending change a person's.
+        self._adaptive_write_pending = False
         if self.adaptive_lighting and (
             char_values.keys() & {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
         ):
@@ -388,6 +399,8 @@ class Light(HomeAccessory):
         _LOGGER.debug("Coalesced _set_chars: %s", self._pending_events)
         char_values = self._pending_events
         self._pending_events = {}
+        adaptive_write = self._adaptive_write_pending
+        self._adaptive_write_pending = False
         events = []
         service = LightService.TURN_ON
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
@@ -525,7 +538,7 @@ class Light(HomeAccessory):
         _LOGGER.debug(
             "Calling light service with params: %s -> %s", char_values, params
         )
-        self.hass.async_create_task(
+        write = self.hass.async_create_task(
             self._async_call_light_service(
                 service,
                 params,
@@ -535,6 +548,9 @@ class Light(HomeAccessory):
             ),
             eager_start=True,
         )
+        if adaptive_write:
+            self._adaptive_writes.add(write)
+            write.add_done_callback(self._adaptive_writes.discard)
 
     async def _async_call_light_service(
         self,
