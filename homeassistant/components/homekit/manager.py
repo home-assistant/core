@@ -181,7 +181,6 @@ class AppleHomeManager:
         self.revision = 0
         # The catalog counts entities by type and place, so only follows these
         self.catalog_revision = 0
-        self._creating_bridge = False
         self._unsubs: list[CALLBACK_TYPE] = []
         # Parsed rules per bridge, valid as long as the entry options are
         self._rules_cache: dict[str, tuple[Mapping[str, Any], Rules]] = {}
@@ -970,6 +969,9 @@ class AppleHomeManager:
             return
         async with self._lock:
             changed = self._async_assign()
+            # The entities waiting for it take it right away
+            if await self._async_add_overflow_bridge():
+                changed |= self._async_assign()
             self._async_update_issues()
             if changed:
                 self._store.async_schedule_save()
@@ -1179,13 +1181,6 @@ class AppleHomeManager:
             assigned.add(entity_id)
             changed.add(target)
             new[entity_id] = target
-
-        if (
-            self.waiting.get(None)
-            and data.management == MANAGEMENT_AUTO
-            and not self.paused
-        ):
-            self._async_create_overflow_bridge()
         return changed
 
     @callback
@@ -1217,24 +1212,25 @@ class AppleHomeManager:
             unsub()
         return running.is_set()
 
-    @callback
-    def _async_create_overflow_bridge(self) -> None:
-        """Add the next bridge when the last one is full."""
-        if self._creating_bridge:
-            return
-        self._creating_bridge = True
-        self.hass.async_create_task(
-            self._async_add_overflow_bridge_logged(), "homekit overflow bridge"
-        )
+    async def _async_add_overflow_bridge(self) -> bool:
+        """Add the next bridge when the last one is full, under the lock.
 
-    async def _async_add_overflow_bridge_logged(self) -> None:
-        # The entities stay waiting, which the Apple Home page shows
+        Returns whether one was added. When none is, the entities stay
+        waiting, which the Apple Home page shows.
+        """
+        if (
+            not self.waiting.get(None)
+            or self.data.management != MANAGEMENT_AUTO
+            or self.paused
+        ):
+            return False
         try:
-            await self._async_add_overflow_bridge()
+            return await self._async_add_bridge_for_waiting()
         except Exception:
             _LOGGER.exception("Could not add a bridge for the entities waiting for one")
+            return False
 
-    async def _async_add_overflow_bridge(self) -> None:
+    async def _async_add_bridge_for_waiting(self) -> bool:
         network: dict[str, Any] = {}
         if self.data.main_bridge and (
             main := self.hass.config_entries.async_get_entry(self.data.main_bridge)
@@ -1246,26 +1242,20 @@ class AppleHomeManager:
             }
         try:
             entry = await self.async_create_bridge_entry(None, Rules.empty(), network)
-        # Not expected: the bridge step does not abort, and reconcile asks for
-        # no bridge while Apple Home is switched off
+        # Not expected: the bridge step does not abort
         except EntryNotCreated as err:
             _LOGGER.warning(
                 "Could not add a bridge for the entities waiting for one: %s",
                 err.reason,
             )
-            return
-        finally:
-            self._creating_bridge = False
+            return False
         try:
-            # The user may have taken over, paused Apple Home or removed every
-            # other bridge while it was added
-            if (
-                self.data.management != MANAGEMENT_AUTO
-                or self.paused
-                or not any(entry_id != entry.entry_id for entry_id in self.data.bridges)
+            # Pausing Apple Home and removing an entry do not wait for the lock
+            if self.paused or not any(
+                entry_id != entry.entry_id for entry_id in self.data.bridges
             ):
                 await self.async_remove_entry(entry.entry_id)
-                return
+                return False
             if entry.entry_id not in self.data.bridges:
                 # It did not set up; the waiting entities take it all the
                 # same, rather than another bridge being added on every
@@ -1274,7 +1264,6 @@ class AppleHomeManager:
                     "The added HomeKit bridge %s did not start", entry.title
                 )
                 self._async_take_bridges([entry])
-                self.async_schedule_reconcile()
             async_create_new_bridge_issue(self.hass, entry)
         except Exception:
             # Kept, so the next reconcile does not add another bridge
@@ -1283,6 +1272,7 @@ class AppleHomeManager:
             ):
                 self.data.bridges[entry.entry_id] = []
             raise
+        return True
 
     def _next_bridge_name(self) -> str:
         taken = {
