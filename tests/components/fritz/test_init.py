@@ -159,7 +159,7 @@ async def test_setup_retry_after_upnp_check_timeout(
 
     freezer.tick(timedelta(seconds=10))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
 
