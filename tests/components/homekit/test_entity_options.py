@@ -748,6 +748,34 @@ async def test_new_camera_stops_copying_its_stream(
     assert result["values"]["video_codec"] == "libx264"
 
 
+async def test_camera_set_to_copy_goes_back_to_the_default_codec(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test clearing the codec of an unshared camera set to copy before pairing."""
+    hass.states.async_set(CAMERA, "idle")
+    await async_set_up_apple_home(hass, "empty")
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={"video_codec": "copy", "support_audio": True},
+    )
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={"support_audio": None},
+    )
+
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={"video_codec": None},
+    )
+    await ws_client.command(type="homekit/accessory/create", entity_id=CAMERA)
+
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert result["values"]["video_codec"] == "libx264"
+
+
 async def test_controls_of_a_player_not_loaded_are_refused(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:

@@ -9,6 +9,7 @@ from typing import Any
 import probatio
 
 from homeassistant.components import websocket_api
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_DEVICES,
@@ -943,8 +944,9 @@ async def ws_entity_config_update(
     except probatio.Invalid as err:
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
         return
-    # Kept, though it is the default, as without it the camera starts copying
-    if seeded and CONF_VIDEO_CODEC not in config:
+    # Kept, though it is the default, as an unshared camera without options
+    # starts copying
+    if not config and entry is None and state.domain == CAMERA_DOMAIN:
         config[CONF_VIDEO_CODEC] = DEFAULT_VIDEO_CODEC
     await manager.async_set_entity_config(entity_id, config)
     connection.send_result(msg["id"])
