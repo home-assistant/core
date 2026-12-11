@@ -157,21 +157,12 @@ class AdaptiveLightingController:
 
     @callback
     def discard_applied(self) -> None:
-        """Forget the last colour sent, because the light never received it.
-
-        Without this the next cycle would see the same curve point and skip
-        the write, leaving the bulb on the old colour until the curve moves.
-        """
+        """Forget the last colour sent, so the next cycle writes it again."""
         self._lib.discard_applied()
 
     @callback
     def update_now(self) -> None:
-        """Re-evaluate the curve and apply the current point immediately.
-
-        Same logic as a scheduled tick; call it when the consumer knows
-        the light's state changed outside the curve, e.g. it was switched
-        on.
-        """
+        """Re-evaluate the curve and apply the current point immediately."""
         self._lib.update_now()
 
     @callback

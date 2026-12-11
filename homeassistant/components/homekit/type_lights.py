@@ -287,15 +287,7 @@ class Light(HomeAccessory):
     @override
     @callback
     def reset_accessory_state(self) -> None:
-        """Forget the adaptive lighting schedule with the previous home.
-
-        The driver calls this when the last pairing is removed, both when
-        the controller unpairs the bridge and when the HomeKit unpair
-        service clears every client. A live controller drops its
-        transition and clears the persisted state; a light whose
-        controller was never created still gets a stale schedule removed
-        so it cannot resurrect on the next pairing.
-        """
+        """Forget the previous home's adaptive lighting schedule once unpaired."""
         super().reset_accessory_state()
         if self.adaptive_lighting:
             self.adaptive_lighting.disable("unpaired")
