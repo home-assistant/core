@@ -1,6 +1,8 @@
 """The tests for the Input number component."""
 
 from collections.abc import Awaitable, Callable
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -8,11 +10,13 @@ import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockUser,
+    import_and_test_deprecated_constant_enum,
     mock_restore_cache,
     mock_restore_cache_with_extra_data,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import input_number
 from homeassistant.components.input_number import DOMAIN
 from homeassistant.components.input_number.const import (
     InputNumberEntityStateAttribute,
@@ -1077,3 +1081,40 @@ async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -
         await hass.async_block_till_done()
 
     assert count_start == len(hass.states.async_entity_ids())
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(input_number, id="input_number"),
+        pytest.param(input_number.const, id="input_number.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(InputNumberServiceArgument.VALUE, "ATTR_", id="ATTR_VALUE"),
+        pytest.param(InputNumberService.DECREMENT, "SERVICE_", id="SERVICE_DECREMENT"),
+        pytest.param(InputNumberService.INCREMENT, "SERVICE_", id="SERVICE_INCREMENT"),
+        pytest.param(InputNumberService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, input_number, InputNumberService.RELOAD, "SERVICE_", "2028.2.0"
+    )

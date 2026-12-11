@@ -2,7 +2,7 @@
 
 import probatio
 
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_API_KEY, CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
@@ -28,7 +28,7 @@ from .const import (
     DOMAIN,
     SOURCE_CLOUD,
 )
-from .http import GoogleAssistantView, GoogleConfig
+from .http import GoogleAssistantView, GoogleConfig, GoogleConfigEntry
 from .services import async_setup_services
 
 CONF_ALLOW_UNLOCK = "allow_unlock"
@@ -97,8 +97,6 @@ CONFIG_SCHEMA = probatio.Schema(
     {probatio.Optional(DOMAIN): GOOGLE_ASSISTANT_SCHEMA}, extra=probatio.ALLOW_EXTRA
 )
 
-type GoogleConfigEntry = ConfigEntry[GoogleConfig]
-
 
 async def async_setup(hass: HomeAssistant, yaml_config: ConfigType) -> bool:
     """Activate Google Actions component."""
@@ -123,7 +121,16 @@ async def async_setup(hass: HomeAssistant, yaml_config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: GoogleConfigEntry) -> None:
     """Set up from a config entry."""
 
-    config: ConfigType = hass.data[DATA_CONFIG].copy()
+    if (yaml_config := hass.data.get(DATA_CONFIG)) is None:
+        # The entry is imported from YAML and can't work without it (service
+        # account, exposed entities), so it goes the same way as the YAML.
+        hass.async_create_task(hass.config_entries.async_remove(entry.entry_id))
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="yaml_config_removed",
+        )
+
+    config: ConfigType = yaml_config.copy()
 
     if entry.source == SOURCE_IMPORT:
         # if project was changed, remove entry a new will be setup

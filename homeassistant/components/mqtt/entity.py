@@ -631,6 +631,7 @@ class MqttAttributesMixin(Entity):
                         self._attributes_message_received,
                         {
                             "_attr_extra_state_attributes",
+                            "_attr_in_zones",
                             "_attr_location_accuracy",
                             "_attr_latitude",
                             "_attr_location_name",
@@ -938,6 +939,13 @@ async def async_clear_discovery_topic_if_entity_removed(
 ) -> None:
     """Clear the discovery topic if the entity is removed."""
     if event.data["action"] == "remove":
+        disabled_entities = hass.data[DATA_MQTT].discovery_discovered_and_disabled
+        if (
+            discovery_hash := disabled_entities.get_discovery_hash(
+                (registry_entry.domain, DOMAIN, registry_entry.unique_id)
+            )
+        ) is not None:
+            del disabled_entities[discovery_hash]
         # publish empty payload to config topic to avoid re-adding
         await async_remove_entity_discovery_payload(
             hass,
@@ -1390,7 +1398,6 @@ class MqttDiscoveryUpdateMixin(Entity):
             send_discovery_done(self.hass, self._discovery_data)
             return
 
-        debug_info.update_entity_discovery_data(self.hass, payload, self.entity_id)
         if not payload:
             # Empty payload: Remove component
             if self._migrate_discovery is None:
@@ -1710,7 +1717,6 @@ class MqttEntityDeviceInfo(Entity):
                     self.hass,
                     device.id,
                     config_entry_id,
-                    include_disabled_entities=True,
                 ),
                 "mqtt cleanup parent device",
             )
@@ -1745,7 +1751,6 @@ class MqttEntityDeviceInfo(Entity):
                 hass,
                 unused_device_id,
                 self._config_entry.entry_id,
-                include_disabled_entities=True,
             ),
             "mqtt cleanup device of aborted entity",
         )
@@ -1796,7 +1801,6 @@ class MqttEntityDeviceInfo(Entity):
             self.hass,
             old_device_id,
             self._config_entry.entry_id,
-            include_disabled_entities=True,
         )
 
     @property
@@ -1984,12 +1988,11 @@ class MqttEntity(
         await self._async_finish_update_config()
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
         await self._subscribe_topics()
         await self.mqtt_async_added_to_hass()
         self._added_to_hass = True
@@ -2011,7 +2014,6 @@ class MqttEntity(
             self.hass,
             previous_device_id,
             self._config_entry.entry_id,
-            include_disabled_entities=True,
         )
 
     async def mqtt_async_added_to_hass(self) -> None:
@@ -2041,6 +2043,11 @@ class MqttEntity(
             # Cancel the update, the entity keeps its current config and device
             _log_device_info_error(err)
             return
+        # The debug info shares the discovery data that holds the current payload,
+        # so it is only updated when the update is accepted
+        debug_info.update_entity_discovery_data(
+            self.hass, discovery_payload, self.entity_id
+        )
         self._config = config
         self._setup_from_config(self._config)
         self._setup_common_attributes_from_config(self._config)
@@ -2051,12 +2058,12 @@ class MqttEntity(
         self.availability_prepare_discovery_update(config)
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        # Also when empty, to unsubscribe topics removed by the update
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
 
         # Finalize MQTT subscriptions
         await self.attributes_discovery_update(config)

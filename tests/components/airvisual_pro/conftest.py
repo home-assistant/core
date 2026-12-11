@@ -1,6 +1,6 @@
 """Define test fixtures for AirVisual Pro."""
 
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -10,7 +10,6 @@ from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixtur
 from homeassistant.components.airvisual_pro.const import DOMAIN
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType
 
 
@@ -77,11 +76,9 @@ def pro_fixture(
     )
 
 
-@pytest.fixture(name="setup_airvisual_pro")
-async def setup_airvisual_pro_fixture(
-    hass: HomeAssistant, config, pro
-) -> AsyncGenerator[None]:
-    """Define a fixture to set up AirVisual Pro."""
+@pytest.fixture(name="patch_airvisual_pro")
+def patch_airvisual_pro_fixture(pro: Mock) -> Generator[None]:
+    """Patch the AirVisual Pro library."""
     with (
         patch(
             "homeassistant.components.airvisual_pro.config_flow.NodeSamba",
@@ -90,6 +87,13 @@ async def setup_airvisual_pro_fixture(
         patch("homeassistant.components.airvisual_pro.NodeSamba", return_value=pro),
         patch("homeassistant.components.airvisual_pro.PLATFORMS", []),
     ):
-        assert await async_setup_component(hass, DOMAIN, config)
-        await hass.async_block_till_done()
         yield
+
+
+@pytest.fixture(name="setup_airvisual_pro")
+async def setup_airvisual_pro_fixture(
+    hass: HomeAssistant, config_entry: MockConfigEntry, patch_airvisual_pro: None
+) -> None:
+    """Define a fixture to set up AirVisual Pro."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
