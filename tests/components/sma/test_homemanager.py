@@ -2,12 +2,15 @@
 
 import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 import ipaddress
 import socket
 import struct
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.plugins import MockConfigEntry
 
 from homeassistant.components.sma import speedwire
@@ -574,9 +577,9 @@ async def test_homemanager_setup_retries_when_bind_fails(
 
 
 async def test_homemanager_unavailable_after_timeout(
-    hass: HomeAssistant, mock_listener: MagicMock
+    hass: HomeAssistant, mock_listener: MagicMock, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Sensors become unavailable when no telegram arrives in time."""
+    """Sensors stay available for 60 s after the latest telegram, then go unavailable."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_DEVICE_TYPE: DEVICE_TYPE_HOMEMANAGER, CONF_SERIAL: str(SERIAL)},
@@ -586,18 +589,27 @@ async def test_homemanager_unavailable_after_timeout(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    push = mock_listener.call_args.args[1]
-    push(HomeManagerTelegram(serial=SERIAL, timestamp=1, values={"power_import": 1.0}))
-    push(HomeManagerTelegram(serial=SERIAL, timestamp=2, values={"power_import": 2.0}))
-    await hass.async_block_till_done()
-
     registry = er.async_get(hass)
     entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{SERIAL}_power_import")
     assert entity_id is not None
-    assert hass.states.get(entity_id).state == "2.0"
 
-    coordinator = entry.runtime_data
-    coordinator._async_on_timeout()  # noqa: SLF001
+    push = mock_listener.call_args.args[1]
+    push(HomeManagerTelegram(serial=SERIAL, timestamp=1, values={"power_import": 1.0}))
     await hass.async_block_till_done()
 
+    # A second telegram at +30 s moves the deadline to +90 s.
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    push(HomeManagerTelegram(serial=SERIAL, timestamp=2, values={"power_import": 2.0}))
+    await hass.async_block_till_done()
+
+    freezer.tick(timedelta(seconds=59))  # +89 s
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "2.0"
+
+    freezer.tick(timedelta(seconds=2))  # +91 s
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == "unavailable"

@@ -185,8 +185,9 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
             serials = await async_discover_serials(
                 self.hass, HOMEMANAGER_DISCOVERY_TIMEOUT
             )
-        except OSError:
-            _LOGGER.exception("Could not listen for Speedwire multicast telegrams")
+        except OSError as err:
+            # Expected when the port is busy; the abort explains it to the user.
+            _LOGGER.debug("Could not listen for Speedwire multicast telegrams: %s", err)
             return self.async_abort(reason="cannot_bind")
 
         if not serials:
