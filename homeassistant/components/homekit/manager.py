@@ -68,6 +68,7 @@ from .const import (
     STATUS_RUNNING,
     Unmatched,
 )
+from .iidmanager import AccessoryIIDStorage
 from .models import (
     EntryNotCreated,
     HomeKitConfigEntry,
@@ -191,11 +192,13 @@ class AppleHomeManager:
         self._prune_missing = False
         # Set once legacy bridges are converted, which they wait for to start
         self._converted = asyncio.Event()
-        # What a bridge waits for to start: converting it, and renames in the
-        # accessory IDs it stores while it does not run
+        # What a bridge waits for to start: converting it
         self._pending: dict[str, set[asyncio.Task[None]]] = {}
-        # Renames in the stored accessory IDs of bridges that do not run
-        self._aid_locks: dict[str, asyncio.Lock] = {}
+        # The IDs of each bridge and accessory, loaded once
+        self._aid_storages: dict[str, asyncio.Task[AccessoryAidStorage]] = {}
+        self._iid_storages: dict[str, asyncio.Task[AccessoryIIDStorage]] = {}
+        # Renames that came while the accessory IDs of a bridge loaded
+        self._aid_renames: dict[str, list[tuple[str, str]]] = {}
         # Legacy bridges that failed to convert, which do not start
         self._not_converted: set[str] = set()
         # Entities removed from the registry since the last reconcile
@@ -342,19 +345,7 @@ class AppleHomeManager:
             if (renamed := rules.with_renamed(old_entity_id, new_entity_id)) != rules:
                 self._async_write_bridge_rules(entry_id, renamed)
             # Bridged before it had a unique ID, its aid is kept by entity ID
-            if (entry_data := entry_homekit_data(self.hass, entry_id)) and (
-                aid_storage := entry_data.homekit.aid_storage
-            ):
-                if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
-                    aid_storage.async_schedule_save()
-            else:
-                # Not running, or not started yet, which waits for this
-                self._async_track(
-                    entry_id,
-                    self._async_rename_in_stored_aids(
-                        entry_id, old_entity_id, new_entity_id
-                    ),
-                )
+            self._async_rename_aid(entry_id, old_entity_id, new_entity_id)
         for entry in self.accessory_entries_of(old_entity_id):
             self.hass.config_entries.async_update_entry(
                 entry,
@@ -383,23 +374,74 @@ class AppleHomeManager:
             self.hass.async_create_task(self.async_push_entity_config())
         self._store.async_schedule_save()
 
-    async def _async_rename_in_stored_aids(
+    @callback
+    def _aid_storage_task(self, entry_id: str) -> asyncio.Task[AccessoryAidStorage]:
+        task = self._aid_storages.get(entry_id)
+        # One that failed to load tries again
+        if task is None or (task.done() and (task.cancelled() or task.exception())):
+            task = self._aid_storages[entry_id] = self.hass.async_create_task(
+                self._async_load_aids(entry_id), f"homekit aids {entry_id}"
+            )
+        return task
+
+    async def _async_load_aids(self, entry_id: str) -> AccessoryAidStorage:
+        aid_storage = AccessoryAidStorage(self.hass, entry_id)
+        await aid_storage.async_initialize()
+        # Before any user gets it, so none sees an old entity ID
+        renamed = False
+        for old_entity_id, new_entity_id in self._aid_renames.pop(entry_id, []):
+            renamed |= aid_storage.async_rename_entity_id(old_entity_id, new_entity_id)
+        if renamed:
+            aid_storage.async_schedule_save()
+        return aid_storage
+
+    async def async_aid_storage(self, entry_id: str) -> AccessoryAidStorage:
+        """Return the accessory IDs of a bridge or accessory.
+
+        Everything uses this one copy, so none saves over another.
+        """
+        return await asyncio.shield(self._aid_storage_task(entry_id))
+
+    async def async_iid_storage(self, entry_id: str) -> AccessoryIIDStorage:
+        """Return the IDs of the services of a bridge or accessory, one copy too."""
+        task = self._iid_storages.get(entry_id)
+        if task is None or (task.done() and (task.cancelled() or task.exception())):
+            task = self._iid_storages[entry_id] = self.hass.async_create_task(
+                self._async_load_iids(entry_id), f"homekit iids {entry_id}"
+            )
+        return await asyncio.shield(task)
+
+    async def _async_load_iids(self, entry_id: str) -> AccessoryIIDStorage:
+        iid_storage = AccessoryIIDStorage(self.hass, entry_id)
+        await iid_storage.async_initialize()
+        return iid_storage
+
+    @callback
+    def _async_rename_aid(
         self, entry_id: str, old_entity_id: str, new_entity_id: str
     ) -> None:
-        """Rename an entity in the aids of a bridge that is not running."""
-        # One at a time, so renames do not save over each other
-        async with self._aid_locks.setdefault(entry_id, asyncio.Lock()):
-            aid_storage = AccessoryAidStorage(self.hass, entry_id)
-            try:
-                await aid_storage.async_initialize()
-                if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
-                    await aid_storage.async_save()
-            except Exception:
-                _LOGGER.exception(
-                    "Could not keep the HomeKit accessory of %s, renamed to %s",
-                    old_entity_id,
-                    new_entity_id,
-                )
+        """Rename an entity in the accessory IDs of a bridge, loaded or not."""
+        task = self._aid_storage_task(entry_id)
+        if not task.done() or task.cancelled() or task.exception():
+            self._aid_renames.setdefault(entry_id, []).append(
+                (old_entity_id, new_entity_id)
+            )
+            return
+        aid_storage = task.result()
+        if aid_storage.async_rename_entity_id(old_entity_id, new_entity_id):
+            aid_storage.async_schedule_save()
+
+    async def async_forget_storages(self, entry_id: str) -> None:
+        """Drop the IDs of a removed entry, so no later save writes them again."""
+        self._aid_renames.pop(entry_id, None)
+        for tasks in (self._aid_storages, self._iid_storages):
+            if (task := tasks.pop(entry_id, None)) is None:
+                continue
+            if not task.done():
+                task.cancel()
+            elif not task.cancelled() and not task.exception():
+                if (store := task.result().store) is not None:
+                    await store.async_remove()
 
     @callback
     def _async_track(self, entry_id: str, target: Coroutine[Any, Any, None]) -> None:
@@ -674,8 +716,7 @@ class AppleHomeManager:
 
     async def _async_paired(self, entry: HomeKitConfigEntry) -> list[str]:
         """Return the entities a legacy bridge had accessories for."""
-        aid_storage = AccessoryAidStorage(self.hass, entry.entry_id)
-        await aid_storage.async_initialize()
+        aid_storage = await self.async_aid_storage(entry.entry_id)
         entity_filter = FILTER_SCHEMA(entry_config(entry).get(CONF_FILTER, {}))
         ent_reg = er.async_get(self.hass)
         entity_ids = {
