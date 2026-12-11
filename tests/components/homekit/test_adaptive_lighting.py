@@ -913,6 +913,30 @@ async def test_a_pending_turn_off_is_not_undone_by_adaptive_lighting(
     assert len(call_turn_on) == 1
 
 
+async def test_a_turn_on_after_a_turn_off_unblocks_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An On that follows an Off before the entity reports off must not block the curve."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    # The mocked services leave the state on, like an entity that has not
+    # caught up with either request.
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    turn_ons_before = len(call_turn_on)
+
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == turn_ons_before + 1
+
+
 async def test_a_redundant_on_write_does_not_leave_a_pending_turn_on(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

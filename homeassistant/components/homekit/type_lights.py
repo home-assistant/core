@@ -395,6 +395,9 @@ class Light(HomeAccessory):
             # request, so a flag armed for it would never be cleared.
             self._pending_turn_on = wants_turn_on and not entity_on
         if wants_turn_on:
+            # A newer turn-on supersedes an off that was still waiting for the
+            # entity: an on state never clears it.
+            self._pending_turn_off = False
             self._pending_turn_on_token += 1
             turn_on_token = self._pending_turn_on_token
 
