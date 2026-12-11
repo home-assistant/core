@@ -379,7 +379,7 @@ async def test_light_color_temperature(
 
 
 async def test_colour_only_write_does_not_turn_on_an_off_light(
-    hass: HomeAssistant, hk_driver, events: list[Event]
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
 ) -> None:
     """Test a colour only write is dropped while an adaptive light is off.
 
@@ -460,7 +460,7 @@ async def test_colour_only_write_does_not_turn_on_an_off_light(
 
 
 async def test_max_color_temp_kelvin_override_rounds_inward(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """The configured cool end never advertises a temperature above the ceiling."""
     entity_id = "light.demo"
@@ -521,7 +521,7 @@ async def test_inverted_kelvin_override_falls_back_to_the_entity_range(
 
 
 async def test_rgbww_mixing_uses_the_range_the_entity_reports(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Narrowing the advertised range does not move the white channel endpoints."""
     entity_id = "light.demo"
@@ -575,7 +575,7 @@ async def test_rgbww_mixing_uses_the_range_the_entity_reports(
 
 
 async def test_colour_only_write_turns_on_a_light_without_adaptive(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Without adaptive lighting a colour write keeps the old turn_on behaviour."""
     entity_id = "light.demo"
@@ -616,7 +616,7 @@ async def test_colour_only_write_turns_on_a_light_without_adaptive(
 
 
 async def test_colour_write_after_turn_on_is_not_dropped(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A colour write racing a pending turn_on still reaches the light.
 
@@ -2299,7 +2299,7 @@ async def test_light_set_brightness_and_color_temp(
 
 
 async def test_light_below_the_white_floor_uses_the_warm_colour(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A temperature the white channel cannot show is sent as a colour."""
     entity_id = "light.demo"
@@ -2355,7 +2355,7 @@ async def test_light_below_the_white_floor_uses_the_warm_colour(
 
 
 async def test_light_below_the_white_floor_starts_from_the_floor_colour(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Just below the floor the colour matches the white it replaces."""
     entity_id = "light.demo"
@@ -2401,7 +2401,7 @@ async def test_light_below_the_white_floor_starts_from_the_floor_colour(
 
 
 async def test_light_without_colour_ignores_the_warm_colour(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A white only light keeps clamping to its own colour temperature."""
     entity_id = "light.demo"
