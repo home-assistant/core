@@ -601,6 +601,7 @@ async def test_option_conflict_repair_without_a_removed_bridge(
     )
 
     assert data["type"] == "form"
+    assert data["errors"] == {"base": "entry_removed"}
     assert data["description_placeholders"]["entries"] == (
         "- First: name: Lamp\n- Second: name: Kitchen"
     )
