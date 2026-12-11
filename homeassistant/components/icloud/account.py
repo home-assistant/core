@@ -21,7 +21,7 @@ from pyicloud.exceptions import (
     PyiCloudServiceNotActivatedException,
     PyiCloudServiceUnavailable,
 )
-from pyicloud.services.findmyiphone import AppleDevice
+from pyicloud.services.find_my import AppleDevice
 
 from homeassistant.components.zone import async_active_zone
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry

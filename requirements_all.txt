@@ -2394,7 +2394,7 @@ pyhomematic==0.1.78
 pyhomeworks==1.1.2
 
 # homeassistant.components.icloud
-pyicloud==2026.11.1
+pyicloud==2026.12.0
 
 # homeassistant.components.imou
 pyimouapi==1.4.6
