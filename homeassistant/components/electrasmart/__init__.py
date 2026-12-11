@@ -70,13 +70,9 @@ async def async_setup_entry(
         entry.async_on_unload(_forget_coordinator)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
-        # A setup that does not finish holds nothing: the state goes with the
-        # last entry holding it, so an account added again is not kept from
-        # settling its writes through the registry this one was given.
-        #
-        # Kept for a retry instead, it would outlive the entry: Home Assistant
-        # does not call an unload for an entry disabled while it is waiting to
-        # be set up again, so nothing would release it.
+        # Kept for a retry instead, this state would outlive the entry: Home
+        # Assistant does not unload an entry disabled while it waits to be set
+        # up again, so nothing would release it.
         release_account_state(hass, entry)
         raise
 
@@ -86,10 +82,9 @@ async def async_unload_entry(
 ) -> None:
     """Unload a config entry."""
     if entry.disabled_by is not None:
-        # Not loaded again on its own, so it keeps nothing once settled - and
-        # what it settles is settled before the platforms go, so a mode a queued
-        # command accepted is on the account while the entities write the mode
-        # they carry into Home Assistant's restore state.
+        # Not loaded again on its own: what a queued command settled is on the
+        # account before the platforms go, and the entities write the mode they
+        # carry into the restore state.
         await async_forget_entry(hass, entry)
 
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

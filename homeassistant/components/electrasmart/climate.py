@@ -204,15 +204,10 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     async def _async_restore_last_mode(self) -> None:
         """Seed the remembered mode and the Shabat flag from the stored state.
 
-        Setup fetches telemetry before the entity is added, so a mode the cloud
-        has already reported is kept: the stored one is at best as fresh, and a
-        turn-on must not use a mode older than the one the unit is reporting.
         A mode the device carries without a moment is one it was told rather
-        than one it was seen in - the account's, or the one this entity stored
-        last time - and the stored mode is the newer of those two, so it is
-        restored over it. The flag is restored the same way, because the unit
-        does not lose it and a poll that omits it would otherwise take the
-        preset away.
+        than one it was seen in, and the stored mode is the newer of the two, so
+        it is restored over it. The flag is restored too, because the unit does
+        not lose it and a poll that omits it would take the preset away.
         """
         extra = await self.async_get_last_extra_data()
         stored: dict[str, Any] = extra.as_dict() if extra is not None else {}
@@ -228,9 +223,9 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
             return
 
         stored_at = _moment_of_this_run(stored.get(ATTR_LAST_MODE_AT))
-        # The newer of the two is kept: a write the account confirmed after the
-        # mode was stored, which the device already carries - or what was
-        # stored, which goes on the device with the moment it was stored so the
+        # A write the account confirmed after the mode was stored is the newer
+        # of the two, and the device already carries it. What was stored
+        # otherwise goes on the device with the moment it was stored, so the
         # next comparison weighs the two by when each was read.
         confirmed = self.coordinator.mode_confirmed_after(self._device, stored_at)
         if confirmed is not None:

@@ -299,8 +299,6 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         )
         self.api = api
         self._entry_state = async_entry_state(hass, config_entry)
-        # The entry holds the devices the entities read through this one, so the
-        # marks of a write that goes out elsewhere belong to it.
         self._entry_state.live = self
         self._consecutive_failures: dict[str, int] = {}
         self._device_by_mac: dict[str, ElectraAirConditioner] = {
