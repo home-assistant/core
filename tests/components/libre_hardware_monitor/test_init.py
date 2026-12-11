@@ -347,7 +347,10 @@ async def test_restart_while_computer_is_offline(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert all(state.state == STATE_UNAVAILABLE for state in hass.states.async_all())
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.state == STATE_UNAVAILABLE
 
     mock_lhm_client.get_data.side_effect = None
     freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL))
