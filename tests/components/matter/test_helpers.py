@@ -176,7 +176,7 @@ def test_get_entity_child_device_owner_node_topology(
     relay into its own child device must not also move its power and energy
     readings there, since they cover the whole module, not just that relay.
     """
-    node = create_node_from_fixture("wago_relay_6a")
+    node = create_node_from_fixture("wago_home_relay_6a")
 
     owner = get_entity_child_device_owner(
         node.endpoints[endpoint_id], primary_attribute

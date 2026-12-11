@@ -720,6 +720,37 @@ async def test_endpoint_child_device_part_removed_first(
     assert entity_registry.async_get("switch.eve_energy_20ecn4101_top") is None
 
 
+@pytest.mark.parametrize("node_fixture", ["wago_home_relay_6a"])
+async def test_node_topology_entities_stay_on_node_device(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test Node Topology power and energy entities stay off their split endpoint."""
+    entry_id = hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    parent = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, matter_node, 0), entry_id
+    )
+    assert parent is not None
+    children = dr.async_entries_for_parent_device(device_registry, parent.id)
+    assert {child.name for child in children} == {"Channel 1", "Channel 2"}
+    channel = next(child for child in children if child.name == "Channel 1")
+
+    for entity_id in (
+        "sensor.home_relay_6a_wi_fi_power",
+        "sensor.home_relay_6a_wi_fi_energy",
+    ):
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert entry.device_id == parent.id
+
+    switch_entry = entity_registry.async_get("switch.home_relay_6a_wi_fi_channel_1")
+    assert switch_entry is not None
+    assert switch_entry.device_id == channel.id
+
+
 @pytest.mark.parametrize("node_fixture", ["eve_energy_20ecn4101"])
 async def test_node_device_cluster_entities_removed_with_endpoint(
     hass: HomeAssistant,

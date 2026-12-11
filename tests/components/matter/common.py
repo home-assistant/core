@@ -149,6 +149,7 @@ FIXTURES = [
     "uascent_smart_switch",
     "wago_home_blind_control",
     "wago_home_relay_16a",
+    "wago_home_relay_6a",
     "yandex_smart_socket",
     "zemismart_mt25b",
     "zemismart_wifi_smart_switch",

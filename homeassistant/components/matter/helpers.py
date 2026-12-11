@@ -263,8 +263,8 @@ def endpoint_requires_child_device(endpoint: MatterEndpoint) -> bool:
 
     True for an endpoint of a sibling group that splits into named child devices,
     see `get_child_device_names`. Its entities are then placed on its own child
-    device, apart from those of a vendor cluster covering the node, see
-    `get_entity_child_device_owner`.
+    device, apart from those of a vendor cluster or a Node Topology electrical
+    measurement covering the node, see `get_entity_child_device_owner`.
     """
     # Skip naming the whole node for endpoints that can never split.
     if not _endpoint_maps_to_node_device(endpoint) or not (
