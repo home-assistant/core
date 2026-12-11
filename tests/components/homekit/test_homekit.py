@@ -1,6 +1,7 @@
 """Tests for the HomeKit component."""
 
 import asyncio
+from collections.abc import Callable
 from functools import partial
 import logging
 from typing import Any, cast
@@ -1905,17 +1906,33 @@ async def test_yaml_adds_no_second_entry(
     assert issue_registry.async_get_issue(*issue)
 
 
+def _raise(flow: HomeKitConfigFlow) -> ConfigFlowResult:
+    raise ValueError("Cannot import")
+
+
+@pytest.mark.parametrize(
+    "fail",
+    [
+        pytest.param(_raise, id="raises"),
+        pytest.param(
+            lambda flow: flow.async_abort(reason="already_in_progress"), id="aborts"
+        ),
+    ],
+)
 async def test_yaml_import_error_keeps_the_other_imports(
-    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+    fail: Callable[[HomeKitConfigFlow], ConfigFlowResult],
 ) -> None:
-    """Test a YAML bridge whose import raises leaves the others, and asks to keep the YAML."""
+    """Test a YAML bridge that fails to import leaves the others, and asks to keep the YAML."""
     import_step = HomeKitConfigFlow.async_step_import
 
     async def _import(
         flow: HomeKitConfigFlow, import_data: dict[str, Any]
     ) -> ConfigFlowResult:
         if import_data[CONF_NAME] == "Broken":
-            raise ValueError("Cannot import")
+            return fail(flow)
         return await import_step(flow, import_data)
 
     with (
@@ -1950,6 +1967,8 @@ async def test_yaml_import_error_keeps_the_other_imports(
     assert not issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
+    # The issue asks to check the logs
+    assert "Could not import the bridge Broken from YAML" in caplog.text
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")

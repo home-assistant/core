@@ -115,6 +115,9 @@
         "abort": {
           "resolved": "{name} uses the same settings everywhere now, so there is nothing to choose."
         },
+        "error": {
+          "entry_removed": "The one you picked was removed meanwhile. Pick another."
+        },
         "step": {
           "choose": {
             "data": {
