@@ -953,6 +953,11 @@ async def async_import_new_bridges_from_yaml(
         elif result.get("reason") == "port_name_in_use":
             reasons.add("port_name_in_use")
         else:
+            _LOGGER.warning(
+                "Could not import the bridge %s from YAML: %s",
+                conf.get(CONF_NAME, BRIDGE_NAME),
+                result.get("reason"),
+            )
             # Only these reasons have an issue of their own
             reasons.add("unknown")
     manager.async_add_imported_yaml(known)
