@@ -80,10 +80,20 @@ def loaded_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | 
     return entry.runtime_data
 
 
+def entry_homekit_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | None:
+    """Return the runtime data of a bridge or accessory that is set up.
+
+    Its HomeKit can start before its entry counts as loaded, and tells
+    its status itself.
+    """
+    entry = hass.config_entries.async_get_entry(entry_id)
+    return getattr(entry, "runtime_data", None)
+
+
 def running_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | None:
     """Return the runtime data of a bridge or accessory that runs."""
     if (
-        entry_data := loaded_entry_data(hass, entry_id)
+        entry_data := entry_homekit_data(hass, entry_id)
     ) and entry_data.homekit.status == STATUS_RUNNING:
         return entry_data
     return None

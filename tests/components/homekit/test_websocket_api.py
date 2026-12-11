@@ -1,6 +1,7 @@
 """Test the Apple Home websocket API."""
 
 import asyncio
+from datetime import timedelta
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock, patch
 from uuid import UUID
@@ -8,7 +9,7 @@ from uuid import UUID
 from freezegun.api import FrozenDateTimeFactory
 from pyhap.accessory_driver import AccessoryDriver
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
@@ -16,7 +17,10 @@ from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.homekit import HomeKit
 from homeassistant.components.homekit.accessories import HomeAccessory, get_accessory
-from homeassistant.components.homekit.aidmanager import AccessoryAidStorage
+from homeassistant.components.homekit.aidmanager import (
+    AID_MANAGER_SAVE_DELAY,
+    AccessoryAidStorage,
+)
 from homeassistant.components.homekit.config_flow import HomeKitConfigFlow
 from homeassistant.components.homekit.const import (
     BRIDGE_NAME,
@@ -3214,10 +3218,18 @@ async def test_pausing_keeps_what_was_switched_off_on_its_own(
     )
 
 
+async def _async_save_ids(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Let the saves of the accessory IDs, which wait a moment, write."""
+    freezer.tick(timedelta(seconds=AID_MANAGER_SAVE_DELAY + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
 async def test_rename_keeps_accessory_id_on_a_disabled_bridge(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a bridge that is off keeps the accessory ID of a renamed entity."""
     hass.states.async_set("light.kitchen", "on")
@@ -3242,7 +3254,7 @@ async def test_rename_keeps_accessory_id_on_a_disabled_bridge(
     entity_registry.async_update_entity(
         "light.porch", new_entity_id="light.front_porch"
     )
-    await hass.async_block_till_done()
+    await _async_save_ids(hass, freezer)
 
     allocations = hass_storage[key]["data"]["allocations"]
     assert allocations["light.front_porch"] == 2
@@ -3294,14 +3306,16 @@ async def test_options_changed_while_starting_reach_the_accessory(
     _set_states(hass)
     main = await async_set_up_apple_home(hass, "recommended")
     release = asyncio.Event()
-    initialize = AccessoryAidStorage.async_initialize
+    aid_storage = AppleHomeManager.async_aid_storage
 
-    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+    async def _slow_storage(
+        manager: AppleHomeManager, entry_id: str
+    ) -> AccessoryAidStorage:
         await release.wait()
-        await initialize(storage)
+        return await aid_storage(manager, entry_id)
 
     with (
-        patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize),
+        patch.object(AppleHomeManager, "async_aid_storage", _slow_storage),
         patch.object(HomeKit, "async_reload_accessories", autospec=True) as reload,
     ):
         hass.async_create_task(hass.config_entries.async_reload(main))
@@ -3459,34 +3473,36 @@ async def test_added_bridge_announces_like_the_main_one(
 
 
 @pytest.mark.usefixtures("bridge_size")
-async def test_bridge_added_after_taking_over_goes_away(
+async def test_managing_yourself_waits_for_a_bridge_being_added(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
-    issue_registry: ir.IssueRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a bridge still being added when the user takes over is removed again."""
+    """Test managing the bridges yourself waits for a bridge Home Assistant adds."""
     _set_states(hass)
     main = await async_set_up_apple_home(hass, "empty")
+    manager = hass.data[DATA_MANAGER]
     create = AppleHomeManager.async_create_bridge_entry
+    switching: list[asyncio.Task[None]] = []
 
     async def _create(manager: AppleHomeManager, *args: Any) -> MockConfigEntry:
-        entry = await create(manager, *args)
-        manager.data.management = MANAGEMENT_MANUAL
-        return entry
+        switching.append(
+            hass.async_create_task(manager.async_set_management(MANAGEMENT_MANUAL))
+        )
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert not switching[0].done()
+        return await create(manager, *args)
 
     with patch.object(AppleHomeManager, "async_create_bridge_entry", _create):
         await ws_client.command(type="homekit/rules/update", rules=Rules().as_dict())
         await async_reconcile(hass, freezer)
+        await switching[0]
 
-    assert [entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)] == [
-        main
-    ]
-    assert not [
-        issue_id
-        for (domain, issue_id) in issue_registry.issues
-        if domain == DOMAIN and issue_id.startswith("new_bridge_to_pair")
-    ]
+    assert manager.data.management == MANAGEMENT_MANUAL
+    added = [entry_id for entry_id in manager.data.bridges if entry_id != main]
+    assert len(added) == 1
+    assert hass.config_entries.async_get_entry(added[0]) is not None
 
 
 @pytest.mark.usefixtures("bridge_size")
@@ -3687,14 +3703,16 @@ async def test_bridge_removed_while_it_starts(hass: HomeAssistant) -> None:
     _set_states(hass)
     main = await async_set_up_apple_home(hass, "recommended")
     release = asyncio.Event()
-    initialize = AccessoryAidStorage.async_initialize
+    aid_storage = AppleHomeManager.async_aid_storage
 
-    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+    async def _slow_storage(
+        manager: AppleHomeManager, entry_id: str
+    ) -> AccessoryAidStorage:
         await release.wait()
-        await initialize(storage)
+        return await aid_storage(manager, entry_id)
 
     with (
-        patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize),
+        patch.object(AppleHomeManager, "async_aid_storage", _slow_storage),
         patch.object(HomeKit, "_async_register_bridge") as register,
         patch.object(
             HomeKit,
@@ -3857,33 +3875,6 @@ async def test_bridge_reloaded_while_it_waits_starts_once(hass: HomeAssistant) -
         await hass.async_block_till_done()
 
     start.assert_called_once_with(bridge.runtime_data.homekit)
-
-
-async def test_storage_shows_once_loaded(hass: HomeAssistant) -> None:
-    """Test a starting bridge shows its accessory IDs only once they are loaded."""
-    _set_states(hass)
-    main = await async_set_up_apple_home(hass, "empty")
-    release = asyncio.Event()
-    initialize = AccessoryAidStorage.async_initialize
-
-    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
-        await release.wait()
-        await initialize(storage)
-
-    with patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize):
-        hass.async_create_task(hass.config_entries.async_reload(main))
-        entry = hass.config_entries.async_get_entry(main)
-        assert entry is not None
-        for _ in range(10):
-            await asyncio.sleep(0)
-        homekit = entry.runtime_data.homekit
-        assert homekit.status == STATUS_WAIT
-        assert homekit.aid_storage is None
-
-        release.set()
-        await hass.async_block_till_done()
-
-    assert homekit.aid_storage is not None
 
 
 @pytest.mark.usefixtures("ws_client")
@@ -4062,13 +4053,15 @@ async def test_every_stop_waits_for_the_start(hass: HomeAssistant) -> None:
     _set_states(hass)
     main = await async_set_up_apple_home(hass, "recommended")
     release = asyncio.Event()
-    initialize = AccessoryAidStorage.async_initialize
+    aid_storage = AppleHomeManager.async_aid_storage
 
-    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+    async def _slow_storage(
+        manager: AppleHomeManager, entry_id: str
+    ) -> AccessoryAidStorage:
         await release.wait()
-        await initialize(storage)
+        return await aid_storage(manager, entry_id)
 
-    with patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize):
+    with patch.object(AppleHomeManager, "async_aid_storage", _slow_storage):
         hass.async_create_task(hass.config_entries.async_reload(main))
         entry = hass.config_entries.async_get_entry(main)
         assert entry is not None
@@ -4120,6 +4113,7 @@ async def test_rename_before_the_bridge_starts_keeps_its_accessory_id(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a rename before a bridge starts reaches the accessory IDs it stores."""
     bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
@@ -4140,7 +4134,7 @@ async def test_rename_before_the_bridge_starts_keeps_its_accessory_id(
     entity_registry.async_update_entity(
         "light.porch", new_entity_id="light.front_porch"
     )
-    await hass.async_block_till_done()
+    await _async_save_ids(hass, freezer)
 
     assert hass_storage[key]["data"]["allocations"] == {"light.front_porch": 2}
 
@@ -4173,13 +4167,15 @@ async def test_stop_after_a_start_that_made_it_run(hass: HomeAssistant) -> None:
     loaded = asyncio.Event()
     reloading = asyncio.Event()
     reloaded = asyncio.Event()
-    initialize = AccessoryAidStorage.async_initialize
+    aid_storage = AppleHomeManager.async_aid_storage
     reload_accessories = HomeKit.async_reload_accessories
 
-    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+    async def _slow_storage(
+        manager: AppleHomeManager, entry_id: str
+    ) -> AccessoryAidStorage:
         loading.set()
         await loaded.wait()
-        await initialize(storage)
+        return await aid_storage(manager, entry_id)
 
     async def _slow_reload(homekit: HomeKit, entity_ids: Any) -> None:
         reloading.set()
@@ -4187,7 +4183,7 @@ async def test_stop_after_a_start_that_made_it_run(hass: HomeAssistant) -> None:
         await reload_accessories(homekit, entity_ids)
 
     with (
-        patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize),
+        patch.object(AppleHomeManager, "async_aid_storage", _slow_storage),
         patch.object(HomeKit, "async_reload_accessories", _slow_reload),
         patch.object(AccessoryDriver, "async_stop") as driver_stop,
     ):
@@ -4749,15 +4745,17 @@ async def test_climate_type_kept_while_its_new_bridge_starts(
     await async_setup_homekit(hass)
     loading = asyncio.Event()
     release = asyncio.Event()
-    initialize = AccessoryIIDStorage.async_initialize
+    iid_storage = AppleHomeManager.async_iid_storage
 
-    async def _slow_initialize(storage: AccessoryIIDStorage) -> None:
-        if storage.entry_id == first.entry_id and not release.is_set():
+    async def _slow_storage(
+        manager: AppleHomeManager, entry_id: str
+    ) -> AccessoryIIDStorage:
+        if entry_id == first.entry_id and not release.is_set():
             loading.set()
             await release.wait()
-        await initialize(storage)
+        return await iid_storage(manager, entry_id)
 
-    with patch.object(AccessoryIIDStorage, "async_initialize", _slow_initialize):
+    with patch.object(AppleHomeManager, "async_iid_storage", _slow_storage):
         hass.async_create_task(hass.config_entries.async_reload(first.entry_id))
         await loading.wait()
         # As merging the bridges does for the bridge it moves to
@@ -4779,13 +4777,13 @@ async def test_climate_type_kept_while_its_new_bridge_starts(
 
 
 @pytest.mark.usefixtures("bridge_size")
-async def test_switching_to_manual_keeps_extra_bridges_being_removed(
+async def test_switching_to_manual_waits_for_extra_bridges_being_removed(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test extra bridges Home Assistant was removing stay once the user manages them."""
+    """Test the user takes over the bridges once the empty extra ones are gone."""
     for index in range(6):
         entity_registry.async_get_or_create(
             "light", "test", f"lamp_{index}", suggested_object_id=f"lamp_{index}"
@@ -4809,13 +4807,6 @@ async def test_switching_to_manual_keeps_extra_bridges_being_removed(
         await release.wait()
         return await remove(entry_id)
 
-    # Rules of their own from when the user managed them before
-    for entry_id in extras:
-        entry = hass.config_entries.async_get_entry(entry_id)
-        assert entry is not None
-        hass.config_entries.async_update_entry(
-            entry, options={**entry.options, CONF_RULES: Rules().as_dict()}
-        )
     with patch.object(hass.config_entries, "async_remove", _slow_remove):
         # Their lights are deleted, so both extra bridges are empty
         for entry_id in extras:
@@ -4825,18 +4816,20 @@ async def test_switching_to_manual_keeps_extra_bridges_being_removed(
         reconcile = hass.async_create_task(manager.async_reconcile())
         async with asyncio.timeout(5):
             await removing.wait()
-        await manager.async_set_management(MANAGEMENT_MANUAL)
+        switching = hass.async_create_task(
+            manager.async_set_management(MANAGEMENT_MANUAL)
+        )
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert not switching.done()
         release.set()
         await reconcile
+        await switching
         await hass.async_block_till_done()
 
-    kept = [
-        entry_id for entry_id in extras if hass.config_entries.async_get_entry(entry_id)
-    ]
-    assert len(kept) == 1
-    assert set(manager.data.bridges) == {main, *kept}
-    # Like the other bridges, it takes nothing more once the user manages them
-    assert manager.bridge_rules(kept[0]) == Rules.empty()
+    assert not any(hass.config_entries.async_get_entry(e) for e in extras)
+    assert set(manager.data.bridges) == {main}
+    assert manager.data.management == MANAGEMENT_MANUAL
 
 
 async def test_entry_update_takes_each_device_once(
@@ -5081,16 +5074,18 @@ async def test_pausing_stops_a_bridge_that_is_starting(
     assert entry is not None
     loading = asyncio.Event()
     release = asyncio.Event()
-    initialize = AccessoryAidStorage.async_initialize
+    aid_storage = AppleHomeManager.async_aid_storage
 
-    async def _slow_initialize(storage: AccessoryAidStorage) -> None:
+    async def _slow_storage(
+        manager: AppleHomeManager, entry_id: str
+    ) -> AccessoryAidStorage:
         if not release.is_set():
             loading.set()
             await release.wait()
-        await initialize(storage)
+        return await aid_storage(manager, entry_id)
 
     with (
-        patch.object(AccessoryAidStorage, "async_initialize", _slow_initialize),
+        patch.object(AppleHomeManager, "async_aid_storage", _slow_storage),
         patch.object(AccessoryDriver, "async_start") as driver_start,
     ):
         hass.async_create_task(hass.config_entries.async_reload(main))
@@ -5209,13 +5204,12 @@ async def test_one_bridge_failing_to_update_options_leaves_the_others(
     assert second.runtime_data.homekit._config["light.kitchen"] == {CONF_NAME: "Lamp"}
 
 
-async def test_bridge_starts_when_keeping_an_accessory_id_fails(
+async def test_rename_while_a_bridge_loads_its_ids_reaches_them(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     entity_registry: er.EntityRegistry,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a bridge that is off still starts after a rename it could not save."""
+    """Test a rename that comes while a bridge loads its accessory IDs changes those."""
     hass.states.async_set("light.kitchen", "on")
     bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
@@ -5226,64 +5220,27 @@ async def test_bridge_starts_when_keeping_an_accessory_id_fails(
         "key": key,
         "data": {"allocations": {"light.porch": 2}},
     }
-    await async_setup_homekit(hass)
-    await hass.config_entries.async_set_disabled_by(
-        bridge.entry_id, ConfigEntryDisabler.USER
-    )
-    await hass.async_block_till_done()
     entity_registry.async_get_or_create(
         "light", "demo", "porch", suggested_object_id="porch"
     )
-    with patch.object(
-        AccessoryAidStorage, "async_save", side_effect=OSError("Disk full")
-    ):
+    loading = asyncio.Event()
+    release = asyncio.Event()
+    initialize = AccessoryAidStorage.async_initialize
+
+    async def _initialize(aid_storage: AccessoryAidStorage) -> None:
+        loading.set()
+        await release.wait()
+        await initialize(aid_storage)
+
+    with patch.object(AccessoryAidStorage, "async_initialize", _initialize):
+        setup = hass.async_create_task(async_setup_homekit(hass))
+        await loading.wait()
         entity_registry.async_update_entity(
             "light.porch", new_entity_id="light.front_porch"
         )
+        release.set()
+        await setup
         await hass.async_block_till_done()
-
-    await hass.config_entries.async_set_disabled_by(bridge.entry_id, None)
-    await hass.async_block_till_done()
-
-    assert "Could not keep the HomeKit accessory of light.porch" in caplog.text
-    entry = hass.config_entries.async_get_entry(bridge.entry_id)
-    assert entry is not None
-    assert entry.runtime_data.homekit.status == STATUS_RUNNING
-
-
-async def test_rename_waiting_for_a_starting_bridge_reaches_its_storage(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test a rename that waits while a bridge loads its accessory IDs changes those."""
-    hass.states.async_set("light.kitchen", "on")
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
-    bridge.add_to_hass(hass)
-    key = f"{DOMAIN}.{bridge.entry_id}.aids"
-    hass_storage[key] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": key,
-        "data": {"allocations": {"light.porch": 2}},
-    }
-    await async_setup_homekit(hass)
-    entity_registry.async_get_or_create(
-        "light", "demo", "porch", suggested_object_id="porch"
-    )
-    manager = hass.data[DATA_MANAGER]
-    lock = manager.aid_lock(bridge.entry_id)
-    await lock.acquire()
-    # The bridge waits for the lock to load them, and the rename after it
-    reload = hass.async_create_task(hass.config_entries.async_reload(bridge.entry_id))
-    for _ in range(20):
-        await asyncio.sleep(0)
-    entity_registry.async_update_entity(
-        "light.porch", new_entity_id="light.front_porch"
-    )
-    lock.release()
-    await reload
-    await hass.async_block_till_done()
 
     entry = hass.config_entries.async_get_entry(bridge.entry_id)
     assert entry is not None
@@ -6030,47 +5987,6 @@ async def test_options_flow_keeps_the_options_a_bridge_has_of_its_own(
 
 
 @pytest.mark.usefixtures("bridge_size")
-async def test_extra_bridge_the_user_manages_while_it_is_removed_stays(
-    hass: HomeAssistant,
-    ws_client: AppleHomeClient,
-    entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test an empty bridge stays when the user manages the bridges once it stopped."""
-    entity_registry.async_get_or_create(
-        "switch", "demo", "fountain", suggested_object_id="fountain"
-    )
-    _set_states(hass)
-    await _set_up_recommended(hass, ws_client)
-    await async_reconcile(hass, freezer)
-    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
-    entry = hass.config_entries.async_get_entry(extra)
-    assert entry is not None
-    # Rules of its own, which managing the bridges yourself leaves unused
-    hass.config_entries.async_update_entry(
-        entry, options={**entry.options, CONF_RULES: Rules().as_dict()}
-    )
-    manager = hass.data[DATA_MANAGER]
-    unload = hass.config_entries.async_unload
-
-    async def _managed_as_it_unloads(entry_id: str, **kwargs: Any) -> bool:
-        unloaded = await unload(entry_id, **kwargs)
-        if entry_id == extra:
-            manager.data.management = MANAGEMENT_MANUAL
-        return unloaded
-
-    entity_registry.async_remove("switch.fountain")
-    hass.states.async_remove("switch.fountain")
-    with patch.object(hass.config_entries, "async_unload", _managed_as_it_unloads):
-        await async_reconcile(hass, freezer)
-
-    assert hass.config_entries.async_get_entry(extra) is entry
-    assert entry.state is ConfigEntryState.LOADED
-    assert extra in manager.data.bridges
-    # Like the others the user manages, it takes nothing new
-    assert entry.options[CONF_RULES] == Rules.empty().as_dict()
-
-
 async def test_unsupported_entity_is_rechecked_only_when_it_could_change(
     hass: HomeAssistant,
 ) -> None:
@@ -6900,29 +6816,28 @@ async def test_take_over_starts_a_merged_bridge_again_that_was_not_removed(
     assert entry.state is ConfigEntryState.LOADED
 
 
-async def test_bridge_saves_its_ids_on_stop_while_renames_wait(
-    hass: HomeAssistant, ws_client: AppleHomeClient
+async def test_removed_bridge_does_not_save_its_ids_again(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    ws_client: AppleHomeClient,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a bridge saves its accessory IDs on stop under the lock renames take.
-
-    A rename then reads what it saved, rather than save over it.
-    """
+    """Test the IDs of a removed bridge are not written back by a save still waiting."""
     _set_states(hass)
     main = await _set_up_recommended(hass, ws_client)
-    manager = hass.data[DATA_MANAGER]
     entry = hass.config_entries.async_get_entry(main)
     assert entry is not None
     aid_storage = entry.runtime_data.homekit.aid_storage
     assert aid_storage is not None
-    locked: list[bool] = []
+    aid_storage.get_or_allocate_aid_for_entity_id("light.new")
+    aid_storage.async_schedule_save()
 
-    async def _save_pending() -> None:
-        locked.append(manager.aid_lock(main).locked())
+    await hass.config_entries.async_remove(main)
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
-    with patch.object(aid_storage, "async_save_pending", _save_pending):
-        assert await hass.config_entries.async_unload(main)
-
-    assert locked == [True]
+    assert f"{DOMAIN}.{main}.aids" not in hass_storage
 
 
 async def test_sharing_an_entity_not_there_is_refused(
