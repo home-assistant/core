@@ -26,7 +26,7 @@ from homeassistant.components.recorder.models import (
     StatisticMeanType,
     bytes_to_ulid_or_none,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.core import HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import json_dumps
@@ -542,7 +542,7 @@ class GetHistoryTool(Tool):
                 statistic_id
                 for statistic_id in statistic_ids
                 if (state := hass.states.get(statistic_id)) is not None
-                and ATTR_STATE_CLASS not in state.attributes
+                and SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
             },
         )
         return ToolResult(data={"result": result})
