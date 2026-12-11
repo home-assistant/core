@@ -103,9 +103,7 @@ rules:
     status: exempt
     comment: The media player has no icon of its own.
   reconfiguration-flow: todo
-  repair-issues:
-    status: exempt
-    comment: The integration has no situation where a repair issue is needed.
+  repair-issues: done
   stale-devices:
     status: exempt
     comment: Each config entry has a single, fixed device.
