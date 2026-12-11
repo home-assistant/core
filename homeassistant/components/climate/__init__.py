@@ -9,6 +9,7 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
     DeprecatedConstantEnum,
     check_if_deprecated_constant,
     dir_with_deprecated_constants,
@@ -94,8 +95,10 @@ from .entity import (
 )
 from .services import async_setup_services
 
-_DEPRECATED_ATTR_TEMPERATURE = DeprecatedConstantEnum(
-    ClimateServiceArgument.TEMPERATURE, "2028.2.0"
+_DEPRECATED_ATTR_TEMPERATURE = DeprecatedConstant(
+    ClimateServiceArgument.TEMPERATURE,
+    "ClimateServiceArgument.TEMPERATURE or ClimateEntityStateAttribute.TARGET_TEMPERATURE",
+    "2028.2.0",
 )
 _DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(ClimateService.TOGGLE, "2028.2.0")
 _DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(

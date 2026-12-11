@@ -193,7 +193,6 @@ FORBIDDEN_PACKAGE_EXCEPTIONS: dict[str, dict[str, set[str]]] = {
         # microbeespy > setuptools
         "microbeespy": {"setuptools"}
     },
-    "mill": {"millheater": {"async-timeout"}, "mill-local": {"async-timeout"}},
     "mochad": {
         # https://github.com/mtreinish/pymochad/issues/8
         # pymochad > pbr > setuptools
