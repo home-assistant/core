@@ -185,7 +185,8 @@ class PortainerContainerImageUpdateEntity(PortainerContainerEntity, UpdateEntity
     @property
     def supported_features(self) -> UpdateEntityFeature:
         """Return the supported features."""
-        if is_portainer_container(self.container_data):
+        # Also read while writing the unavailable state, when the data can be gone
+        if not self.available or is_portainer_container(self.container_data):
             return UpdateEntityFeature(0)
         return UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
 

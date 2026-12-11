@@ -1070,8 +1070,8 @@ AGENTS.md @home-assistant/core
 /tests/components/knocki/ @joostlek @jgatto1 @JakeBosh
 /homeassistant/components/knx/ @Julius2342 @farmio @marvin-w
 /tests/components/knx/ @Julius2342 @farmio @marvin-w
-/homeassistant/components/kodi/ @OnFreund
-/tests/components/kodi/ @OnFreund
+/homeassistant/components/kodi/ @OnFreund @olympia @kel-mo
+/tests/components/kodi/ @OnFreund @olympia @kel-mo
 /homeassistant/components/kostal_plenticore/ @stegm
 /tests/components/kostal_plenticore/ @stegm
 /homeassistant/components/kraken/ @eifinger
