@@ -228,7 +228,8 @@ def entity_option_fields(state: State, on_bridge: bool) -> list[dict[str, Any]]:
                 ),
                 _select(CONF_VIDEO_CODEC, VALID_VIDEO_CODECS, GROUP_VIDEO_STREAM),
                 _select(CONF_AUDIO_CODEC, VALID_AUDIO_CODECS, GROUP_VIDEO_STREAM),
-                _text(CONF_STREAM_SOURCE, GROUP_VIDEO_STREAM),
+                # Its URL can hold the credentials of the camera
+                _text(CONF_STREAM_SOURCE, GROUP_VIDEO_STREAM, password=True),
                 _text(CONF_STREAM_ADDRESS, GROUP_VIDEO_STREAM),
                 _number(CONF_MAX_WIDTH, GROUP_VIDEO_STREAM, unit="px"),
                 _number(CONF_MAX_HEIGHT, GROUP_VIDEO_STREAM, unit="px"),
