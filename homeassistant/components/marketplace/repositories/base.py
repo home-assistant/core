@@ -289,11 +289,11 @@ class RepositoryArchive:
             archive.extractall(local, extractable)
 
 
-def valid_integration_categories(value: Any) -> list[str]:
-    """Return the integration categories, or none when they are not valid.
+def valid_string_list(value: Any) -> list[str]:
+    """Return the list of strings, or an empty list when it is not valid.
 
-    The catalog only lists known categories. A broken value loses just the
-    categories, not the whole repository.
+    The catalog only lists known values. A broken value loses just that
+    field, not the whole repository.
     """
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         return []
@@ -308,6 +308,7 @@ class RepositoryData:
     authors: list[str] = field(default_factory=list)
     category: str = ""
     config_flow: bool = False
+    connectivity: list[str] = field(default_factory=list)
     default_branch: str | None = None
     description: str = ""
     domain: str | None = None
@@ -509,6 +510,7 @@ class Repository:
         self.validate = Validate()
         self.releases = RepositoryReleases()
         self.pending_restart = False
+        self.installed_before = False
         # The last request for the repository on GitHub could not reach it
         self.unreachable = False
         self.tree: list[GitHubGitTreeEntryModel] = []
@@ -1244,6 +1246,7 @@ class Repository:
         """Run the install steps around writing the content."""
         self._async_dispatch_install_progress(30)
         self.logger.info("%s Running installation steps", self.string)
+        self.installed_before = self.data.installed
         await install_repository()
         self._async_dispatch_install_progress(90)
         self.logger.info("%s Installation steps completed", self.string)
@@ -1305,6 +1308,13 @@ class Repository:
         """
         self.additional_info = ""
         self.updated_info = False
+
+    @property
+    def restart_issue_translation_key(self) -> str:
+        """Return the translation of the repair asking to restart after the install."""
+        return (
+            "restart_required_update" if self.installed_before else "restart_required"
+        )
 
     async def async_post_installation(self) -> None:
         """Run post install steps."""

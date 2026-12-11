@@ -22,14 +22,13 @@ from homeassistant.components.gogogate2.const import DEVICE_TYPE_ISMARTGATE, DOM
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_DEVICE,
     CONF_IP_ADDRESS,
     CONF_PASSWORD,
     CONF_USERNAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.util.dt import utcnow
@@ -303,19 +302,19 @@ async def test_availability(ismartgateapi_mock, hass: HomeAssistant) -> None:
     assert hass.states.get("sensor.mycontroller_door3_temperature") is None
     assert (
         hass.states.get("sensor.mycontroller_door1_battery").attributes[
-            ATTR_DEVICE_CLASS
+            EntityStateAttribute.DEVICE_CLASS
         ]
         == SensorDeviceClass.BATTERY
     )
     assert (
         hass.states.get("sensor.mycontroller_door1_temperature").attributes[
-            ATTR_DEVICE_CLASS
+            EntityStateAttribute.DEVICE_CLASS
         ]
         == SensorDeviceClass.TEMPERATURE
     )
     assert (
         hass.states.get("sensor.mycontroller_door1_temperature").attributes[
-            ATTR_UNIT_OF_MEASUREMENT
+            EntityStateAttribute.UNIT_OF_MEASUREMENT
         ]
         == "°C"
     )

@@ -10,8 +10,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.besen.const import DOMAIN
 from homeassistant.components.number import (
-    ATTR_MAX,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -147,7 +147,7 @@ async def test_number_maximum(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_MAX] == expected_max
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == expected_max
 
 
 async def test_number_set_value(
