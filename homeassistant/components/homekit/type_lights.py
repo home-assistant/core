@@ -136,7 +136,7 @@ class Light(HomeAccessory):
         # the accessory: a reload creates a replacement that writes its own.
         self._curve_temperature_pending = False
         # In the order they were sent, oldest first.
-        self._adaptive_writes: dict[asyncio.Task[None], None] = {}
+        self._adaptive_writes: dict[asyncio.Task[bool], None] = {}
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -367,7 +367,7 @@ class Light(HomeAccessory):
             self._async_cancel_adaptive_writes()
 
     @callback
-    def _async_adaptive_write_done(self, write: asyncio.Task[None]) -> None:
+    def _async_adaptive_write_done(self, write: asyncio.Task[bool]) -> None:
         """Forget a curve write, and drop the older ones once it has reached the light.
 
         An older write that finishes after a newer one would restore a point
@@ -377,13 +377,15 @@ class Light(HomeAccessory):
         """
         if write not in self._adaptive_writes:
             return
-        older: list[asyncio.Task[None]] = []
+        older: list[asyncio.Task[bool]] = []
         for pending in self._adaptive_writes:
             if pending is write:
                 break
             older.append(pending)
         del self._adaptive_writes[write]
-        if not write.cancelled():
+        # A newer write that failed left the light with the older point, which
+        # is still the best one it can get.
+        if not write.cancelled() and write.exception() is None and write.result():
             for pending in older:
                 pending.cancel()
 
@@ -618,7 +620,7 @@ class Light(HomeAccessory):
         sets_colour: bool,
         turn_on_token: int | None = None,
         turn_off_token: int | None = None,
-    ) -> None:
+    ) -> bool:
         """Call the light service and let adaptive lighting know if it failed."""
         succeeded = await self.async_call_service_and_wait(
             LIGHT_DOMAIN, service, params, value
@@ -641,6 +643,7 @@ class Light(HomeAccessory):
                 self._pending_turn_off = False
             if sets_colour and self.adaptive_lighting:
                 self.adaptive_lighting.discard_applied()
+        return succeeded
 
     def _warm_rgb_color(self, mireds: int) -> tuple[int, ...] | None:
         """Return the colour for a temperature below the white channel's floor.

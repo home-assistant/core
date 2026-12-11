@@ -1079,6 +1079,43 @@ async def test_a_slow_curve_write_does_not_restore_an_older_temperature(
     ]
 
 
+@pytest.mark.parametrize(
+    "error",
+    [HomeAssistantError("The bulb is unreachable"), RuntimeError("Unexpected")],
+)
+async def test_a_failed_newer_curve_write_keeps_the_older_one(
+    hass: HomeAssistant, hk_driver: HomeDriver, error: Exception
+) -> None:
+    """An older point is not dropped for a newer one the light never received."""
+    acc = await _setup_light(hass, hk_driver)
+    older_gate = asyncio.Event()
+    calls: list[ServiceCall] = []
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        calls.append(call)
+        if len(calls) == 1:
+            await older_gate.wait()
+            landed.append(call)
+            return
+        raise error
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    acc.async_set_adaptive_color_temperature(250)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    older_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed] == [
+        3333
+    ]
+
+
 async def test_a_slow_curve_write_does_not_restore_an_older_brightness(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
