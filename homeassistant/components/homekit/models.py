@@ -7,7 +7,12 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE, HOMEKIT_MODE_ACCESSORY
+from .const import (
+    CONF_HOMEKIT_MODE,
+    DEFAULT_HOMEKIT_MODE,
+    HOMEKIT_MODE_ACCESSORY,
+    STATUS_RUNNING,
+)
 
 if TYPE_CHECKING:
     from . import HomeKit
@@ -74,3 +79,12 @@ def loaded_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | 
     if entry is None or entry.state is not ConfigEntryState.LOADED:
         return None
     return entry.runtime_data
+
+
+def running_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | None:
+    """Return the runtime data of a bridge or accessory that runs."""
+    if (
+        entry_data := loaded_entry_data(hass, entry_id)
+    ) and entry_data.homekit.status == STATUS_RUNNING:
+        return entry_data
+    return None
