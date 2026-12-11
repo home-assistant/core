@@ -74,9 +74,6 @@ class AccessoryIIDStorage:
         self.allocated_iids: dict[str, list[int]] = {}
         self.entry_id = entry_id
         self.store: IIDStorage | None = None
-        self._save_pending = False
-        # Saves still writing, which a save of what is pending waits for
-        self._writes = 0
 
     async def async_initialize(self) -> None:
         """Load the latest IID data."""
@@ -129,26 +126,12 @@ class AccessoryIIDStorage:
     def _async_schedule_save(self) -> None:
         """Schedule saving the iid allocations."""
         assert self.store is not None
-        self._save_pending = True
         self.store.async_delay_save(self._data_to_save, IID_MANAGER_SAVE_DELAY)
-
-    async def async_save_pending(self) -> None:
-        """Save now what was allocated since the last save, if anything.
-
-        Also while a save is still writing: this waits for that write.
-        """
-        if self._save_pending or self._writes:
-            await self.async_save()
 
     async def async_save(self) -> None:
         """Save the iid allocations."""
         assert self.store is not None
-        self._save_pending = False
-        self._writes += 1
-        try:
-            await self.store.async_save(self._data_to_save())
-        finally:
-            self._writes -= 1
+        return await self.store.async_save(self._data_to_save())
 
     @callback
     def _data_to_save(self) -> dict[str, dict[str, dict[str, int]]]:
