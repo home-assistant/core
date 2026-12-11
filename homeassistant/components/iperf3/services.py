@@ -4,10 +4,12 @@ from enum import StrEnum
 
 import probatio
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 
+from . import Iperf3ConfigEntry
 from .const import DOMAIN
 
 
@@ -32,11 +34,13 @@ def _update(call: ServiceCall) -> None:
     """Service call to manually update the data."""
     hass = call.hass
     called_host = call.data.get(Iperf3ServiceArgument.HOST)
-    entries = hass.config_entries.async_entries(
+    entries: list[Iperf3ConfigEntry] = hass.config_entries.async_entries(
         DOMAIN, include_ignore=False, include_disabled=False
     )
     for entry in entries:
-        if not called_host or called_host == entry.data[CONF_HOST]:
+        if entry.state is ConfigEntryState.LOADED and (
+            not called_host or called_host == entry.data[CONF_HOST]
+        ):
             entry.runtime_data.update()
 
 
