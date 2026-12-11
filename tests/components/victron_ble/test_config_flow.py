@@ -21,6 +21,7 @@ from .fixtures import (
     VICTRON_VEBUS_BAD_KEY_SERVICE_INFO,
     VICTRON_VEBUS_SERVICE_INFO,
     VICTRON_VEBUS_TOKEN,
+    VICTRON_VEBUS_UNRECOGNIZED_MODE_SERVICE_INFO,
 )
 
 
@@ -108,6 +109,30 @@ async def test_async_step_bluetooth_key_changed_after_discovery(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == VICTRON_VEBUS_SERVICE_INFO.address
+    assert result["data"] == {CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_async_step_bluetooth_latest_advertisement_unrecognized_mode(
+    hass: HomeAssistant,
+) -> None:
+    """Test the key is checked against the discovery if the latest mode is unknown."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_BLUETOOTH},
+        data=VICTRON_VEBUS_SERVICE_INFO,
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
+
+    inject_bluetooth_service_info(hass, VICTRON_VEBUS_UNRECOGNIZED_MODE_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN}
 
 
