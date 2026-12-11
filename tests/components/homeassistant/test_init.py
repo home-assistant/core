@@ -1220,7 +1220,9 @@ def test_deprecated_constants(
 
 
 async def test_container_version_notifications(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Container provides a Core update without adding an integration entry."""
     aioclient_mock.get(
@@ -1253,5 +1255,6 @@ async def test_container_version_notifications(
     assert state.state == "on"
     assert state.attributes["latest_version"] == "2027.1.0"
     assert state.attributes["supported_features"] == 0
-    registry_entry = er.async_get(hass).async_get(state.entity_id)
+    registry_entry = entity_registry.async_get(state.entity_id)
+    assert registry_entry is not None
     assert registry_entry.platform == DOMAIN
