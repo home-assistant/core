@@ -1258,6 +1258,38 @@ async def test_classic_api_device_scan_rate_limited(
     mock_growatt_classic_api.login.assert_not_called()
 
 
+async def test_classic_api_device_scan_resumes_after_rate_limit(
+    hass: HomeAssistant,
+    mock_growatt_classic_api,
+    mock_config_entry_classic: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the device scan resumes when polling doesn't retry after a rate limit."""
+    mock_config_entry_classic.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry_classic, pref_disable_polling=True
+    )
+    await hass.config_entries.async_setup(mock_config_entry_classic.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+
+    mock_growatt_classic_api.login.side_effect = growattServer.GrowattRateLimitError(
+        error_code="507"
+    )
+    mock_growatt_classic_api.login.reset_mock()
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.login.assert_called_once()
+
+    mock_growatt_classic_api.login.side_effect = None
+    mock_growatt_classic_api.device_list.reset_mock()
+    freezer.tick(RATE_LIMIT_RETRY_AFTER + timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.device_list.assert_called_once()
+
+
 async def test_classic_api_stale_device_removed(
     hass: HomeAssistant,
     mock_growatt_classic_api,

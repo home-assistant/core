@@ -47,7 +47,7 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
     AUTH_API_TOKEN,
@@ -430,12 +430,9 @@ async def async_setup_entry(
 
         total_coordinator = config_entry.runtime_data.total_coordinator
         # A forced refresh would bypass the rate limit retry delay
-        last_exception = total_coordinator.last_exception
         if (
-            not total_coordinator.last_update_success
-            and isinstance(last_exception, UpdateFailed)
-            and last_exception.retry_after is not None
-        ):
+            rate_limited_until := total_coordinator.rate_limited_until
+        ) and dt_util.utcnow() < rate_limited_until:
             _LOGGER.debug("Rate limited, skipping device scan")
             return
 
