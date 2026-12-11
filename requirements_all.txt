@@ -489,7 +489,7 @@ aiosteamist==1.0.1
 aiostreammagic==2.13.2
 
 # homeassistant.components.switcher_kis
-aioswitcher==6.8.0
+aioswitcher==6.8.1
 
 # homeassistant.components.syncthing
 aiosyncthing==0.7.1
@@ -1314,7 +1314,7 @@ hanna-cloud==0.0.7
 harbor-python==1.7.0
 
 # homeassistant.components.cloud
-hass-nabucasa==2.9.1
+hass-nabucasa==2.10.0
 
 # homeassistant.components.splunk
 hass-splunk==0.2.0
@@ -2397,7 +2397,7 @@ pyhomeworks==1.1.2
 pyicloud==2026.11.1
 
 # homeassistant.components.imou
-pyimouapi==1.4.5
+pyimouapi==1.4.6
 
 # homeassistant.components.insteon
 pyinsteon==1.8.1

@@ -14,6 +14,8 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.blueprint import (
+    CONF_USE_BLUEPRINT,
+    BlueprintException,
     is_blueprint_instance_config,
     schemas as blueprint_schemas,
 )
@@ -59,6 +61,7 @@ from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_notify_setup_error
 from homeassistant.util import yaml as yaml_util
+from homeassistant.util.yaml import UndefinedSubstitution
 
 from . import (
     alarm_control_panel as alarm_control_panel_platform,
@@ -359,10 +362,16 @@ async def _async_resolve_template_config(
     if is_blueprint_instance_config(config):
         blueprints = async_get_blueprints(hass)
 
-        blueprint_inputs = await blueprints.async_inputs_from_config(config)
+        try:
+            blueprint_inputs = await blueprints.async_inputs_from_config(config)
+        except BlueprintException as err:
+            raise probatio.Invalid(str(err), path=[CONF_USE_BLUEPRINT]) from err
         raw_blueprint_inputs = blueprint_inputs.config_with_inputs
 
-        config = blueprint_inputs.async_substitute()
+        try:
+            config = blueprint_inputs.async_substitute()
+        except UndefinedSubstitution as err:
+            raise probatio.Invalid(str(err), path=[CONF_USE_BLUEPRINT]) from err
 
         platforms = [platform for platform in PLATFORMS if platform in config]
         platform_config: list[ConfigType] | ConfigType
