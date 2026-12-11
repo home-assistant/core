@@ -68,7 +68,12 @@ from .const import (
     STATUS_RUNNING,
     Unmatched,
 )
-from .models import EntryNotCreated, HomeKitConfigEntry, loaded_entry_data
+from .models import (
+    EntryNotCreated,
+    HomeKitConfigEntry,
+    loaded_entry_data,
+    running_entry_data,
+)
 from .repairs import (
     async_create_not_converted_issue,
     async_delete_bridge_issues,
@@ -495,13 +500,7 @@ class AppleHomeManager:
         # Setups from before Apple Home can pair one more than once
         return [
             *self.bridges_sharing(entity_id),
-            *(
-                entry.entry_id
-                for entry in self.hass.config_entries.async_entries(
-                    DOMAIN, include_ignore=False
-                )
-                if entry_is_accessory(entry) and accessory_entity_id(entry) == entity_id
-            ),
+            *(entry.entry_id for entry in self.accessory_entries_of(entity_id)),
         ]
 
     @callback
@@ -538,9 +537,9 @@ class AppleHomeManager:
                         changed = True
                 continue
             # The ones sharing it agree, so theirs are the options
-            if used and used[0]:
+            if used[0]:
                 data.entity_config[entity_id] = used[0]
-            elif used:
+            else:
                 data.entity_config.pop(entity_id, None)
             for own in overrides.values():
                 own.pop(entity_id, None)
@@ -567,9 +566,9 @@ class AppleHomeManager:
             data.entity_config.pop(entity_id, None)
         for overrides in data.entity_config_overrides.values():
             overrides.pop(entity_id, None)
-        self._async_settle_option_conflicts()
         self._store.async_schedule_save()
         await self.async_push_entity_config()
+        # Settles the conflicts too
         self._async_update_issues()
         self.async_notify()
 
@@ -1062,9 +1061,7 @@ class AppleHomeManager:
 
         @callback
         def _check(*_args: Any) -> None:
-            if (
-                entry_data := loaded_entry_data(self.hass, entry_id)
-            ) and entry_data.homekit.status == STATUS_RUNNING:
+            if running_entry_data(self.hass, entry_id):
                 running.set()
 
         unsubs = [
