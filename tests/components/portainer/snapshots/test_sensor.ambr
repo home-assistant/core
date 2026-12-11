@@ -62,7 +62,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_volume_dashy_config')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.dashy_config_volume_size',
@@ -331,6 +331,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'docker.io/lissy93/dashy:latest',
+  })
+# ---
+# name: test_all_entities[sensor.dashy_dashy_1_qgza68hnz4n1qvyz3iohynx05_last_exit_code-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_dashy_dashy.1.qgza68hnz4n1qvyz3iohynx05')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.dashy_dashy_1_qgza68hnz4n1qvyz3iohynx05_last_exit_code',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last exit code',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Last exit code',
+    'platform': 'portainer',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'container_exit_code',
+    'unique_id': 'portainer_test_entry_123_1_dashy_dashy.1.qgza68hnz4n1qvyz3iohynx05_container_exit_code',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.dashy_dashy_1_qgza68hnz4n1qvyz3iohynx05_last_exit_code-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'dashy_dashy.1.qgza68hnz4n1qvyz3iohynx05 Last exit code',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.dashy_dashy_1_qgza68hnz4n1qvyz3iohynx05_last_exit_code',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
   })
 # ---
 # name: test_all_entities[sensor.dashy_dashy_1_qgza68hnz4n1qvyz3iohynx05_memory_limit-entry]
@@ -862,7 +912,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_volume_db_data')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.db_data_volume_size',
@@ -1077,6 +1127,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'docker.io/library/redis:7',
+  })
+# ---
+# name: test_all_entities[sensor.focused_einstein_last_exit_code-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_focused_einstein')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.focused_einstein_last_exit_code',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last exit code',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Last exit code',
+    'platform': 'portainer',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'container_exit_code',
+    'unique_id': 'portainer_test_entry_123_1_focused_einstein_container_exit_code',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.focused_einstein_last_exit_code-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'focused_einstein Last exit code',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.focused_einstein_last_exit_code',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
   })
 # ---
 # name: test_all_entities[sensor.focused_einstein_memory_limit-entry]
@@ -1601,6 +1701,56 @@
     'state': 'docker.io/library/ubuntu:latest',
   })
 # ---
+# name: test_all_entities[sensor.funny_chatelet_last_exit_code-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_funny_chatelet')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.funny_chatelet_last_exit_code',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last exit code',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Last exit code',
+    'platform': 'portainer',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'container_exit_code',
+    'unique_id': 'portainer_test_entry_123_1_funny_chatelet_container_exit_code',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.funny_chatelet_last_exit_code-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'funny_chatelet Last exit code',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.funny_chatelet_last_exit_code',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_all_entities[sensor.funny_chatelet_memory_limit-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1965,7 +2115,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_api_version',
@@ -2015,7 +2165,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_architecture',
@@ -2120,7 +2270,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_container_disk_usage_reclaimable',
@@ -2181,7 +2331,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_container_disk_usage_total_size',
@@ -2399,7 +2549,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_docker_version',
@@ -2504,7 +2654,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_image_disk_usage_reclaimable',
@@ -2565,7 +2715,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_image_disk_usage_total_size',
@@ -2624,7 +2774,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_kernel_version',
@@ -2674,7 +2824,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_operating_system',
@@ -2724,7 +2874,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_operating_system_version',
@@ -2776,7 +2926,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_total_cpu',
@@ -2829,7 +2979,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_total_memory',
@@ -2890,7 +3040,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.my_environment_volume_disk_usage_total_size',
@@ -3001,7 +3151,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_volume_myvolume')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.myvolume_volume_size',
@@ -3216,6 +3366,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'docker.io/library/python:3.13-slim',
+  })
+# ---
+# name: test_all_entities[sensor.practical_morse_last_exit_code-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_practical_morse')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.practical_morse_last_exit_code',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last exit code',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Last exit code',
+    'platform': 'portainer',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'container_exit_code',
+    'unique_id': 'portainer_test_entry_123_1_practical_morse_container_exit_code',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.practical_morse_last_exit_code-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'practical_morse Last exit code',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.practical_morse_last_exit_code',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
   })
 # ---
 # name: test_all_entities[sensor.practical_morse_memory_limit-entry]
@@ -3841,6 +4041,56 @@
     'state': '1.29.3',
   })
 # ---
+# name: test_all_entities[sensor.serene_banach_last_exit_code-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_serene_banach')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.serene_banach_last_exit_code',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last exit code',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Last exit code',
+    'platform': 'portainer',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'container_exit_code',
+    'unique_id': 'portainer_test_entry_123_1_serene_banach_container_exit_code',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.serene_banach_last_exit_code-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'serene_banach Last exit code',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.serene_banach_last_exit_code',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_all_entities[sensor.serene_banach_memory_limit-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -4462,6 +4712,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '15.14',
+  })
+# ---
+# name: test_all_entities[sensor.stoic_turing_last_exit_code-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='environment' title='my-environment'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('portainer', 'portainer_test_entry_123_1_stoic_turing')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.stoic_turing_last_exit_code',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last exit code',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Last exit code',
+    'platform': 'portainer',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'container_exit_code',
+    'unique_id': 'portainer_test_entry_123_1_stoic_turing_container_exit_code',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.stoic_turing_last_exit_code-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'stoic_turing Last exit code',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.stoic_turing_last_exit_code',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '137',
   })
 # ---
 # name: test_all_entities[sensor.stoic_turing_memory_limit-entry]

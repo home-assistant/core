@@ -3,8 +3,9 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+import logging
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from jsonrpc_base.jsonrpc import TransportError
@@ -22,24 +23,16 @@ from syrupy.filters import props
 
 from homeassistant.components.kodi.const import DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_EPISODE,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_SEASON,
-    ATTR_MEDIA_SERIES_TITLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     SCAN_INTERVAL,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerState,
     MediaType,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    Platform,
 )
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -100,7 +93,8 @@ async def test_entity_and_device(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test the registered entity and device."""
-    await setup_integration(hass, mock_config_entry)
+    with patch("homeassistant.components.kodi.PLATFORMS", [Platform.MEDIA_PLAYER]):
+        await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
     devices = dr.async_entries_for_config_entry(
@@ -167,7 +161,7 @@ async def test_polled_state_turns_off(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == MediaPlayerState.OFF
-    assert ATTR_MEDIA_TITLE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -202,7 +196,9 @@ async def test_state_attributes(
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     # The entity picture contains a random access token
-    assert hass.states.get(ENTITY_ID) == snapshot(exclude=props(ATTR_ENTITY_PICTURE))
+    assert hass.states.get(ENTITY_ID) == snapshot(
+        exclude=props(EntityStateAttribute.ENTITY_PICTURE)
+    )
 
 
 @pytest.mark.usefixtures("mock_connection", "mock_kodi")
@@ -255,7 +251,12 @@ async def test_media_title_fallback(
 
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_TITLE] == expected_title
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_TITLE
+        ]
+        == expected_title
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -291,7 +292,10 @@ async def test_media_content_type(
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_CONTENT_TYPE] == expected_content_type
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == expected_content_type
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -308,12 +312,18 @@ async def test_media_position_updated_at(
     await advance_time(hass, freezer, SCAN_INTERVAL)
     first_update = dt_util.utcnow()
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 4205
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == first_update
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 4205
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == first_update
+    )
 
     await advance_time(hass, freezer, SCAN_INTERVAL)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == first_update
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == first_update
+    )
 
     await set_playing(
         hass,
@@ -322,8 +332,11 @@ async def test_media_position_updated_at(
     )
     await advance_time(hass, freezer, SCAN_INTERVAL)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 4260
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == dt_util.utcnow()
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 4260
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == dt_util.utcnow()
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -342,13 +355,19 @@ async def test_media_position_updated_at_after_idle(
     await advance_time(hass, freezer, SCAN_INTERVAL)
     state = hass.states.get(ENTITY_ID)
     assert state.state == MediaPlayerState.IDLE
-    assert ATTR_MEDIA_POSITION_UPDATED_AT not in state.attributes
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+        not in state.attributes
+    )
 
     await set_playing(hass, mock_kodi)
     await advance_time(hass, freezer, SCAN_INTERVAL)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 4205
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == dt_util.utcnow()
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 4205
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == dt_util.utcnow()
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -366,7 +385,7 @@ async def test_entity_picture(
 
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
-    assert ATTR_ENTITY_PICTURE in hass.states.get(ENTITY_ID).attributes
+    assert EntityStateAttribute.ENTITY_PICTURE in hass.states.get(ENTITY_ID).attributes
     mock_kodi.thumbnail_url.assert_called_with("image://movie.jpg/")
 
 
@@ -536,7 +555,9 @@ async def test_websocket_player_notification(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == expected_state
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Movie title"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Movie title"
+    )
 
 
 @websocket
@@ -555,6 +576,78 @@ async def test_websocket_refresh_failure(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PAUSED
+
+
+async def stop_playback(connection: MagicMock) -> None:
+    """Let Kodi report that the playback stopped."""
+    connection.server.Player.OnStop(
+        "xbmc", {"end": False, "item": {"id": 1, "type": "movie"}}
+    )
+
+
+async def quit_kodi(connection: MagicMock) -> None:
+    """Let Kodi report that it quits."""
+    await connection.server.System.OnQuit("xbmc", None)
+
+
+REFRESH_REQUESTS = [
+    "get_players",
+    "get_application_properties",
+    "get_player_properties",
+    "get_playing_item_properties",
+]
+
+
+@websocket
+@pytest.mark.parametrize("request_name", REFRESH_REQUESTS)
+@pytest.mark.parametrize(
+    ("notification", "expected_state"),
+    [
+        pytest.param(stop_playback, MediaPlayerState.IDLE, id="stop"),
+        pytest.param(quit_kodi, MediaPlayerState.OFF, id="quit"),
+    ],
+)
+async def test_websocket_reset_during_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    request_name: str,
+    notification: Callable[[MagicMock], Awaitable[None]],
+    expected_state: MediaPlayerState,
+) -> None:
+    """Test a stop or quit ends a refresh that waits for a reply."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    request = getattr(mock_kodi, request_name)
+    reply = request.side_effect
+    requested = asyncio.Event()
+    replied = asyncio.Event()
+
+    async def pending_request(*args: Any) -> Any:
+        result = reply(*args) if reply else request.return_value
+        requested.set()
+        await replied.wait()
+        return result
+
+    request.side_effect = pending_request
+    mock_kodi.reset_mock()
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnPause("xbmc", player_notification(0))
+        await requested.wait()
+        await notification(mock_connection)
+        replied.set()
+        await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == expected_state
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    for later_request in REFRESH_REQUESTS[REFRESH_REQUESTS.index(request_name) + 1 :]:
+        getattr(mock_kodi, later_request).assert_not_awaited()
 
 
 @websocket
@@ -591,8 +684,8 @@ async def test_websocket_volume_changed(
     await set_playing(hass, mock_kodi)
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.8
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.8
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
     mock_kodi.get_players.reset_mock()
 
     mock_connection.server.Application.OnVolumeChanged(
@@ -601,8 +694,8 @@ async def test_websocket_volume_changed(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.35
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.35
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
     mock_kodi.get_players.assert_not_awaited()
 
 
@@ -854,8 +947,13 @@ async def test_season_and_episode(
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes.get(ATTR_MEDIA_SEASON) == expected_season
-    assert attributes.get(ATTR_MEDIA_EPISODE) == expected_episode
+    assert (
+        attributes.get(MediaPlayerEntityStateAttribute.MEDIA_SEASON) == expected_season
+    )
+    assert (
+        attributes.get(MediaPlayerEntityStateAttribute.MEDIA_EPISODE)
+        == expected_episode
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -872,5 +970,5 @@ async def test_empty_series_title_and_album(
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert ATTR_MEDIA_SERIES_TITLE not in attributes
-    assert ATTR_MEDIA_ALBUM_NAME not in attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE not in attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME not in attributes
