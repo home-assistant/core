@@ -832,6 +832,82 @@ async def test_yaml_dashboard_follows_include_through_symlink(
     assert config["views"][0]["title"] == "updated"
 
 
+async def test_yaml_dashboard_tracks_includes_per_symlinked_directory(
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
+) -> None:
+    """Test one file reached through two directories resolves includes in each.
+
+    The loader resolves ``!include settings.yaml`` against the directory the
+    file was reached through, so both siblings are read and both must count.
+    """
+    root = tmp_path / "ui-lovelace.yaml"
+    shared = tmp_path / "shared" / "view.yaml"
+    _write(shared, "settings: !include settings.yaml\n")
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "view.yaml").symlink_to(shared)
+        _write(tmp_path / name / "settings.yaml", f"title: {name}\n")
+    _write(root, "views:\n  - !include a/view.yaml\n  - !include b/view.yaml\n")
+
+    config = await _read_config(load_dashboard)
+    assert [view["settings"]["title"] for view in config["views"]] == ["a", "b"]
+
+    second = tmp_path / "b" / "settings.yaml"
+    root_mtime = root.stat().st_mtime
+    _write(second, "title: updated\n")
+    os.utime(second, (root_mtime + 10, root_mtime + 10))
+
+    config = await _read_config(load_dashboard)
+    assert config["views"][1]["settings"]["title"] == "updated"
+
+
+async def test_yaml_dashboard_reloads_when_symlink_repointed(
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
+) -> None:
+    """Test pointing an included symlink at an older file invalidates the cache."""
+    root = tmp_path / "ui-lovelace.yaml"
+    link = tmp_path / "view.yaml"
+    first = tmp_path / "first.yaml"
+    second = tmp_path / "second.yaml"
+    _write(root, "views:\n  - !include view.yaml\n")
+    _write(first, "title: first\n")
+    _write(second, "title: second\n")
+    link.symlink_to(first)
+
+    config = await _read_config(load_dashboard)
+    assert config["views"][0]["title"] == "first"
+
+    # The new target predates the cache; only the link itself is new.
+    root_mtime = root.stat().st_mtime
+    os.utime(second, (root_mtime - 10, root_mtime - 10))
+    link.unlink()
+    link.symlink_to(second)
+    os.utime(link, (root_mtime + 10, root_mtime + 10), follow_symlinks=False)
+
+    config = await _read_config(load_dashboard)
+    assert config["views"][0]["title"] == "second"
+
+
+async def test_yaml_dashboard_reloads_when_include_dir_symlink_removed(
+    hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
+) -> None:
+    """Test removing a symlinked include directory reloads its views as empty."""
+    root = tmp_path / "ui-lovelace.yaml"
+    real_views = tmp_path / "real_views"
+    _write(root, "views: !include_dir_list views\n")
+    _write(real_views / "garage.yaml", "title: Garage\n")
+    (tmp_path / "views").symlink_to(real_views, target_is_directory=True)
+
+    config = await _read_config(load_dashboard)
+    assert len(config["views"]) == 1
+
+    # The target directory and its file stay untouched.
+    (tmp_path / "views").unlink()
+
+    config = await _read_config(load_dashboard)
+    assert config["views"] == []
+
+
 async def test_yaml_dashboard_reloads_when_included_file_removed(
     hass: HomeAssistant, tmp_path: Path, load_dashboard: LoadDashboard
 ) -> None:

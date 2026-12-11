@@ -308,31 +308,54 @@ def _walk_include_dir(directory: str) -> Iterator[tuple[str, list[str]]]:
         )
 
 
+def _track(path: str, files: set[str]) -> None:
+    """Track a path the way the loader reaches it.
+
+    The resolved name catches edits to what is actually read. Every symlink on
+    the way is tracked as well, under its own canonical name, because deleting
+    a link or pointing it at another, older file leaves the old target's mtime
+    untouched; only the link's own mtime (or its absence) reveals it.
+    """
+    files.add(os.path.realpath(path))
+    prefix = ""
+    for part in path.split(os.sep):
+        prefix = os.path.join(prefix, part) if prefix else part or os.sep
+        if os.path.islink(prefix):
+            files.add(
+                os.path.join(
+                    os.path.realpath(os.path.dirname(prefix)),
+                    os.path.basename(prefix),
+                )
+            )
+
+
 def _scan_includes(
-    node: yaml.nodes.Node, directory: str, files: set[str], seen: set[int]
+    node: yaml.nodes.Node,
+    directory: str,
+    files: set[str],
+    visited: set[tuple[str, str]],
+    seen: set[int],
 ) -> None:
     """Walk a composed YAML node tree, following ``!include`` style tags.
 
     Paths are joined exactly as the loader joins them and left to the
     filesystem to resolve, so ``link/../x.yaml`` follows a symlinked ``link``
-    the way the loader does. Only the tracked names are resolved, with
-    ``os.path.realpath``, so that one file reached by different spellings is
-    tracked once.
+    the way the loader does.
     """
     if isinstance(node, yaml.nodes.ScalarNode):
         if node.tag in _INCLUDE_FILE_TAGS:
-            _collect_include_graph(os.path.join(directory, node.value), files)
+            _collect_include_graph(os.path.join(directory, node.value), files, visited)
         elif node.tag in _INCLUDE_DIR_TAGS:
             location = os.path.join(directory, node.value)
             # Track the directory itself: adding or removing a file changes its
             # mtime, which the remaining files cannot reveal. A directory that
             # does not exist yet is loaded as empty, so track the nearest
             # existing ancestor instead: creating it changes that ancestor.
-            files.add(os.path.realpath(_nearest_existing_dir(location)))
+            _track(_nearest_existing_dir(location), files)
             for root, filenames in _walk_include_dir(location):
-                files.add(os.path.realpath(root))
+                _track(root, files)
                 for filename in filenames:
-                    _collect_include_graph(filename, files)
+                    _collect_include_graph(filename, files, visited)
         return
 
     # Anchors and aliases make the composed tree a graph: a merge key such as
@@ -343,28 +366,32 @@ def _scan_includes(
 
     if isinstance(node, yaml.nodes.SequenceNode):
         for child in node.value:
-            _scan_includes(child, directory, files, seen)
+            _scan_includes(child, directory, files, visited, seen)
     elif isinstance(node, yaml.nodes.MappingNode):
         for key, value in node.value:
-            _scan_includes(key, directory, files, seen)
-            _scan_includes(value, directory, files, seen)
+            _scan_includes(key, directory, files, visited, seen)
+            _scan_includes(value, directory, files, visited, seen)
 
 
-def _collect_include_graph(path: str, files: set[str]) -> None:
+def _collect_include_graph(
+    path: str, files: set[str], visited: set[tuple[str, str]]
+) -> None:
     """Add a file and, recursively, everything it includes.
 
     The file is composed rather than loaded, so no constructor runs and no
     secret is resolved; only the tags are inspected. This does not rely on the
     loaded values carrying ``__config_file__``, which scalars cannot do.
     """
-    # Track the resolved name: the same file reached as ``a/../b.yaml`` and
-    # ``b.yaml`` must compare equal, or the cycle check lets it through twice.
-    # The file is still opened, and its own includes resolved, by the name
-    # the loader uses.
-    resolved = os.path.realpath(path)
-    if resolved in files:
+    directory = os.path.dirname(path)
+    # A file's includes resolve against the directory it was reached through,
+    # so one file reached through two symlinked directories is scanned once
+    # for each. Resolving both halves still ends include cycles, and makes
+    # ``a/../b.yaml`` and ``b.yaml`` the same visit.
+    identity = (os.path.realpath(path), os.path.realpath(directory))
+    if identity in visited:
         return
-    files.add(resolved)
+    visited.add(identity)
+    _track(path, files)
 
     try:
         with open(path, encoding="utf-8") as config_file:
@@ -375,24 +402,30 @@ def _collect_include_graph(path: str, files: set[str]) -> None:
         return
 
     if node is not None:
-        _scan_includes(node, os.path.dirname(path), files, set())
+        _scan_includes(node, directory, files, visited, set())
 
 
 def _referenced_files(path: str) -> frozenset[str]:
-    """Return the files a dashboard is built from, including the root file."""
+    """Return the paths a dashboard is built from, including the root file."""
     files: set[str] = set()
-    _collect_include_graph(path, files)
+    _collect_include_graph(path, files, set())
     return frozenset(files)
 
 
 def _any_file_modified_since(files: frozenset[str], last_update: float) -> bool:
-    """Return if any of the files changed since the config was cached."""
+    """Return if any of the paths changed since the config was cached.
+
+    A symlink is checked as well as its target: re-pointing a link changes
+    only the link's own mtime.
+    """
     for file in files:
         try:
-            if os.path.getmtime(file) >= last_update:
+            if os.path.getmtime(file) >= last_update or (
+                os.path.islink(file) and os.lstat(file).st_mtime >= last_update
+            ):
                 return True
         except OSError:
-            # The file vanished or became unreadable; reload to surface it.
+            # The path vanished or became unreadable; reload to surface it.
             return True
     return False
 
