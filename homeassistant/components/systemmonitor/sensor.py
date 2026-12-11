@@ -114,9 +114,9 @@ def get_throughput(entity: SystemMonitorSensor) -> float | None:
         counter = counters[entity.argument][IO_COUNTER[entity.entity_description.key]]
         now = time.monotonic()
         if (
-            (value := entity.value)
-            and (update_time := entity.update_time)
-            and value < counter
+            (value := entity.value) is not None
+            and (update_time := entity.update_time) is not None
+            and value <= counter
         ):
             state = round(
                 (counter - value) / 1000**2 / (now - update_time),
