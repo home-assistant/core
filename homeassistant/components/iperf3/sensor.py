@@ -94,12 +94,13 @@ class Iperf3Sensor(RestoreSensor):
             )
         )
 
-        if not (state := await self.async_get_last_state()) or state.state in (
+        if (sensor_data := await self.async_get_last_sensor_data()) is not None:
+            self._attr_native_value = sensor_data.native_value
+        elif (state := await self.async_get_last_state()) and state.state not in (
             STATE_UNKNOWN,
             STATE_UNAVAILABLE,
         ):
-            return
-        self._attr_native_value = state.state
+            self._attr_native_value = state.state
 
     def update(self) -> None:
         """Get the latest data and update the states."""
