@@ -109,6 +109,7 @@ def mock_lock_attrs() -> dict[str, Any]:
         "is_locked": False,
         "is_jammed": False,
         "battery_level": 20,
+        "battery_voltage": 5319,
         "auto_lock_time": 15,
         "firmware_version": "1.0",
         "serial_number": "d34db33f",
