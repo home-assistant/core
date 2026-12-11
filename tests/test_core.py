@@ -2981,9 +2981,8 @@ async def test_state_firing_event_matches_context_id_ulid_time(
     event = events[0]
     assert len(event.context.id) == 26
     # ULIDs store time to 3 decimal places compared to python timestamps
-    assert _ulid_timestamp(event.context.id) == int(
-        events[0].time_fired.timestamp() * 1000
-    )
+    # time_fired rounds to microseconds, which can round up to the next millisecond
+    assert _ulid_timestamp(event.context.id) == int(event.time_fired_timestamp * 1000)
 
 
 async def test_event_context(hass: HomeAssistant) -> None:

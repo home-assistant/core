@@ -884,6 +884,75 @@ async def test_bad_config_validation_file_and_line(
     } == snapshot(name="issues")
 
 
+_NOT_A_MAPPING_PARAMS = [
+    pytest.param(None, "None", id="none"),
+    pytest.param("abc", "'abc'", id="string"),
+    pytest.param(["ab"], "['ab']", id="list_of_string"),
+    pytest.param([1], "[1]", id="list_of_int"),
+    pytest.param(5, "5", id="int"),
+    pytest.param(True, "True", id="bool"),
+]
+
+
+@pytest.mark.parametrize(("broken_config", "got"), _NOT_A_MAPPING_PARAMS)
+async def test_config_not_a_mapping(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    broken_config: Any,
+    got: str,
+) -> None:
+    """Test a script which is not a mapping does not fail the others."""
+    assert await async_setup_component(
+        hass,
+        script.DOMAIN,
+        {script.DOMAIN: {"bad_script": broken_config, "good_script": {"sequence": []}}},
+    )
+
+    assert _error_messages(caplog) == [
+        "Script with object id 'bad_script' could not be validated and has been"
+        f" disabled: expected a mapping. Got {got}"
+    ]
+    assert await get_repairs(hass, hass_ws_client) == []
+    assert hass.states.async_entity_ids(DOMAIN) == ["script.good_script"]
+    assert hass.states.get("script.good_script").state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    "hass_config_yaml_files",
+    [
+        {
+            "configuration.yaml": """\
+script:
+  empty_script:
+  string_script: abc
+  good_script:
+    sequence: []
+"""
+        }
+    ],
+)
+@pytest.mark.usefixtures("mock_hass_config_yaml")
+async def test_empty_yaml_script(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an empty or string script in YAML does not fail the others."""
+    config = await async_hass_config_yaml(hass)
+    assert await async_setup_component(hass, script.DOMAIN, config)
+
+    assert _error_messages(caplog) == [
+        "Script with object id 'empty_script' could not be validated and has been"
+        " disabled: expected a mapping. Got None",
+        "Script with object id 'string_script' could not be validated and has been"
+        " disabled: expected a mapping (configuration.yaml, line 3). Got 'abc'",
+    ]
+    assert await get_repairs(hass, hass_ws_client) == []
+    assert hass.states.async_entity_ids(DOMAIN) == ["script.good_script"]
+    assert hass.states.get("script.good_script").state == STATE_OFF
+
+
 @pytest.mark.parametrize("running", ["no", "same", "different"])
 async def test_reload_service(hass: HomeAssistant, running) -> None:
     """Verify the reload service."""
