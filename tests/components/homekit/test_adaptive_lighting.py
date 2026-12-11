@@ -888,6 +888,31 @@ async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
     assert len(calls) == 1
 
 
+async def test_a_pending_turn_off_is_not_undone_by_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """While the entity still reports on after Off, the curve must not switch it back on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 1
+
+    # The mocked turn_off leaves the state on, like a slow entity that has
+    # not caught up with the request yet.
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_off) == 1
+
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+
+
 @pytest.mark.usefixtures("mock_async_zeroconf")
 async def test_unpairing_disarms_adaptive_lighting(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry

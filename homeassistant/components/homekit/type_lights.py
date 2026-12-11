@@ -123,6 +123,7 @@ class Light(HomeAccessory):
         self._pending_events: dict[str, Any] = {}
         self._pending_turn_on = False
         self._pending_turn_on_token = 0
+        self._pending_turn_off = False
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -305,6 +306,11 @@ class Light(HomeAccessory):
             del accessory_state[STATE_KEY]
             self.driver.async_persist()
 
+    @property
+    def turn_off_pending(self) -> bool:
+        """Whether a requested turn-off still waits for the entity to confirm."""
+        return self._pending_turn_off
+
     @callback
     def async_set_adaptive_color_temperature(self, mireds: int) -> None:
         """Apply a colour temperature computed from the transition curve."""
@@ -359,6 +365,8 @@ class Light(HomeAccessory):
         service = LightService.TURN_ON
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
         has_on = CHAR_ON in char_values
+        state = self.hass.states.get(self.entity_id)
+        entity_on = state is not None and state.state == STATE_ON
 
         # Adaptive lighting writes colour to accessories that are off, and a
         # write without CHAR_ON would fall through to the SERVICE_TURN_ON
@@ -371,8 +379,7 @@ class Light(HomeAccessory):
             and char_values
             and not char_values.keys() - COLOR_ONLY_CHARS
         ):
-            state = self.hass.states.get(self.entity_id)
-            if (state is None or state.state != STATE_ON) and not self._pending_turn_on:
+            if self._pending_turn_off or (not entity_on and not self._pending_turn_on):
                 _LOGGER.debug(
                     "%s: ignoring colour only write %s, the light is off",
                     self.entity_id,
@@ -405,11 +412,21 @@ class Light(HomeAccessory):
 
         if service == LightService.TURN_OFF:
             self._pending_turn_on = False
-            self.async_call_service(
-                LIGHT_DOMAIN,
-                service,
-                {TargetKey.ENTITY_ID: self.entity_id},
-                ", ".join(events),
+            # Suppress adaptive colour writes until the entity confirms the
+            # off: a slow entity still reports on and the next curve update
+            # would call light.turn_on and undo the request. Only track an
+            # off that is actually in flight — writing Off to a light that
+            # is already off would leave the flag with no state event to
+            # clear it.
+            self._pending_turn_off = state is None or state.state == STATE_ON
+            self.hass.async_create_task(
+                self._async_call_light_service(
+                    service,
+                    {TargetKey.ENTITY_ID: self.entity_id},
+                    ", ".join(events),
+                    CHAR_COLOR_TEMPERATURE in char_values,
+                ),
+                eager_start=True,
             )
             return
 
@@ -489,6 +506,8 @@ class Light(HomeAccessory):
                 and self._pending_turn_on_token == turn_on_token
             ):
                 self._pending_turn_on = False
+            if service == LightService.TURN_OFF:
+                self._pending_turn_off = False
             if sets_colour and self.adaptive_lighting:
                 self.adaptive_lighting.discard_applied()
 
@@ -522,6 +541,8 @@ class Light(HomeAccessory):
         attributes = new_state.attributes
         if state == STATE_ON:
             self._pending_turn_on = False
+        else:
+            self._pending_turn_off = False
         color_mode = attributes.get(LightEntityStateAttribute.COLOR_MODE)
         self.char_on.set_value(int(state == STATE_ON))
         color_mode_changed = self._previous_color_mode != color_mode

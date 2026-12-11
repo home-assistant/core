@@ -106,7 +106,7 @@ class AdaptiveLightingController:
         bulb would keep its old colour.
         """
         state = self.hass.states.get(self.entity_id)
-        if state is None or state.state != STATE_ON:
+        if state is None or state.state != STATE_ON or self.accessory.turn_off_pending:
             self._lib.discard_applied()
             return
         self.accessory.async_set_adaptive_color_temperature(mireds)
