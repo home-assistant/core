@@ -706,7 +706,7 @@ async def test_migrate_entity_id_zoom(
     original_id = f"{TEST_UID}_0_zoom"
     new_id = f"{TEST_UID}_1_zoom"
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
