@@ -1,6 +1,7 @@
 """Tests for the Google Assistant traits."""
 
 from datetime import datetime, timedelta
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -41,64 +42,74 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelService,
     AlarmControlPanelState,
 )
+from homeassistant.components.button import ButtonService
 from homeassistant.components.camera import CameraEntityFeature
 from homeassistant.components.climate import (
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
 )
 from homeassistant.components.cover import (
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
 )
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.google_assistant import const, error, helpers, trait
 from homeassistant.components.google_assistant.error import SmartHomeError
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.humidifier import (
+    HumidifierEntityCapabilityAttribute,
     HumidifierEntityFeature,
+    HumidifierEntityStateAttribute,
     HumidifierService,
     HumidifierServiceArgument,
 )
 from homeassistant.components.input_boolean import InputBooleanService
+from homeassistant.components.input_button import InputButtonService
 from homeassistant.components.input_select import InputSelectService
 from homeassistant.components.lawn_mower import LawnMowerEntityFeature
 from homeassistant.components.light import (
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.components.lock import LockEntityFeature
 from homeassistant.components.media_player import (
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.components.script import ScriptService
-from homeassistant.components.select import SelectService
+from homeassistant.components.select import (
+    SelectEntityCapabilityAttribute,
+    SelectService,
+)
 from homeassistant.components.switch import SwitchService
 from homeassistant.components.vacuum import VacuumEntityFeature, VacuumService
 from homeassistant.components.valve import (
     ValveEntityFeature,
+    ValveEntityStateAttribute,
     ValveService,
     ValveServiceArgument,
 )
 from homeassistant.components.water_heater import (
+    WaterHeaterCapabilityAttribute,
     WaterHeaterEntityFeature,
     WaterHeaterService,
     WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_MODE,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
     EVENT_CALL_SERVICE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_IDLE,
     STATE_OFF,
     STATE_ON,
@@ -108,6 +119,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    EntityStateAttribute,
     TargetKey,
     UnitOfTemperature,
 )
@@ -149,7 +161,7 @@ async def test_brightness_light(hass: HomeAssistant, supported_color_modes) -> N
 
     trt = trait.BrightnessTrait(
         hass,
-        State("light.bla", light.STATE_ON, {light.ATTR_BRIGHTNESS: 243}),
+        State("light.bla", light.STATE_ON, {LightEntityStateAttribute.BRIGHTNESS: 243}),
         BASIC_CONFIG,
     )
 
@@ -229,15 +241,19 @@ async def test_onoff_group(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, HOMEASSISTANT_DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(
+        hass, HOMEASSISTANT_DOMAIN, HomeAssistantService.TURN_ON
+    )
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "group.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "group.bla"}
 
-    off_calls = async_mock_service(hass, HOMEASSISTANT_DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(
+        hass, HOMEASSISTANT_DOMAIN, HomeAssistantService.TURN_OFF
+    )
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "group.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "group.bla"}
 
 
 async def test_onoff_input_boolean(hass: HomeAssistant) -> None:
@@ -508,7 +524,7 @@ async def test_locate_vacuum(hass: HomeAssistant) -> None:
         State(
             "vacuum.bla",
             vacuum.VacuumActivity.IDLE,
-            {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.LOCATE},
+            {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.LOCATE},
         ),
         BASIC_CONFIG,
     )
@@ -560,7 +576,7 @@ async def test_startstop_vacuum(
             "vacuum.bla",
             vacuum.VacuumActivity.PAUSED,
             {
-                ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.PAUSE
+                EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.PAUSE
                 | VacuumEntityFeature.CLEAN_AREA
             },
         ),
@@ -658,7 +674,7 @@ async def test_startstop_lawn_mower(hass: HomeAssistant) -> None:
         State(
             "lawn_mower.bla",
             lawn_mower.LawnMowerActivity.PAUSED,
-            {ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.PAUSE},
+            {EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.PAUSE},
         ),
         BASIC_CONFIG,
     )
@@ -753,7 +769,10 @@ async def test_startstop_cover_valve_no_assumed_state(
     state = State(
         f"{domain}.bla",
         state_closed,
-        {ATTR_SUPPORTED_FEATURES: supported_features, ATTR_ASSUMED_STATE: False},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: supported_features,
+            EntityStateAttribute.ASSUMED_STATE: False,
+        },
     )
 
     trt = trait.StartStopTrait(
@@ -914,8 +933,8 @@ async def test_startstop_cover_valve_with_assumed_state_or_reports_position(
         f"{domain}.bla",
         state_closed,
         {
-            ATTR_SUPPORTED_FEATURES: supported_features,
-            ATTR_ASSUMED_STATE: assumed_state,
+            EntityStateAttribute.SUPPORTED_FEATURES: supported_features,
+            EntityStateAttribute.ASSUMED_STATE: assumed_state,
         },
     )
 
@@ -1039,8 +1058,8 @@ async def test_startstop_cover_valve_assumed(
             f"{domain}.bla",
             state_closed,
             {
-                ATTR_SUPPORTED_FEATURES: supported_features,
-                ATTR_ASSUMED_STATE: True,
+                EntityStateAttribute.SUPPORTED_FEATURES: supported_features,
+                EntityStateAttribute.ASSUMED_STATE: True,
             },
         ),
         BASIC_CONFIG,
@@ -1077,9 +1096,9 @@ async def test_color_setting_color_light(
             "light.bla",
             STATE_ON,
             {
-                light.ATTR_HS_COLOR: (20, 94),
-                light.ATTR_BRIGHTNESS: 200,
-                light.ATTR_COLOR_MODE: "hs",
+                LightEntityStateAttribute.HS_COLOR: (20, 94),
+                LightEntityStateAttribute.BRIGHTNESS: 200,
+                LightEntityStateAttribute.COLOR_MODE: "hs",
                 "supported_color_modes": supported_color_modes,
             },
         ),
@@ -1137,10 +1156,10 @@ async def test_color_setting_temperature_light(hass: HomeAssistant) -> None:
             "light.bla",
             STATE_ON,
             {
-                light.ATTR_MAX_COLOR_TEMP_KELVIN: 5000,
-                light.ATTR_COLOR_MODE: "color_temp",
-                light.ATTR_COLOR_TEMP_KELVIN: 3333,
-                light.ATTR_MIN_COLOR_TEMP_KELVIN: 2000,
+                LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 5000,
+                LightEntityStateAttribute.COLOR_MODE: "color_temp",
+                LightEntityStateAttribute.COLOR_TEMP_KELVIN: 3333,
+                LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2000,
                 "supported_color_modes": ["color_temp"],
             },
         ),
@@ -1191,9 +1210,9 @@ async def test_color_light_temperature_light_bad_temp(hass: HomeAssistant) -> No
             "light.bla",
             STATE_ON,
             {
-                light.ATTR_MAX_COLOR_TEMP_KELVIN: 5000,
-                light.ATTR_COLOR_TEMP_KELVIN: 0,
-                light.ATTR_MIN_COLOR_TEMP_KELVIN: 2000,
+                LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 5000,
+                LightEntityStateAttribute.COLOR_TEMP_KELVIN: 0,
+                LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2000,
             },
         ),
         BASIC_CONFIG,
@@ -1215,8 +1234,8 @@ async def test_light_modes(hass: HomeAssistant) -> None:
             "light.living_room",
             light.STATE_ON,
             attributes={
-                light.ATTR_EFFECT_LIST: ["random", "colorloop"],
-                light.ATTR_EFFECT: "random",
+                LightEntityCapabilityAttribute.EFFECT_LIST: ["random", "colorloop"],
+                LightEntityStateAttribute.EFFECT: "random",
             },
         ),
         BASIC_CONFIG,
@@ -1273,10 +1292,17 @@ async def test_light_modes(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    "component",
-    [button, input_button],
+    ("component", "press_service"),
+    [
+        (button, ButtonService.PRESS),
+        (input_button, InputButtonService.PRESS),
+    ],
 )
-async def test_scene_button(hass: HomeAssistant, component) -> None:
+async def test_scene_button(
+    hass: HomeAssistant,
+    component: ModuleType,
+    press_service: ButtonService | InputButtonService,
+) -> None:
     """Test Scene trait support for the (input) button domain."""
     assert helpers.get_google_type(component.DOMAIN, None) is not None
     assert trait.SceneTrait.supported(component.DOMAIN, 0, None, None)
@@ -1288,7 +1314,7 @@ async def test_scene_button(hass: HomeAssistant, component) -> None:
     assert trt.query_attributes() == {}
     assert trt.can_execute(trait.COMMAND_ACTIVATE_SCENE, {})
 
-    calls = async_mock_service(hass, component.DOMAIN, component.SERVICE_PRESS)
+    calls = async_mock_service(hass, component.DOMAIN, press_service)
     await trt.execute(trait.COMMAND_ACTIVATE_SCENE, BASIC_DATA, {}, {})
 
     # We don't wait till button press is done.
@@ -1345,18 +1371,18 @@ async def test_temperature_setting_climate_onoff(hass: HomeAssistant) -> None:
             "climate.bla",
             climate.HVACMode.AUTO,
             {
-                ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
                 | ClimateEntityFeature.TURN_ON
                 | ClimateEntityFeature.TURN_OFF,
-                climate.ATTR_HVAC_MODES: [
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
                     climate.HVACMode.OFF,
                     climate.HVACMode.COOL,
                     climate.HVACMode.HEAT,
                     climate.HVACMode.HEAT_COOL,
                 ],
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
-                climate.ATTR_MIN_TEMP: 45,
-                climate.ATTR_MAX_TEMP: 95,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 45,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 95,
             },
         ),
         BASIC_CONFIG,
@@ -1395,11 +1421,11 @@ async def test_temperature_setting_climate_no_modes(hass: HomeAssistant) -> None
             "climate.bla",
             climate.HVACMode.AUTO,
             {
-                ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-                climate.ATTR_HVAC_MODES: [],
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
-                climate.ATTR_MIN_TEMP: climate.DEFAULT_MIN_TEMP,
-                climate.ATTR_MAX_TEMP: climate.DEFAULT_MAX_TEMP,
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [],
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: climate.DEFAULT_MIN_TEMP,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: climate.DEFAULT_MAX_TEMP,
             },
         ),
         BASIC_CONFIG,
@@ -1438,13 +1464,13 @@ async def test_temperature_setting_climate_query_only(
             "climate.bla",
             climate.HVACMode.HEAT,
             {
-                ATTR_SUPPORTED_FEATURES: 0,
-                climate.ATTR_CURRENT_TEMPERATURE: 21.5,
-                climate.ATTR_CURRENT_HUMIDITY: 48,
-                climate.ATTR_HVAC_MODES: hvac_modes,
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
-                climate.ATTR_MIN_TEMP: climate.DEFAULT_MIN_TEMP,
-                climate.ATTR_MAX_TEMP: climate.DEFAULT_MAX_TEMP,
+                EntityStateAttribute.SUPPORTED_FEATURES: 0,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21.5,
+                ClimateEntityStateAttribute.CURRENT_HUMIDITY: 48,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: hvac_modes,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: climate.DEFAULT_MIN_TEMP,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: climate.DEFAULT_MAX_TEMP,
             },
         ),
         BASIC_CONFIG,
@@ -1487,11 +1513,11 @@ async def test_temperature_setting_climate_not_query_only(
             "climate.bla",
             climate.HVACMode.HEAT,
             {
-                ATTR_SUPPORTED_FEATURES: features,
-                climate.ATTR_HVAC_MODES: hvac_modes,
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
-                climate.ATTR_MIN_TEMP: climate.DEFAULT_MIN_TEMP,
-                climate.ATTR_MAX_TEMP: climate.DEFAULT_MAX_TEMP,
+                EntityStateAttribute.SUPPORTED_FEATURES: features,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: hvac_modes,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: climate.DEFAULT_MIN_TEMP,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: climate.DEFAULT_MAX_TEMP,
             },
         ),
         BASIC_CONFIG,
@@ -1517,11 +1543,14 @@ async def test_temperature_setting_climate_range_fahrenheit_precision(
             "climate.bla",
             climate.HVACMode.COOL,
             {
-                ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
-                climate.ATTR_HVAC_MODES: [climate.HVACMode.OFF, climate.HVACMode.COOL],
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
-                climate.ATTR_MIN_TEMP: 62,
-                climate.ATTR_MAX_TEMP: 86,
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                    climate.HVACMode.OFF,
+                    climate.HVACMode.COOL,
+                ],
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 62,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 86,
             },
         ),
         BASIC_CONFIG,
@@ -1546,22 +1575,22 @@ async def test_temperature_setting_climate_range(hass: HomeAssistant) -> None:
             "climate.bla",
             climate.HVACMode.AUTO,
             {
-                climate.ATTR_CURRENT_TEMPERATURE: 70,
-                climate.ATTR_CURRENT_HUMIDITY: 25,
-                ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 70,
+                ClimateEntityStateAttribute.CURRENT_HUMIDITY: 25,
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
                 | ClimateEntityFeature.TURN_ON
                 | ClimateEntityFeature.TURN_OFF,
-                climate.ATTR_HVAC_MODES: [
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
                     STATE_OFF,
                     climate.HVACMode.COOL,
                     climate.HVACMode.HEAT,
                     climate.HVACMode.AUTO,
                 ],
-                climate.ATTR_TARGET_TEMP_HIGH: 75,
-                climate.ATTR_TARGET_TEMP_LOW: 65,
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
-                climate.ATTR_MIN_TEMP: 50,
-                climate.ATTR_MAX_TEMP: 80,
+                ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 75,
+                ClimateEntityStateAttribute.TARGET_TEMP_LOW: 65,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 50,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 80,
             },
         ),
         BASIC_CONFIG,
@@ -1660,16 +1689,19 @@ async def test_temperature_setting_climate_setpoint(hass: HomeAssistant) -> None
             "climate.bla",
             climate.HVACMode.COOL,
             {
-                ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
+                EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE
                 | ClimateEntityFeature.TURN_ON
                 | ClimateEntityFeature.TURN_OFF,
-                climate.ATTR_HVAC_MODES: [STATE_OFF, climate.HVACMode.COOL],
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
-                climate.ATTR_MIN_TEMP: 10,
-                climate.ATTR_MAX_TEMP: 30,
-                climate.ATTR_PRESET_MODE: climate.PRESET_ECO,
-                ATTR_TEMPERATURE: 18,
-                climate.ATTR_CURRENT_TEMPERATURE: 20,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                    STATE_OFF,
+                    climate.HVACMode.COOL,
+                ],
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 10,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 30,
+                ClimateEntityStateAttribute.PRESET_MODE: climate.PRESET_ECO,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 18,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 20,
             },
         ),
         BASIC_CONFIG,
@@ -1752,15 +1784,15 @@ async def test_temperature_setting_climate_setpoint_auto(hass: HomeAssistant) ->
             "climate.bla",
             climate.HVACMode.HEAT_COOL,
             {
-                climate.ATTR_HVAC_MODES: [
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
                     climate.HVACMode.OFF,
                     climate.HVACMode.HEAT_COOL,
                 ],
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
-                climate.ATTR_MIN_TEMP: 10,
-                climate.ATTR_MAX_TEMP: 30,
-                ATTR_TEMPERATURE: 18,
-                climate.ATTR_CURRENT_TEMPERATURE: 20,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 10,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 30,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 18,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 20,
             },
         ),
         BASIC_CONFIG,
@@ -1805,13 +1837,16 @@ async def test_temperature_setting_action_change(hass: HomeAssistant) -> None:
             "climate.bla",
             climate.HVACMode.COOL,
             {
-                climate.ATTR_HVAC_MODES: [climate.HVACMode.OFF, climate.HVACMode.COOL],
-                climate.ATTR_HVAC_ACTION: climate.HVACAction.IDLE,
-                climate.ATTR_CURRENT_TEMPERATURE: 18,
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
-                climate.ATTR_MIN_TEMP: 10,
-                climate.ATTR_MAX_TEMP: 30,
-                ATTR_TEMPERATURE: 18,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                    climate.HVACMode.OFF,
+                    climate.HVACMode.COOL,
+                ],
+                ClimateEntityStateAttribute.HVAC_ACTION: climate.HVACAction.IDLE,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 18,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 10,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 30,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 18,
             },
         ),
         BASIC_CONFIG,
@@ -1823,13 +1858,16 @@ async def test_temperature_setting_action_change(hass: HomeAssistant) -> None:
             "climate.bla",
             climate.HVACMode.COOL,
             {
-                climate.ATTR_HVAC_MODES: [climate.HVACMode.OFF, climate.HVACMode.COOL],
-                climate.ATTR_HVAC_ACTION: climate.HVACAction.COOLING,
-                climate.ATTR_CURRENT_TEMPERATURE: 23,
-                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
-                climate.ATTR_MIN_TEMP: 10,
-                climate.ATTR_MAX_TEMP: 30,
-                ATTR_TEMPERATURE: 18,
+                ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                    climate.HVACMode.OFF,
+                    climate.HVACMode.COOL,
+                ],
+                ClimateEntityStateAttribute.HVAC_ACTION: climate.HVACAction.COOLING,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 23,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 10,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 30,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 18,
             },
         ),
         BASIC_CONFIG,
@@ -1896,7 +1934,7 @@ async def test_temperature_control_water_heater(
                 "max_temp": max_temp,
                 "temperature": temp_in,
                 "current_temperature": current_in,
-                water_heater.WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: unit_in,
+                WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: unit_in,
             },
         ),
         BASIC_CONFIG,
@@ -1946,7 +1984,7 @@ async def test_temperature_control_water_heater_set_temperature(
                 "max_temp": max_temp,
                 "temperature": temp_init,
                 "current_temperature": current_init,
-                water_heater.WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: unit,
+                WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: unit,
             },
         ),
         BASIC_CONFIG,
@@ -1990,10 +2028,10 @@ async def test_humidity_setting_humidifier_setpoint(hass: HomeAssistant) -> None
             "humidifier.bla",
             STATE_ON,
             {
-                humidifier.ATTR_MIN_HUMIDITY: 20,
-                humidifier.ATTR_MAX_HUMIDITY: 90,
-                humidifier.ATTR_HUMIDITY: 38,
-                humidifier.ATTR_CURRENT_HUMIDITY: 30,
+                HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 20,
+                HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 90,
+                HumidifierEntityStateAttribute.HUMIDITY: 38,
+                HumidifierEntityStateAttribute.CURRENT_HUMIDITY: 30,
             },
         ),
         BASIC_CONFIG,
@@ -2161,7 +2199,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
             AlarmControlPanelState.ARMED_AWAY,
             {
                 AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True,
-                ATTR_SUPPORTED_FEATURES: AlarmControlPanelEntityFeature.ARM_HOME
+                EntityStateAttribute.SUPPORTED_FEATURES: AlarmControlPanelEntityFeature.ARM_HOME
                 | AlarmControlPanelEntityFeature.ARM_AWAY,
             },
         ),
@@ -2325,7 +2363,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
             AlarmControlPanelState.DISARMED,
             {
                 AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True,
-                ATTR_SUPPORTED_FEATURES: AlarmControlPanelEntityFeature.TRIGGER
+                EntityStateAttribute.SUPPORTED_FEATURES: AlarmControlPanelEntityFeature.TRIGGER
                 | AlarmControlPanelEntityFeature.ARM_HOME
                 | AlarmControlPanelEntityFeature.ARM_AWAY,
             },
@@ -2781,13 +2819,13 @@ async def test_inputselector(hass: HomeAssistant) -> None:
             "media_player.living_room",
             media_player.STATE_PLAYING,
             attributes={
-                media_player.ATTR_INPUT_SOURCE_LIST: [
+                MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: [
                     "media",
                     "game",
                     "chromecast",
                     "plex",
                 ],
-                media_player.ATTR_INPUT_SOURCE: "game",
+                MediaPlayerEntityStateAttribute.INPUT_SOURCE: "game",
             },
         ),
         BASIC_CONFIG,
@@ -2848,8 +2886,8 @@ async def test_inputselector_nextprev(
             "media_player.living_room",
             media_player.STATE_PLAYING,
             attributes={
-                media_player.ATTR_INPUT_SOURCE_LIST: sources,
-                media_player.ATTR_INPUT_SOURCE: source,
+                MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
+                MediaPlayerEntityStateAttribute.INPUT_SOURCE: source,
             },
         ),
         BASIC_CONFIG,
@@ -2898,8 +2936,8 @@ async def test_inputselector_nextprev_invalid(
             "media_player.living_room",
             media_player.STATE_PLAYING,
             attributes={
-                media_player.ATTR_INPUT_SOURCE_LIST: sources,
-                media_player.ATTR_INPUT_SOURCE: source,
+                MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: sources,
+                MediaPlayerEntityStateAttribute.INPUT_SOURCE: source,
             },
         ),
         BASIC_CONFIG,
@@ -2947,7 +2985,7 @@ async def test_modes_input_select(hass: HomeAssistant) -> None:
         State(
             "input_select.bla",
             "abc",
-            attributes={input_select.ATTR_OPTIONS: ["abc", "123", "xyz"]},
+            attributes={SelectEntityCapabilityAttribute.OPTIONS: ["abc", "123", "xyz"]},
         ),
         BASIC_CONFIG,
     )
@@ -3023,7 +3061,7 @@ async def test_modes_select(hass: HomeAssistant) -> None:
         State(
             "select.bla",
             "abc",
-            attributes={select.ATTR_OPTIONS: ["abc", "123", "xyz"]},
+            attributes={SelectEntityCapabilityAttribute.OPTIONS: ["abc", "123", "xyz"]},
         ),
         BASIC_CONFIG,
     )
@@ -3093,16 +3131,16 @@ async def test_modes_humidifier(hass: HomeAssistant) -> None:
             "humidifier.humidifier",
             STATE_OFF,
             attributes={
-                humidifier.ATTR_AVAILABLE_MODES: [
+                HumidifierEntityCapabilityAttribute.AVAILABLE_MODES: [
                     humidifier.MODE_NORMAL,
                     humidifier.MODE_AUTO,
                     humidifier.MODE_AWAY,
                 ],
-                ATTR_SUPPORTED_FEATURES: HumidifierEntityFeature.MODES,
-                humidifier.ATTR_MIN_HUMIDITY: 30,
-                humidifier.ATTR_MAX_HUMIDITY: 99,
-                humidifier.ATTR_HUMIDITY: 50,
-                ATTR_MODE: humidifier.MODE_AUTO,
+                EntityStateAttribute.SUPPORTED_FEATURES: HumidifierEntityFeature.MODES,
+                HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 30,
+                HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 99,
+                HumidifierEntityStateAttribute.HUMIDITY: 50,
+                HumidifierEntityStateAttribute.MODE: humidifier.MODE_AUTO,
             },
         ),
         BASIC_CONFIG,
@@ -3172,13 +3210,13 @@ async def test_modes_water_heater(hass: HomeAssistant) -> None:
             "water_heater.water_heater",
             STATE_OFF,
             attributes={
-                water_heater.ATTR_OPERATION_LIST: [
+                WaterHeaterCapabilityAttribute.OPERATION_LIST: [
                     water_heater.STATE_ECO,
                     water_heater.STATE_HEAT_PUMP,
                     water_heater.STATE_GAS,
                 ],
-                ATTR_SUPPORTED_FEATURES: WaterHeaterEntityFeature.OPERATION_MODE,
-                water_heater.ATTR_OPERATION_MODE: water_heater.STATE_HEAT_PUMP,
+                EntityStateAttribute.SUPPORTED_FEATURES: WaterHeaterEntityFeature.OPERATION_MODE,
+                WaterHeaterStateAttribute.OPERATION_MODE: water_heater.STATE_HEAT_PUMP,
             },
         ),
         BASIC_CONFIG,
@@ -3254,8 +3292,11 @@ async def test_sound_modes(hass: HomeAssistant) -> None:
             "media_player.living_room",
             media_player.STATE_PLAYING,
             attributes={
-                media_player.ATTR_SOUND_MODE_LIST: ["stereo", "prologic"],
-                media_player.ATTR_SOUND_MODE: "stereo",
+                MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST: [
+                    "stereo",
+                    "prologic",
+                ],
+                MediaPlayerEntityStateAttribute.SOUND_MODE: "stereo",
             },
         ),
         BASIC_CONFIG,
@@ -3330,7 +3371,7 @@ async def test_preset_modes(hass: HomeAssistant) -> None:
             attributes={
                 fan.FanEntityCapabilityAttribute.PRESET_MODES: ["auto", "whoosh"],
                 fan.FanEntityStateAttribute.PRESET_MODE: "auto",
-                ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
+                EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
             },
         ),
         BASIC_CONFIG,
@@ -3428,7 +3469,7 @@ async def test_traits_unknown_domains(
             CoverService.OPEN,
             CoverEntityFeature.SET_POSITION,
             CoverServiceArgument.POSITION,
-            cover.ATTR_CURRENT_POSITION,
+            CoverEntityStateAttribute.CURRENT_POSITION,
         ),
         (
             valve.DOMAIN,
@@ -3437,7 +3478,7 @@ async def test_traits_unknown_domains(
             ValveService.OPEN,
             ValveEntityFeature.SET_POSITION,
             ValveServiceArgument.POSITION,
-            valve.ATTR_CURRENT_POSITION,
+            ValveEntityStateAttribute.CURRENT_POSITION,
         ),
     ],
 )
@@ -3462,7 +3503,7 @@ async def test_openclose_cover_valve(
             "open",
             {
                 attr_current_position: 75,
-                ATTR_SUPPORTED_FEATURES: set_position_feature,
+                EntityStateAttribute.SUPPORTED_FEATURES: set_position_feature,
             },
         ),
         BASIC_CONFIG,
@@ -3538,7 +3579,7 @@ async def test_openclose_cover_valve_unknown_state(
         State(
             f"{domain}.bla",
             STATE_UNKNOWN,
-            {ATTR_SUPPORTED_FEATURES: open_feature},
+            {EntityStateAttribute.SUPPORTED_FEATURES: open_feature},
         ),
         BASIC_CONFIG,
     )
@@ -3558,19 +3599,27 @@ async def test_openclose_cover_valve_unknown_state(
 
 
 @pytest.mark.parametrize(
-    ("domain", "set_position_service", "set_position_feature", "state_open"),
+    (
+        "domain",
+        "set_position_service",
+        "set_position_feature",
+        "state_open",
+        "attr_position",
+    ),
     [
         (
             cover.DOMAIN,
             CoverService.SET_POSITION,
             CoverEntityFeature.SET_POSITION,
             cover.CoverState.OPEN,
+            CoverServiceArgument.POSITION,
         ),
         (
             valve.DOMAIN,
             ValveService.SET_POSITION,
             ValveEntityFeature.SET_POSITION,
             valve.ValveState.OPEN,
+            ValveServiceArgument.POSITION,
         ),
     ],
 )
@@ -3580,6 +3629,7 @@ async def test_openclose_cover_valve_assumed_state(
     set_position_service: str,
     set_position_feature: int,
     state_open: str,
+    attr_position: str,
 ) -> None:
     """Test OpenClose trait support."""
     assert helpers.get_google_type(domain, None) is not None
@@ -3591,8 +3641,8 @@ async def test_openclose_cover_valve_assumed_state(
             f"{domain}.bla",
             state_open,
             {
-                ATTR_ASSUMED_STATE: True,
-                ATTR_SUPPORTED_FEATURES: set_position_feature,
+                EntityStateAttribute.ASSUMED_STATE: True,
+                EntityStateAttribute.SUPPORTED_FEATURES: set_position_feature,
             },
         ),
         BASIC_CONFIG,
@@ -3607,7 +3657,7 @@ async def test_openclose_cover_valve_assumed_state(
     assert len(calls) == 1
     assert calls[0].data == {
         TargetKey.ENTITY_ID: f"{domain}.bla",
-        cover.ATTR_POSITION: 40,
+        attr_position: 40,
     }
 
 
@@ -3701,7 +3751,7 @@ async def test_openclose_cover_valve_no_position(
         f"{domain}.bla",
         state_open,
         {
-            ATTR_SUPPORTED_FEATURES: supported_features,
+            EntityStateAttribute.SUPPORTED_FEATURES: supported_features,
         },
     )
 
@@ -3767,9 +3817,9 @@ async def test_openclose_cover_secure(hass: HomeAssistant, device_class) -> None
             "cover.bla",
             cover.CoverState.OPEN,
             {
-                ATTR_DEVICE_CLASS: device_class,
-                ATTR_SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
-                cover.ATTR_CURRENT_POSITION: 75,
+                EntityStateAttribute.DEVICE_CLASS: device_class,
+                EntityStateAttribute.SUPPORTED_FEATURES: CoverEntityFeature.SET_POSITION,
+                CoverEntityStateAttribute.CURRENT_POSITION: 75,
             },
         ),
         PIN_CONFIG,
@@ -3829,7 +3879,11 @@ async def test_openclose_binary_sensor(hass: HomeAssistant, device_class) -> Non
 
     trt = trait.OpenCloseTrait(
         hass,
-        State("binary_sensor.test", STATE_ON, {ATTR_DEVICE_CLASS: device_class}),
+        State(
+            "binary_sensor.test",
+            STATE_ON,
+            {EntityStateAttribute.DEVICE_CLASS: device_class},
+        ),
         BASIC_CONFIG,
     )
 
@@ -3842,7 +3896,11 @@ async def test_openclose_binary_sensor(hass: HomeAssistant, device_class) -> Non
 
     trt = trait.OpenCloseTrait(
         hass,
-        State("binary_sensor.test", STATE_OFF, {ATTR_DEVICE_CLASS: device_class}),
+        State(
+            "binary_sensor.test",
+            STATE_OFF,
+            {EntityStateAttribute.DEVICE_CLASS: device_class},
+        ),
         BASIC_CONFIG,
     )
 
@@ -3870,8 +3928,8 @@ async def test_volume_media_player(hass: HomeAssistant) -> None:
             "media_player.bla",
             media_player.STATE_PLAYING,
             {
-                ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.VOLUME_SET,
-                media_player.ATTR_MEDIA_VOLUME_LEVEL: 0.3,
+                EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.VOLUME_SET,
+                MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0.3,
             },
         ),
         BASIC_CONFIG,
@@ -3919,8 +3977,8 @@ async def test_volume_media_player_relative(hass: HomeAssistant) -> None:
             "media_player.bla",
             media_player.STATE_PLAYING,
             {
-                ATTR_ASSUMED_STATE: True,
-                ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.VOLUME_STEP,
+                EntityStateAttribute.ASSUMED_STATE: True,
+                EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.VOLUME_STEP,
             },
         ),
         BASIC_CONFIG,
@@ -3985,11 +4043,11 @@ async def test_media_player_mute(hass: HomeAssistant) -> None:
             "media_player.bla",
             media_player.STATE_PLAYING,
             {
-                ATTR_SUPPORTED_FEATURES: (
+                EntityStateAttribute.SUPPORTED_FEATURES: (
                     MediaPlayerEntityFeature.VOLUME_STEP
                     | MediaPlayerEntityFeature.VOLUME_MUTE
                 ),
-                media_player.ATTR_MEDIA_VOLUME_MUTED: False,
+                MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
             },
         ),
         BASIC_CONFIG,
@@ -4068,7 +4126,7 @@ async def test_temperature_control_sensor_data(
         State(
             "sensor.test",
             state,
-            {ATTR_DEVICE_CLASS: sensor.SensorDeviceClass.TEMPERATURE},
+            {EntityStateAttribute.DEVICE_CLASS: sensor.SensorDeviceClass.TEMPERATURE},
         ),
         BASIC_CONFIG,
     )
@@ -4112,7 +4170,9 @@ async def test_humidity_setting_sensor_data(
     trt = trait.HumiditySettingTrait(
         hass,
         State(
-            "sensor.test", state, {ATTR_DEVICE_CLASS: sensor.SensorDeviceClass.HUMIDITY}
+            "sensor.test",
+            state,
+            {EntityStateAttribute.DEVICE_CLASS: sensor.SensorDeviceClass.HUMIDITY},
         ),
         BASIC_CONFIG,
     )
@@ -4147,12 +4207,12 @@ async def test_transport_control(
             "media_player.bla",
             media_player.STATE_PLAYING,
             {
-                media_player.ATTR_MEDIA_POSITION: 100,
-                media_player.ATTR_MEDIA_DURATION: 200,
-                media_player.ATTR_MEDIA_POSITION_UPDATED_AT: now
+                MediaPlayerEntityStateAttribute.MEDIA_POSITION: 100,
+                MediaPlayerEntityStateAttribute.MEDIA_DURATION: 200,
+                MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: now
                 - timedelta(seconds=10),
-                media_player.ATTR_MEDIA_VOLUME_LEVEL: 0.5,
-                ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY
+                MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0.5,
+                EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY
                 | MediaPlayerEntityFeature.STOP,
             },
         ),
@@ -4268,10 +4328,10 @@ async def test_media_state(hass: HomeAssistant, state) -> None:
             "media_player.bla",
             state,
             {
-                media_player.ATTR_MEDIA_POSITION: 100,
-                media_player.ATTR_MEDIA_DURATION: 200,
-                media_player.ATTR_MEDIA_VOLUME_LEVEL: 0.5,
-                ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY
+                MediaPlayerEntityStateAttribute.MEDIA_POSITION: 100,
+                MediaPlayerEntityStateAttribute.MEDIA_DURATION: 200,
+                MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0.5,
+                EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY
                 | MediaPlayerEntityFeature.STOP,
             },
         ),
@@ -4573,3 +4633,58 @@ async def test_binary_sensorstate(
         )
         is False
     )
+
+
+@pytest.mark.parametrize(
+    ("state", "occupancy"),
+    [
+        (STATE_ON, "OCCUPIED"),
+        (STATE_OFF, "UNOCCUPIED"),
+        (STATE_UNKNOWN, "UNKNOWN_OCCUPANCY_STATE"),
+    ],
+)
+@pytest.mark.parametrize(
+    "device_class",
+    [
+        binary_sensor.BinarySensorDeviceClass.MOTION,
+        binary_sensor.BinarySensorDeviceClass.OCCUPANCY,
+    ],
+)
+async def test_occupancy_sensing(
+    hass: HomeAssistant,
+    state: str,
+    occupancy: str,
+    device_class: binary_sensor.BinarySensorDeviceClass,
+) -> None:
+    """Test OccupancySensing trait support for binary sensor domain."""
+    assert trait.OccupancySensingTrait.supported(
+        binary_sensor.DOMAIN, 0, device_class, None
+    )
+
+    trt = trait.OccupancySensingTrait(
+        hass,
+        State(
+            "binary_sensor.test",
+            state,
+            {EntityStateAttribute.DEVICE_CLASS: device_class},
+        ),
+        BASIC_CONFIG,
+    )
+
+    assert trt.sync_attributes() == {}
+    assert trt.query_attributes() == {"occupancy": occupancy}
+
+
+@pytest.mark.parametrize(
+    ("domain", "device_class"),
+    [
+        (binary_sensor.DOMAIN, binary_sensor.BinarySensorDeviceClass.PRESENCE),
+        (binary_sensor.DOMAIN, None),
+        (sensor.DOMAIN, binary_sensor.BinarySensorDeviceClass.OCCUPANCY),
+    ],
+)
+async def test_occupancy_sensing_not_supported(
+    domain: str, device_class: str | None
+) -> None:
+    """Test OccupancySensing trait is only supported for motion and occupancy binary sensors."""
+    assert trait.OccupancySensingTrait.supported(domain, 0, device_class, None) is False

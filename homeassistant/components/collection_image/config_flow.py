@@ -1,4 +1,4 @@
-"""Config flow for Collection Image integration."""
+"""Config flow for the Image Collection integration."""
 
 from typing import Any, override
 
@@ -15,13 +15,14 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import MediaSelector, TextSelector
 
 from .const import CONF_MEDIA, DOMAIN
 
 IMAGE_MEDIA_URI = f"{URI_SCHEME}{IMAGE_DOMAIN}"
 
-MEDIA_SELECTOR = MediaSelector({"accept": ["directory"], "multiple": True})
+MEDIA_SELECTOR = MediaSelector({"accept": ["directory", "image/*"], "multiple": True})
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -40,19 +41,29 @@ OPTIONS_SCHEMA = probatio.Schema(
 async def _async_validate_media(
     hass: HomeAssistant,
     user_input: dict[str, Any],
+    own_media_id: str | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Validate selected directories and return form errors."""
+    """Validate selected directories and images and return form errors."""
     errors: dict[str, str] = {}
     placeholders: dict[str, str] = {}
     found_pictures = False
+    found_image_pick = False
 
     for user_media in user_input[CONF_MEDIA]:
         media_id = user_media["media_content_id"]
-        # A collection must not include itself through another collection.
-        if media_id == IMAGE_MEDIA_URI or media_id.startswith(f"{URI_SCHEME}{DOMAIN}/"):
+        # A collection must not include itself, directly or through another
+        # collection.
+        if media_id in (IMAGE_MEDIA_URI, own_media_id) or media_id.startswith(
+            f"{URI_SCHEME}{DOMAIN}/"
+        ):
             errors[CONF_MEDIA] = "invalid_selection"
             placeholders["error"] = media_id
             break
+
+        # Media sources cannot browse a single image.
+        if user_media.get("media_content_type", "").startswith("image/"):
+            found_image_pick = True
+            continue
 
         try:
             browse = await async_browse_media(
@@ -69,14 +80,14 @@ async def _async_validate_media(
         ):
             found_pictures = True
 
-    if not errors and not found_pictures:
+    if not errors and not found_pictures and not found_image_pick:
         errors[CONF_MEDIA] = "selected_media_no_images"
 
     return errors, placeholders
 
 
 class CollectionImageConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Collection Image."""
+    """Handle a config flow for Image Collection."""
 
     VERSION = 2
 
@@ -120,7 +131,7 @@ class CollectionImageConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class CollectionImageOptionsFlow(OptionsFlowWithReload):
-    """Handle Collection Image options."""
+    """Handle Image Collection options."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -129,9 +140,13 @@ class CollectionImageOptionsFlow(OptionsFlowWithReload):
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {}
         if user_input is not None:
+            own_entity_id = er.async_get(self.hass).async_get_entity_id(
+                IMAGE_DOMAIN, DOMAIN, self.config_entry.entry_id
+            )
             errors, placeholders = await _async_validate_media(
                 self.hass,
                 user_input,
+                f"{IMAGE_MEDIA_URI}/{own_entity_id}" if own_entity_id else None,
             )
             if not errors:
                 return self.async_create_entry(

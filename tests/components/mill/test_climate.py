@@ -12,13 +12,14 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components import mill
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.mill.const import DOMAIN
 from homeassistant.components.recorder import Recorder
-from homeassistant.const import ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -321,7 +322,7 @@ async def functional_local_heater(
         # set_temperature (with hvac mode)
         (
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
             ClimateService.SET_TEMPERATURE,
             {
                 ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
@@ -331,11 +332,11 @@ async def functional_local_heater(
             [call(HEATER_ID, power_status=True)],
             [call(HEATER_ID, float(TEST_SET_TEMPERATURE))],
             HVACMode.HEAT,
-            {ATTR_TEMPERATURE: TEST_SET_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
         ),
         (
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
             ClimateService.SET_TEMPERATURE,
             {
                 ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
@@ -345,22 +346,22 @@ async def functional_local_heater(
             [call(HEATER_ID, power_status=False)],
             [call(HEATER_ID, float(TEST_SET_TEMPERATURE))],
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_SET_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
         ),
         (
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
             ClimateService.SET_TEMPERATURE,
             {ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE},
             NULL_EFFECT,
             [],
             [call(HEATER_ID, float(TEST_SET_TEMPERATURE))],
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_SET_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
         ),
         (
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
             ClimateService.SET_TEMPERATURE,
             {
                 ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
@@ -376,7 +377,7 @@ async def functional_local_heater(
             # likewise, in this test, it hasn't had the chance to update
             # its ambient temperature, because the exception is raised
             # before a refresh can be requested from the coordinator
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
         ),
     ],
 )
@@ -481,7 +482,7 @@ async def test_cloud_heater(
         # set_temperature (with hvac mode)
         (
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
             ClimateService.SET_TEMPERATURE,
             {
                 ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
@@ -492,11 +493,11 @@ async def test_cloud_heater(
             [],
             [call(float(TEST_SET_TEMPERATURE))],
             HVACMode.HEAT,
-            {ATTR_TEMPERATURE: TEST_SET_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
         ),
         (
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
             ClimateService.SET_TEMPERATURE,
             {
                 ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
@@ -507,11 +508,11 @@ async def test_cloud_heater(
             [call()],
             [call(float(TEST_SET_TEMPERATURE))],
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_SET_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
         ),
         (
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
             ClimateService.SET_TEMPERATURE,
             {ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE},
             NULL_EFFECT,
@@ -519,11 +520,11 @@ async def test_cloud_heater(
             [],
             [call(float(TEST_SET_TEMPERATURE))],
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_SET_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
         ),
         (
             HVACMode.OFF,
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
             ClimateService.SET_TEMPERATURE,
             {
                 ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
@@ -540,7 +541,7 @@ async def test_cloud_heater(
             # likewise, in this test, it hasn't had the chance to update
             # its ambient temperature, because the exception is raised
             # before a refresh can be requested from the coordinator
-            {ATTR_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
         ),
     ],
 )
