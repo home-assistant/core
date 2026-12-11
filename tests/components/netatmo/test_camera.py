@@ -1619,6 +1619,9 @@ async def test_camera_initial_setup_and_images(
         assert result.content_type == "image/jpeg"
         assert result.content == IMAGE_BYTES_FROM_STREAM
         assert mock_auth.return_value.async_get_image.call_count == 1
+        # Validate stream fetch works when available
+        stream_source = await camera.async_get_stream_source(hass, camera_entity)
+        assert stream_source is not None
 
         # Change mocked status to test image fetch failure
         mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
@@ -1643,6 +1646,9 @@ async def test_camera_initial_setup_and_images(
         with pytest.raises(HomeAssistantError) as excinfo:
             await camera.async_get_image(hass, camera_entity)
         assert excinfo.value.translation_key == "image_unavailable"
+        # Validate stream fetch empty (None) as does not raise exception in this case
+        stream_source = await camera.async_get_stream_source(hass, camera_entity)
+        assert stream_source is None
 
         # Change mocked status to test image fetch recovery
         mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
@@ -1669,6 +1675,9 @@ async def test_camera_initial_setup_and_images(
         assert result.content_type == "image/jpeg"
         assert result.content == IMAGE_BYTES_FROM_STREAM
         assert mock_auth.return_value.async_get_image.call_count == 2
+        # Validate stream fetch works when available
+        stream_source = await camera.async_get_stream_source(hass, camera_entity)
+        assert stream_source is not None
 
 
 @pytest.mark.parametrize(
