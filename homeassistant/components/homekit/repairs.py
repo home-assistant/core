@@ -484,6 +484,11 @@ class OptionConflictRepairFlow(RepairsFlow):
             for entry_id in entry_ids
             if self.hass.config_entries.async_get_entry(entry_id)
         ]
+        # Only one left uses its options, as the next reconcile settles
+        if len(entry_ids) < 2:
+            return self.async_abort(
+                reason="resolved", description_placeholders={"name": name}
+            )
         errors: dict[str, str] = {}
         if user_input is not None:
             if user_input["entry_id"] in entry_ids:
