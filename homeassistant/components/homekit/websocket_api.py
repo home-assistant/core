@@ -12,6 +12,7 @@ from homeassistant.components import websocket_api
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    ATTR_CODE,
     CONF_DEVICES,
     CONF_ENTITY_ID,
     CONF_IP_ADDRESS,
@@ -33,6 +34,7 @@ from .const import (
     CONF_CAMERA_MODE,
     CONF_FEATURE_LIST,
     CONF_LINKED_MOTION_SENSOR,
+    CONF_STREAM_SOURCE,
     CONF_UNIQUE_LINKED_SENSORS,
     CONF_VIDEO_CODEC,
     DATA_MANAGER,
@@ -93,6 +95,8 @@ RULES_FIELD = probatio.All(dict, Rules.from_dict)
 UNMATCHED_FIELD = probatio.All(str, probatio.Coerce(Unmatched))
 NAME_FIELD = probatio.All(cv.string, mdns_name, probatio.Length(min=3, max=25))
 MANAGEMENT_FIELD = probatio.In((MANAGEMENT_AUTO, MANAGEMENT_MANUAL))
+# Entity options the page does not get back, as diagnostics leave them out too
+SECRETS = (ATTR_CODE, CONF_STREAM_SOURCE)
 
 
 # Encoded once per change, for every open page
@@ -825,7 +829,10 @@ def ws_entity_config_get(
     manager = hass.data[DATA_MANAGER]
     entry = _sharing_entry(hass, manager, entity_id)
     on_bridge = entry is not None and entry.entry_id in manager.data.bridges
-    values = to_form(manager.data.entity_config.get(entity_id, {}))
+    saved = to_form(manager.data.entity_config.get(entity_id, {}))
+    # Secrets stay here: the page only learns which are set, and an update
+    # without them keeps them
+    values = {key: value for key, value in saved.items() if key not in SECRETS}
     # Detect as the bridge does
     detected = {
         key: value
@@ -844,6 +851,7 @@ def ws_entity_config_get(
             "entry_id": entry.entry_id if entry else None,
             "fields": entity_option_fields(state, on_bridge),
             "values": values,
+            "set_secrets": sorted(key for key in SECRETS if key in saved),
             "defaults": defaults,
             "detected": detected,
             # Bridges with options of their own for it, chosen in a repair

@@ -748,6 +748,33 @@ async def test_new_camera_stops_copying_its_stream(
     assert result["values"]["video_codec"] == "libx264"
 
 
+async def test_secret_options_are_not_sent_back(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test the page learns only which secrets are set, and keeps them on updates."""
+    hass.states.async_set(CAMERA, "idle")
+    await async_set_up_apple_home(hass, "empty")
+    source = "rtsp://user:secret@192.168.1.5/stream"
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={"stream_source": source},
+    )
+
+    result = await ws_client.command(type="homekit/entity_config/get", entity_id=CAMERA)
+    assert "stream_source" not in result["values"]
+    assert result["set_secrets"] == ["stream_source"]
+
+    await ws_client.command(
+        type="homekit/entity_config/update",
+        entity_id=CAMERA,
+        changes={"support_audio": True},
+    )
+    assert hass.data[DATA_MANAGER].data.entity_config[CAMERA]["stream_source"] == (
+        source
+    )
+
+
 async def test_camera_set_to_copy_goes_back_to_the_default_codec(
     hass: HomeAssistant, ws_client: AppleHomeClient
 ) -> None:
