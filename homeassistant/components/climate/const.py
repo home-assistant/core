@@ -5,6 +5,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
     DeprecatedConstantEnum,
     EnumWithDeprecatedMembers,
     all_with_deprecated_constants,
@@ -230,14 +231,18 @@ _DEPRECATED_ATTR_CURRENT_HUMIDITY = DeprecatedConstantEnum(
 _DEPRECATED_ATTR_CURRENT_TEMPERATURE = DeprecatedConstantEnum(
     ClimateEntityStateAttribute.CURRENT_TEMPERATURE, "2028.2.0"
 )
-_DEPRECATED_ATTR_FAN_MODE = DeprecatedConstantEnum(
-    ClimateEntityStateAttribute.FAN_MODE, "2028.2.0"
+_DEPRECATED_ATTR_FAN_MODE = DeprecatedConstant(
+    ClimateEntityStateAttribute.FAN_MODE,
+    "ClimateEntityStateAttribute.FAN_MODE or ClimateServiceArgument.FAN_MODE",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_FAN_MODES = DeprecatedConstantEnum(
     ClimateEntityCapabilityAttribute.FAN_MODES, "2028.2.0"
 )
-_DEPRECATED_ATTR_HUMIDITY = DeprecatedConstantEnum(
-    ClimateEntityStateAttribute.TARGET_HUMIDITY, "2028.2.0"
+_DEPRECATED_ATTR_HUMIDITY = DeprecatedConstant(
+    ClimateEntityStateAttribute.TARGET_HUMIDITY,
+    "ClimateEntityStateAttribute.TARGET_HUMIDITY or ClimateServiceArgument.HUMIDITY",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_HVAC_ACTION = DeprecatedConstantEnum(
     ClimateEntityStateAttribute.HVAC_ACTION, "2028.2.0"
@@ -260,20 +265,26 @@ _DEPRECATED_ATTR_MIN_HUMIDITY = DeprecatedConstantEnum(
 _DEPRECATED_ATTR_MIN_TEMP = DeprecatedConstantEnum(
     ClimateEntityCapabilityAttribute.MIN_TEMP, "2028.2.0"
 )
-_DEPRECATED_ATTR_PRESET_MODE = DeprecatedConstantEnum(
-    ClimateEntityStateAttribute.PRESET_MODE, "2028.2.0"
+_DEPRECATED_ATTR_PRESET_MODE = DeprecatedConstant(
+    ClimateServiceArgument.PRESET_MODE,
+    "ClimateServiceArgument.PRESET_MODE or ClimateEntityStateAttribute.PRESET_MODE",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_PRESET_MODES = DeprecatedConstantEnum(
     ClimateEntityCapabilityAttribute.PRESET_MODES, "2028.2.0"
 )
-_DEPRECATED_ATTR_SWING_HORIZONTAL_MODE = DeprecatedConstantEnum(
-    ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE, "2028.2.0"
+_DEPRECATED_ATTR_SWING_HORIZONTAL_MODE = DeprecatedConstant(
+    ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE,
+    "ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE or ClimateServiceArgument.SWING_HORIZONTAL_MODE",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_SWING_HORIZONTAL_MODES = DeprecatedConstantEnum(
     ClimateEntityCapabilityAttribute.SWING_HORIZONTAL_MODES, "2028.2.0"
 )
-_DEPRECATED_ATTR_SWING_MODE = DeprecatedConstantEnum(
-    ClimateEntityStateAttribute.SWING_MODE, "2028.2.0"
+_DEPRECATED_ATTR_SWING_MODE = DeprecatedConstant(
+    ClimateEntityStateAttribute.SWING_MODE,
+    "ClimateEntityStateAttribute.SWING_MODE or ClimateServiceArgument.SWING_MODE",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_SWING_MODES = DeprecatedConstantEnum(
     ClimateEntityCapabilityAttribute.SWING_MODES, "2028.2.0"
@@ -281,11 +292,15 @@ _DEPRECATED_ATTR_SWING_MODES = DeprecatedConstantEnum(
 _DEPRECATED_ATTR_TARGET_HUMIDITY_STEP = DeprecatedConstantEnum(
     ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP, "2028.2.0"
 )
-_DEPRECATED_ATTR_TARGET_TEMP_HIGH = DeprecatedConstantEnum(
-    ClimateEntityStateAttribute.TARGET_TEMP_HIGH, "2028.2.0"
+_DEPRECATED_ATTR_TARGET_TEMP_HIGH = DeprecatedConstant(
+    ClimateServiceArgument.TARGET_TEMP_HIGH,
+    "ClimateServiceArgument.TARGET_TEMP_HIGH or ClimateEntityStateAttribute.TARGET_TEMP_HIGH",
+    "2028.2.0",
 )
-_DEPRECATED_ATTR_TARGET_TEMP_LOW = DeprecatedConstantEnum(
-    ClimateEntityStateAttribute.TARGET_TEMP_LOW, "2028.2.0"
+_DEPRECATED_ATTR_TARGET_TEMP_LOW = DeprecatedConstant(
+    ClimateServiceArgument.TARGET_TEMP_LOW,
+    "ClimateServiceArgument.TARGET_TEMP_LOW or ClimateEntityStateAttribute.TARGET_TEMP_LOW",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_TARGET_TEMP_STEP = DeprecatedConstantEnum(
     ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP, "2028.2.0"

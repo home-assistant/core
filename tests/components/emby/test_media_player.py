@@ -12,9 +12,15 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import EVENT_HOMEASSISTANT_START, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_START,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 ENTITY_ID = "media_player.emby_living_room"
@@ -39,10 +45,16 @@ COMMANDS = [
 
 
 @pytest.fixture
-def mock_device() -> MagicMock:
+def device_name() -> str | None:
+    """Return the device name reported by Emby."""
+    return "Living Room"
+
+
+@pytest.fixture
+def mock_device(device_name: str | None) -> MagicMock:
     """Return a mocked Emby device that supports remote control."""
     device = MagicMock(spec=EmbyDevice)
-    device.name = "Living Room"
+    device.name = device_name
     device.state = "Playing"
     device.supports_remote_control = True
     device.username = "user"
@@ -130,6 +142,33 @@ async def test_unavailable_until_connected(
     await setup_platform(hass, mock_emby_server)
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("setup_emby")
+@pytest.mark.parametrize(
+    ("device_name", "entity_id", "friendly_name"),
+    [
+        pytest.param("Living Room", ENTITY_ID, "Emby Living Room", id="named"),
+        pytest.param(
+            None, "media_player.unnamed_device", "Unnamed Device", id="unnamed"
+        ),
+        pytest.param("", "media_player.unnamed_device", "Unnamed Device", id="empty"),
+    ],
+)
+async def test_name(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entity_id: str,
+    friendly_name: str,
+) -> None:
+    """Test the entity name, with a fallback when Emby reports no device name."""
+    assert (
+        entity_registry.async_get_entity_id(MEDIA_PLAYER_DOMAIN, "emby", DEVICE_ID)
+        == entity_id
+    )
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == friendly_name
 
 
 @pytest.mark.usefixtures("setup_emby")

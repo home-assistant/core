@@ -418,7 +418,7 @@ class IcloudMediaSource(MediaSource):
         """Handle browsing of album types (albums vs shared albums)."""
         return BrowseMediaSource(
             domain=DOMAIN,
-            identifier=None,
+            identifier=str(identifier),
             media_class=MediaClass.DIRECTORY,
             media_content_type=MediaType.ALBUM,
             title=await self._build_title_for_identifier(identifier),
@@ -465,7 +465,7 @@ class IcloudMediaSource(MediaSource):
         """Handle browsing of albums."""
         return BrowseMediaSource(
             domain=DOMAIN,
-            identifier=None,
+            identifier=str(identifier),
             media_class=MediaClass.DIRECTORY,
             media_content_type=MediaType.ALBUM,
             title=await self._build_title_for_identifier(identifier),
@@ -484,7 +484,7 @@ class IcloudMediaSource(MediaSource):
 
         return BrowseMediaSource(
             domain=DOMAIN,
-            identifier=None,
+            identifier=str(identifier),
             media_class=MediaClass.DIRECTORY,
             media_content_type=MediaType.ALBUM,
             title=await self._build_title_for_identifier(identifier),
