@@ -124,7 +124,7 @@ TwitterAPI==2.7.12
 WSDiscovery==2.1.2
 
 # homeassistant.components.accuweather
-accuweather==5.1.0
+accuweather==6.0.0
 
 # homeassistant.components.actron_air
 actron-neo-api==0.5.16
