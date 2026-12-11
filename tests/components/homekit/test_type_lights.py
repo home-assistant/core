@@ -17,29 +17,20 @@ from homeassistant.components.homekit.type_lights import (
     Light,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_WHITE,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_START,
     PERCENTAGE,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -57,7 +48,9 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     """Test light with char state."""
     entity_id = "light.demo"
 
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_SUPPORTED_FEATURES: 0})
+    hass.states.async_set(
+        entity_id, STATE_ON, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, None)
     hk_driver.add_accessory(acc)
@@ -70,7 +63,9 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     await hass.async_block_till_done()
     assert acc.char_on.value == 1
 
-    hass.states.async_set(entity_id, STATE_OFF, {ATTR_SUPPORTED_FEATURES: 0})
+    hass.states.async_set(
+        entity_id, STATE_OFF, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
     await hass.async_block_till_done()
     assert acc.char_on.value == 0
 
@@ -100,7 +95,7 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     acc.char_on.client_update_value(1)
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "Set state to 1"
 
@@ -117,7 +112,7 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "Set state to 0"
 
@@ -135,7 +130,10 @@ async def test_light_brightness(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_BRIGHTNESS: 255},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
     )
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, None)
@@ -154,7 +152,10 @@ async def test_light_brightness(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_BRIGHTNESS: 102},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.BRIGHTNESS: 102,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 40
@@ -178,8 +179,8 @@ async def test_light_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
     assert len(events) == 1
     assert (
         events[-1].data[ATTR_VALUE] == f"Set state to 1, brightness at 20{PERCENTAGE}"
@@ -200,8 +201,8 @@ async def test_light_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[1]
-    assert call_turn_on[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[1].data[ATTR_BRIGHTNESS_PCT] == 40
+    assert call_turn_on[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 40
     assert len(events) == 2
     assert (
         events[-1].data[ATTR_VALUE] == f"Set state to 1, brightness at 40{PERCENTAGE}"
@@ -222,7 +223,7 @@ async def test_light_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 3
     assert events[-1].data[ATTR_VALUE] == f"Set state to 0, brightness at 0{PERCENTAGE}"
 
@@ -240,7 +241,7 @@ async def test_light_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 4
     assert events[-1].data[ATTR_VALUE] == f"Set state to 0, brightness at 0{PERCENTAGE}"
 
@@ -249,21 +250,30 @@ async def test_light_brightness(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_BRIGHTNESS: 0},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.BRIGHTNESS: 0,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 1
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_BRIGHTNESS: 255},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 100
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_BRIGHTNESS: 0},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.BRIGHTNESS: 0,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 1
@@ -272,21 +282,30 @@ async def test_light_brightness(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_BRIGHTNESS: 55.66},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.BRIGHTNESS: 55.66,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 22
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_BRIGHTNESS: 108.4},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.BRIGHTNESS: 108.4,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 43
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_BRIGHTNESS: 0.0},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.BRIGHTNESS: 0.0,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 1
@@ -301,7 +320,10 @@ async def test_light_color_temperature(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: ["color_temp"], ATTR_COLOR_TEMP_KELVIN: 5263},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp"],
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 5263,
+        },
     )
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, None)
@@ -332,8 +354,8 @@ async def test_light_color_temperature(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "color temperature at 250"
 
@@ -352,9 +374,9 @@ async def test_light_color_temperature_and_rgb_color(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: supported_color_modes,
-            ATTR_COLOR_TEMP_KELVIN: 5263,
-            ATTR_HS_COLOR: (260, 90),
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 5263,
+            LightEntityStateAttribute.HS_COLOR: (260, 90),
         },
     )
     await hass.async_block_till_done()
@@ -367,7 +389,9 @@ async def test_light_color_temperature_and_rgb_color(
 
     assert hasattr(acc, "char_color_temp")
 
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_COLOR_TEMP_KELVIN: 4464})
+    hass.states.async_set(
+        entity_id, STATE_ON, {LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4464}
+    )
     await hass.async_block_till_done()
     acc.run()
     await hass.async_block_till_done()
@@ -375,7 +399,9 @@ async def test_light_color_temperature_and_rgb_color(
     assert acc.char_hue.value == 27
     assert acc.char_saturation.value == 27
 
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_COLOR_TEMP_KELVIN: 2840})
+    hass.states.async_set(
+        entity_id, STATE_ON, {LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2840}
+    )
     await hass.async_block_till_done()
     acc.run()
     await hass.async_block_till_done()
@@ -422,9 +448,9 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
-    assert call_turn_on[0].data[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
 
     assert len(events) == 1
     assert (
@@ -447,7 +473,7 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[1]
-    assert call_turn_on[1].data[ATTR_HS_COLOR] == (30, 50)
+    assert call_turn_on[1].data[LightServiceArgument.HS_COLOR] == (30, 50)
 
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 50)"
 
@@ -466,7 +492,7 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[2]
-    assert call_turn_on[2].data[ATTR_HS_COLOR] == (30, 20)
+    assert call_turn_on[2].data[LightServiceArgument.HS_COLOR] == (30, 20)
 
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 20)"
 
@@ -497,7 +523,7 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[3]
-    assert call_turn_on[3].data[ATTR_COLOR_TEMP_KELVIN] == 3125
+    assert call_turn_on[3].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3125
     assert events[-1].data[ATTR_VALUE] == "color temperature at 320"
 
     # Generate a conflict by setting color temp then saturation
@@ -527,11 +553,13 @@ async def test_light_color_temperature_and_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[4]
-    assert call_turn_on[4].data[ATTR_HS_COLOR] == (80, 35)
+    assert call_turn_on[4].data[LightServiceArgument.HS_COLOR] == (80, 35)
     assert events[-1].data[ATTR_VALUE] == "set color at (80, 35)"
 
     # Set from HASS
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_HS_COLOR: (100, 100)})
+    hass.states.async_set(
+        entity_id, STATE_ON, {LightEntityStateAttribute.HS_COLOR: (100, 100)}
+    )
     await hass.async_block_till_done()
     acc.run()
     await hass.async_block_till_done()
@@ -550,9 +578,9 @@ async def test_light_invalid_hs_color(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "hs",
-            ATTR_HS_COLOR: 260,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "hs",
+            LightEntityStateAttribute.HS_COLOR: 260,
         },
     )
     await hass.async_block_till_done()
@@ -565,7 +593,9 @@ async def test_light_invalid_hs_color(
 
     assert hasattr(acc, "char_color_temp")
 
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_COLOR_TEMP_KELVIN: 4464})
+    hass.states.async_set(
+        entity_id, STATE_ON, {LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4464}
+    )
     await hass.async_block_till_done()
     acc.run()
     await hass.async_block_till_done()
@@ -573,7 +603,9 @@ async def test_light_invalid_hs_color(
     assert acc.char_hue.value == 27
     assert acc.char_saturation.value == 27
 
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_COLOR_TEMP_KELVIN: 2840})
+    hass.states.async_set(
+        entity_id, STATE_ON, {LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2840}
+    )
     await hass.async_block_till_done()
     acc.run()
     await hass.async_block_till_done()
@@ -620,9 +652,9 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
-    assert call_turn_on[0].data[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
 
     assert len(events) == 1
     assert (
@@ -645,7 +677,7 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[1]
-    assert call_turn_on[1].data[ATTR_HS_COLOR] == (30, 50)
+    assert call_turn_on[1].data[LightServiceArgument.HS_COLOR] == (30, 50)
 
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 50)"
 
@@ -664,7 +696,7 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[2]
-    assert call_turn_on[2].data[ATTR_HS_COLOR] == (30, 20)
+    assert call_turn_on[2].data[LightServiceArgument.HS_COLOR] == (30, 20)
 
     assert events[-1].data[ATTR_VALUE] == "set color at (30, 20)"
 
@@ -695,7 +727,7 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[3]
-    assert call_turn_on[3].data[ATTR_COLOR_TEMP_KELVIN] == 3125
+    assert call_turn_on[3].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3125
     assert events[-1].data[ATTR_VALUE] == "color temperature at 320"
 
     # Generate a conflict by setting color temp then saturation
@@ -725,11 +757,13 @@ async def test_light_invalid_hs_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[4]
-    assert call_turn_on[4].data[ATTR_HS_COLOR] == (80, 35)
+    assert call_turn_on[4].data[LightServiceArgument.HS_COLOR] == (80, 35)
     assert events[-1].data[ATTR_VALUE] == "set color at (80, 35)"
 
     # Set from HASS
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_HS_COLOR: (100, 100)})
+    hass.states.async_set(
+        entity_id, STATE_ON, {LightEntityStateAttribute.HS_COLOR: (100, 100)}
+    )
     await hass.async_block_till_done()
     acc.run()
     await hass.async_block_till_done()
@@ -748,9 +782,9 @@ async def test_light_invalid_values(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "hs",
-            ATTR_HS_COLOR: (-1, -1),
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "hs",
+            LightEntityStateAttribute.HS_COLOR: (-1, -1),
         },
     )
     await hass.async_block_till_done()
@@ -764,9 +798,9 @@ async def test_light_invalid_values(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_COLOR_TEMP_KELVIN: -1,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: -1,
         },
     )
     await hass.async_block_till_done()
@@ -779,9 +813,9 @@ async def test_light_invalid_values(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_COLOR_TEMP_KELVIN: sys.maxsize,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: sys.maxsize,
         },
     )
     await hass.async_block_till_done()
@@ -794,9 +828,9 @@ async def test_light_invalid_values(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2000,
         },
     )
     await hass.async_block_till_done()
@@ -814,12 +848,12 @@ async def test_light_out_of_range_color_temp(hass: HomeAssistant, hk_driver) -> 
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "hs",
-            ATTR_COLOR_TEMP_KELVIN: 2000,
-            ATTR_MAX_COLOR_TEMP_KELVIN: 4000,
-            ATTR_MIN_COLOR_TEMP_KELVIN: 3000,
-            ATTR_HS_COLOR: (-1, -1),
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "hs",
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 4000,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 3000,
+            LightEntityStateAttribute.HS_COLOR: (-1, -1),
         },
     )
     await hass.async_block_till_done()
@@ -835,11 +869,11 @@ async def test_light_out_of_range_color_temp(hass: HomeAssistant, hk_driver) -> 
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_MAX_COLOR_TEMP_KELVIN: 4000,
-            ATTR_MIN_COLOR_TEMP_KELVIN: 3000,
-            ATTR_COLOR_TEMP_KELVIN: -1,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 4000,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 3000,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: -1,
         },
     )
     await hass.async_block_till_done()
@@ -852,11 +886,11 @@ async def test_light_out_of_range_color_temp(hass: HomeAssistant, hk_driver) -> 
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_MAX_COLOR_TEMP_KELVIN: 4000,
-            ATTR_MIN_COLOR_TEMP_KELVIN: 3000,
-            ATTR_COLOR_TEMP_KELVIN: sys.maxsize,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 4000,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 3000,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: sys.maxsize,
         },
     )
     await hass.async_block_till_done()
@@ -869,9 +903,9 @@ async def test_light_out_of_range_color_temp(hass: HomeAssistant, hk_driver) -> 
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2000,
         },
     )
     await hass.async_block_till_done()
@@ -889,12 +923,12 @@ async def test_reversed_color_temp_min_max(hass: HomeAssistant, hk_driver) -> No
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "hs",
-            ATTR_COLOR_TEMP_KELVIN: 2000,
-            ATTR_MAX_COLOR_TEMP_KELVIN: 3000,
-            ATTR_MIN_COLOR_TEMP_KELVIN: 4000,
-            ATTR_HS_COLOR: (-1, -1),
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "hs",
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 3000,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 4000,
+            LightEntityStateAttribute.HS_COLOR: (-1, -1),
         },
     )
     await hass.async_block_till_done()
@@ -910,11 +944,11 @@ async def test_reversed_color_temp_min_max(hass: HomeAssistant, hk_driver) -> No
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_MAX_COLOR_TEMP_KELVIN: 4000,
-            ATTR_MIN_COLOR_TEMP_KELVIN: 3000,
-            ATTR_COLOR_TEMP_KELVIN: -1,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 4000,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 3000,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: -1,
         },
     )
     await hass.async_block_till_done()
@@ -927,11 +961,11 @@ async def test_reversed_color_temp_min_max(hass: HomeAssistant, hk_driver) -> No
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_MAX_COLOR_TEMP_KELVIN: 4000,
-            ATTR_MIN_COLOR_TEMP_KELVIN: 3000,
-            ATTR_COLOR_TEMP_KELVIN: sys.maxsize,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 4000,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 3000,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: sys.maxsize,
         },
     )
     await hass.async_block_till_done()
@@ -944,9 +978,9 @@ async def test_reversed_color_temp_min_max(hass: HomeAssistant, hk_driver) -> No
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
-            ATTR_COLOR_MODE: "color_temp",
-            ATTR_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp", "hs"],
+            LightEntityStateAttribute.COLOR_MODE: "color_temp",
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2000,
         },
     )
     await hass.async_block_till_done()
@@ -968,7 +1002,10 @@ async def test_light_rgb_color(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, ATTR_HS_COLOR: (260, 90)},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            LightEntityStateAttribute.HS_COLOR: (260, 90),
+        },
     )
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, None)
@@ -1007,8 +1044,8 @@ async def test_light_rgb_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
 
@@ -1054,24 +1091,30 @@ async def test_light_restore(
         (
             [ColorMode.COLOR_TEMP, ColorMode.RGBW],
             {
-                ATTR_RGBW_COLOR: (128, 50, 0, 255),
-                ATTR_RGB_COLOR: (128, 50, 0),
-                ATTR_HS_COLOR: (23.438, 100.0),
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_MODE: ColorMode.RGBW,
+                LightEntityStateAttribute.RGBW_COLOR: (128, 50, 0, 255),
+                LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+                LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+                LightEntityStateAttribute.BRIGHTNESS: 255,
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBW,
             },
-            {ATTR_HS_COLOR: (145, 75), ATTR_BRIGHTNESS_PCT: 25},
+            {
+                LightServiceArgument.HS_COLOR: (145, 75),
+                LightServiceArgument.BRIGHTNESS_PCT: 25,
+            },
         ),
         (
             [ColorMode.COLOR_TEMP, ColorMode.RGBWW],
             {
-                ATTR_RGBWW_COLOR: (128, 50, 0, 255, 255),
-                ATTR_RGB_COLOR: (128, 50, 0),
-                ATTR_HS_COLOR: (23.438, 100.0),
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_MODE: ColorMode.RGBWW,
+                LightEntityStateAttribute.RGBWW_COLOR: (128, 50, 0, 255, 255),
+                LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+                LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+                LightEntityStateAttribute.BRIGHTNESS: 255,
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
             },
-            {ATTR_HS_COLOR: (145, 75), ATTR_BRIGHTNESS_PCT: 25},
+            {
+                LightServiceArgument.HS_COLOR: (145, 75),
+                LightServiceArgument.BRIGHTNESS_PCT: 25,
+            },
         ),
     ],
 )
@@ -1089,7 +1132,10 @@ async def test_light_rgb_with_color_temp(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, **state_props},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            **state_props,
+        },
     )
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, None)
@@ -1130,8 +1176,8 @@ async def test_light_rgb_with_color_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1160,7 +1206,7 @@ async def test_light_rgb_with_color_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
     for k, v in turn_on_props_with_brightness.items():
         assert call_turn_on[-1].data[k] == v
     assert len(events) == 2
@@ -1174,24 +1220,24 @@ async def test_light_rgb_with_color_temp(
         (
             [ColorMode.RGBW],
             {
-                ATTR_RGBW_COLOR: (128, 50, 0, 255),
-                ATTR_RGB_COLOR: (128, 50, 0),
-                ATTR_HS_COLOR: (23.438, 100.0),
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_MODE: ColorMode.RGBW,
+                LightEntityStateAttribute.RGBW_COLOR: (128, 50, 0, 255),
+                LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+                LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+                LightEntityStateAttribute.BRIGHTNESS: 255,
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBW,
             },
-            {ATTR_RGBW_COLOR: (0, 0, 0, 191)},
+            {LightServiceArgument.RGBW_COLOR: (0, 0, 0, 191)},
         ),
         (
             [ColorMode.RGBWW],
             {
-                ATTR_RGBWW_COLOR: (128, 50, 0, 255, 255),
-                ATTR_RGB_COLOR: (128, 50, 0),
-                ATTR_HS_COLOR: (23.438, 100.0),
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_MODE: ColorMode.RGBWW,
+                LightEntityStateAttribute.RGBWW_COLOR: (128, 50, 0, 255, 255),
+                LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+                LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+                LightEntityStateAttribute.BRIGHTNESS: 255,
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
             },
-            {ATTR_RGBWW_COLOR: (0, 0, 0, 165, 26)},
+            {LightServiceArgument.RGBWW_COLOR: (0, 0, 0, 165, 26)},
         ),
     ],
 )
@@ -1209,7 +1255,10 @@ async def test_light_rgbwx_with_color_temp_and_brightness(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, **state_props},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            **state_props,
+        },
     )
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, None)
@@ -1249,7 +1298,7 @@ async def test_light_rgbwx_with_color_temp_and_brightness(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
     for k, v in turn_on_props_with_brightness.items():
         assert call_turn_on[-1].data[k] == v
     assert len(events) == 1
@@ -1269,12 +1318,15 @@ async def test_light_rgb_or_w_lights(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGB, ColorMode.WHITE],
-            ATTR_RGBW_COLOR: (128, 50, 0, 255),
-            ATTR_RGB_COLOR: (128, 50, 0),
-            ATTR_HS_COLOR: (23.438, 100.0),
-            ATTR_BRIGHTNESS: 255,
-            ATTR_COLOR_MODE: ColorMode.RGB,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.RGB,
+                ColorMode.WHITE,
+            ],
+            LightEntityStateAttribute.RGBW_COLOR: (128, 50, 0, 255),
+            LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+            LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.RGB,
         },
     )
     await hass.async_block_till_done()
@@ -1318,8 +1370,8 @@ async def test_light_rgb_or_w_lights(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1343,8 +1395,8 @@ async def test_light_rgb_or_w_lights(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_WHITE] == round(25 * 255 / 100)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.WHITE] == round(25 * 255 / 100)
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "brightness at 25%, color temperature at 153"
     assert acc.char_brightness.value == 25
@@ -1353,9 +1405,12 @@ async def test_light_rgb_or_w_lights(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGB, ColorMode.WHITE],
-            ATTR_BRIGHTNESS: 255,
-            ATTR_COLOR_MODE: ColorMode.WHITE,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.RGB,
+                ColorMode.WHITE,
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.WHITE,
         },
     )
     await hass.async_block_till_done()
@@ -1371,21 +1426,21 @@ async def test_light_rgb_or_w_lights(
         (
             [ColorMode.COLOR_TEMP, ColorMode.RGBW],
             {
-                ATTR_RGBW_COLOR: (128, 50, 0, 255),
-                ATTR_RGB_COLOR: (128, 50, 0),
-                ATTR_HS_COLOR: (23.438, 100.0),
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_MODE: ColorMode.RGBW,
+                LightEntityStateAttribute.RGBW_COLOR: (128, 50, 0, 255),
+                LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+                LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+                LightEntityStateAttribute.BRIGHTNESS: 255,
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBW,
             },
         ),
         (
             [ColorMode.COLOR_TEMP, ColorMode.RGBWW],
             {
-                ATTR_RGBWW_COLOR: (128, 50, 0, 255, 255),
-                ATTR_RGB_COLOR: (128, 50, 0),
-                ATTR_HS_COLOR: (23.438, 100.0),
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_MODE: ColorMode.RGBWW,
+                LightEntityStateAttribute.RGBWW_COLOR: (128, 50, 0, 255, 255),
+                LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+                LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+                LightEntityStateAttribute.BRIGHTNESS: 255,
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
             },
         ),
     ],
@@ -1403,7 +1458,10 @@ async def test_light_rgb_with_white_switch_to_temp(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: supported_color_modes, **state_props},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: supported_color_modes,
+            **state_props,
+        },
     )
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, None)
@@ -1444,8 +1502,8 @@ async def test_light_rgb_with_white_switch_to_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1463,8 +1521,8 @@ async def test_light_rgb_with_white_switch_to_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_COLOR_TEMP_KELVIN] == 2000
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 2000
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "color temperature at 500"
     assert acc.char_brightness.value == 100
@@ -1478,12 +1536,12 @@ async def test_light_rgb_with_hs_color_none(hass: HomeAssistant, hk_driver) -> N
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGB],
-            ATTR_RGBWW_COLOR: (128, 50, 0, 255, 255),
-            ATTR_RGB_COLOR: (128, 50, 0),
-            ATTR_HS_COLOR: None,
-            ATTR_BRIGHTNESS: 255,
-            ATTR_COLOR_MODE: ColorMode.RGB,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGB],
+            LightEntityStateAttribute.RGBWW_COLOR: (128, 50, 0, 255, 255),
+            LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+            LightEntityStateAttribute.HS_COLOR: None,
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.RGB,
         },
     )
     await hass.async_block_till_done()
@@ -1512,12 +1570,12 @@ async def test_light_rgbww_with_color_temp_conversion(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
-            ATTR_RGBWW_COLOR: (128, 50, 0, 255, 255),
-            ATTR_RGB_COLOR: (128, 50, 0),
-            ATTR_HS_COLOR: (23.438, 100.0),
-            ATTR_BRIGHTNESS: 255,
-            ATTR_COLOR_MODE: ColorMode.RGBWW,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
+            LightEntityStateAttribute.RGBWW_COLOR: (128, 50, 0, 255, 255),
+            LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+            LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
         },
     )
     await hass.async_block_till_done()
@@ -1560,8 +1618,8 @@ async def test_light_rgbww_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1580,8 +1638,8 @@ async def test_light_rgbww_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_RGBWW_COLOR] == (0, 0, 0, 220, 35)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.RGBWW_COLOR] == (0, 0, 0, 220, 35)
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "color temperature at 200"
     assert acc.char_brightness.value == 100
@@ -1590,12 +1648,12 @@ async def test_light_rgbww_with_color_temp_conversion(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
-            ATTR_RGBWW_COLOR: (0, 0, 0, 128, 255),
-            ATTR_RGB_COLOR: (255, 163, 79),
-            ATTR_HS_COLOR: (28.636, 69.02),
-            ATTR_BRIGHTNESS: 180,
-            ATTR_COLOR_MODE: ColorMode.RGBWW,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
+            LightEntityStateAttribute.RGBWW_COLOR: (0, 0, 0, 128, 255),
+            LightEntityStateAttribute.RGB_COLOR: (255, 163, 79),
+            LightEntityStateAttribute.HS_COLOR: (28.636, 69.02),
+            LightEntityStateAttribute.BRIGHTNESS: 180,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
         },
     )
     await hass.async_block_till_done()
@@ -1614,8 +1672,8 @@ async def test_light_rgbww_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_BRIGHTNESS_PCT] == 100
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 100
     assert len(events) == 3
     assert events[-1].data[ATTR_VALUE] == "brightness at 100%"
     assert acc.char_brightness.value == 100
@@ -1633,12 +1691,12 @@ async def test_light_rgbw_with_color_temp_conversion(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
-            ATTR_RGBWW_COLOR: (128, 50, 0, 255, 255),
-            ATTR_RGB_COLOR: (128, 50, 0),
-            ATTR_HS_COLOR: (23.438, 100.0),
-            ATTR_BRIGHTNESS: 255,
-            ATTR_COLOR_MODE: ColorMode.RGBW,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBW],
+            LightEntityStateAttribute.RGBWW_COLOR: (128, 50, 0, 255, 255),
+            LightEntityStateAttribute.RGB_COLOR: (128, 50, 0),
+            LightEntityStateAttribute.HS_COLOR: (23.438, 100.0),
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBW,
         },
     )
     await hass.async_block_till_done()
@@ -1684,8 +1742,8 @@ async def test_light_rgbw_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.HS_COLOR] == (145, 75)
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "set color at (145, 75)"
     assert acc.char_brightness.value == 100
@@ -1704,8 +1762,8 @@ async def test_light_rgbw_with_color_temp_conversion(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on
-    assert call_turn_on[-1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[-1].data[ATTR_RGBW_COLOR] == (0, 0, 0, 255)
+    assert call_turn_on[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[-1].data[LightServiceArgument.RGBW_COLOR] == (0, 0, 0, 255)
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "color temperature at 153"
     assert acc.char_brightness.value == 100
@@ -1721,8 +1779,8 @@ async def test_light_set_brightness_and_color(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-            ATTR_BRIGHTNESS: 255,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
         },
     )
     await hass.async_block_till_done()
@@ -1744,7 +1802,10 @@ async def test_light_set_brightness_and_color(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS], ATTR_BRIGHTNESS: 102},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            LightEntityStateAttribute.BRIGHTNESS: 102,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 40
@@ -1752,7 +1813,10 @@ async def test_light_set_brightness_and_color(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS], ATTR_HS_COLOR: (4.5, 9.2)},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            LightEntityStateAttribute.HS_COLOR: (4.5, 9.2),
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_hue.value == 4
@@ -1786,9 +1850,9 @@ async def test_light_set_brightness_and_color(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
-    assert call_turn_on[0].data[ATTR_HS_COLOR] == (145, 75)
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[LightServiceArgument.HS_COLOR] == (145, 75)
 
     assert len(events) == 1
     assert (
@@ -1805,10 +1869,12 @@ async def test_light_min_max_mireds(hass: HomeAssistant, hk_driver) -> None:
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
-            ATTR_BRIGHTNESS: 255,
-            ATTR_MIN_COLOR_TEMP_KELVIN: 1999,
-            ATTR_MAX_COLOR_TEMP_KELVIN: 6499,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 1999,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 6499,
         },
     )
     await hass.async_block_till_done()
@@ -1827,8 +1893,10 @@ async def test_light_set_brightness_and_color_temp(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
-            ATTR_BRIGHTNESS: 255,
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
         },
     )
     await hass.async_block_till_done()
@@ -1849,7 +1917,12 @@ async def test_light_set_brightness_and_color_temp(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP], ATTR_BRIGHTNESS: 102},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 102,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_brightness.value == 40
@@ -1858,8 +1931,10 @@ async def test_light_set_brightness_and_color_temp(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
-            ATTR_COLOR_TEMP_KELVIN: (4461),
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: (4461),
         },
     )
     await hass.async_block_till_done()
@@ -1888,9 +1963,9 @@ async def test_light_set_brightness_and_color_temp(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_BRIGHTNESS_PCT] == 20
-    assert call_turn_on[0].data[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
 
     assert len(events) == 1
     assert (

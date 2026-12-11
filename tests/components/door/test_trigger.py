@@ -17,9 +17,13 @@ from pytest_homeassistant.components.common import (
 )
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.components.cover import ATTR_IS_CLOSED, CoverDeviceClass, CoverState
+from homeassistant.components.cover import (
+    CoverDeviceClass,
+    CoverEntityStateAttribute,
+    CoverState,
+)
 from homeassistant.components.door.trigger import TRIGGERS
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 
@@ -82,7 +86,7 @@ def test_trigger_target_support() -> None:
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.DOOR
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.DOOR
             },
             trigger_from_none=False,
         ),
@@ -91,7 +95,7 @@ def test_trigger_target_support() -> None:
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.DOOR
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.DOOR
             },
             trigger_from_none=False,
         ),
@@ -130,36 +134,40 @@ async def test_door_trigger_binary_sensor_behavior_each(
         *parametrize_trigger_states(
             trigger="door.opened",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             extra_invalid_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                 (CoverState.OPEN, {}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: CoverDeviceClass.DOOR},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.DOOR
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="door.closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             extra_invalid_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                 (CoverState.OPEN, {}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: CoverDeviceClass.DOOR},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.DOOR
+            },
             trigger_from_none=False,
         ),
     ],
@@ -199,7 +207,7 @@ async def test_door_trigger_cover_behavior_each(
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.DOOR
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.DOOR
             },
             trigger_from_none=False,
         ),
@@ -208,7 +216,7 @@ async def test_door_trigger_cover_behavior_each(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.DOOR
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.DOOR
             },
             trigger_from_none=False,
         ),
@@ -249,7 +257,7 @@ async def test_door_trigger_binary_sensor_behavior_first(
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.DOOR
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.DOOR
             },
             trigger_from_none=False,
         ),
@@ -258,7 +266,7 @@ async def test_door_trigger_binary_sensor_behavior_first(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.DOOR
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.DOOR
             },
             trigger_from_none=False,
         ),
@@ -297,36 +305,40 @@ async def test_door_trigger_binary_sensor_behavior_all(
         *parametrize_trigger_states(
             trigger="door.opened",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             extra_invalid_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                 (CoverState.OPEN, {}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: CoverDeviceClass.DOOR},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.DOOR
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="door.closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             extra_invalid_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                 (CoverState.OPEN, {}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: CoverDeviceClass.DOOR},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.DOOR
+            },
             trigger_from_none=False,
         ),
     ],
@@ -364,36 +376,40 @@ async def test_door_trigger_cover_behavior_first(
         *parametrize_trigger_states(
             trigger="door.opened",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             extra_invalid_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                 (CoverState.OPEN, {}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: CoverDeviceClass.DOOR},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.DOOR
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="door.closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             extra_invalid_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                 (CoverState.OPEN, {}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: CoverDeviceClass.DOOR},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.DOOR
+            },
             trigger_from_none=False,
         ),
     ],

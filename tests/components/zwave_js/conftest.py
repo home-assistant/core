@@ -296,6 +296,15 @@ def zvidar_state_fixture() -> dict[str, Any]:
     return load_json_object_fixture("cover_zvidar_state.json", DOMAIN)
 
 
+@pytest.fixture(name="simon_io_700_roller_blind_state")
+def simon_io_700_roller_blind_state_fixture() -> NodeDataType:
+    """Load the Simon IO 700 series roller blind node state fixture data."""
+    return cast(
+        NodeDataType,
+        load_json_object_fixture("cover_simon_io_700_roller_blind_state.json", DOMAIN),
+    )
+
+
 @pytest.fixture(name="qubino_shutter_state")
 def qubino_shutter_state_fixture() -> dict[str, Any]:
     """Load the Qubino Shutter node state fixture data."""
@@ -1154,6 +1163,16 @@ def zvidar_cover_fixture(client, zvidar_state) -> Node:
     return node
 
 
+@pytest.fixture(name="simon_io_700_roller_blind")
+def simon_io_700_roller_blind_fixture(
+    client: MagicMock, simon_io_700_roller_blind_state: NodeDataType
+) -> Node:
+    """Mock a Simon IO 700 series roller blind node."""
+    node = Node(client, simon_io_700_roller_blind_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
 @pytest.fixture(name="qubino_shutter")
 def qubino_shutter_cover_fixture(client, qubino_shutter_state) -> Node:
     """Mock a Qubino flush shutter node."""
@@ -1600,3 +1619,9 @@ def fibaro_fgms001_unknown_firmware_fixture(
     node = Node(client, state)
     client.driver.controller.nodes[node.node_id] = node
     return node
+
+
+@pytest.fixture(name="lock_node")
+def lock_node_fixture(request: pytest.FixtureRequest) -> Node:
+    """Load the node fixture named by the test parameter."""
+    return request.getfixturevalue(request.param)

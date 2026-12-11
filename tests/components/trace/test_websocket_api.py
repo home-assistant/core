@@ -6,6 +6,7 @@ import json
 from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     async_capture_events,
@@ -16,10 +17,12 @@ from pytest_unordered import unordered
 
 from homeassistant.components.trace import ActionTrace
 from homeassistant.components.trace.const import DATA_TRACE, DEFAULT_STORED_TRACES
+from homeassistant.components.trace.models import RestoredTrace
+from homeassistant.components.trace.util import async_restore_traces
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Context, CoreState, HomeAssistant, callback
+from homeassistant.core import Context, CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers.json import ExtendedJSONEncoder
-from homeassistant.helpers.trace import TraceElement
+from homeassistant.helpers.trace import StopReason, TraceElement, script_execution_cv
 from homeassistant.helpers.typing import Undefined
 from homeassistant.setup import async_setup_component
 from homeassistant.util.uuid import random_uuid_hex
@@ -609,6 +612,81 @@ async def test_trace_overflow(
     assert len(_find_traces(response["result"], domain, "sun")) == 1
 
 
+async def test_trace_overflow_per_outcome(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test each outcome is capped separately and trimmed when the limit drops."""
+    run_ids: list[str] = []
+
+    def mock_random_uuid_hex() -> str:
+        run_ids.append(random_uuid_hex())
+        return run_ids[-1]
+
+    config = {
+        "id": "moon",
+        "triggers": {"platform": "event", "event_type": "test_event"},
+        "conditions": "{{ trigger.event.data.outcome != 'failed_conditions' }}",
+        "actions": {
+            "choose": {
+                "conditions": "{{ trigger.event.data.outcome == 'error' }}",
+                "sequence": {"action": "test.does_not_exist"},
+            }
+        },
+    }
+    await _setup_automation_or_script(hass, "automation", [config], stored_traces=2)
+    client = await hass_ws_client()
+
+    async def run(outcome: str) -> None:
+        freezer.tick(1)
+        hass.bus.async_fire("test_event", {"outcome": outcome})
+        await hass.async_block_till_done()
+
+    async def list_traces() -> list[tuple[str, str]]:
+        await client.send_json_auto_id({"type": "trace/list", "domain": "automation"})
+        response = await client.receive_json()
+        assert response["success"]
+        return [
+            (trace["run_id"], trace["script_execution"])
+            for trace in _find_traces(response["result"], "automation", "moon")
+        ]
+
+    outcomes = ["finished", "failed_conditions", "error"]
+    with patch(
+        "homeassistant.components.trace.models.uuid_util.random_uuid_hex",
+        wraps=mock_random_uuid_hex,
+    ):
+        for _ in range(3):
+            for outcome in outcomes:
+                await run(outcome)
+
+    # The oldest run of each outcome is evicted, the rest are kept in run order
+    assert await list_traces() == [
+        (run_id, outcomes[idx % 3]) for idx, run_id in enumerate(run_ids) if idx >= 3
+    ]
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={"automation": [{**config, "trace": {"stored_traces": 1}}]},
+    ):
+        await hass.services.async_call("automation", "reload", blocking=True)
+
+    with patch(
+        "homeassistant.components.trace.models.uuid_util.random_uuid_hex",
+        wraps=mock_random_uuid_hex,
+    ):
+        await run("finished")
+
+    # Lowering the limit trims the buckets of outcomes that did not run again
+    assert await list_traces() == [
+        (run_ids[7], "failed_conditions"),
+        (run_ids[8], "error"),
+        (run_ids[9], "finished"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("domain", "num_restored_moon_traces"), [("automation", 3), ("script", 1)]
 )
@@ -669,12 +747,19 @@ async def test_restore_traces_overflow(
     # Traces should be restored
     assert "trace_traces_restored" in hass.data
 
-    # Trigger "moon" enough times to overflow the max number of stored traces
+    restored_finished_moon_traces_count = sum(
+        trace.get("script_execution") == "finished" for trace in restored_moon_traces
+    )
+
+    restored_non_finished_moon_traces_count = sum(
+        trace.get("script_execution") != "finished" for trace in restored_moon_traces
+    )
+
     with patch(
         "homeassistant.components.trace.models.uuid_util.random_uuid_hex",
         wraps=mock_random_uuid_hex,
     ):
-        for _ in range(DEFAULT_STORED_TRACES - num_restored_moon_traces + 1):
+        for _ in range(DEFAULT_STORED_TRACES - restored_finished_moon_traces_count + 1):
             await _run_automation_or_script(hass, domain, moon_config, "test_event2")
             await hass.async_block_till_done()
 
@@ -682,7 +767,10 @@ async def test_restore_traces_overflow(
     response = await client.receive_json()
     assert response["success"]
     moon_traces = _find_traces(response["result"], domain, "moon")
-    assert len(moon_traces) == DEFAULT_STORED_TRACES
+    assert (
+        len(moon_traces)
+        == DEFAULT_STORED_TRACES + restored_non_finished_moon_traces_count
+    )
     if num_restored_moon_traces > 1:
         assert moon_traces[0]["run_id"] == restored_moon_traces[1]["run_id"]
     assert moon_traces[num_restored_moon_traces - 1]["run_id"] == trace_uuids[0]
@@ -738,6 +826,16 @@ async def test_restore_traces_late_overflow(
 
     client = await hass_ws_client()
 
+    restored_finished_moon_traces_count = sum(
+        trace["short_dict"].get("script_execution") == "finished"
+        for trace in saved_traces["data"][f"{domain}.moon"]
+    )
+
+    restored_non_finished_moon_traces_count = sum(
+        trace["short_dict"].get("script_execution") != "finished"
+        for trace in saved_traces["data"][f"{domain}.moon"]
+    )
+
     # Traces should not yet be restored
     assert "trace_traces_restored" not in hass.data
 
@@ -746,7 +844,7 @@ async def test_restore_traces_late_overflow(
         "homeassistant.components.trace.models.uuid_util.random_uuid_hex",
         wraps=mock_random_uuid_hex,
     ):
-        for _ in range(DEFAULT_STORED_TRACES - num_restored_moon_traces + 1):
+        for _ in range(DEFAULT_STORED_TRACES - restored_finished_moon_traces_count + 1):
             await _run_automation_or_script(hass, domain, moon_config, "test_event2")
             await hass.async_block_till_done()
 
@@ -754,7 +852,10 @@ async def test_restore_traces_late_overflow(
     response = await client.receive_json()
     assert response["success"]
     moon_traces = _find_traces(response["result"], domain, "moon")
-    assert len(moon_traces) == DEFAULT_STORED_TRACES
+    assert (
+        len(moon_traces)
+        == DEFAULT_STORED_TRACES + restored_non_finished_moon_traces_count
+    )
     if num_restored_moon_traces > 1:
         assert moon_traces[0]["run_id"] == restored_run_id
     assert moon_traces[num_restored_moon_traces - 1]["run_id"] == trace_uuids[0]
@@ -1900,8 +2001,10 @@ async def test_not_triggered_trace_serialization(
 
     # Restored traces are routed back into their separate buckets.
     trace_bucket = hass.data[DATA_TRACE]["automation.diag"]
-    assert list(trace_bucket.runs) == [run["short_dict"]["run_id"]]
-    assert list(trace_bucket.not_triggered) == [not_triggered["short_dict"]["run_id"]]
+    assert list(trace_bucket.buckets["other"]) == [run["short_dict"]["run_id"]]
+    assert list(trace_bucket.buckets["not_triggered"]) == [
+        not_triggered["short_dict"]["run_id"]
+    ]
 
     # The restored not-triggered trace keeps its diagnostics.
     await client.send_json(
@@ -1919,3 +2022,94 @@ async def test_not_triggered_trace_serialization(
     assert response["result"]["trace"]["trigger/0"][0]["result"] == {
         "reason": "mock_reason"
     }
+
+
+@pytest.mark.parametrize(
+    ("script_execution", "errors", "bucket"),
+    [
+        pytest.param("finished", (), "finished", id="finished"),
+        pytest.param("failed_conditions", (), "not_run", id="conditions"),
+        pytest.param("failed_single", (), "not_run", id="single"),
+        pytest.param("failed_max_runs", (), "not_run", id="max_runs"),
+        pytest.param("aborted", (), "aborted", id="aborted"),
+        pytest.param("cancelled", (), "other", id="cancelled"),
+        pytest.param("error", (ValueError(),), "error", id="script_error"),
+        pytest.param(None, (ValueError(),), "error", id="error_before_script"),
+        pytest.param("disallowed_recursion_detected", (), "other", id="recursion"),
+        pytest.param(None, (), "other", id="none"),
+    ],
+)
+async def test_restored_trace_keeps_bucket(
+    script_execution: str | None, errors: tuple[Exception, ...], bucket: str
+) -> None:
+    """Test a trace restores into the bucket it was stored in while live."""
+    # Async so the context vars set here and by ActionTrace don't leak into later tests
+    stop_reason = StopReason()
+    stop_reason.script_execution = script_execution
+    script_execution_cv.set(stop_reason)
+    trace = _DiagnosticActionTrace("diag", {"id": "diag"}, None, Context())
+    for err in errors:
+        trace.set_error(err)
+    trace.finished()
+
+    restored = RestoredTrace(
+        json.loads(json.dumps(trace.as_dict(), cls=ExtendedJSONEncoder))
+    )
+    assert trace.bucket_key() == bucket
+    assert restored.bucket_key() == bucket
+
+
+async def test_traces_kept_in_start_order(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test runs that finish out of order are kept in start order, also on restore."""
+    waiting = asyncio.Event()
+
+    @callback
+    def _handle_waiting(_: Event) -> None:
+        waiting.set()
+
+    hass.bus.async_listen("waiting", _handle_waiting)
+    hass.states.async_set("switch.test", "on")
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "moon": {
+                    "mode": "parallel",
+                    "sequence": {
+                        "if": "{{ wait }}",
+                        "then": [
+                            {"event": "waiting"},
+                            {"wait_template": "{{ is_state('switch.test', 'off') }}"},
+                        ],
+                    },
+                }
+            }
+        },
+    )
+
+    await hass.services.async_call("script", "moon", {"wait": True})
+    await asyncio.wait_for(waiting.wait(), 1)
+    freezer.tick(1)
+    await hass.services.async_call("script", "moon", {"wait": False}, blocking=True)
+    hass.states.async_set("switch.test", "off")
+    await hass.async_block_till_done()
+
+    finished = hass.data[DATA_TRACE]["script.moon"].buckets["finished"]
+    # The waiting run finished last, but started first so it is evicted first
+    start_order = [
+        trace.run_id
+        for trace in sorted(finished.values(), key=lambda trace: trace.timestamp_start)
+    ]
+    assert list(finished) == start_order
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    hass.data[DATA_TRACE] = {}
+    await async_restore_traces(hass)
+
+    restored = hass.data[DATA_TRACE]["script.moon"].buckets["finished"]
+    assert list(restored) == start_order

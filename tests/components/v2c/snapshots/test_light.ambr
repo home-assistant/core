@@ -7,14 +7,14 @@
     'area_id': None,
     'capabilities': dict({
       <LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: 'supported_color_modes'>: list([
-        <ColorMode.ONOFF: 'onoff'>,
+        <ColorMode.BRIGHTNESS: 'brightness'>,
       ]),
     }),
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('v2c', 'da58ee91f38c2406c2a36d0a1a7f8569')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'light',
     'entity_category': None,
     'entity_id': 'light.evse_1_1_1_1_light_led',
@@ -43,10 +43,11 @@
 # name: test_light[light.evse_1_1_1_1_light_led-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.ONOFF: 'onoff'>,
+      <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 255,
+      <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.BRIGHTNESS: 'brightness'>,
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'EVSE 1.1.1.1 Light LED',
       <LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: 'supported_color_modes'>: list([
-        <ColorMode.ONOFF: 'onoff'>,
+        <ColorMode.BRIGHTNESS: 'brightness'>,
       ]),
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <LightEntityFeature: 0>,
     }),
@@ -66,7 +67,7 @@
     'area_id': None,
     'capabilities': dict({
       <LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: 'supported_color_modes'>: list([
-        <ColorMode.BRIGHTNESS: 'brightness'>,
+        <ColorMode.ONOFF: 'onoff'>,
       ]),
     }),
     'config_entry_id': <ANY>,
@@ -102,11 +103,10 @@
 # name: test_light[light.evse_1_1_1_1_logo_led-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 192,
-      <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.BRIGHTNESS: 'brightness'>,
+      <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.ONOFF: 'onoff'>,
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'EVSE 1.1.1.1 Logo LED',
       <LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: 'supported_color_modes'>: list([
-        <ColorMode.BRIGHTNESS: 'brightness'>,
+        <ColorMode.ONOFF: 'onoff'>,
       ]),
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <LightEntityFeature: 0>,
     }),

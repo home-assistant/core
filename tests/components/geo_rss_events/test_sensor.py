@@ -8,12 +8,7 @@ from pytest_homeassistant.common import assert_setup_component, async_fire_time_
 
 from homeassistant.components import sensor
 from homeassistant.components.geo_rss_events import sensor as geo_rss_events
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
-    ATTR_UNIT_OF_MEASUREMENT,
-    EVENT_HOMEASSISTANT_START,
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_START, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -87,9 +82,9 @@ async def test_setup(
         assert state.name == "Event Service Any"
         assert int(state.state) == 2
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "Event Service Any",
-            ATTR_UNIT_OF_MEASUREMENT: "Events",
-            ATTR_ICON: "mdi:alert",
+            EntityStateAttribute.FRIENDLY_NAME: "Event Service Any",
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "Events",
+            EntityStateAttribute.ICON: "mdi:alert",
             "Title 1": "16km",
             "Title 2": "20km",
         }
@@ -115,9 +110,9 @@ async def test_setup(
         state = hass.states.get("sensor.event_service_any")
         assert int(state.state) == 0
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "Event Service Any",
-            ATTR_UNIT_OF_MEASUREMENT: "Events",
-            ATTR_ICON: "mdi:alert",
+            EntityStateAttribute.FRIENDLY_NAME: "Event Service Any",
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "Events",
+            EntityStateAttribute.ICON: "mdi:alert",
         }
 
 
@@ -149,9 +144,9 @@ async def test_setup_with_categories(hass: HomeAssistant, mock_feed) -> None:
         assert state.name == "Event Service Category 1"
         assert int(state.state) == 2
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "Event Service Category 1",
-            ATTR_UNIT_OF_MEASUREMENT: "Events",
-            ATTR_ICON: "mdi:alert",
+            EntityStateAttribute.FRIENDLY_NAME: "Event Service Category 1",
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "Events",
+            EntityStateAttribute.ICON: "mdi:alert",
             "Title 1": "16km",
             "Title 2": "20km",
         }

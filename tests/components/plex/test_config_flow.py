@@ -25,6 +25,8 @@ from homeassistant.components.plex.const import (
     PLEX_SERVER_CONFIG,
 )
 from homeassistant.config_entries import (
+    DEFAULT_DISCOVERY_UNIQUE_ID,
+    SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_USER,
     ConfigEntryState,
@@ -315,6 +317,43 @@ async def test_multiple_servers_with_selection(
         assert result["result"].unique_id == "unique_id_123"
 
     mock_setup_entry.assert_called_once()
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_multiple_servers_with_ignored_server(
+    hass: HomeAssistant,
+    mock_plex_calls,
+    requests_mock: requests_mock.Mocker,
+    plextv_resources_two_servers,
+) -> None:
+    """Test selecting a server when a discovered server was ignored."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEFAULT_DISCOVERY_UNIQUE_ID,
+        source=SOURCE_IGNORE,
+        data={},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    requests_mock.get(
+        "https://plex.tv/api/v2/resources",
+        text=plextv_resources_two_servers,
+    )
+    with (
+        patch("plexauth.PlexAuth.initiate_auth"),
+        patch("plexauth.PlexAuth.token", return_value=MOCK_TOKEN),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={"next_step_id": "website_auth"},
+        )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "select_server"
 
 
 @pytest.mark.usefixtures("current_request_with_host")
@@ -857,6 +896,72 @@ async def test_reauth_multiple_servers_available(
         result = await hass.config_entries.flow.async_configure(result["flow_id"])
         assert result["type"] is FlowResultType.ABORT
         assert result["flow_id"] == flow_id
+        assert result["reason"] == "reauth_successful"
+
+    assert len(hass.config_entries.flow.async_progress()) == 0
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_SERVER] == "Plex Server 1"
+    assert entry.data[CONF_SERVER_IDENTIFIER] == "unique_id_123"
+    assert entry.data[PLEX_SERVER_CONFIG][CONF_URL] == PLEX_DIRECT_URL
+    assert entry.data[PLEX_SERVER_CONFIG][CONF_TOKEN] == "BRAND_NEW_TOKEN"
+
+    mock_setup_entry.assert_called_once()
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_plex_calls")
+async def test_reauth_server_not_found(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    requests_mock: requests_mock.Mocker,
+    plextv_resources_other_server: str,
+    plextv_resources: str,
+) -> None:
+    """Test reauth recovers after signing in to an account without the entry's server."""
+    requests_mock.get(
+        "https://plex.tv/api/v2/resources",
+        text=plextv_resources_other_server,
+    )
+
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "user"
+
+    with (
+        patch("plexauth.PlexAuth.initiate_auth"),
+        patch("plexauth.PlexAuth.token", return_value="BRAND_NEW_TOKEN"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={"next_step_id": "website_auth"},
+        )
+        assert result["type"] is FlowResultType.EXTERNAL_STEP
+
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.EXTERNAL_STEP_DONE
+
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "website_auth"
+        assert result["errors"]["base"] == "server_not_found"
+
+        requests_mock.get("https://plex.tv/api/v2/resources", text=plextv_resources)
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={},
+        )
+        assert result["type"] is FlowResultType.EXTERNAL_STEP
+
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.EXTERNAL_STEP_DONE
+
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "reauth_successful"
 
     assert len(hass.config_entries.flow.async_progress()) == 0

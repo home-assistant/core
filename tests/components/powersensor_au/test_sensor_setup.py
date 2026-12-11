@@ -11,7 +11,6 @@ except where no observable HA boundary exists.
 
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
-import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -29,9 +28,9 @@ from homeassistant.components.powersensor_au.const import (
     ROLE_WATER,
 )
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_STATE_REPORTED,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfEnergy,
 )
@@ -399,7 +398,10 @@ async def test_energy_converted_from_joules(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "1.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
 
 
 @pytest.mark.parametrize(
@@ -1018,7 +1020,6 @@ async def test_unsupported_role_is_shown_as_unsupported(
 
     Only the display is clamped; the reported role is still persisted.
     """
-    caplog.set_level(logging.DEBUG)
     await fire({"event": "device_found", "mac": SENSOR_MAC, "device_type": "sensor"})
     await fire(
         {

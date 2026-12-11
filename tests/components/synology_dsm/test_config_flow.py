@@ -326,6 +326,42 @@ async def test_user_2sa(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_2sa_form_reopened(hass: HomeAssistant, service_2sa: MagicMock) -> None:
+    """Test the 2SA form can be shown again without losing the input."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    with _patch_dsm(service_2sa):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_HOST: HOST,
+                CONF_USERNAME: USERNAME,
+                CONF_PASSWORD: PASSWORD,
+            },
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "2sa"
+
+        # The dialog is closed and reopened before the code is entered
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "2sa"
+
+        service_2sa.login = AsyncMock(return_value=True)
+        service_2sa.device_token = DEVICE_TOKEN
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_OTP_CODE: "123456"}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == SERIAL
+    assert result["data"][CONF_HOST] == HOST
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_vdsm(
     hass: HomeAssistant, service_vdsm: MagicMock, snapshot: SnapshotAssertion
 ) -> None:
@@ -597,6 +633,115 @@ async def test_reauth_errors(
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == PASSWORD
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_with_filestation(
+    hass: HomeAssistant, service_with_filestation: MagicMock
+) -> None:
+    """Test reauthentication skips the backup location and keeps the options."""
+    options = {
+        CONF_BACKUP_SHARE: "/ha_backup",
+        CONF_BACKUP_PATH: "automatic_ha_backups",
+        CONF_SNAPSHOT_QUALITY: 1,
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: HOST,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: f"{PASSWORD}_invalid",
+        },
+        options=options,
+        unique_id=SERIAL,
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    with patch(
+        "homeassistant.components.synology_dsm.config_flow.SynologyDSM",
+        return_value=service_with_filestation,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_USERNAME: USERNAME,
+                CONF_PASSWORD: PASSWORD,
+            },
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == PASSWORD
+    assert entry.options == options
+    service_with_filestation.file.get_shared_folders.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_wrong_nas(hass: HomeAssistant, service: MagicMock) -> None:
+    """Test reauthentication aborts when the credentials reach a different NAS."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: HOST,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: f"{PASSWORD}_invalid",
+        },
+        unique_id=SERIAL_2,
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+
+    with patch(
+        "homeassistant.components.synology_dsm.config_flow.SynologyDSM",
+        return_value=service,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_USERNAME: USERNAME,
+                CONF_PASSWORD: PASSWORD,
+            },
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_nas"
+    assert entry.data[CONF_PASSWORD] == f"{PASSWORD}_invalid"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_without_unique_id(
+    hass: HomeAssistant, service: MagicMock
+) -> None:
+    """Test reauthentication succeeds for an entry without a unique ID."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: HOST,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: f"{PASSWORD}_invalid",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+
+    with patch(
+        "homeassistant.components.synology_dsm.config_flow.SynologyDSM",
+        return_value=service,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_USERNAME: USERNAME,
+                CONF_PASSWORD: PASSWORD,
+            },
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
