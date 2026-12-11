@@ -2332,6 +2332,29 @@ async def test_integration_restart_required_issue(
     assert (issue is not None) is restart
 
 
+async def test_integration_update_asks_for_a_restart_to_update(
+    marketplace: MarketplaceManager,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the restart repair of an update says it finishes the update."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    with patch(
+        "homeassistant.components.marketplace.repositories.integration"
+        ".async_get_loaded_integration"
+    ):
+        await repository.async_install_repository()
+        issue_id = f"restart_required_{repository.data.id}_{repository.ref}"
+        issue = issue_registry.async_get_issue("marketplace", issue_id)
+        assert issue is not None
+        assert issue.translation_key == "restart_required"
+
+        await repository.async_install_repository()
+
+    issue = issue_registry.async_get_issue("marketplace", issue_id)
+    assert issue is not None
+    assert issue.translation_key == "restart_required_update"
+
+
 async def test_first_integration_is_found_without_a_restart(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
