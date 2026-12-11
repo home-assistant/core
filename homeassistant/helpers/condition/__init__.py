@@ -2,6 +2,7 @@
 
 from collections import deque
 from collections.abc import Callable, Coroutine
+import copy
 import functools as ft
 import inspect
 import logging
@@ -46,7 +47,6 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.automation import (
     get_absolute_description_key,
     get_relative_description_key,
-    move_options_fields_to_top_level,
 )
 from homeassistant.helpers.integration_platform import (
     async_process_integration_platforms,
@@ -96,7 +96,6 @@ from .entity_condition import (
     make_entity_state_condition,
 )
 from .models import (
-    CONDITION_BASE_SCHEMA,
     CONDITIONS,
     Condition,
     ConditionChecker,
@@ -607,6 +606,7 @@ async def async_validate_condition_config(
     condition_key: str = config[CONF_CONDITION]
 
     if condition_key in ("and", "not", "or"):
+        config = copy.copy(config)
         try:
             config["conditions"] = await async_validate_conditions_config(
                 hass, config["conditions"]
@@ -626,8 +626,6 @@ async def async_validate_condition_config(
         if not (condition_class := condition_descriptors.get(relative_condition_key)):
             raise probatio.Invalid(f"Invalid condition '{condition_key}' specified")
         return await condition_class.async_validate_complete_config(hass, config)
-
-    config = move_options_fields_to_top_level(config, CONDITION_BASE_SCHEMA)
 
     if condition_key in ("numeric_state", "state"):
         validator = cast(

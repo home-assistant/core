@@ -48,7 +48,7 @@ from homeassistant.components import device_automation, persistent_notification 
 from homeassistant.components.device_automation import (
     _async_get_device_automation_capabilities as async_get_device_automation_capabilities,
 )
-from homeassistant.components.logger import DOMAIN as LOGGER_DOMAIN, SERVICE_SET_LEVEL
+from homeassistant.components.logger import DOMAIN as LOGGER_DOMAIN, LoggerService
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.logger.helpers import _clear_logger_overwrites
@@ -1765,7 +1765,7 @@ async def async_call_logger_set_level(
     with caplog.at_level(logging.NOTSET, logger):
         await hass.services.async_call(
             LOGGER_DOMAIN,
-            SERVICE_SET_LEVEL,
+            LoggerService.SET_LEVEL,
             {logger: level},
             blocking=True,
         )
@@ -1942,21 +1942,70 @@ def setup_test_component_platform(
     return platform
 
 
+_ENTITIES_DISABLED_BY_DEFAULT: set[tuple[str, str, str]] = set()
+
+
+@contextmanager
+def _patch_entity_registry_enabled_default() -> Generator[None]:
+    """Enable all entities in the registry, recording those disabled by default."""
+    original = Entity.__dict__["entity_registry_enabled_default"].func
+
+    def _enabled_default(entity: Entity) -> bool:
+        if (
+            not original(entity)
+            and entity.platform is not None
+            and entity.unique_id is not None
+        ):
+            _ENTITIES_DISABLED_BY_DEFAULT.add(
+                (
+                    entity.platform.domain,
+                    entity.platform.platform_name,
+                    entity.unique_id,
+                )
+            )
+        return True
+
+    try:
+        with patch.object(
+            Entity, "entity_registry_enabled_default", property(_enabled_default)
+        ):
+            yield
+    finally:
+        _ENTITIES_DISABLED_BY_DEFAULT.clear()
+
+
 async def snapshot_platform(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
     config_entry_id: str,
 ) -> None:
-    """Snapshot a platform."""
+    """Snapshot a platform.
+
+    Entities that the entity_registry_enabled_by_default fixture enabled are
+    snapshotted with the disabled_by they would have outside of tests.
+    An entity that was already in the registry before setup is also snapshotted
+    as disabled when its default is False, since the default is recorded
+    regardless. Entities whose class overrides the
+    entity_registry_enabled_default property are not covered by the fixture's
+    patch.
+    """
     entity_entries = er.async_entries_for_config_entry(entity_registry, config_entry_id)
     assert entity_entries
     assert len({entity_entry.domain for entity_entry in entity_entries}) == 1, (
         "Please limit the loaded platforms to 1 platform."
     )
     for entity_entry in entity_entries:
-        assert entity_entry == snapshot(name=f"{entity_entry.entity_id}-entry")
         assert entity_entry.disabled_by is None, "Please enable all entities."
+        if (
+            entity_entry.domain,
+            entity_entry.platform,
+            entity_entry.unique_id,
+        ) in _ENTITIES_DISABLED_BY_DEFAULT:
+            entity_entry = attr.evolve(
+                entity_entry, disabled_by=er.RegistryEntryDisabler.INTEGRATION
+            )
+        assert entity_entry == snapshot(name=f"{entity_entry.entity_id}-entry")
         state = hass.states.get(entity_entry.entity_id)
         assert state, f"State not found for {entity_entry.entity_id}"
         assert state == snapshot(name=f"{entity_entry.entity_id}-state")

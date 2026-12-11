@@ -1,22 +1,27 @@
 """Binary sensor tests for the Dremel 3D Printer integration."""
 
-import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from unittest.mock import patch
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 
 @pytest.mark.usefixtures("connection", "entity_registry_enabled_by_default")
 async def test_binary_sensors(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test we get binary sensor data."""
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    state = hass.states.get("binary_sensor.dremel_3d45_door")
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.DOOR
-    assert state.state == STATE_OFF
-    state = hass.states.get("binary_sensor.dremel_3d45_running")
-    assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.RUNNING
+    with patch(
+        "homeassistant.components.dremel_3d_printer.PLATFORMS",
+        [Platform.BINARY_SENSOR],
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
