@@ -893,7 +893,7 @@ async def test_homekit_device_trigger_validator_unexpected_error(
     )
 
     await async_init_entry(hass, entry)
-    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, None, devices=[device.id])
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, devices=[device.id])
 
     with (
         patch(f"{PATH_HOMEKIT}.get_accessory", side_effect=Exception),
