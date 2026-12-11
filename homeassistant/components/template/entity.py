@@ -403,27 +403,17 @@ class AbstractTemplateEntity(Entity):
         if self._restore_state_extra_data is not None:
             extra_data = await self._async_get_last_template_data()
 
-        if last_state.state == STATE_UNAVAILABLE or (
-            self._restore_state_properties is not None
-            and any(
-                getattr(self, attr) is not None
-                for attr in self._restore_state_properties
+        if (
+            extra_data is None
+            or last_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+            or (
+                self._restore_state_properties is not None
+                and any(
+                    getattr(self, attr) is not None
+                    for attr in self._restore_state_properties
+                )
             )
         ):
-            return
-
-        if last_state.state == STATE_UNKNOWN:
-            # The state itself was unknown, but its attributes are still
-            # valid and may be needed to compute a future state, for
-            # example a trigger-based sensor collecting data in an
-            # attribute while its state remains None. Restore only the
-            # attributes: extra data also carries state-derived values
-            # (for example tracker coordinates or an image timestamp)
-            # which must not turn the unknown state into a known one.
-            self.restore_last_state_attributes(last_state)
-            return
-
-        if extra_data is None:
             return
 
         if not self.restore_last_state_state(last_state):
