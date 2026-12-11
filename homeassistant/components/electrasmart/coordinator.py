@@ -444,9 +444,9 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         read back from the cloud before that command is written, once the
         library says the state it serves has caught up with the write.
         """
-        # This coordinator's device is the one that went out unconfirmed, so
-        # only a fetch of it answers the write - and the write may have changed
-        # the AC under the snapshot the live coordinator holds as well.
+        # The device that went out unconfirmed is this coordinator's, so only a
+        # fetch of it answers the write - and it may have changed the AC under
+        # the live coordinator's snapshot too.
         self.mark_unreconciled(device.mac)
         self._entry_state.mark_unreconciled(device.mac)
 
@@ -462,9 +462,8 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         """
         device = self._device_by_mac[mac]
 
-        # A request that died without an answer may still have reached the cloud
-        # - a timeout is not a refusal - so settling reports it just as an
-        # answer does.
+        # A request that died without an answer may still have reached the
+        # cloud: a timeout is not a refusal.
         try:
             taken = await self.api.settle(device)
         except ElectraApiError as err:
@@ -475,8 +474,7 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
             if taken is not None:
                 _LOGGER.debug("Write of %s came back %s", device.name, taken.outcome)
 
-        # A poll's confirmation is not the answer to this fetch, so it goes
-        # first.
+        # A poll's confirmation is not this fetch's answer.
         self._confirmed_macs.discard(mac)
         await self._async_fetch_now(device)
         if mac not in self._confirmed_macs:
@@ -487,9 +485,8 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
                 translation_placeholders={"name": device.name},
             )
 
-        # The write is settled and the fetch above is the one that made this
-        # coordinator's device current. The entities have not seen what it
-        # brought in.
+        # The fetch above made this coordinator's device current, and the
+        # entities have not seen what it brought in.
         self.async_update_listeners()
 
     def command_lock(self, mac: str) -> asyncio.Lock:
@@ -514,10 +511,8 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         leaves the confirmation alone.
 
         A coordinator the entry is no longer loaded with writes the same AC
-        through the same account, and the snapshot the live one holds was read
-        before this write: it is marked, so that a command of it - or the
-        read-back this one schedules when it finishes - reads the cloud back
-        rather than trusting what it holds.
+        through the same account, and the live one's snapshot predates this
+        write: it is marked, so a command of it reads the cloud back.
         """
         self._confirmed_macs.discard(mac)
         if self._is_replaced():
@@ -589,13 +584,10 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
     async def _async_reconcile_after_a_write(self, mac: str) -> None:
         """Read an AC back and publish what it reports.
 
-        Run as a command, so the AC is counted busy while it runs and a poll
-        skips it instead of waiting behind the read-back: what matters is that
-        the state is published, not the moment it is read at. Nothing here is
-        waited for and nothing here raises: a cloud that cannot be read back, an
-        AC the account no longer reports, or an entry on its way out leave the
-        mark where it was, for the next command to clear by reading the cloud
-        back itself.
+        Run as a command, so the AC is counted busy and a poll skips it rather
+        than waiting behind the read-back. Nothing here is waited for and
+        nothing raises: a read-back that fails leaves the mark where it was, for
+        the next command to clear by reading the cloud back itself.
         """
         if mac not in self._device_by_mac:
             # An AC this coordinator does not hold has nothing to read back, and
@@ -635,12 +627,10 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         try:
             async with self.command_lock(mac):
                 if mac in self._unreconciled_macs or self._is_replaced():
-                    # The write that went out without an answer may have landed,
-                    # the devices this coordinator holds may have been fetched
-                    # while one was on its way, or this command may have queued
-                    # before the entry was loaded with another coordinator,
-                    # whose device has been written since: the cloud is read
-                    # back before the command is built on what is held here.
+                    # A write that went out without an answer may have landed,
+                    # or this device may predate one of the coordinator that
+                    # replaced this one: the cloud is read back before the
+                    # command is built on what is held here.
                     await self._async_reconcile(mac)
 
                 yield
@@ -653,8 +643,6 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
 
             live = self._entry_state.live
             if live is not None and live is not self:
-                # This command may have begun before the entry was loaded with
-                # another coordinator and finished after, and its write is
-                # answered for by that one: its AC is read back as a task, so
-                # what the write left is what the AC reports.
+                # A command that began before the entry was loaded with another
+                # coordinator: its write is answered for by that one.
                 live.async_reconcile_after_a_write(mac)
