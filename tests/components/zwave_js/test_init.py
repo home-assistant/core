@@ -3910,7 +3910,10 @@ BY_ID = "/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00"
         (BY_ID, "533D004242", None, BY_ID),
         # The server runs on another machine or sees other paths
         (BY_ID, None, None, None),
-        ("/dev/ttyUSB0", "533D004242", None, None),
+        # A device node is converted to its by-id path
+        ("/dev/ttyUSB0", "533D004242", None, BY_ID),
+        ("/dev/ttyUSB0", None, None, None),
+        ("/dev/ttyUSB0", "0001", None, None),
         ("tcp://192.168.1.2:3333", "533D004242", None, None),
         # A custom serial port implementation reports no port
         (None, "533D004242", None, None),
@@ -3953,8 +3956,12 @@ async def test_store_reported_serial_port(
         )
     )
 
-    with patch(
-        "homeassistant.components.zwave_js.usb_device_from_path", return_value=device
+    with (
+        patch(
+            "homeassistant.components.zwave_js.usb_device_from_path",
+            return_value=device,
+        ),
+        patch("homeassistant.components.zwave_js.get_serial_by_id", return_value=BY_ID),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()

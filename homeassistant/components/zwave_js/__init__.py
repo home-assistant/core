@@ -4,6 +4,7 @@ import asyncio
 from collections import defaultdict
 import contextlib
 import logging
+import os
 from typing import Any
 
 from awesomeversion import AwesomeVersion
@@ -32,7 +33,11 @@ from zwave_js_server.model.value import Value, ValueNotification
 
 from homeassistant.components.hassio import AddonError, AddonManager, AddonState
 from homeassistant.components.persistent_notification import async_create
-from homeassistant.components.usb import has_unique_serial_number, usb_device_from_path
+from homeassistant.components.usb import (
+    get_serial_by_id,
+    has_unique_serial_number,
+    usb_device_from_path,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_ID,
@@ -181,14 +186,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-def _is_local_adapter(port: str) -> bool:
-    """Return whether a by-id path names a local USB adapter that is unique."""
-    if not port.startswith("/dev/serial/by-id/"):
-        return False
-    # Identical adapters without a unique serial number share a by-id path, so the
-    # path may name an adapter on the server's machine instead of this one
+def _local_adapter_path(port: str) -> str | None:
+    """Return the by-id path of the local USB adapter at a reported port."""
+    # A URL names no local device
+    if not port.startswith("/"):
+        return None
+    # Identical adapters without a unique serial number can't be told apart, so
+    # the port may name an adapter on the server's machine instead of this one
     device = usb_device_from_path(port)
-    return device is not None and has_unique_serial_number(device)
+    if device is None or not has_unique_serial_number(device):
+        return None
+    if port.startswith("/dev/serial/by-id/"):
+        return port
+    return get_serial_by_id(os.path.realpath(port))
 
 
 async def _async_store_serial_port(
@@ -196,15 +206,14 @@ async def _async_store_serial_port(
 ) -> None:
     """Store the serial port a server not managed by the app reports.
 
-    Only a by-id path of a local, unique USB adapter is stored: the server may run
-    on another machine, or see devices under other paths in a container. A stored
-    port is cleared when the server reports one that does not qualify.
+    The port is stored as its by-id path, and only when it is a local USB adapter
+    with a unique serial number: the server may run on another machine, or see
+    devices under other paths in a container. A stored port is cleared when the
+    server reports one that does not qualify.
     """
     if entry.data.get(CONF_USE_ADDON) or (port := driver.serial_port) is None:
         return
-    usb_path = (
-        port if await hass.async_add_executor_job(_is_local_adapter, port) else None
-    )
+    usb_path = await hass.async_add_executor_job(_local_adapter_path, port)
     if usb_path != entry.data.get(CONF_USB_PATH):
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_USB_PATH: usb_path}
