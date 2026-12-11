@@ -508,7 +508,9 @@ class CloudClient(Interface):
             return {"result": "not_supported"}
 
         self._hass.async_create_background_task(
-            get_supervisor_client(self._hass).host.reboot(), "cloud_reboot_host"
+            get_supervisor_client(self._hass).host.reboot(),
+            "cloud_reboot_host",
+            eager_start=False,
         )
         return {"result": "requested"}
 
@@ -516,7 +518,8 @@ class CloudClient(Interface):
     async def async_update_core(self, *, backup: bool) -> dict[str, Any]:
         """Refresh the available updates and update Core to the latest version.
 
-        A failed backup stops the update.
+        A failed backup stops the update. So does backup or restore work that
+        is in progress, because the update restarts Core.
 
         Core restarts during the update, so the outcome is returned before the
         update starts.
@@ -533,36 +536,66 @@ class CloudClient(Interface):
 
         response["version_latest"] = info.version_latest
 
-        if backup:
-            # Imported here like the hassio update helper does, to keep backup out
-            # of startup.
-            from homeassistant.components.backup import (  # noqa: PLC0415
-                async_get_manager as async_get_backup_manager,
-            )
+        # Imported here like the hassio update helper does, to keep backup out of
+        # startup.
+        from homeassistant.components.backup import (  # noqa: PLC0415
+            IdleEvent,
+            async_get_manager as async_get_backup_manager,
+        )
 
+        def backup_manager_busy() -> bool:
+            try:
+                backup_manager = async_get_backup_manager(self._hass)
+            except HomeAssistantError:
+                # Without the backup integration there is no backup to wait for
+                return False
+            return not isinstance(backup_manager.last_event, IdleEvent)
+
+        if backup_manager_busy():
+            return response | {"result": "busy"}
+
+        if backup:
             # pylint: disable-next=home-assistant-component-root-import
             from homeassistant.components.hassio.backup import backup_core_before_update  # noqa: PLC0415
 
+            backup_started = dt_util.utcnow()
             try:
                 await backup_core_before_update(self._hass)
             except HomeAssistantError as err:
                 return response | {"result": "backup_failed", "error": str(err)}
 
+            # The helper does not return the backup it created, so the newest
+            # backup counts only when it is from this request.
             backups, _ = await async_get_backup_manager(self._hass).async_get_backups()
             latest_backup = max(
                 backups.values(),
                 key=lambda backup: dt_util.parse_datetime(
                     backup.date, raise_on_error=True
                 ),
+                default=None,
             )
+            if (
+                latest_backup is None
+                or dt_util.parse_datetime(latest_backup.date, raise_on_error=True)
+                < backup_started
+            ):
+                return response | {
+                    "result": "backup_failed",
+                    "error": "The new backup was not found",
+                }
             response["backup"] = {
                 "backup_id": latest_backup.backup_id,
                 "name": latest_backup.name,
                 "stored_in_cloud": f"{DOMAIN}.{DOMAIN}" in latest_backup.agents,
             }
 
+            # Another backup can have started while the backups were listed.
+            if backup_manager_busy():
+                return response | {"result": "busy"}
+
         self._hass.async_create_background_task(
             update_core(self._hass, info.version_latest, False),
             "cloud_update_core",
+            eager_start=False,
         )
         return response | {"result": "updating"}

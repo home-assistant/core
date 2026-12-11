@@ -12,6 +12,7 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components import webhook
+from homeassistant.components.backup import IdleEvent
 from homeassistant.components.cloud import DOMAIN
 from homeassistant.components.cloud.client import (
     VALID_REPAIR_TRANSLATION_KEYS,
@@ -715,6 +716,20 @@ def mock_supervisor_client() -> Generator[AsyncMock]:
         yield supervisor_client
 
 
+@pytest.fixture
+def mock_backup_manager() -> Generator[Mock]:
+    """Mock an idle backup manager that has a backup from before the test."""
+    backup_manager = Mock(last_event=IdleEvent())
+    backup_manager.async_get_backups = AsyncMock(
+        return_value=({"old": Mock(date="2020-01-01T10:00:00+00:00")}, {})
+    )
+    with patch(
+        "homeassistant.components.backup.async_get_manager",
+        return_value=backup_manager,
+    ):
+        yield backup_manager
+
+
 @pytest.mark.parametrize(
     ("agents", "stored_in_cloud"),
     [({"hassio.local": Mock()}, False), ({"cloud.cloud": Mock()}, True)],
@@ -724,37 +739,23 @@ async def test_async_update_core(
     cloud: MagicMock,
     mock_cloud_setup: None,
     mock_supervisor_client: AsyncMock,
+    mock_backup_manager: Mock,
     agents: dict[str, Mock],
     stored_in_cloud: bool,
 ) -> None:
     """Test updating Core backs up, reports the outcome and starts the update."""
-    backup_manager = Mock()
-    backup_manager.async_get_backups = AsyncMock(
-        return_value=(
-            {
-                "old": Mock(date="2026-12-09T10:00:00+00:00"),
-                "new": Mock(
-                    backup_id="new",
-                    date="2026-12-10T10:00:00+00:00",
-                    agents=agents,
-                ),
-            },
-            {},
-        )
-    )
-    backup_manager.async_get_backups.return_value[0]["new"].name = "Automatic backup"
+    new_backup = Mock(backup_id="new", date="2099-01-01T10:00:00+00:00", agents=agents)
+    new_backup.name = "Automatic backup"
+    mock_backup_manager.async_get_backups.return_value[0]["new"] = new_backup
 
     with (
         patch(
             "homeassistant.components.hassio.backup.backup_core_before_update"
         ) as mock_backup,
-        patch(
-            "homeassistant.components.backup.async_get_manager",
-            return_value=backup_manager,
-        ),
         patch("homeassistant.components.cloud.client.update_core") as mock_update_core,
     ):
         response = await cloud.client.async_update_core(backup=True)
+        mock_update_core.assert_not_awaited()
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert response == {
@@ -772,6 +773,62 @@ async def test_async_update_core(
     mock_update_core.assert_awaited_once_with(hass, "2099.1.0", False)
 
 
+@pytest.mark.parametrize(
+    "backups", [{}, {"old": Mock(date="2020-01-01T10:00:00+00:00")}]
+)
+async def test_async_update_core_backup_not_found(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+    mock_backup_manager: Mock,
+    backups: dict[str, Mock],
+) -> None:
+    """Test updating Core does not update when the new backup is not listed."""
+    mock_backup_manager.async_get_backups.return_value = (backups, {})
+
+    with (
+        patch("homeassistant.components.hassio.backup.backup_core_before_update"),
+        patch("homeassistant.components.cloud.client.update_core") as mock_update_core,
+    ):
+        response = await cloud.client.async_update_core(backup=True)
+
+    assert response == {
+        "result": "backup_failed",
+        "version": HA_VERSION,
+        "version_latest": "2099.1.0",
+        "error": "The new backup was not found",
+    }
+    mock_update_core.assert_not_called()
+
+
+@pytest.mark.parametrize("backup", [True, False])
+async def test_async_update_core_backup_manager_busy(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+    mock_backup_manager: Mock,
+    backup: bool,
+) -> None:
+    """Test updating Core does not update during backup or restore work."""
+    mock_backup_manager.last_event = Mock()
+
+    with (
+        patch(
+            "homeassistant.components.hassio.backup.backup_core_before_update"
+        ) as mock_backup,
+        patch("homeassistant.components.cloud.client.update_core") as mock_update_core,
+    ):
+        response = await cloud.client.async_update_core(backup=backup)
+
+    assert response == {
+        "result": "busy",
+        "version": HA_VERSION,
+        "version_latest": "2099.1.0",
+    }
+    mock_backup.assert_not_called()
+    mock_update_core.assert_not_called()
+
+
 async def test_async_reboot_host(
     hass: HomeAssistant,
     cloud: MagicMock,
@@ -780,6 +837,7 @@ async def test_async_reboot_host(
 ) -> None:
     """Test rebooting the host reports the outcome and starts the reboot."""
     assert await cloud.client.async_reboot_host() == {"result": "requested"}
+    mock_supervisor_client.host.reboot.assert_not_awaited()
     await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_supervisor_client.host.reboot.assert_awaited_once_with()
