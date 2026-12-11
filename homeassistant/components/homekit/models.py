@@ -80,6 +80,15 @@ def loaded_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | 
     return entry.runtime_data
 
 
+def entry_is_paired(hass: HomeAssistant, entry_id: str) -> bool:
+    """Return if a loaded bridge or accessory is paired."""
+    return bool(
+        (entry_data := loaded_entry_data(hass, entry_id))
+        and (driver := entry_data.homekit.driver)
+        and driver.state.paired
+    )
+
+
 def running_entry_data(hass: HomeAssistant, entry_id: str) -> HomeKitEntryData | None:
     """Return the runtime data of a bridge or accessory that runs."""
     if (
