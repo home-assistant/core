@@ -10,6 +10,7 @@ from homeassistant.components.hunterdouglas_powerview.const import DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType
@@ -98,7 +99,9 @@ async def test_switch_action(
         for item in automation_json["scheduledEventData"]
         if item["id"] == schedule_id
     )
-    schedule["hour"] = 9
+    schedule_index = automation_json["scheduledEventData"].index(schedule)
+    schedule = {**schedule, "hour": 9}
+    automation_json["scheduledEventData"][schedule_index] = schedule
 
     with patch("aiopvapi.helpers.aiorequest.AioRequest.put") as mock_put:
         await hass.services.async_call(
@@ -110,6 +113,46 @@ async def test_switch_action(
     assert path.endswith(f"/scheduledevents/{schedule_id}")
     assert data["scheduledEvent"] == {**schedule, "enabled": after == STATE_ON}
     assert hass.states.get(entity_id).state == after
+
+
+@pytest.mark.usefixtures("mock_hunterdouglas_hub")
+@pytest.mark.parametrize("api_version", [1, 2])
+async def test_switch_action_missing_scene(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    api_version: int,
+    automation_json: JsonObjectType,
+) -> None:
+    """Test that a schedule reassigned to a missing scene is not written."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        SWITCH_DOMAIN, DOMAIN, f"{MOCK_SERIAL}_{38971}"
+    )
+    assert entity_id is not None
+    schedules = automation_json["scheduledEventData"]
+    index = next(index for index, item in enumerate(schedules) if item["id"] == 38971)
+    schedules[index] = {**schedules[index], "sceneId": 65000}
+
+    with (
+        patch("aiopvapi.helpers.aiorequest.AioRequest.put") as mock_put,
+        pytest.raises(
+            HomeAssistantError,
+            match="The scene for the PowerView schedule is no longer available",
+        ),
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+
+    mock_put.assert_not_called()
+    assert hass.states.get(entity_id).state == STATE_OFF
 
 
 @pytest.mark.usefixtures("mock_hunterdouglas_hub")
@@ -128,7 +171,7 @@ async def test_switch_refresh(
     await hass.async_block_till_done()
 
     entity_id = entity_registry.async_get_entity_id(
-        SWITCH_DOMAIN, DOMAIN, f"{MOCK_SERIAL}_38971"
+        SWITCH_DOMAIN, DOMAIN, f"{MOCK_SERIAL}_{38971}"
     )
     assert entity_id is not None
     state = hass.states.get(entity_id)
