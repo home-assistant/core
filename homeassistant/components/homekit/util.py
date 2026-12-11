@@ -901,6 +901,12 @@ async def async_import_new_bridges_from_yaml(
     reasons: set[str] = set()
     for index, conf in unmatched:
         if place_unknown or index in taken_places:
+            # The issue does not name the bridge
+            _LOGGER.warning(
+                "Could not import the bridge %s from YAML: its name and port both"
+                " changed",
+                conf.get(CONF_NAME, BRIDGE_NAME),
+            )
             reasons.add("ambiguous")
             continue
         imports.append({**conf, CONF_ENTRY_INDEX: index})
@@ -926,16 +932,15 @@ async def async_import_new_bridges_from_yaml(
             reasons.add("unknown")
         elif result["type"] is FlowResultType.CREATE_ENTRY:
             known.append(_yaml_key(conf))
-        elif result.get("reason") == "port_name_in_use":
-            reasons.add("port_name_in_use")
         else:
+            reason = result.get("reason")
             _LOGGER.warning(
                 "Could not import the bridge %s from YAML: %s",
                 conf.get(CONF_NAME, BRIDGE_NAME),
-                result.get("reason"),
+                reason,
             )
             # Only these reasons have an issue of their own
-            reasons.add("unknown")
+            reasons.add(reason if reason == "port_name_in_use" else "unknown")
     manager.async_add_imported_yaml(known)
     return reasons
 
