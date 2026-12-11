@@ -16,19 +16,14 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
     MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -90,10 +85,10 @@ async def test_volume_mute(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous"),
     ],
 )
 async def test_transport_commands(
@@ -108,7 +103,7 @@ async def test_transport_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_client.async_control.assert_awaited_once_with(command)
@@ -163,7 +158,9 @@ async def test_transport_features_are_independent(
         PLAYER_STATE, can_play=False, can_pause=True, can_stop=False
     )
     await setup_integration(hass, mock_config_entry)
-    features = hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(ENTITY_ID).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.PAUSE
     assert not features & MediaPlayerEntityFeature.PLAY
     assert not features & MediaPlayerEntityFeature.STOP

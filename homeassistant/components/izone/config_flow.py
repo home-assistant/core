@@ -13,7 +13,6 @@ import probatio
 
 from homeassistant import config_entries
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -34,6 +33,7 @@ from homeassistant.util.network import is_host_valid, is_ipv6_address
 
 from . import discovery as izone_discovery
 from .const import DOMAIN, VERIFY_FAILURE_KEYS
+from .coordinator import IZoneConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     _discovered_controller_uid: str | None = None
     _user_discovery_task: asyncio.Task[None] | None = None
     _user_discovery_failed: bool = False
-    _update_host_entry: ConfigEntry | None = None
+    _update_host_entry: IZoneConfigEntry | None = None
     _update_host: str | None = None
 
     @override
@@ -262,8 +262,11 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 DOMAIN, endpoint.uid
             )
             assert entry is not None
-            if entry.data[CONF_HOST] == host:
+            if (old_host := entry.data.get(CONF_HOST)) == host:
                 return self.async_abort(reason="already_configured")
+            if old_host is None:
+                # Entries upgraded from before 2026.11 may not have a host yet.
+                return await self._async_update_entry_host(entry, host)
             self._update_host_entry = entry
             self._update_host = host
             return await self.async_step_confirm_update_host()
@@ -297,6 +300,40 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 },
             )
         return await self._async_update_entry_host(entry, host)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the host of a configured controller."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        placeholders = {"controller_uid": str(entry.unique_id)}
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            endpoint, errors = await self._async_probe_host(host)
+            if endpoint is not None and endpoint.uid == entry.unique_id:
+                return await self._async_update_entry_host(
+                    entry, host, reason="reconfigure_successful"
+                )
+            if endpoint is not None:
+                found = await self._async_route_found(endpoint, host)
+                if found is _FoundController.CONFIGURED:
+                    other = self.hass.config_entries.async_entry_for_domain_unique_id(
+                        DOMAIN, endpoint.uid
+                    )
+                    assert other is not None
+                    if other.data.get(CONF_HOST) != host:
+                        return await self._async_update_entry_host(other, host)
+                errors = {"base": f"wrong_controller_{found}"}
+                placeholders |= {"host": host, "found_uid": endpoint.uid}
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_MANUAL_HOST_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
 
     @override
     async def async_step_homekit(
@@ -502,7 +539,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         return _FoundController.NEW
 
     async def _async_update_entry_host(
-        self, entry: ConfigEntry, host: str
+        self, entry: IZoneConfigEntry, host: str, *, reason: str = "host_updated"
     ) -> ConfigFlowResult:
         """Save *host* for a configured controller without reloading it.
 
@@ -520,7 +557,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         else:
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_abort(
-            reason="host_updated", description_placeholders={"title": entry.title}
+            reason=reason, description_placeholders={"title": entry.title}
         )
 
     async def _async_shelve_integration_discovery_flow(

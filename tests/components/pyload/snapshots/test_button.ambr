@@ -160,7 +160,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('pyload', 'XXXXXXXXXXXXXX')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'button',
     'entity_category': None,
     'entity_id': 'button.pyload_restart_pyload_core',

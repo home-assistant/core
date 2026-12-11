@@ -10,8 +10,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import (
@@ -109,7 +109,7 @@ async def test_state_progress_update(
     assert (
         hass.states.get(
             "update.theater_front_door_open_closed_sensor_firmware"
-        ).attributes[ATTR_IN_PROGRESS]
+        ).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
         is False
     )
 
@@ -125,7 +125,7 @@ async def test_state_progress_update(
     assert (
         hass.states.get(
             "update.theater_front_door_open_closed_sensor_firmware"
-        ).attributes[ATTR_IN_PROGRESS]
+        ).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
         is True
     )
 

@@ -10,15 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
@@ -67,7 +59,7 @@ async def test_switches_read_from_the_device(
 
 @pytest.mark.parametrize(
     ("service", "expected"),
-    [(SERVICE_TURN_ON, STATE_ON), (SERVICE_TURN_OFF, STATE_OFF)],
+    [(SwitchService.TURN_ON, STATE_ON), (SwitchService.TURN_OFF, STATE_OFF)],
 )
 async def test_toggling_writes_the_register(
     hass: HomeAssistant,
@@ -80,7 +72,7 @@ async def test_toggling_writes_the_register(
     await _setup(hass, aioclient_mock, mock_fronius_modbus)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: GRID_CHARGING}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: GRID_CHARGING}, blocking=True
     )
     await hass.async_block_till_done()
 
