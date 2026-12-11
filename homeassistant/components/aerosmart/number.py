@@ -44,6 +44,7 @@ NUMBER_DESCRIPTIONS: tuple[AerosmartNumberEntityDescription, ...] = (
         translation_key="heating_boost_temperature_increase",
         component="boost_functions_ventilation",
         attribute="sollwert_erhoehung_function_heizung_plus",
+        device_class=NumberDeviceClass.TEMPERATURE_DELTA,
         native_min_value=0.3,
         native_max_value=2.0,
         native_step=0.1,

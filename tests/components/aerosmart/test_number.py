@@ -9,7 +9,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.aerosmart.number import NUMBER_DESCRIPTIONS
-from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    NumberDeviceClass,
+    NumberService,
+)
 from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -129,6 +133,10 @@ async def test_boost_setting_entities_and_writes(
     assert heating_boost_duration.state == "60.0"
     assert heating_boost_temperature_increase is not None
     assert heating_boost_temperature_increase.state == "1.0"
+    assert (
+        heating_boost_temperature_increase.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == NumberDeviceClass.TEMPERATURE_DELTA
+    )
 
     for entity_id, value in (
         (PARTY_DURATION, 90),
