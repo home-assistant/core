@@ -221,6 +221,12 @@ async def test_endpoint_down_only_marks_that_endpoint_unavailable(
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get("binary_sensor.my_environment_status"))
     assert state.state != STATE_UNAVAILABLE
+    assert (
+        caplog.text.count(
+            "Endpoint my-edge-offline (ID: 42) is unavailable: status is down"
+        )
+        == 1
+    )
 
     mock_portainer_client.get_endpoints.return_value = [
         Endpoint.from_dict(endpoint) for endpoint in endpoints
@@ -233,6 +239,52 @@ async def test_endpoint_down_only_marks_that_endpoint_unavailable(
     assert state.state != STATE_UNAVAILABLE
     assert "Endpoint my-edge-offline (ID: 42) is available again" in caplog.text
     assert "does not generate unique IDs" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("endpoint_status", "docker_version_error"),
+    [
+        pytest.param(
+            EndpointStatus.UP, PortainerConnectionError("cannot connect"), id="error"
+        ),
+        pytest.param(EndpointStatus.DOWN, None, id="down"),
+    ],
+)
+async def test_setup_retry_when_all_endpoints_unavailable(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    endpoint_status: EndpointStatus,
+    docker_version_error: PortainerError | None,
+) -> None:
+    """Test setup is retried until an endpoint is available."""
+    endpoints = cast(
+        list[dict[str, Any]],
+        await async_load_json_array_fixture(hass, "endpoints.json", DOMAIN),
+    )
+    mock_portainer_client.get_endpoints.return_value = [
+        Endpoint.from_dict(endpoint | {"Status": endpoint_status})
+        for endpoint in endpoints
+    ]
+    mock_portainer_client.docker_version.side_effect = docker_version_error
+
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    mock_portainer_client.get_endpoints.return_value = [
+        Endpoint.from_dict(endpoint | {"Status": EndpointStatus.UP})
+        for endpoint in endpoints
+    ]
+    mock_portainer_client.docker_version.side_effect = None
+
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert (state := hass.states.get("binary_sensor.my_environment_status"))
+    assert state.state != STATE_UNAVAILABLE
 
 
 async def test_endpoint_auth_error_starts_reauth(

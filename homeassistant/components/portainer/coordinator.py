@@ -45,6 +45,7 @@ import homeassistant.helpers.device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
+    UpdateFailed,
     UpdateFailedUnreachable,
 )
 from homeassistant.util import dt as dt_util
@@ -315,6 +316,12 @@ class PortainerCoordinator(
                     endpoint.name,
                     endpoint.id,
                 )
+                if endpoint.id not in self._unavailable_endpoints:
+                    _LOGGER.info(
+                        "Endpoint %s (ID: %d) is unavailable: status is down",
+                        endpoint.name,
+                        endpoint.id,
+                    )
                 unavailable_endpoints.add(endpoint.id)
                 continue
 
@@ -477,7 +484,7 @@ class PortainerCoordinator(
                 raise
             except PortainerError as err:
                 if endpoint.id not in self._unavailable_endpoints:
-                    _LOGGER.warning(
+                    _LOGGER.info(
                         "Endpoint %s (ID: %d) is unavailable: %s",
                         endpoint.name,
                         endpoint.id,
@@ -493,6 +500,12 @@ class PortainerCoordinator(
                 endpoint_id,
             )
         self._unavailable_endpoints = unavailable_endpoints
+        # Retry the setup instead of loading without entities that keep polling
+        if unavailable_endpoints and not mapped_endpoints:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="endpoints_unavailable",
+            )
 
         self._last_endpoint_data = {
             endpoint_id: data
