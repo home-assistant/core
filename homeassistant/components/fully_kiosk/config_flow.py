@@ -4,7 +4,7 @@ import asyncio
 import json
 from typing import Any, override
 
-from aiohttp.client_exceptions import ClientConnectorError
+from aiohttp import ClientError
 from fullykiosk import FullyKiosk
 from fullykiosk.exceptions import FullyKioskError
 import probatio
@@ -42,7 +42,7 @@ async def _validate_input(hass: HomeAssistant, data: dict[str, Any]) -> Any:
         async with asyncio.timeout(15):
             device_info = await fully.getDeviceInfo()
     except (
-        ClientConnectorError,
+        ClientError,
         FullyKioskError,
         TimeoutError,
     ) as error:

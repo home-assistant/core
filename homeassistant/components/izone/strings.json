@@ -9,6 +9,7 @@
       "host_updated": "Updated the address of {title}.",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
       "other_controller": "A different iZone controller answered at the address this controller was discovered at.",
+      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "unpaired_bridge": "This iZone Smart Hub is not paired with an air conditioner.",
       "unreadable_reply": "A device answered at the controller's address, but not with iZone controller data."
     },
@@ -20,7 +21,10 @@
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
       "required": "Please enter a host.",
       "unpaired_bridge": "This iZone Smart Hub is not paired with an air conditioner.",
-      "unreadable_reply": "A device answered at this address, but not with iZone controller data. Check that the address belongs to the Smart Hub."
+      "unreadable_reply": "A device answered at this address, but not with iZone controller data. Check that the address belongs to the Smart Hub.",
+      "wrong_controller_configured": "The controller at {host} is {found_uid}, which is already set up. Enter the address of controller {controller_uid}.",
+      "wrong_controller_ignored": "The controller at {host} is {found_uid}, which you've ignored. Enter the address of controller {controller_uid}.",
+      "wrong_controller_new": "The controller at {host} is {found_uid}, which isn't set up yet. It now appears under discovered devices. Enter the address of controller {controller_uid}."
     },
     "flow_title": "{name}",
     "progress": {
@@ -41,6 +45,15 @@
           "host": "The IP address or hostname of your iZone Smart Hub."
         },
         "description": "Enter the IP address or hostname of your iZone controller."
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "[%key:component::izone::config::step::manual_host::data_description::host%]"
+        },
+        "description": "Enter the new IP address or hostname of iZone controller {controller_uid}."
       },
       "select_controller": {
         "data": {

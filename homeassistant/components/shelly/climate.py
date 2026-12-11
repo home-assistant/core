@@ -15,11 +15,12 @@ from homeassistant.components.climate import (
     ClimateEntityDescription,
     ClimateEntityFeature,
     ClimateExtraStoredData,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
     RestoreClimate,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -219,7 +220,9 @@ class RpcLinkedgoThermostatClimate(ShellyRpcAttributeEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        await self.coordinator.device.number_set(self._id, kwargs[ATTR_TEMPERATURE])
+        await self.coordinator.device.number_set(
+            self._id, kwargs[ClimateServiceArgument.TEMPERATURE]
+        )
 
     @override
     async def async_set_humidity(self, humidity: int) -> None:
@@ -582,7 +585,7 @@ class BlockSleepingClimate(CoordinatorEntity[ShellyBlockCoordinator], RestoreCli
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_temp = kwargs[ATTR_TEMPERATURE]
+        target_temp = kwargs[ClimateServiceArgument.TEMPERATURE]
 
         # Shelly TRV accepts target_t in Fahrenheit or Celsius, but you must
         # send the units that the device expects
@@ -795,7 +798,7 @@ class RpcClimate(ShellyRpcEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         await self.coordinator.device.climate_set_target_temperature(
-            self._id, kwargs[ATTR_TEMPERATURE]
+            self._id, kwargs[ClimateServiceArgument.TEMPERATURE]
         )
 
     @override
@@ -856,7 +859,7 @@ class RpcBluTrvClimate(ShellyRpcEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         await self.coordinator.device.blu_trv_set_target_temperature(
-            self._id, kwargs[ATTR_TEMPERATURE]
+            self._id, kwargs[ClimateServiceArgument.TEMPERATURE]
         )
 
     @override

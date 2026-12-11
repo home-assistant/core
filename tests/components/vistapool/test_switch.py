@@ -9,13 +9,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -112,8 +107,8 @@ async def test_switch_smart_mode_freeze_requires_has_smart(
 @pytest.mark.parametrize(
     ("service", "expected_value"),
     [
-        pytest.param(SERVICE_TURN_ON, 1, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, 0, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, 1, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, 0, id="turn_off"),
     ],
 )
 async def test_switch_set_value(
@@ -134,7 +129,7 @@ async def test_switch_set_value(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.my_pool_filtration"},
+        {TargetKey.ENTITY_ID: "switch.my_pool_filtration"},
         blocking=True,
     )
 

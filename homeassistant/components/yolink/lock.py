@@ -23,8 +23,7 @@ async def async_setup_entry(
     entities = [
         YoLinkLockEntity(config_entry, device_coordinator)
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type
-        in [ATTR_DEVICE_LOCK, ATTR_DEVICE_LOCK_V2]
+        if device_coordinator.device.type in [ATTR_DEVICE_LOCK, ATTR_DEVICE_LOCK_V2]
     ]
     async_add_entities(entities)
 
@@ -42,7 +41,7 @@ class YoLinkLockEntity(YoLinkEntity, LockEntity):
         """Init YoLink Lock."""
         super().__init__(config_entry, coordinator)
         # Legacy format, kept as migrating existing unique IDs is not worth the risk
-        self._attr_unique_id = f"{coordinator.device.device_id}_lock_state"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
+        self._attr_unique_id = f"{coordinator.device.id}_lock_state"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
 
     @callback
     @override
@@ -50,7 +49,7 @@ class YoLinkLockEntity(YoLinkEntity, LockEntity):
         """Update HA Entity State."""
         state_value = state.get("state")
         if state_value is not None:
-            if self.coordinator.device.device_type == ATTR_DEVICE_LOCK_V2:
+            if self.coordinator.device.type == ATTR_DEVICE_LOCK_V2:
                 self._attr_is_locked = (
                     state_value["lock"] == "locked" if state_value is not None else None
                 )
@@ -62,7 +61,7 @@ class YoLinkLockEntity(YoLinkEntity, LockEntity):
 
     async def call_lock_state_change(self, state: str) -> None:
         """Call setState api to change lock state."""
-        if self.coordinator.device.device_type == ATTR_DEVICE_LOCK_V2:
+        if self.coordinator.device.type == ATTR_DEVICE_LOCK_V2:
             await self.call_device(
                 ClientRequest("setState", {"state": {"lock": state}})
             )
@@ -75,9 +74,7 @@ class YoLinkLockEntity(YoLinkEntity, LockEntity):
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock device."""
         state_param = (
-            "locked"
-            if self.coordinator.device.device_type == ATTR_DEVICE_LOCK_V2
-            else "lock"
+            "locked" if self.coordinator.device.type == ATTR_DEVICE_LOCK_V2 else "lock"
         )
         await self.call_lock_state_change(state_param)
 
@@ -86,7 +83,7 @@ class YoLinkLockEntity(YoLinkEntity, LockEntity):
         """Unlock device."""
         state_param = (
             "unlocked"
-            if self.coordinator.device.device_type == ATTR_DEVICE_LOCK_V2
+            if self.coordinator.device.type == ATTR_DEVICE_LOCK_V2
             else "unlock"
         )
         await self.call_lock_state_change(state_param)

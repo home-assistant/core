@@ -30,10 +30,10 @@ async def test_lock_setup(
         # Act
         await init_integration(hass, mock_config_entry)
         # Assert
-        entry = entity_registry.async_get("lock.test_lock_room_1_test_lock")
+        entry = entity_registry.async_get("lock.test_lock")
         assert entry
         assert entry.unique_id == "hc2_111111.11"
-        assert entry.original_name == "Room 1 Test lock"
+        assert entry.original_name is None
 
 
 async def test_execute_lock_action(
@@ -54,7 +54,7 @@ async def test_execute_lock_action(
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.LOCK,
-            {TargetKey.ENTITY_ID: "lock.test_lock_room_1_test_lock"},
+            {TargetKey.ENTITY_ID: "lock.test_lock"},
             blocking=True,
         )
         # Assert
@@ -79,7 +79,7 @@ async def test_execute_unlock_action(
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: "lock.test_lock_room_1_test_lock"},
+            {TargetKey.ENTITY_ID: "lock.test_lock"},
             blocking=True,
         )
         # Assert

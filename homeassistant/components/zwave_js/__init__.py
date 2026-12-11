@@ -3,12 +3,20 @@
 import asyncio
 from collections import defaultdict
 import contextlib
+from ipaddress import ip_address
 import logging
+import os
 from typing import Any
 
+from aiohasupervisor import SupervisorError
 from awesomeversion import AwesomeVersion
+from yarl import URL
 from zwave_js_server.client import Client as ZwaveClient
-from zwave_js_server.const import CommandClass, RemoveNodeReason
+from zwave_js_server.const import (
+    MAX_SERVER_SCHEMA_VERSION,
+    CommandClass,
+    RemoveNodeReason,
+)
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
     InvalidServerVersion,
@@ -26,8 +34,19 @@ from zwave_js_server.model.notification import (
 )
 from zwave_js_server.model.value import Value, ValueNotification
 
-from homeassistant.components.hassio import AddonError, AddonManager, AddonState
+from homeassistant.components.hassio import (
+    AddonError,
+    AddonManager,
+    AddonState,
+    get_supervisor_client,
+    hostname_from_addon_slug,
+)
 from homeassistant.components.persistent_notification import async_create
+from homeassistant.components.usb import (
+    get_serial_by_id,
+    has_unique_serial_number,
+    usb_device_from_path,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_ID,
@@ -52,12 +71,14 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
     async_create_issue,
     async_delete_issue,
 )
 from homeassistant.helpers.typing import ConfigType, Undefined
+from homeassistant.util.network import is_loopback
 
 from .addon import get_addon_manager
 from .api import async_register_api
@@ -176,6 +197,70 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def _async_is_local_server(hass: HomeAssistant, url: str) -> bool:
+    """Return whether the server is known to run on this machine.
+
+    That is the case for a Supervisor app and for a loopback address.
+    """
+    if (host := URL(url).host) is None:
+        return False
+    if host == "localhost":
+        return True
+    with contextlib.suppress(ValueError):
+        return is_loopback(ip_address(host))
+    if not is_hassio(hass):
+        return False
+    apps = await get_supervisor_client(hass).addons.list()
+    return any(host == hostname_from_addon_slug(app.slug) for app in apps)
+
+
+def _local_adapter_path(port: str, local_server: bool) -> str | None:
+    """Return the by-id path of the local USB adapter at a reported port."""
+    # Identical adapters without a unique serial number can't be told apart, so
+    # the port may name an adapter on the server's machine instead of this one
+    device = usb_device_from_path(port)
+    if device is None or not has_unique_serial_number(device):
+        return None
+    if port.startswith("/dev/serial/by-id/"):
+        return port
+    # A device node names the same adapter only on the machine of the server
+    if not local_server:
+        return None
+    by_id = get_serial_by_id(os.path.realpath(port))
+    return by_id if by_id.startswith("/dev/serial/by-id/") else None
+
+
+async def _async_store_serial_port(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry, driver: Driver
+) -> None:
+    """Store the serial port a server not managed by the app reports.
+
+    The port is stored as its by-id path, and only when it is a local USB adapter
+    with a unique serial number: the server may run on another machine, or see
+    devices under other paths in a container. A device node is only trusted when
+    the server is known to run on this machine. A stored port is cleared when the
+    server reports one that does not qualify.
+    """
+    if entry.data.get(CONF_USE_ADDON) or (port := driver.serial_port) is None:
+        return
+    usb_path: str | None = None
+    # A URL names no local device
+    if port.startswith("/"):
+        local_server = False
+        if not port.startswith("/dev/serial/by-id/"):
+            try:
+                local_server = await _async_is_local_server(hass, entry.data[CONF_URL])
+            except SupervisorError:
+                return
+        usb_path = await hass.async_add_executor_job(
+            _local_adapter_path, port, local_server
+        )
+    if usb_path != entry.data.get(CONF_USB_PATH):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_USB_PATH: usb_path}
+        )
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Migrate old config entry."""
     if entry.version == 1 and entry.minor_version < 2:
@@ -206,29 +291,59 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
     )
 
     invalid_server_version_issue_id = f"invalid_server_version.{entry.entry_id}"
+    server_version_too_new_issue_id = f"server_version_too_new.{entry.entry_id}"
     # connect and throw error if connection failed
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT):
             await client.connect()
     except InvalidServerVersion as err:
-        if use_addon:
-            addon_manager = _get_addon_manager(hass)
-            addon_manager.async_schedule_update_addon(catch_error=True)
-        else:
+        if (
+            client.version is not None
+            and client.version.min_schema_version > MAX_SERVER_SCHEMA_VERSION
+        ):
+            # The server is too new for the client library. Updating the
+            # app can't help, so only Home Assistant can be updated.
+            translation_placeholders = {"server_version": err.server_version}
+            async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
             async_create_issue(
                 hass,
                 DOMAIN,
-                invalid_server_version_issue_id,
+                server_version_too_new_issue_id,
                 config_entry_id=entry.entry_id,
                 is_fixable=False,
                 severity=IssueSeverity.ERROR,
-                translation_key="invalid_server_version",
+                translation_key="server_version_too_new",
+                translation_placeholders=translation_placeholders,
             )
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="server_version_too_new",
+                translation_placeholders=translation_placeholders,
+            ) from err
+        async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
+        if use_addon:
+            addon_manager = _get_addon_manager(hass)
+            addon_manager.async_schedule_update_addon(catch_error=True)
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="addon_invalid_server_version",
+                translation_placeholders={"server_version": err.server_version},
+            ) from err
+        async_create_issue(
+            hass,
+            DOMAIN,
+            invalid_server_version_issue_id,
+            config_entry_id=entry.entry_id,
+            is_fixable=False,
+            severity=IssueSeverity.ERROR,
+            translation_key="invalid_server_version",
+        )
         raise ConfigEntryNotReady(f"Invalid server version: {err}") from err
     except (TimeoutError, BaseZwaveJSServerError) as err:
         raise ConfigEntryNotReady(f"Failed to connect: {err}") from err
 
     async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
+    async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
     LOGGER.debug("Connected to Zwave JS Server")
 
     # Set up websocket API
@@ -291,6 +406,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
     driver = client.driver
     # When the driver is ready we know it's set on the client.
     assert driver is not None
+
+    await _async_store_serial_port(hass, entry, driver)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -1318,11 +1435,31 @@ async def async_ensure_addon_running(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry
 ) -> None:
     """Ensure that Z-Wave JS add-on is installed and running."""
-    addon_manager = _get_addon_manager(hass)
+    addon_manager = get_addon_manager(hass)
     try:
         addon_info = await addon_manager.async_get_addon_info()
     except AddonError as err:
         raise ConfigEntryNotReady(err) from err
+
+    if addon_info.state is AddonState.UPDATING:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_update_in_progress",
+        )
+    if addon_info.state is AddonState.INSTALLING or (
+        # The store reports the app as not installed until the download is done.
+        addon_info.state is AddonState.NOT_INSTALLED
+        and addon_manager.task_in_progress()
+    ):
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_install_in_progress",
+        )
+    if addon_manager.task_in_progress():
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_task_in_progress",
+        )
 
     addon_has_lr = (
         addon_info.version and AwesomeVersion(addon_info.version) >= LR_ADDON_VERSION
@@ -1360,14 +1497,20 @@ async def async_ensure_addon_running(
             addon_config,
             catch_error=True,
         )
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_not_installed",
+        )
 
     if addon_state is AddonState.NOT_RUNNING:
         addon_manager.async_schedule_setup_addon(
             addon_config,
             catch_error=True,
         )
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_not_running",
+        )
 
     addon_options = addon_info.options
     addon_device = addon_options.get(CONF_ADDON_DEVICE)
@@ -1417,8 +1560,11 @@ async def async_ensure_addon_running(
 
 @callback
 def _get_addon_manager(hass: HomeAssistant) -> AddonManager:
-    """Ensure that Z-Wave JS add-on is updated and running."""
+    """Return the add-on manager if no add-on task is in progress."""
     addon_manager: AddonManager = get_addon_manager(hass)
     if addon_manager.task_in_progress():
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_task_in_progress",
+        )
     return addon_manager
