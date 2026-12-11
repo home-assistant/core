@@ -20,6 +20,7 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PORT,
     CONF_SSL,
+    DEVICE_DEFAULT_NAME,
     EVENT_HOMEASSISTANT_START,
     EVENT_HOMEASSISTANT_STOP,
 )
@@ -206,9 +207,11 @@ class EmbyDevice(MediaPlayerEntity):
 
     @property
     @override
-    def name(self):
+    def name(self) -> str:
         """Return the name of the device."""
-        return f"Emby {self.device.name}"
+        if device_name := self.device.name:
+            return f"Emby {device_name}"
+        return DEVICE_DEFAULT_NAME
 
     @property
     @override
