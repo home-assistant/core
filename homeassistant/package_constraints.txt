@@ -43,7 +43,7 @@ hassil==3.13.1
 home-assistant-bluetooth==2.0.0
 home-assistant-frontend==20261125.5
 home-assistant-intents==2026.12.1
-httpx2==2.17.0
+httpx2==2.18.0
 ifaddr==0.2.0
 Jinja2==3.1.6
 lru-dict==1.4.1
