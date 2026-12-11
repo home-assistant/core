@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import Unpack
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
-from anthropic import APIConnectionError, AsyncStream, RateLimitError
+from anthropic import (
+    APIConnectionError,
+    AsyncStream,
+    InternalServerError,
+    RateLimitError,
+)
 from anthropic.pagination import AsyncPage
 from anthropic.types import (
     CacheCreation,
@@ -63,6 +68,7 @@ from homeassistant.components.anthropic.const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_PROMPT_CACHING,
     CONF_RECOMMENDED,
     CONF_THINKING_BUDGET,
@@ -1770,10 +1776,11 @@ async def test_missing_capabilities_preserve_saved_options(
     """Omit unavailable capabilities from requests without erasing saved settings."""
     subentry = next(iter(mock_config_entry.subentries.values()))
     subentry_data = {
-        CONF_CHAT_MODEL: "claude-sonnet-4-6",
+        CONF_CHAT_MODEL: "claude-opus-5-5",
         CONF_EFFORT: "medium",
         CONF_THINKING_TYPE: "enabled",
         CONF_THINKING_BUDGET: 1500,
+        CONF_FAST_MODE: True,
     }
     hass.config_entries.async_update_subentry(
         mock_config_entry, subentry, data=subentry_data
@@ -1793,7 +1800,128 @@ async def test_missing_capabilities_preserve_saved_options(
     request = mock_create_stream.call_args.kwargs
     assert "thinking" not in request
     assert "output_config" not in request
+    assert request["speed"] == "fast"
     assert mock_config_entry.subentries[subentry.subentry_id].data == subentry_data
+
+
+@pytest.mark.parametrize(
+    ("subentry_data", "expected_speed"),
+    [
+        pytest.param(
+            {CONF_CHAT_MODEL: "claude-opus-5-5", CONF_FAST_MODE: True},
+            "fast",
+            id="enabled",
+        ),
+        pytest.param(
+            {CONF_CHAT_MODEL: "claude-opus-5-5", CONF_FAST_MODE: False},
+            None,
+            id="disabled",
+        ),
+        pytest.param({CONF_CHAT_MODEL: "claude-opus-5-5"}, None, id="unset"),
+        pytest.param(
+            {CONF_CHAT_MODEL: "claude-sonnet-5-5", CONF_FAST_MODE: True},
+            None,
+            id="unsupported_model",
+        ),
+        pytest.param(
+            {CONF_CHAT_MODEL: "claude-opus-5", CONF_FAST_MODE: True},
+            None,
+            id="research_preview_model",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_fast_mode_request(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+    subentry_data: dict[str, str | bool],
+    expected_speed: str | None,
+) -> None:
+    """Send the fast speed only when enabled on a supported model."""
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, data=subentry_data
+    )
+    await hass.async_block_till_done()
+    mock_create_stream.return_value = [create_content_block(0, ["Hello"])]
+
+    result = await conversation.async_converse(
+        hass, "hello", None, Context(), agent_id=ENTITY_ID
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert mock_create_stream.call_args.kwargs.get("speed") == expected_speed
+    assert mock_config_entry.subentries[subentry.subentry_id].data == subentry_data
+
+
+@pytest.mark.parametrize(
+    ("errors", "expected_response_type", "expected_speeds"),
+    [
+        pytest.param(
+            [(RateLimitError, 429)],
+            intent.IntentResponseType.ACTION_DONE,
+            ["fast", None],
+            id="fast_rate_limited",
+        ),
+        pytest.param(
+            [(RateLimitError, 429), (RateLimitError, 429)],
+            intent.IntentResponseType.ERROR,
+            ["fast", None],
+            id="standard_rate_limited",
+        ),
+        pytest.param(
+            [(InternalServerError, 500)],
+            intent.IntentResponseType.ERROR,
+            ["fast"],
+            id="other_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_fast_mode_rate_limit_fallback(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+    errors: list[tuple[type[RateLimitError | InternalServerError], int]],
+    expected_response_type: intent.IntentResponseType,
+    expected_speeds: list[str | None],
+) -> None:
+    """Retry at standard speed only when fast mode is rate limited."""
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        next(iter(mock_config_entry.subentries.values())),
+        data={CONF_CHAT_MODEL: "claude-opus-5-5", CONF_FAST_MODE: True},
+    )
+    await hass.async_block_till_done()
+    pending_errors = [
+        error(
+            message=None,
+            response=Response(
+                status_code=status_code, request=Request(method="POST", url=URL())
+            ),
+            body=None,
+        )
+        for error, status_code in errors
+    ]
+    create_stream = mock_create_stream.side_effect
+
+    def create(**kwargs: Unpack[MessageCreateParamsStreaming]) -> MagicMock:
+        if pending_errors:
+            raise pending_errors.pop(0)
+        return create_stream(**kwargs)
+
+    mock_create_stream.side_effect = create
+    mock_create_stream.return_value = [create_content_block(0, ["Hello"])]
+
+    result = await conversation.async_converse(
+        hass, "hello", None, Context(), agent_id=ENTITY_ID
+    )
+
+    assert result.response.response_type is expected_response_type
+    assert [
+        call.kwargs.get("speed") for call in mock_create_stream.call_args_list
+    ] == expected_speeds
 
 
 async def test_unsupported_server_tools_preserve_saved_options(

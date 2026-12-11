@@ -6,6 +6,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -58,6 +59,50 @@ async def test_sensors(
 
     entity_id = f"{Platform.SENSOR}.{TEST_NVR_NAME}_sd_0_storage"
     assert hass.states.get(entity_id).state == "95"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sub_channel_sensors(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+) -> None:
+    """Test PTZ position sensor entities on a sub channel."""
+
+    def mock_supported(ch, capability, sub_channel=None):
+        if capability in {"ptz_pan_position", "ptz_tilt_position"}:
+            return sub_channel == 1
+        return sub_channel is None
+
+    reolink_host.sub_channels.return_value = {None, 0, 1}
+    reolink_host.supported = mock_supported
+    reolink_host.ptz_pan_position.side_effect = lambda ch, sub=None: (
+        1200 if sub == 1 else None
+    )
+    reolink_host.ptz_tilt_position.side_effect = lambda ch, sub=None: (
+        300 if sub == 1 else None
+    )
+
+    with patch("homeassistant.components.reolink.PLATFORMS", [Platform.SENSOR]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    position_ids = [
+        eid for eid in hass.states.async_entity_ids(SENSOR_DOMAIN) if "_position" in eid
+    ]
+    assert sorted(position_ids) == [
+        f"{Platform.SENSOR}.{TEST_CAM_NAME}_ptz_pan_position",
+        f"{Platform.SENSOR}.{TEST_CAM_NAME}_ptz_tilt_position",
+    ]
+    assert (
+        hass.states.get(f"{Platform.SENSOR}.{TEST_CAM_NAME}_ptz_pan_position").state
+        == "1200"
+    )
+    assert (
+        hass.states.get(f"{Platform.SENSOR}.{TEST_CAM_NAME}_ptz_tilt_position").state
+        == "300"
+    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
