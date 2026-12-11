@@ -1,12 +1,15 @@
 """Tests for Fritz!Tools."""
 
 from copy import deepcopy
+from datetime import timedelta
 import re
 from unittest.mock import patch
 from xml.etree.ElementTree import ParseError
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from requests.exceptions import ReadTimeout
 
 from homeassistant import core
 from homeassistant.components.device_tracker import (
@@ -17,7 +20,7 @@ from homeassistant.components.fritz.const import (
     DEFAULT_SSL,
     DOMAIN,
     FRITZ_AUTH_EXCEPTIONS,
-    FRITZ_EXCEPTIONS,
+    FRITZ_SETUP_EXCEPTIONS,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
@@ -115,7 +118,7 @@ async def test_setup_auth_fail(hass: HomeAssistant, error) -> None:
 
 @pytest.mark.parametrize(
     "error",
-    FRITZ_EXCEPTIONS,
+    [*FRITZ_SETUP_EXCEPTIONS, ReadTimeout],
 )
 async def test_setup_fail(hass: HomeAssistant, error) -> None:
     """Test starting a flow by user with an already configured device."""
@@ -133,6 +136,32 @@ async def test_setup_fail(hass: HomeAssistant, error) -> None:
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert entry.state.recoverable is True
     assert entry.error_reason_translation_key == "error_connecting"
+
+
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_setup_retry_after_upnp_check_timeout(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test setup is retried and recovers when the UPnP check times out."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.fritz.coordinator.AvmWrapper.async_get_upnp_configuration",
+        side_effect=ReadTimeout("Read timed out. (read timeout=60.0)"),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "error_connecting"
+
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
 
 
 async def test_setup_fail_parse_error(hass: HomeAssistant, fc_class_mock) -> None:

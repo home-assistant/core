@@ -18,7 +18,7 @@ from .const import (
     DEFAULT_SSL,
     DOMAIN,
     FRITZ_AUTH_EXCEPTIONS,
-    FRITZ_EXCEPTIONS,
+    FRITZ_SETUP_EXCEPTIONS,
     LOGGER,
     PLATFORMS,
 )
@@ -61,18 +61,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzConfigEntry) -> Non
 
     try:
         await avm_wrapper.async_setup(entry.options)
+        upnp_disabled = "X_AVM-DE_UPnP1" in avm_wrapper.connection.services and (
+            not (await avm_wrapper.async_get_upnp_configuration()).get("NewEnable")
+        )
     except FRITZ_AUTH_EXCEPTIONS as ex:
         raise ConfigEntryAuthFailed from ex
-    except FRITZ_EXCEPTIONS as ex:
+    except FRITZ_SETUP_EXCEPTIONS as ex:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="error_connecting",
             translation_placeholders={"error": str(ex)},
         ) from ex
 
-    if "X_AVM-DE_UPnP1" in avm_wrapper.connection.services and not (
-        await avm_wrapper.async_get_upnp_configuration()
-    ).get("NewEnable"):
+    if upnp_disabled:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="error_upnp_disabled",
