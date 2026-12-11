@@ -3,11 +3,14 @@
 import asyncio
 from collections import defaultdict
 import contextlib
+from ipaddress import ip_address
 import logging
 import os
 from typing import Any
 
+from aiohasupervisor import SupervisorError
 from awesomeversion import AwesomeVersion
+from yarl import URL
 from zwave_js_server.client import Client as ZwaveClient
 from zwave_js_server.const import (
     MAX_SERVER_SCHEMA_VERSION,
@@ -31,7 +34,13 @@ from zwave_js_server.model.notification import (
 )
 from zwave_js_server.model.value import Value, ValueNotification
 
-from homeassistant.components.hassio import AddonError, AddonManager, AddonState
+from homeassistant.components.hassio import (
+    AddonError,
+    AddonManager,
+    AddonState,
+    get_supervisor_client,
+    hostname_from_addon_slug,
+)
 from homeassistant.components.persistent_notification import async_create
 from homeassistant.components.usb import (
     get_serial_by_id,
@@ -62,12 +71,14 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
     async_create_issue,
     async_delete_issue,
 )
 from homeassistant.helpers.typing import ConfigType, Undefined
+from homeassistant.util.network import is_loopback
 
 from .addon import get_addon_manager
 from .api import async_register_api
@@ -186,11 +197,25 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-def _local_adapter_path(port: str) -> str | None:
+async def _async_is_local_server(hass: HomeAssistant, url: str) -> bool:
+    """Return whether the server is known to run on this machine.
+
+    That is the case for a Supervisor app and for a loopback address.
+    """
+    if (host := URL(url).host) is None:
+        return False
+    if host == "localhost":
+        return True
+    with contextlib.suppress(ValueError):
+        return is_loopback(ip_address(host))
+    if not is_hassio(hass):
+        return False
+    apps = await get_supervisor_client(hass).addons.list()
+    return any(host == hostname_from_addon_slug(app.slug) for app in apps)
+
+
+def _local_adapter_path(port: str, local_server: bool) -> str | None:
     """Return the by-id path of the local USB adapter at a reported port."""
-    # A URL names no local device
-    if not port.startswith("/"):
-        return None
     # Identical adapters without a unique serial number can't be told apart, so
     # the port may name an adapter on the server's machine instead of this one
     device = usb_device_from_path(port)
@@ -198,6 +223,9 @@ def _local_adapter_path(port: str) -> str | None:
         return None
     if port.startswith("/dev/serial/by-id/"):
         return port
+    # A device node names the same adapter only on the machine of the server
+    if not local_server:
+        return None
     return get_serial_by_id(os.path.realpath(port))
 
 
@@ -208,12 +236,24 @@ async def _async_store_serial_port(
 
     The port is stored as its by-id path, and only when it is a local USB adapter
     with a unique serial number: the server may run on another machine, or see
-    devices under other paths in a container. A stored port is cleared when the
+    devices under other paths in a container. A device node is only trusted when
+    the server is known to run on this machine. A stored port is cleared when the
     server reports one that does not qualify.
     """
     if entry.data.get(CONF_USE_ADDON) or (port := driver.serial_port) is None:
         return
-    usb_path = await hass.async_add_executor_job(_local_adapter_path, port)
+    usb_path: str | None = None
+    # A URL names no local device
+    if port.startswith("/"):
+        local_server = False
+        if not port.startswith("/dev/serial/by-id/"):
+            try:
+                local_server = await _async_is_local_server(hass, entry.data[CONF_URL])
+            except SupervisorError:
+                return
+        usb_path = await hass.async_add_executor_job(
+            _local_adapter_path, port, local_server
+        )
     if usb_path != entry.data.get(CONF_USB_PATH):
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_USB_PATH: usb_path}
