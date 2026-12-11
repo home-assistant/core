@@ -645,3 +645,40 @@ async def test_option_conflict_repair_without_a_removed_bridge(
     assert manager.entity_config_for(entries[1].entry_id)["light.kitchen"] == {
         CONF_NAME: "Kitchen"
     }
+
+
+async def test_option_conflict_repair_with_one_bridge_left(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the repair ends when all but one of its bridges were removed meanwhile."""
+    hass.states.async_set("light.kitchen", "on")
+    entries = [
+        MockConfigEntry(
+            domain=DOMAIN,
+            title=name,
+            data={CONF_NAME: name, CONF_PORT: port},
+            options={
+                CONF_FILTER: {CONF_INCLUDE_ENTITIES: ["light.kitchen"]},
+                CONF_ENTITY_CONFIG: {"light.kitchen": {CONF_NAME: lamp}},
+            },
+        )
+        for name, port, lamp in (
+            ("First", 21063, "Lamp"),
+            ("Second", 21064, "Kitchen"),
+        )
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, "option_conflict_light.kitchen")
+
+    await hass.config_entries.async_remove(entries[1].entry_id)
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"entry_id": entries[0].entry_id}
+    )
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "resolved"
