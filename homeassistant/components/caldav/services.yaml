@@ -1,0 +1,17 @@
+get_free_busy:
+  target:
+    entity:
+      domain: calendar
+      integration: caldav
+  fields:
+    start_date_time:
+      example: "2026-01-05 08:00:00"
+      selector:
+        datetime:
+    end_date_time:
+      example: "2026-01-05 18:00:00"
+      selector:
+        datetime:
+    duration:
+      selector:
+        duration:
