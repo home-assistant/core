@@ -88,7 +88,7 @@ async def test_default_setup(
     telegram.add(
         CURRENT_ELECTRICITY_USAGE,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal("0.0"), "unit": UnitOfPower.WATT}],
         ),
         "CURRENT_ELECTRICITY_USAGE",
@@ -538,7 +538,7 @@ async def test_luxembourg_meter(
     telegram.add(
         ELECTRICITY_IMPORTED_TOTAL,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal("123.456"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
         ),
         "ELECTRICITY_IMPORTED_TOTAL",
@@ -2053,7 +2053,7 @@ def test_eso_lt_sensor_mappings() -> None:
     telegram.add(
         INSTANTANEOUS_VOLTAGE_L1,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal("243.0"), "unit": "V"}],
         ),
         "INSTANTANEOUS_VOLTAGE_L1",
@@ -2061,7 +2061,7 @@ def test_eso_lt_sensor_mappings() -> None:
     telegram.add(
         INSTANTANEOUS_CURRENT_L1,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal(1), "unit": "A"}],
         ),
         "INSTANTANEOUS_CURRENT_L1",
@@ -2069,25 +2069,25 @@ def test_eso_lt_sensor_mappings() -> None:
     telegram.add(
         ELECTRICITY_DELIVERED_TARIFF_4,
         CosemObject(
-            (0, 0),
+            (1, 0),
             [{"value": Decimal(0), "unit": "kWh"}],
         ),
         "ELECTRICITY_DELIVERED_TARIFF_4",
     )
 
-    descriptions = {description.obis_reference: description for description in SENSORS}
-    for obis_reference in (
-        ELECTRICITY_IMPORTED_TOTAL,
-        CURRENT_ELECTRICITY_USAGE,
-        INSTANTANEOUS_VOLTAGE_L1,
-        INSTANTANEOUS_CURRENT_L1,
-        ELECTRICITY_DELIVERED_TARIFF_4,
+    descriptions = {description.key: description for description in SENSORS}
+    for obis_name in (
+        "ELECTRICITY_IMPORTED_TOTAL",
+        "CURRENT_ELECTRICITY_USAGE",
+        "INSTANTANEOUS_VOLTAGE_L1",
+        "INSTANTANEOUS_CURRENT_L1",
+        "ELECTRICITY_DELIVERED_TARIFF_4",
     ):
-        description = descriptions[obis_reference]
+        description = descriptions[obis_name]
         assert is_supported_description(telegram, description, "5ESOLT")
         assert (
             device_class_and_uom(telegram, description)[1]
-            == getattr(telegram, obis_reference).unit
+            == getattr(telegram, obis_name).unit
         )
 
 
@@ -2104,7 +2104,8 @@ def test_parse_eso_lt_telegram() -> None:
         "1-0:31.7.0(001*A)\r\n"
         "0-0:96.1.1(53414731303030303030303030303031)\r\n"
     )
-    telegram_text += f"!{TelegramParser.crc16(telegram_text):04X}\r\n"
+    telegram_text += "!\r\n"
+    telegram_text = telegram_text[:-3] + f"{TelegramParser.crc16(telegram_text):04X}\r\n"
 
     telegram = TelegramParser(telegram_specifications.V5_ESO_LT).parse(
         telegram_text, throw_ex=True
