@@ -63,6 +63,7 @@ class SupportedPlatforms(Enum):
     SENSOR = "sensor"
     SWITCH = "switch"
     WEATHER = "weather"
+    LOCK = "lock"
 
 
 # Map KNX controller modes to HA modes. This list might not be complete.

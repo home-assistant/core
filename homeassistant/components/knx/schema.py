@@ -765,6 +765,26 @@ class SwitchSchema(KNXPlatformSchema):
     )
 
 
+class LockSchema(KNXPlatformSchema):
+    """Voluptuous schema for KNX locks."""
+
+    PLATFORM_NAME = SupportedPlatforms.LOCK.value
+
+    CONF_INVERT = CONF_INVERT
+    CONF_STATE_ADDRESS = CONF_STATE_ADDRESS
+
+    DEFAULT_NAME = "KNX Lock"
+    ENTITY_SCHEMA = vol.Schema(
+        {
+            vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+            vol.Optional(CONF_INVERT, default=False): cv.boolean,
+            vol.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+            vol.Required(KNX_ADDRESS): ga_list_validator,
+            vol.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+        }
+    )
+
+
 class WeatherSchema(KNXPlatformSchema):
     """Voluptuous schema for KNX weather station."""
 

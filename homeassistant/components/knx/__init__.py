@@ -54,6 +54,7 @@ from .schema import (
     SelectSchema,
     SensorSchema,
     SwitchSchema,
+    LockSchema,
     WeatherSchema,
     ga_validator,
     sensor_type_validator,
@@ -100,6 +101,7 @@ CONFIG_SCHEMA = vol.Schema(
                     **SelectSchema.platform_node(),
                     **SensorSchema.platform_node(),
                     **SwitchSchema.platform_node(),
+                    **LockSchema.platform_node(),
                     **WeatherSchema.platform_node(),
                 }
             ),
