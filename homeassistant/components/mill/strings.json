@@ -28,6 +28,16 @@
     }
   },
   "entity": {
+    "select": {
+      "lock_mode": {
+        "name": "Lock mode",
+        "state": {
+          "child_lock": "Child lock",
+          "commercial_lock": "Commercial lock",
+          "no_lock": "No lock"
+        }
+      }
+    },
     "sensor": {
       "control_signal": {
         "name": "Control signal"
@@ -50,22 +60,17 @@
       "year_consumption": {
         "name": "Year consumption"
       }
-    },
-    "switch": {
-      "child_lock": {
-        "name": "Child lock"
-      },
-      "commercial_lock": {
-        "name": "Commercial lock"
-      }
     }
   },
   "exceptions": {
     "lock_not_confirmed": {
-      "message": "The heater did not confirm the requested lock state."
+      "message": "The device did not confirm the selected lock mode."
+    },
+    "read_lock_failed": {
+      "message": "Could not determine the active lock mode."
     },
     "set_lock_failed": {
-      "message": "Could not change the heater lock."
+      "message": "Could not change the lock mode."
     }
   },
   "services": {

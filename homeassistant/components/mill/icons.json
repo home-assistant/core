@@ -1,16 +1,10 @@
 {
   "entity": {
-    "switch": {
-      "child_lock": {
+    "select": {
+      "lock_mode": {
         "default": "mdi:lock",
         "state": {
-          "off": "mdi:lock-open"
-        }
-      },
-      "commercial_lock": {
-        "default": "mdi:lock",
-        "state": {
-          "off": "mdi:lock-open"
+          "no_lock": "mdi:lock-open"
         }
       }
     }
