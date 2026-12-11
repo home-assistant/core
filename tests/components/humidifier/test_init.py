@@ -1,19 +1,25 @@
 """The tests for the humidifier component."""
 
+from enum import Enum
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     MockEntity,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     setup_test_component_platform,
 )
 
+from homeassistant.components import humidifier as humidifier_module
 from homeassistant.components.humidifier import (
     DOMAIN,
     MODE_ECO,
     MODE_NORMAL,
     HumidifierEntity,
+    HumidifierEntityCapabilityAttribute,
     HumidifierEntityFeature,
     HumidifierEntityStateAttribute,
     HumidifierService,
@@ -119,3 +125,107 @@ async def test_humidity_validation(
             },
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(HumidifierEntityStateAttribute.ACTION, "ATTR_", id="ATTR_ACTION"),
+        pytest.param(
+            HumidifierEntityCapabilityAttribute.AVAILABLE_MODES,
+            "ATTR_",
+            id="ATTR_AVAILABLE_MODES",
+        ),
+        pytest.param(
+            HumidifierEntityStateAttribute.CURRENT_HUMIDITY,
+            "ATTR_",
+            id="ATTR_CURRENT_HUMIDITY",
+        ),
+        pytest.param(
+            HumidifierEntityCapabilityAttribute.MAX_HUMIDITY,
+            "ATTR_",
+            id="ATTR_MAX_HUMIDITY",
+        ),
+        pytest.param(
+            HumidifierEntityCapabilityAttribute.MIN_HUMIDITY,
+            "ATTR_",
+            id="ATTR_MIN_HUMIDITY",
+        ),
+        pytest.param(
+            HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP,
+            "ATTR_",
+            id="ATTR_TARGET_HUMIDITY_STEP",
+        ),
+        pytest.param(
+            HumidifierService.SET_HUMIDITY, "SERVICE_", id="SERVICE_SET_HUMIDITY"
+        ),
+        pytest.param(HumidifierService.SET_MODE, "SERVICE_", id="SERVICE_SET_MODE"),
+    ],
+)
+@pytest.mark.parametrize("module", [humidifier_module, humidifier_module.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: Enum,
+    constant_prefix: str,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(HumidifierService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
+        pytest.param(HumidifierService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(HumidifierService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture, replacement: Enum, constant_prefix: str
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, humidifier_module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            humidifier_module,
+            "ATTR_HUMIDITY",
+            "HumidifierEntityStateAttribute.HUMIDITY or HumidifierServiceArgument.HUMIDITY",
+            HumidifierEntityStateAttribute.HUMIDITY,
+            id="humidifier-ATTR_HUMIDITY",
+        ),
+        pytest.param(
+            humidifier_module.const,
+            "ATTR_HUMIDITY",
+            "HumidifierEntityStateAttribute.HUMIDITY or HumidifierServiceArgument.HUMIDITY",
+            HumidifierEntityStateAttribute.HUMIDITY,
+            id="humidifier.const-ATTR_HUMIDITY",
+        ),
+        pytest.param(
+            humidifier_module,
+            "ATTR_MODE",
+            "HumidifierServiceArgument.MODE or HumidifierEntityStateAttribute.MODE",
+            HumidifierServiceArgument.MODE,
+            id="humidifier-ATTR_MODE",
+        ),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: Enum,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )

@@ -77,6 +77,7 @@ from .const import (
 )
 from .repairs import async_create_issue_unsupported_firmware
 from .utils import (
+    async_get_stale_rpc_ircode_entries,
     async_manage_coiot_issues_task,
     get_block_device_sleep_period,
     get_device_entry_gen,
@@ -845,11 +846,20 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             self.connected = True
             try:
                 await self._async_run_connected_events()
-            except DeviceConnectionError as err:
+            except (DeviceConnectionError, RpcCallError) as err:
                 LOGGER.error(
                     "Error running connected events for device %s: %s", self.name, err
                 )
                 self.last_update_success = False
+        if (
+            not self.sleep_period
+            and self.device.firmware_supported
+            and self.config_entry.state is ConfigEntryState.LOADED
+            and async_get_stale_rpc_ircode_entries(
+                self.hass, self.config_entry.entry_id, self.mac, self.device.status
+            )
+        ):
+            self._async_schedule_reload()
 
     async def _async_run_connected_events(self) -> None:
         """Run connected events.
@@ -978,7 +988,15 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
                 if not self.sleep_period and is_rpc_ble_scanner_supported(
                     self.config_entry
                 ):
-                    await async_stop_scanner(self.device)
+                    try:
+                        await async_stop_scanner(self.device)
+                    except RpcCallError as err:
+                        # The device rejects calls while it is rebooting
+                        LOGGER.debug(
+                            "Error stopping BLE scanner for device %s: %s",
+                            self.name,
+                            err,
+                        )
                 await super().shutdown()
             except InvalidAuthError:
                 self.config_entry.async_start_reauth(self.hass)

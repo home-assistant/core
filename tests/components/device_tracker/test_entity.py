@@ -16,24 +16,22 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.device_tracker import (
-    ATTR_HOST_NAME,
-    ATTR_IN_ZONES,
-    ATTR_IP,
-    ATTR_MAC,
-    ATTR_SOURCE_TYPE,
-    ATTR_TRACKING_TYPE,
     CONF_ASSOCIATED_ZONE,
     CONNECTED_DEVICE_REGISTERED,
     DOMAIN,
     BaseScannerEntity,
     BaseTrackerEntity,
     ConnectedDeviceData,
+    DeviceTrackerEntityCapabilityAttribute,
+    DeviceTrackerEntityStateAttribute,
     ScannerEntity,
+    ScannerEntityStateAttribute,
     SourceType,
     TrackerEntity,
+    TrackerEntityStateAttribute,
     TrackingType,
 )
-from homeassistant.components.zone import ATTR_PASSIVE, ATTR_RADIUS
+from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
@@ -42,14 +40,11 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     ATTR_BATTERY_LEVEL,
-    ATTR_FRIENDLY_NAME,
-    ATTR_GPS_ACCURACY,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -521,13 +516,13 @@ async def test_load_unload_entry_tracker(
 def test_tracking_type_capability_attribute() -> None:
     """Test the tracking_type capability attribute set by each base class."""
     assert MockTrackerEntity().capability_attributes == {
-        ATTR_TRACKING_TYPE: TrackingType.POSITION
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.POSITION
     }
     assert MockBaseScannerEntity().capability_attributes == {
-        ATTR_TRACKING_TYPE: TrackingType.CONNECTION
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.CONNECTION
     }
     assert MockScannerEntity().capability_attributes == {
-        ATTR_TRACKING_TYPE: TrackingType.CONNECTION
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.CONNECTION
     }
 
 
@@ -551,11 +546,11 @@ def test_tracking_type_capability_attribute() -> None:
             2.0,
             STATE_NOT_HOME,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_GPS_ACCURACY: 0,
-                ATTR_IN_ZONES: [],
-                ATTR_LATITUDE: 1.0,
-                ATTR_LONGITUDE: 2.0,
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                TrackerEntityStateAttribute.GPS_ACCURACY: 0,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [],
+                EntityStateAttribute.LATITUDE: 1.0,
+                EntityStateAttribute.LONGITUDE: 2.0,
             },
             id="lat_long_no_zone",
         ),
@@ -567,11 +562,11 @@ def test_tracking_type_capability_attribute() -> None:
             60.0,
             STATE_HOME,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_GPS_ACCURACY: 0,
-                ATTR_IN_ZONES: ["zone.home"],
-                ATTR_LATITUDE: 50.0,
-                ATTR_LONGITUDE: 60.0,
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                TrackerEntityStateAttribute.GPS_ACCURACY: 0,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home"],
+                EntityStateAttribute.LATITUDE: 50.0,
+                EntityStateAttribute.LONGITUDE: 60.0,
             },
             id="lat_long_home",
         ),
@@ -583,11 +578,14 @@ def test_tracking_type_capability_attribute() -> None:
             -60.0,
             "other zone",
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_GPS_ACCURACY: 0,
-                ATTR_IN_ZONES: ["zone.other_zone", "zone.other_zone_larger"],
-                ATTR_LATITUDE: -50.0,
-                ATTR_LONGITUDE: -60.0,
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                TrackerEntityStateAttribute.GPS_ACCURACY: 0,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [
+                    "zone.other_zone",
+                    "zone.other_zone_larger",
+                ],
+                EntityStateAttribute.LATITUDE: -50.0,
+                EntityStateAttribute.LONGITUDE: -60.0,
             },
             id="lat_long_other_zone",
         ),
@@ -599,8 +597,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             "zen_zone",
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: [],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [],
             },
             id="location_name",
         ),
@@ -612,8 +610,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             STATE_UNKNOWN,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: [],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [],
             },
             id="no_location",
         ),
@@ -626,8 +624,8 @@ def test_tracking_type_capability_attribute() -> None:
             STATE_UNKNOWN,
             {
                 ATTR_BATTERY_LEVEL: 100,
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: [],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [],
             },
             id="battery_only",
         ),
@@ -639,8 +637,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             STATE_HOME,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: ["zone.home"],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home"],
             },
             id="in_zones_home",
         ),
@@ -652,8 +650,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             "other zone",
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: ["zone.other_zone"],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.other_zone"],
             },
             id="in_zones_other_zone",
         ),
@@ -665,8 +663,11 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             "other zone",
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: ["zone.other_zone", "zone.other_zone_larger"],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [
+                    "zone.other_zone",
+                    "zone.other_zone_larger",
+                ],
             },
             id="in_zones_multiple_sorted_by_radius",
         ),
@@ -678,8 +679,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             "other zone",
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: ["zone.other_zone"],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.other_zone"],
             },
             id="in_zones_filters_missing_zones",
         ),
@@ -691,8 +692,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             STATE_NOT_HOME,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: [],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [],
             },
             id="in_zones_all_missing",
         ),
@@ -704,8 +705,11 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             "other zone",
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: ["zone.passive_small", "zone.other_zone"],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [
+                    "zone.passive_small",
+                    "zone.other_zone",
+                ],
             },
             id="in_zones_skips_passive_for_state",
         ),
@@ -717,8 +721,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             STATE_NOT_HOME,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: ["zone.passive_small"],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.passive_small"],
             },
             id="in_zones_only_passive",
         ),
@@ -730,8 +734,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             STATE_NOT_HOME,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: [],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [],
             },
             id="in_zones_empty",
         ),
@@ -743,11 +747,11 @@ def test_tracking_type_capability_attribute() -> None:
             2.0,
             STATE_HOME,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_GPS_ACCURACY: 0,
-                ATTR_IN_ZONES: ["zone.home"],
-                ATTR_LATITUDE: 1.0,
-                ATTR_LONGITUDE: 2.0,
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                TrackerEntityStateAttribute.GPS_ACCURACY: 0,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home"],
+                EntityStateAttribute.LATITUDE: 1.0,
+                EntityStateAttribute.LONGITUDE: 2.0,
             },
             id="in_zones_wins_over_lat_long",
         ),
@@ -759,11 +763,11 @@ def test_tracking_type_capability_attribute() -> None:
             60.0,
             STATE_NOT_HOME,
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_GPS_ACCURACY: 0,
-                ATTR_IN_ZONES: [],
-                ATTR_LATITUDE: 50.0,
-                ATTR_LONGITUDE: 60.0,
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                TrackerEntityStateAttribute.GPS_ACCURACY: 0,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: [],
+                EntityStateAttribute.LATITUDE: 50.0,
+                EntityStateAttribute.LONGITUDE: 60.0,
             },
             id="empty_in_zones_wins_over_lat_long",
         ),
@@ -775,8 +779,8 @@ def test_tracking_type_capability_attribute() -> None:
             None,
             "zen_zone",
             {
-                ATTR_SOURCE_TYPE: SourceType.GPS,
-                ATTR_IN_ZONES: ["zone.home"],
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.GPS,
+                DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home"],
             },
             id="location_name_wins_over_in_zones",
         ),
@@ -796,26 +800,38 @@ async def test_tracker_entity_state(
     hass.states.async_set(
         "zone.home",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 200},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 200,
+        },
     )
     hass.states.async_set(
         "zone.other_zone",
         "0",
-        {ATTR_LATITUDE: -50.0, ATTR_LONGITUDE: -60.0, ATTR_RADIUS: 300},
+        {
+            EntityStateAttribute.LATITUDE: -50.0,
+            EntityStateAttribute.LONGITUDE: -60.0,
+            ZoneEntityStateAttribute.RADIUS: 300,
+        },
     )
     hass.states.async_set(
         "zone.other_zone_larger",
         "0",
-        {ATTR_LATITUDE: -50.0, ATTR_LONGITUDE: -60.0, ATTR_RADIUS: 500},
+        {
+            EntityStateAttribute.LATITUDE: -50.0,
+            EntityStateAttribute.LONGITUDE: -60.0,
+            ZoneEntityStateAttribute.RADIUS: 500,
+        },
     )
     hass.states.async_set(
         "zone.passive_small",
         "0",
         {
-            ATTR_LATITUDE: 10.0,
-            ATTR_LONGITUDE: 10.0,
-            ATTR_RADIUS: 50,
-            ATTR_PASSIVE: True,
+            EntityStateAttribute.LATITUDE: 10.0,
+            EntityStateAttribute.LONGITUDE: 10.0,
+            ZoneEntityStateAttribute.RADIUS: 50,
+            ZoneEntityStateAttribute.PASSIVE: True,
         },
     )
     await hass.async_block_till_done()
@@ -826,7 +842,7 @@ async def test_tracker_entity_state(
     assert state
     assert state.state == expected_state
     assert state.attributes == expected_attributes | {
-        ATTR_TRACKING_TYPE: TrackingType.POSITION
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.POSITION
     }
 
 
@@ -894,7 +910,9 @@ async def test_tracker_entity_location_accuracy(
     ):
         tracker_entity.set_location(location)
         state = hass.states.get(entity_id)
-        states.append((state.state, state.attributes[ATTR_IN_ZONES]))
+        states.append(
+            (state.state, state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES])
+        )
 
     assert states == expected_states
 
@@ -945,7 +963,10 @@ async def test_tracker_entity_unavailable_keeps_previous_zones(
 
     tracker_entity.set_available(True)
     state = hass.states.get(entity_id)
-    assert (state.state, state.attributes[ATTR_IN_ZONES]) == AT_HOME
+    assert (
+        state.state,
+        state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES],
+    ) == AT_HOME
 
 
 @pytest.mark.parametrize(
@@ -980,7 +1001,10 @@ async def test_tracker_entity_in_zones_is_final(
     tracker_entity.set_location(location, in_zones)
 
     state = hass.states.get(entity_id)
-    assert (state.state, state.attributes[ATTR_IN_ZONES]) == expected_state
+    assert (
+        state.state,
+        state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES],
+    ) == expected_state
 
 
 @pytest.mark.parametrize(
@@ -1009,7 +1033,10 @@ async def test_tracker_entity_reported_zones_are_previous_zones(
     tracker_entity.set_location(LOCATION_OVERLAPPING)
 
     state = hass.states.get(entity_id)
-    assert (state.state, state.attributes[ATTR_IN_ZONES]) == expected_state
+    assert (
+        state.state,
+        state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES],
+    ) == expected_state
 
 
 async def _async_setup_person(hass: HomeAssistant, device_trackers: list[str]) -> None:
@@ -1107,9 +1134,9 @@ async def test_base_scanner_entity_state(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.attributes == {
-        ATTR_SOURCE_TYPE: SourceType.BLUETOOTH_LE,
-        ATTR_TRACKING_TYPE: TrackingType.CONNECTION,
-        ATTR_IN_ZONES: [],
+        DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.BLUETOOTH_LE,
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.CONNECTION,
+        DeviceTrackerEntityStateAttribute.IN_ZONES: [],
     }
     assert entity_state.state == STATE_NOT_HOME
 
@@ -1122,9 +1149,9 @@ async def test_base_scanner_entity_state(
     # No zone.home in the test state machine, so only the canonical home
     # entity_id is reported.
     assert entity_state.attributes == {
-        ATTR_SOURCE_TYPE: SourceType.BLUETOOTH_LE,
-        ATTR_TRACKING_TYPE: TrackingType.CONNECTION,
-        ATTR_IN_ZONES: ["zone.home"],
+        DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.BLUETOOTH_LE,
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.CONNECTION,
+        DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.home"],
     }
 
     base_scanner_entity.set_connected(None)
@@ -1135,9 +1162,9 @@ async def test_base_scanner_entity_state(
     assert entity_state.state == STATE_UNKNOWN
     # is_connected is None -> empty in_zones (always reported).
     assert entity_state.attributes == {
-        ATTR_SOURCE_TYPE: SourceType.BLUETOOTH_LE,
-        ATTR_TRACKING_TYPE: TrackingType.CONNECTION,
-        ATTR_IN_ZONES: [],
+        DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.BLUETOOTH_LE,
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.CONNECTION,
+        DeviceTrackerEntityStateAttribute.IN_ZONES: [],
     }
 
 
@@ -1218,7 +1245,11 @@ async def test_base_scanner_entity_in_zones_when_connected(
         hass.states.async_set(
             entity,
             "0",
-            {ATTR_LATITUDE: latitude, ATTR_LONGITUDE: longitude, ATTR_RADIUS: radius},
+            {
+                EntityStateAttribute.LATITUDE: latitude,
+                EntityStateAttribute.LONGITUDE: longitude,
+                ZoneEntityStateAttribute.RADIUS: radius,
+            },
         )
     await hass.async_block_till_done()
 
@@ -1229,9 +1260,9 @@ async def test_base_scanner_entity_in_zones_when_connected(
     assert entity_state
     assert entity_state.state == STATE_HOME
     assert entity_state.attributes == {
-        ATTR_SOURCE_TYPE: SourceType.BLUETOOTH_LE,
-        ATTR_TRACKING_TYPE: TrackingType.CONNECTION,
-        ATTR_IN_ZONES: expected_in_zones,
+        DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.BLUETOOTH_LE,
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.CONNECTION,
+        DeviceTrackerEntityStateAttribute.IN_ZONES: expected_in_zones,
     }
 
 
@@ -1252,12 +1283,20 @@ async def test_base_scanner_entity_associated_zone_option(
     hass.states.async_set(
         "zone.home",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 1000},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 1000,
+        },
     )
     hass.states.async_set(
         "zone.kitchen",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 50},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 50,
+        },
     )
     await hass.async_block_till_done()
 
@@ -1270,7 +1309,9 @@ async def test_base_scanner_entity_associated_zone_option(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.state == STATE_HOME
-    assert entity_state.attributes[ATTR_IN_ZONES] == ["zone.home"]
+    assert entity_state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES] == [
+        "zone.home"
+    ]
 
     # Set the option -> associated_zone replaces zone.home; zone.home now shows
     # up via the enclosing-zones lookup.
@@ -1287,7 +1328,10 @@ async def test_base_scanner_entity_associated_zone_option(
     assert entity_state
     # zone.kitchen is the configured zone -> state is the zone's name.
     assert entity_state.state == "kitchen"
-    assert entity_state.attributes[ATTR_IN_ZONES] == ["zone.kitchen", "zone.home"]
+    assert entity_state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES] == [
+        "zone.kitchen",
+        "zone.home",
+    ]
 
     # Clearing the option falls back to zone.home.
     entity_registry.async_update_entity_options(entity_id, DOMAIN, None)
@@ -1298,7 +1342,9 @@ async def test_base_scanner_entity_associated_zone_option(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.state == STATE_HOME
-    assert entity_state.attributes[ATTR_IN_ZONES] == ["zone.home"]
+    assert entity_state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES] == [
+        "zone.home"
+    ]
 
 
 @pytest.mark.parametrize("unique_id", ["unique_scanner"])
@@ -1319,12 +1365,20 @@ async def test_base_scanner_entity_associated_zone_removed_after_set(
     hass.states.async_set(
         "zone.home",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 1000},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 1000,
+        },
     )
     hass.states.async_set(
         "zone.kitchen",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 50},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 50,
+        },
     )
     await hass.async_block_till_done()
 
@@ -1344,7 +1398,10 @@ async def test_base_scanner_entity_associated_zone_removed_after_set(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.state == "kitchen"
-    assert entity_state.attributes[ATTR_IN_ZONES] == ["zone.kitchen", "zone.home"]
+    assert entity_state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES] == [
+        "zone.kitchen",
+        "zone.home",
+    ]
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
     issue_id = f"associated_zone_missing_{entity_entry.id}"
@@ -1357,7 +1414,7 @@ async def test_base_scanner_entity_associated_zone_removed_after_set(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.state == STATE_UNKNOWN
-    assert entity_state.attributes[ATTR_IN_ZONES] == []
+    assert entity_state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES] == []
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.severity is ir.IssueSeverity.WARNING
@@ -1371,14 +1428,21 @@ async def test_base_scanner_entity_associated_zone_removed_after_set(
     hass.states.async_set(
         "zone.kitchen",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 50},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 50,
+        },
     )
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.state == "kitchen"
-    assert entity_state.attributes[ATTR_IN_ZONES] == ["zone.kitchen", "zone.home"]
+    assert entity_state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES] == [
+        "zone.kitchen",
+        "zone.home",
+    ]
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
@@ -1395,9 +1459,17 @@ async def test_base_scanner_entity_associated_zone_entity_id_changed(
     hass.states.async_set(
         "zone.home",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 1000},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 1000,
+        },
     )
-    kitchen_attributes = {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 50}
+    kitchen_attributes = {
+        EntityStateAttribute.LATITUDE: 50.0,
+        EntityStateAttribute.LONGITUDE: 60.0,
+        ZoneEntityStateAttribute.RADIUS: 50,
+    }
     hass.states.async_set("zone.kitchen", "0", kitchen_attributes)
     base_scanner_entity._connected = True
     config_entry = await create_mock_platform(hass, config_entry, [base_scanner_entity])
@@ -1463,7 +1535,11 @@ async def test_base_scanner_entity_associated_zone_missing_at_setup(
     hass.states.async_set(
         "zone.home",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 1000},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 1000,
+        },
     )
     await hass.async_block_till_done()
 
@@ -1487,7 +1563,7 @@ async def test_base_scanner_entity_associated_zone_missing_at_setup(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.state == STATE_UNKNOWN
-    assert entity_state.attributes[ATTR_IN_ZONES] == []
+    assert entity_state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES] == []
     issue_id = f"associated_zone_missing_{entity_entry.id}"
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
@@ -1510,7 +1586,11 @@ async def test_base_scanner_entity_associated_zone_issue_cleared_on_option_chang
     hass.states.async_set(
         "zone.home",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 1000},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 1000,
+        },
     )
     await hass.async_block_till_done()
 
@@ -1553,7 +1633,11 @@ async def test_base_scanner_entity_associated_zone_issue_cleared_on_unload(
     hass.states.async_set(
         "zone.home",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 1000},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 1000,
+        },
     )
     await hass.async_block_till_done()
 
@@ -1591,12 +1675,20 @@ async def test_base_scanner_entity_associated_zone_option_set_before_add(
     hass.states.async_set(
         "zone.home",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 1000},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 1000,
+        },
     )
     hass.states.async_set(
         "zone.kitchen",
         "0",
-        {ATTR_LATITUDE: 50.0, ATTR_LONGITUDE: 60.0, ATTR_RADIUS: 50},
+        {
+            EntityStateAttribute.LATITUDE: 50.0,
+            EntityStateAttribute.LONGITUDE: 60.0,
+            ZoneEntityStateAttribute.RADIUS: 50,
+        },
     )
     await hass.async_block_till_done()
 
@@ -1622,7 +1714,10 @@ async def test_base_scanner_entity_associated_zone_option_set_before_add(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.state == "kitchen"
-    assert entity_state.attributes[ATTR_IN_ZONES] == ["zone.kitchen", "zone.home"]
+    assert entity_state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES] == [
+        "zone.kitchen",
+        "zone.home",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1646,13 +1741,13 @@ async def test_scanner_entity_state(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.attributes == {
-        ATTR_SOURCE_TYPE: SourceType.ROUTER,
-        ATTR_TRACKING_TYPE: TrackingType.CONNECTION,
-        ATTR_IN_ZONES: [],
-        ATTR_IP: ip_address,
-        ATTR_MAC: mac_address,
-        ATTR_HOST_NAME: hostname,
-        ATTR_FRIENDLY_NAME: hostname,
+        DeviceTrackerEntityStateAttribute.SOURCE_TYPE: SourceType.ROUTER,
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.CONNECTION,
+        DeviceTrackerEntityStateAttribute.IN_ZONES: [],
+        ScannerEntityStateAttribute.IP: ip_address,
+        ScannerEntityStateAttribute.MAC: mac_address,
+        ScannerEntityStateAttribute.HOST_NAME: hostname,
+        EntityStateAttribute.FRIENDLY_NAME: hostname,
     }
     assert entity_state.state == STATE_NOT_HOME
 
@@ -2570,4 +2665,6 @@ async def test_tracker_entity_unavailable(
     assert state
     assert state.state == "unavailable"
     # Capability attributes are reported even when the entity is unavailable.
-    assert state.attributes == {ATTR_TRACKING_TYPE: TrackingType.POSITION}
+    assert state.attributes == {
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.POSITION
+    }

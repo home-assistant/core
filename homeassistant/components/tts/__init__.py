@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator, MutableMapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 import hashlib
 from http import HTTPStatus
 import io
@@ -45,6 +46,10 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
 )
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.network import get_url
@@ -53,11 +58,12 @@ from homeassistant.helpers.typing import ConfigType, Undefined
 from homeassistant.util import language as language_util, ulid as ulid_util
 
 from .const import (
-    ATTR_CACHE,
-    ATTR_LANGUAGE,
-    ATTR_MEDIA_PLAYER_ENTITY_ID,
-    ATTR_MESSAGE,
-    ATTR_OPTIONS,
+    _DEPRECATED_ATTR_CACHE as _DEPRECATED_ATTR_CACHE,
+    _DEPRECATED_ATTR_LANGUAGE as _DEPRECATED_ATTR_LANGUAGE,
+    _DEPRECATED_ATTR_MEDIA_PLAYER_ENTITY_ID as _DEPRECATED_ATTR_MEDIA_PLAYER_ENTITY_ID,
+    _DEPRECATED_ATTR_MESSAGE as _DEPRECATED_ATTR_MESSAGE,
+    _DEPRECATED_ATTR_OPTIONS as _DEPRECATED_ATTR_OPTIONS,
+    _DEPRECATED_SERVICE_CLEAR_CACHE as _DEPRECATED_SERVICE_CLEAR_CACHE,
     CONF_CACHE,
     CONF_CACHE_DIR,
     CONF_TIME_MEMORY,
@@ -68,7 +74,6 @@ from .const import (
     DEFAULT_TIME_MEMORY,
     DOMAIN,
     MEDIA_SOURCE_STREAM_PATH,
-    SERVICE_CLEAR_CACHE,
     TextToSpeechCommonOption,
     TextToSpeechService,
     TextToSpeechServiceArgument,
@@ -83,7 +88,11 @@ from .services import async_setup_services
 
 __all__ = [
     "ATTR_AUDIO_OUTPUT",
+    "ATTR_CACHE",
+    "ATTR_LANGUAGE",
     "ATTR_MEDIA_PLAYER_ENTITY_ID",
+    "ATTR_MESSAGE",
+    "ATTR_OPTIONS",
     "ATTR_PREFERRED_BITRATE",
     "ATTR_PREFERRED_FORMAT",
     "ATTR_PREFERRED_SAMPLE_BYTES",
@@ -1811,17 +1820,17 @@ class TextToSpeechUrlView(HomeAssistantView):
         except ValueError:
             return self.json_message("Invalid JSON specified", HTTPStatus.BAD_REQUEST)
         if (not data.get("engine_id") and not data.get(ATTR_PLATFORM)) or not data.get(
-            ATTR_MESSAGE
+            "message"
         ):
             return self.json_message(
                 "Must specify platform and message", HTTPStatus.BAD_REQUEST
             )
 
         engine = data.get("engine_id") or data[ATTR_PLATFORM]
-        message = data[ATTR_MESSAGE]
-        use_file_cache = data.get(ATTR_CACHE)
-        language = data.get(ATTR_LANGUAGE)
-        options = data.get(ATTR_OPTIONS)
+        message = data["message"]
+        use_file_cache = data.get("cache")
+        language = data.get("language")
+        options = data.get("options")
 
         try:
             stream = self.manager.async_create_result_stream(
@@ -2019,3 +2028,9 @@ def websocket_list_engine_voices(
     voices = {"voices": engine_instance.async_get_supported_voices(language)}
 
     connection.send_message(websocket_api.result_message(msg["id"], voices))
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

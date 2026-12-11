@@ -28,7 +28,7 @@ from homeassistant.components.alexa_devices.coordinator import SCAN_INTERVAL
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
     TodoItemStatus,
-    TodoServices,
+    TodoService,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
@@ -165,7 +165,7 @@ async def test_add_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TargetKey.ENTITY_ID: entity_id, "item": "New Task"},
         blocking=True,
     )
@@ -218,7 +218,7 @@ async def test_concurrent_writes_keep_the_newest_answer(
         *[
             hass.services.async_call(
                 TODO_DOMAIN,
-                TodoServices.ADD_ITEM,
+                TodoService.ADD_ITEM,
                 {TargetKey.ENTITY_ID: entity_id, "item": item},
                 blocking=True,
             )
@@ -270,7 +270,7 @@ async def test_pushed_event_survives_a_refresh(
     write = asyncio.create_task(
         hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TargetKey.ENTITY_ID: entity_id, "item": "Written task"},
             blocking=True,
         )
@@ -330,7 +330,7 @@ async def test_delete_todo_item(
     # Delete item_2
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TargetKey.ENTITY_ID: entity_id, "item": ["item_2"]},
         blocking=True,
     )
@@ -373,7 +373,7 @@ async def test_delete_todo_items_partial_failure(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TargetKey.ENTITY_ID: entity_id, "item": ["item_2", "item_3"]},
             blocking=True,
         )
@@ -402,7 +402,7 @@ async def test_update_todo_item(
     # Update item_2 (ACTIVE -> COMPLETE)
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -420,7 +420,7 @@ async def test_update_todo_item(
     mock_amazon_devices_client.set_todo_list_item_checked_status.reset_mock()
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -439,7 +439,7 @@ async def test_update_todo_item(
     mock_amazon_devices_client.rename_todo_list_item.reset_mock()
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -460,7 +460,7 @@ async def test_update_todo_item(
     mock_amazon_devices_client.rename_todo_list_item.reset_mock()
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -504,7 +504,7 @@ async def test_update_todo_item_refreshes_state(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             "item": "item_2",
@@ -711,6 +711,97 @@ async def test_todo_event_handler(
     )
     await coordinator.todo_event_handler(deleted_event)
     assert item_id not in coordinator.todo_list_items[list_id]
+
+
+@pytest.mark.parametrize(
+    ("list_event", "expected_summaries"),
+    [
+        pytest.param(
+            AmazonListEvent(
+                list_id=MOCK_TODO_LIST.id,
+                item_id="item_4",
+                type=AmazonListEventType.CREATED,
+                items=AmazonListItem(
+                    id="item_4",
+                    name="New Task",
+                    status=AmazonListItemStatus.ACTIVE,
+                    version=1,
+                ),
+            ),
+            ["New Task", "Task 1", "Task 2", "Task 3"],
+            id="created_new_item_first",
+        ),
+        pytest.param(
+            AmazonListEvent(
+                list_id=MOCK_TODO_LIST.id,
+                item_id="item_2",
+                type=AmazonListEventType.UPDATED,
+                items=AmazonListItem(
+                    id="item_2",
+                    name="Task 2 updated",
+                    status=AmazonListItemStatus.COMPLETE,
+                    version=2,
+                ),
+            ),
+            ["Task 1", "Task 2 updated", "Task 3"],
+            id="updated_item_keeps_position",
+        ),
+        pytest.param(
+            AmazonListEvent(
+                list_id=MOCK_TODO_LIST.id,
+                item_id="item_2",
+                type=AmazonListEventType.CREATED,
+                items=AmazonListItem(
+                    id="item_2",
+                    name="Task 2",
+                    status=AmazonListItemStatus.ACTIVE,
+                    version=1,
+                ),
+            ),
+            ["Task 1", "Task 2", "Task 3"],
+            id="created_known_item_keeps_position",
+        ),
+    ],
+)
+async def test_todo_event_keeps_amazon_order(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    list_event: AmazonListEvent,
+    expected_summaries: list[str],
+) -> None:
+    """Test pushed events keep the newest first order of the full list."""
+    mock_amazon_devices_client.todo_lists = [MOCK_TODO_LIST]
+    mock_amazon_devices_client.get_todo_list_items = AsyncMock(
+        return_value={
+            item_id: AmazonListItem(
+                id=item_id,
+                name=name,
+                status=AmazonListItemStatus.ACTIVE,
+                version=1,
+            )
+            for item_id, name in (
+                ("item_1", "Task 1"),
+                ("item_2", "Task 2"),
+                ("item_3", "Task 3"),
+            )
+        }
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    await mock_config_entry.runtime_data.todo_event_handler(list_event)
+
+    response = await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: MOCK_TODO_LIST_ENTITY_ID},
+        blocking=True,
+        return_response=True,
+    )
+    assert [
+        item["summary"] for item in response[MOCK_TODO_LIST_ENTITY_ID]["items"]
+    ] == expected_summaries
 
 
 @pytest.mark.parametrize(

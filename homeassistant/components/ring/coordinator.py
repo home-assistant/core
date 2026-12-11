@@ -33,9 +33,9 @@ _LOGGER = logging.getLogger(__name__)
 def get_last_ready_recording(
     history_data: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
-    """Return the newest history entry with a ready recording."""
+    """Return the first ready recording from Ring's newest-first history."""
     for entry in history_data:
-        if entry.get("recording", {}).get("status") == "ready":
+        if (entry.get("recording") or {}).get("status") == "ready":
             return entry
     return None
 
