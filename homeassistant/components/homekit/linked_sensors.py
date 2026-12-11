@@ -13,7 +13,7 @@ from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
 from homeassistant.const import ATTR_BATTERY_CHARGING, ATTR_BATTERY_LEVEL, CONF_TYPE
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.core import State, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
@@ -98,22 +98,3 @@ def linked_sensors(
         if entity_id := lookup.get(TEMPERATURE_SENSOR):
             linked[CONF_LINKED_TEMPERATURE_SENSOR] = entity_id
     return linked
-
-
-@callback
-def async_detect_linked_sensors(
-    hass: HomeAssistant, entity_id: str, unique_only: bool = True
-) -> dict[str, Any]:
-    """Return the linked sensors found on the device of an entity."""
-    ent_reg = er.async_get(hass)
-    if (
-        (state := hass.states.get(entity_id)) is None
-        or (ent_reg_ent := ent_reg.async_get(entity_id)) is None
-        or ent_reg_ent.device_id is None
-    ):
-        return {}
-    return linked_sensors(
-        ent_reg_ent,
-        async_device_lookup(ent_reg, ent_reg_ent.device_id, unique_only),
-        state,
-    )
