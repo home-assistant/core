@@ -87,12 +87,7 @@ rules:
     comment: |
       This integration uses local UDP discovery and requires no credentials,
       so reauthentication is not applicable.
-  test-coverage:
-    status: todo
-    comment: |
-      There are no tests for event entities firing, nor for
-      async_unload_entry / device removal behaviour.
-
+  test-coverage: done
   # Gold
   devices: done
   diagnostics:
