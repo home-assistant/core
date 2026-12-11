@@ -40,7 +40,7 @@ from homeassistant.components.hassio.update import (
 from homeassistant.const import EVENT_COMPONENT_LOADED, __version__ as HAVERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import ATTR_COMPONENT, async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -2118,6 +2118,7 @@ async def test_update_progress_after_entity_id_change(
     assert state.attributes["update_percentage"] == 50
 
 
+@pytest.mark.parametrize("integration", ["homeassistant", "hassio"])
 @pytest.mark.parametrize(
     ("fix_version", "expected_checks"),
     [
@@ -2131,7 +2132,7 @@ async def test_alert_resolved_in_newer_core_checks_for_updates(
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
     homeassistant_info: AsyncMock,
-    issue_registry: ir.IssueRegistry,
+    integration: str,
     fix_version: str,
     expected_checks: int,
 ) -> None:
@@ -2161,25 +2162,14 @@ async def test_alert_resolved_in_newer_core_checks_for_updates(
     security = {
         "id": "security",
         "filename": "security.markdown",
-        "integrations": [{"package": "homeassistant"}],
+        "integrations": [{"package": integration}],
     }
     fixed = security | {"homeassistant": {"resolved_in_version": "2026.12.1"}}
-    other_integration = {
-        "id": "other",
-        "filename": "other.markdown",
-        "integrations": [{"package": "hassio"}],
-        "homeassistant": {"resolved_in_version": "2026.12.2"},
-    }
     feed_url = "https://alerts.home-assistant.io/alerts.json"
-    aioclient_mock.get(feed_url, json=[ordinary, fixed, other_integration])
+    aioclient_mock.get(feed_url, json=[ordinary, fixed])
     aioclient_mock.get(
         "https://alerts.home-assistant.io/alerts/ordinary.json",
         json={"title": "Ordinary", "content": "An ordinary alert"},
-    )
-
-    aioclient_mock.get(
-        "https://alerts.home-assistant.io/alerts/other.json",
-        json={"title": "Supervisor alert", "content": "Affects Supervisor"},
     )
 
     with patch(
@@ -2188,9 +2178,6 @@ async def test_alert_resolved_in_newer_core_checks_for_updates(
     ):
         assert await async_setup_component(hass, "homeassistant_alerts", {})
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert issue_registry.async_get_issue(
-        "homeassistant_alerts", "other.markdown_hassio"
-    )
     supervisor_client.reload_updates.assert_not_called()
 
     affected = security | {"homeassistant": {"resolved_in_version": "2026.12.2"}}
