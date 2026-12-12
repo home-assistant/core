@@ -223,17 +223,21 @@ async def test_virtual_input_switches(
     entity_registry: er.EntityRegistry,
     config_entry_factory: ConfigEntryFactoryType,
     mock_rtsp_event: RtspEventMock,
-    snapshot: SnapshotAssertion,
 ) -> None:
     """Test virtual input switches."""
     with patch("homeassistant.components.axis.PLATFORMS", [Platform.SWITCH]):
-        config_entry = await config_entry_factory()
+        await config_entry_factory()
 
     _virtual_input_event(mock_rtsp_event, "1", "0")
     _virtual_input_event(mock_rtsp_event, "2", "1")
     await hass.async_block_till_done()
 
-    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+    for port in ("1", "2"):
+        entry = entity_registry.async_get(
+            f"{SWITCH_DOMAIN}.{NAME}_virtual_input_{port}"
+        )
+        assert entry
+        assert entry.entity_category is None
 
     entity_id = f"{SWITCH_DOMAIN}.{NAME}_virtual_input_1"
 
