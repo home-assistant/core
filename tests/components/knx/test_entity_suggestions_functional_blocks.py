@@ -948,7 +948,7 @@ async def test_ws_get_entity_suggestions(
 
     assert suggestions["fb_1.1.2_CH-1"]["platform_options"] == ["cover"]
     assert suggestions["fb_1.3.1_CH-1"]["platform_options"] == ["binary_sensor"]
-    assert suggestions["fb_1.3.2_CH-1"]["platform_options"] == ["lock", "switch"]
+    assert suggestions["fb_1.3.2_CH-1"]["platform_options"] == ["switch", "lock"]
     assert suggestions["fb_1.3.3_CH-1"]["platform_options"] == ["fan"]
     assert suggestions["fb_1.3.6_CH-1"]["platform_options"] == ["number"]
     # a room temperature sensor is only suggested as climate with a controller
