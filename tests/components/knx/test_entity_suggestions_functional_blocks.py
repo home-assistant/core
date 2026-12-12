@@ -934,7 +934,7 @@ async def test_ws_get_entity_suggestions(
     assert switch_actuator["metadata"] == {"functional_blocks": ["417"]}
     assert switch_actuator["secondary_info"] == "Ausgang 1"
     # light is the default for FB 417
-    assert switch_actuator["platform_options"] == ["light", "switch"]
+    assert switch_actuator["platform_options"] == ["light", "lock", "switch"]
     assert (
         switch_actuator["suggestions"]["light"]["knx"]["ga_switch"]["write"] == "1/0/1"
     )
@@ -947,7 +947,7 @@ async def test_ws_get_entity_suggestions(
 
     assert suggestions["fb_1.1.2_CH-1"]["platform_options"] == ["cover"]
     assert suggestions["fb_1.3.1_CH-1"]["platform_options"] == ["binary_sensor"]
-    assert suggestions["fb_1.3.2_CH-1"]["platform_options"] == ["switch"]
+    assert suggestions["fb_1.3.2_CH-1"]["platform_options"] == ["lock", "switch"]
     assert suggestions["fb_1.3.3_CH-1"]["platform_options"] == ["fan"]
     assert suggestions["fb_1.3.6_CH-1"]["platform_options"] == ["number"]
     # a room temperature sensor is only suggested as climate with a controller
