@@ -11,6 +11,7 @@ import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    ATTR_CODE,
     CONF_DEVICES,
     CONF_ENTITY_ID,
     CONF_IP_ADDRESS,
@@ -27,10 +28,14 @@ from homeassistant.util.hass_dict import HassKey
 from .const import (
     BRIDGE_NAME,
     CONF_ADVERTISE_IP,
+    CONF_STREAM_SOURCE,
+    CONF_UNIQUE_LINKED_SENSORS,
+    CONF_VIDEO_CODEC,
     DATA_MANAGER,
     DEFAULT_PORT,
     DEFAULT_SHARED_DOMAINS,
     DOMAIN,
+    ERR_OPTION_CONFLICT,
     ERR_PAUSED,
     MANAGEMENT_AUTO,
     MANAGEMENT_MANUAL,
@@ -39,8 +44,18 @@ from .const import (
     STATUS_READY,
     STATUS_RUNNING,
     STATUS_WAIT,
+    VIDEO_CODEC_COPY,
     Unmatched,
 )
+from .entity_options import (
+    ControlsNotKnown,
+    OptionNotSupported,
+    entity_option_defaults,
+    entity_option_fields,
+    to_form,
+    validate_changes,
+)
+from .linked_sensors import async_detect_linked_sensors
 from .manager import AppleHomeManager, accessory_entity_id
 from .models import (
     ChangeNotApplied,
@@ -73,6 +88,8 @@ RULES_FIELD = probatio.All(dict, Rules.from_dict)
 UNMATCHED_FIELD = probatio.All(str, probatio.Coerce(Unmatched))
 NAME_FIELD = probatio.All(cv.string, mdns_name, probatio.Length(min=3, max=25))
 MANAGEMENT_FIELD = probatio.In((MANAGEMENT_AUTO, MANAGEMENT_MANUAL))
+# Entity options the page does not get back, as diagnostics leave them out too
+SECRETS = (ATTR_CODE, CONF_STREAM_SOURCE)
 
 
 # Encoded once per change, for every open page
@@ -97,6 +114,8 @@ def async_setup_websocket_api(hass: HomeAssistant) -> None:
         ws_entry_unpair,
         ws_accessory_create,
         ws_entity_share,
+        ws_entity_config_get,
+        ws_entity_config_update,
         ws_trigger_devices,
         ws_set_enabled,
     ):
@@ -225,6 +244,14 @@ def _not_added(entry: HomeKitConfigEntry) -> set[str]:
     if entry.state is not ConfigEntryState.LOADED:
         return set()
     return entry.runtime_data.homekit.not_added
+
+
+def _unique_linked_sensors(entry: HomeKitConfigEntry | None) -> bool:
+    """Return if the entry links only sensors of a kind its device has one of.
+
+    One from before the setting was added links the last of each kind.
+    """
+    return entry.data.get(CONF_UNIQUE_LINKED_SENSORS, False) if entry else True
 
 
 def _sharing_entry(
@@ -772,6 +799,115 @@ async def ws_entity_share(
     connection.send_result(
         msg["id"], _entity_info(hass, manager, [entity_id]).get(entity_id)
     )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/entity_config/get",
+        probatio.Required(CONF_ENTITY_ID): cv.entity_id,
+    }
+)
+@callback
+def ws_entity_config_get(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return the HomeKit options of an entity, with the form to edit them."""
+    entity_id: str = msg[CONF_ENTITY_ID]
+    if (state := hass.states.get(entity_id)) is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
+        )
+        return
+    manager = hass.data[DATA_MANAGER]
+    entry = _sharing_entry(hass, manager, entity_id)
+    on_bridge = entry is not None and entry.entry_id in manager.data.bridges
+    saved = to_form(manager.data.entity_config.get(entity_id, {}))
+    # Secrets stay here: the page only learns which are set, and an update
+    # without them keeps them
+    values = {key: value for key, value in saved.items() if key not in SECRETS}
+    # The sensors the bridge would link on its own
+    detected = {
+        key: value
+        for key, value in async_detect_linked_sensors(
+            hass, entity_id, _unique_linked_sensors(entry)
+        ).items()
+        if key not in values
+    }
+    defaults = entity_option_defaults(state)
+    # A camera not shared yet starts with copy when it is shared
+    if manager.is_new_camera(entity_id):
+        defaults[CONF_VIDEO_CODEC] = VIDEO_CODEC_COPY
+    connection.send_result(
+        msg["id"],
+        {
+            "entry_id": entry.entry_id if entry else None,
+            "fields": entity_option_fields(state, on_bridge),
+            "values": values,
+            "set_secrets": sorted(key for key in SECRETS if key in saved),
+            "defaults": defaults,
+            "detected": detected,
+            # Its bridges have different options; a repair picks one set
+            "conflict": entity_id in manager.option_conflicts,
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "homekit/entity_config/update",
+        probatio.Required(CONF_ENTITY_ID): cv.entity_id,
+        # Only the changed options, so other changes are not overwritten;
+        # None removes an option
+        probatio.Required("changes"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_entity_config_update(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Change the HomeKit options of an entity."""
+    entity_id: str = msg[CONF_ENTITY_ID]
+    changes: dict[str, Any] = msg["changes"]
+    manager = hass.data[DATA_MANAGER]
+    # Same as get, so options are not saved for an entity that does not exist
+    if (state := hass.states.get(entity_id)) is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Entity not found"
+        )
+        return
+    if entity_id in manager.option_conflicts:
+        connection.send_error(
+            msg["id"],
+            ERR_OPTION_CONFLICT,
+            "Its bridges use different options; choose one set in Repairs first",
+        )
+        return
+    entry = _sharing_entry(hass, manager, entity_id)
+    try:
+        config = validate_changes(
+            state,
+            manager.data.entity_config.get(entity_id, {}),
+            changes,
+            on_bridge=entry is not None and entry.entry_id in manager.data.bridges,
+            shared=entry is not None,
+            new_camera=manager.is_new_camera(entity_id),
+            detect=lambda: async_detect_linked_sensors(
+                hass, entity_id, _unique_linked_sensors(entry)
+            ),
+        )
+    except OptionNotSupported as err:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_SUPPORTED, str(err))
+        return
+    except ControlsNotKnown as err:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, str(err))
+        return
+    except probatio.Invalid as err:
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+        return
+    await manager.async_set_entity_config(entity_id, config)
+    connection.send_result(msg["id"])
 
 
 @websocket_api.require_admin

@@ -182,6 +182,12 @@
     }
   },
   "selector": {
+    "audio_codec": {
+      "options": {
+        "copy": "Copy, no re-encoding",
+        "libopus": "Opus"
+      }
+    },
     "camera_mode": {
       "options": {
         "secure_video": "HomeKit Secure Video (H.264 recording)",
@@ -195,10 +201,44 @@
         "thermostat": "Thermostat"
       }
     },
+    "feature_list": {
+      "options": {
+        "on_off": "On and off",
+        "play_pause": "Play and pause",
+        "play_stop": "Play and stop",
+        "toggle_mute": "Mute"
+      }
+    },
     "share": {
       "options": {
         "empty": "Start empty: nothing is shared yet",
         "recommended": "Recommended: lights, switches, climate and the other devices shared by default"
+      }
+    },
+    "type": {
+      "options": {
+        "air_purifier": "Air purifier",
+        "fan": "Fan",
+        "faucet": "Faucet",
+        "heater_cooler": "Heater cooler",
+        "outlet": "Outlet",
+        "set_top_box": "Set-top box",
+        "shower": "Shower",
+        "sprinkler": "Sprinkler",
+        "streaming_stick": "Streaming stick",
+        "switch": "Switch",
+        "television": "Television",
+        "thermostat": "Thermostat",
+        "valve": "Valve"
+      }
+    },
+    "video_codec": {
+      "options": {
+        "copy": "Copy, no re-encoding",
+        "h264_omx": "H.264, OpenMAX",
+        "h264_qsv": "H.264, Intel Quick Sync Video",
+        "h264_v4l2m2m": "H.264, V4L2 memory-to-memory",
+        "libx264": "H.264, software"
       }
     }
   },
