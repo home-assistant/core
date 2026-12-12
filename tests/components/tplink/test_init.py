@@ -72,6 +72,10 @@ from .const import (
     MODEL,
 )
 
+CHILD_1_TEMPERATURE = "sensor.child_1_temperature"
+CHILD_2_TEMPERATURE = "sensor.child_2_temperature"
+HUB_LED = "switch.hub_led"
+
 
 async def test_configuring_tplink_causes_discovery(
     hass: HomeAssistant,
@@ -463,6 +467,98 @@ async def test_update_attrs_fails_on_update(
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNAVAILABLE
     assert f"Unable to read data for {IP_ADDRESS} {entity_id}:" not in caplog.text
+
+
+@pytest.fixture
+async def hub_with_children(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connect: AsyncMock,
+    entity_registry_enabled_by_default: None,
+    mock_discovery: AsyncMock,
+) -> tuple[Device, list[Device]]:
+    """Set up a hub with two child sensors."""
+    children = [
+        _mocked_device(
+            alias=f"child {index}",
+            features=["temperature"],
+            device_type=DeviceType.Sensor,
+            device_id=f"child{index}",
+        )
+        for index in (1, 2)
+    ]
+    hub = _mocked_device(
+        alias="hub",
+        children=children,
+        features=["led"],
+        device_type=DeviceType.Hub,
+        device_id="hub_parent",
+    )
+    with override_side_effect(mock_connect["connect"], lambda *_, **__: hub):
+        mock_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert {state.entity_id for state in hass.states.async_all()} == {
+        CHILD_1_TEMPERATURE,
+        CHILD_2_TEMPERATURE,
+        HUB_LED,
+    }
+    assert not [s for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE]
+
+    return hub, children
+
+
+async def test_hub_child_offline(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hub_with_children: tuple[Device, list[Device]],
+) -> None:
+    """Test only the entities of a child the hub reports offline are unavailable."""
+    _, children = hub_with_children
+
+    children[0].is_available = False
+
+    freezer.tick(5)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert {
+        s.entity_id for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE
+    } == {CHILD_1_TEMPERATURE}
+
+    children[0].is_available = True
+
+    freezer.tick(5)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not [s for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE]
+
+
+async def test_hub_unreachable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hub_with_children: tuple[Device, list[Device]],
+) -> None:
+    """Test the entities of all children are unavailable with the hub."""
+    hub, _ = hub_with_children
+
+    hub.update.side_effect = KasaException
+    freezer.tick(5)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert {
+        s.entity_id for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE
+    } == {CHILD_1_TEMPERATURE, CHILD_2_TEMPERATURE, HUB_LED}
+
+    hub.update.side_effect = None
+    freezer.tick(5)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not [s for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE]
 
 
 async def test_feature_no_category(
