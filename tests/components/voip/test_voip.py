@@ -11,7 +11,7 @@ import wave
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
-from voip_utils import CallInfo, RegistrationInfo
+from voip_utils import CallInfo
 from voip_utils.sip import SipEndpoint
 
 from homeassistant.components import (
@@ -31,7 +31,7 @@ from homeassistant.components.voip.voip import PreRecordMessageProtocol, make_pr
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from tests.components.tts.common import MockResultStream
 
@@ -80,78 +80,92 @@ async def test_is_valid_call(
     assert protocol.is_valid_call(call_info)
 
 
-def _registration(
-    call_info: CallInfo, contact: str | None, expires: int = 3600
-) -> RegistrationInfo:
-    """Return a REGISTER from the phone that placed call_info."""
-    return RegistrationInfo(
-        caller_endpoint=call_info.caller_endpoint,
-        contact_endpoint=SipEndpoint(contact) if contact is not None else None,
-        headers=call_info.headers,
-        peer_address=("192.168.1.210", 5060),
-        expires=expires,
-    )
-
-
-async def test_registration_from_new_phone(
+async def test_register_then_call(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     voip_devices: VoIPDevices,
-    call_info: CallInfo,
 ) -> None:
-    """Test that a new phone becomes a device but may not register."""
+    """Discover a phone by REGISTER and accept its INVITE after approval."""
     protocol = HassVoipDatagramProtocol(hass, voip_devices)
-    with patch.object(
-        voip_devices.device_store, "async_update_device"
-    ) as mock_update_device:
-        assert not protocol.is_valid_registration(
-            _registration(call_info, "<sip:IPCall@192.168.1.210:5062>")
+    transport = Mock()
+    transport.get_extra_info.return_value = ("192.168.1.10", 5060)
+    protocol.connection_made(transport)
+    peer = ("192.168.1.210", 5062)
+    account = "sip:phone@home-assistant"
+    contact = "sip:phone@192.168.1.210:5062"
+
+    def send(method: str, seq: int, to: str, contact_uri: str, body: str = "") -> bytes:
+        request = "\r\n".join(
+            [
+                f"{method} sip:192.168.1.10 SIP/2.0",
+                f"Via: SIP/2.0/UDP {peer[0]}:{peer[1]};branch=z9hG4bK{seq}",
+                f"From: <{account}>;tag=phone",
+                f"To: <{to}>",
+                f"Contact: <{contact_uri}>",
+                f"Call-ID: {method}@phone",
+                f"CSeq: {seq} {method}",
+                *(["Content-Type: application/sdp"] if body else ["Expires: 3600"]),
+                f"Content-Length: {len(body)}",
+                "",
+                body,
+            ]
+        )
+        transport.sendto.reset_mock()
+        protocol.datagram_received(request.encode(), peer)
+        transport.sendto.assert_called_once()
+        response, address = transport.sendto.call_args.args
+        assert address == peer
+        return response.split(b"\r\n", 1)[0]
+
+    assert send("REGISTER", 1, account, contact) == b"SIP/2.0 403 Forbidden"
+    await hass.async_block_till_done()
+    device = voip_devices.devices[account]
+    assert device.contact is None
+    entry = device_registry.async_get(device.device_id)
+    assert entry is not None
+    assert entry.name == peer[0]
+    assert entry.configuration_url == f"http://{peer[0]}"
+    switch_id = entity_registry.async_get_entity_id(
+        "switch", voip.DOMAIN, f"{account}-allow_call"
+    )
+    assert switch_id is not None
+    assert hass.states.is_state(switch_id, STATE_OFF)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+    )
+    assert send("REGISTER", 2, account, contact) == b"SIP/2.0 200 OK"
+
+    call_contact = "sip:phone@192.168.1.210:5064"
+    offer = (
+        "v=0\r\no=phone 1 1 IN IP4 192.168.1.210\r\ns=-\r\n"
+        "c=IN IP4 192.168.1.210\r\nt=0 0\r\n"
+        "m=audio 5004 RTP/AVP 123\r\na=rtpmap:123 opus/48000/2\r\n"
+    )
+    # Exercise call authorization and the SIP answer without opening media sockets.
+    with (
+        patch.object(
+            protocol, "_allocate_rtp_sockets", return_value=(Mock(), Mock())
+        ) as allocate,
+        patch.object(protocol, "_create_rtp_server") as start_media,
+    ):
+        allocate.return_value[0].getsockname.return_value = ("", 5006)
+        assert (
+            send("INVITE", 3, "sip:192.168.1.10", call_contact, offer)
+            == b"SIP/2.0 200 OK"
         )
         await hass.async_block_till_done()
-
-    voip_device = voip_devices.devices[call_info.caller_endpoint.uri]
-    assert voip_device.contact is None
-    mock_update_device.assert_not_called()
-
-    allowed_call_entity_id = entity_registry.async_get_entity_id(
-        "switch", voip.DOMAIN, f"{voip_device.voip_id}-allow_call"
+    assert start_media.await_args.args[0] is protocol.valid_protocol_factory
+    assert list(voip_devices) == [device]
+    assert device.contact == SipEndpoint(f"<{call_contact}>")
+    assert send("REGISTER", 4, account, contact) == b"SIP/2.0 200 OK"
+    assert device.contact == SipEndpoint(f"<{call_contact}>")
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": switch_id}, blocking=True
     )
-    assert allowed_call_entity_id is not None
-    state = hass.states.get(allowed_call_entity_id)
-    assert state is not None
-    assert state.state == STATE_OFF
-
-
-@pytest.mark.parametrize(
-    "allow_calls",
-    [pytest.param(False, id="disabled"), pytest.param(True, id="enabled")],
-)
-async def test_registration_from_known_phone(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    voip_devices: VoIPDevices,
-    voip_device: VoIPDevice,
-    call_info: CallInfo,
-    allow_calls: bool,
-) -> None:
-    """Registration uses the Allow calls switch and preserves the outbound contact."""
-    protocol = HassVoipDatagramProtocol(hass, voip_devices)
-    allowed_call_entity_id = entity_registry.async_get_entity_id(
-        "switch", voip.DOMAIN, f"{voip_device.voip_id}-allow_call"
-    )
-    assert allowed_call_entity_id is not None
-    hass.states.async_set(
-        allowed_call_entity_id, STATE_ON if allow_calls else STATE_OFF
-    )
-    voip_device.contact = SipEndpoint("<sip:IPCall@192.168.1.210:5060>")
-
-    assert (
-        protocol.is_valid_registration(
-            _registration(call_info, "<sip:IPCall@192.168.1.210:5062>")
-        )
-        is allow_calls
-    )
-    assert voip_device.contact == SipEndpoint("<sip:IPCall@192.168.1.210:5060>")
+    assert send("REGISTER", 5, account, contact) == b"SIP/2.0 403 Forbidden"
+    assert device.contact == SipEndpoint(f"<{call_contact}>")
+    await hass.async_block_till_done()
 
 
 async def test_calls_not_allowed(

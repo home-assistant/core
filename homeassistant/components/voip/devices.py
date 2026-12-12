@@ -190,14 +190,20 @@ class VoIPDevices:
                 )
 
         # Update device with latest info
+        # The SIP account host can be the registrar rather than the phone.
+        host = (
+            call_info.peer_address[0]
+            if call_info.peer_address
+            else call_info.caller_endpoint.host
+        )
         device = dev_reg.async_get_or_create(
             config_entry_id=self.config_entry.entry_id,
             identifiers={(DOMAIN, voip_id)},
-            name=call_info.caller_endpoint.host,
+            name=host,
             manufacturer=manuf,
             model=model,
             sw_version=fw_version,
-            configuration_url=f"http://{call_info.caller_endpoint.host}",
+            configuration_url=f"http://{host}",
         )
 
         if voip_device is not None:
