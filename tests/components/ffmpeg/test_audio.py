@@ -433,3 +433,12 @@ def test_pcm_format_invalid(sample_rate: int, sample_width: int, channels: int) 
         ffmpeg.PcmFormat(
             sample_rate=sample_rate, sample_width=sample_width, channels=channels
         )
+
+
+async def test_async_convert_audio_ffmpeg_not_set_up(hass: HomeAssistant) -> None:
+    """Test that conversion needs the ffmpeg integration."""
+    with pytest.raises(ValueError, match="ffmpeg component not initialized"):
+        async for _chunk in ffmpeg.async_convert_audio(
+            hass, "wav", _async_chunks(b"audio"), "mp3"
+        ):
+            pass

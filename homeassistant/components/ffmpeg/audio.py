@@ -11,11 +11,6 @@ from typing import TYPE_CHECKING, Final
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import DATA_FFMPEG
-
-if TYPE_CHECKING:
-    from . import FFmpegManager
-
 _LOGGER = logging.getLogger(__name__)
 
 # Streaming WAV sources write a header before the sample rate and length of the
@@ -181,7 +176,9 @@ async def async_convert_audio(
 
     Raw PCM input is given with from_pcm_format instead of from_extension.
     """
-    ffmpeg_manager: FFmpegManager = hass.data[DATA_FFMPEG]
+    from . import get_ffmpeg_manager  # noqa: PLC0415
+
+    ffmpeg_manager = get_ffmpeg_manager(hass)
     is_input_gen = not isinstance(audio_input, (str, Path))
 
     is_streaming_wav = is_input_gen and from_extension == "wav"

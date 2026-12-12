@@ -23,13 +23,14 @@ from homeassistant.util.system_info import is_official_image
 
 from .audio import PcmFormat, async_convert_audio
 from .const import (
-    DATA_FFMPEG,
     DOMAIN,
     SIGNAL_FFMPEG_RESTART,
     SIGNAL_FFMPEG_START,
     SIGNAL_FFMPEG_STOP,
 )
 from .services import async_setup_services
+
+DATA_FFMPEG = "ffmpeg"
 
 CONF_INITIAL_STATE = "initial_state"
 CONF_INPUT = "input"
@@ -59,7 +60,6 @@ __all__ = [
     "CONF_INITIAL_STATE",
     "CONF_INPUT",
     "CONF_OUTPUT",
-    "DATA_FFMPEG",
     "DOMAIN",
     "FFmpegBase",
     "FFmpegManager",
