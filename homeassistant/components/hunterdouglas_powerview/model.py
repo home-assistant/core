@@ -12,7 +12,10 @@ from aiopvapi.resources.shade import BaseShade
 from homeassistant.config_entries import ConfigEntry
 
 if TYPE_CHECKING:
-    from .coordinator import PowerviewShadeUpdateCoordinator
+    from .coordinator import (
+        PowerviewScheduleUpdateCoordinator,
+        PowerviewShadeUpdateCoordinator,
+    )
 
 type PowerviewConfigEntry = ConfigEntry[PowerviewEntryData]
 
@@ -25,7 +28,8 @@ class PowerviewEntryData:
     room_data: dict[str, Room]
     scene_data: dict[str, Scene]
     shade_data: dict[str, BaseShade]
-    coordinator: PowerviewShadeUpdateCoordinator
+    schedule_coordinator: PowerviewScheduleUpdateCoordinator | None
+    shade_coordinator: PowerviewShadeUpdateCoordinator
     device_info: PowerviewDeviceInfo
 
 

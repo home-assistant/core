@@ -1,6 +1,7 @@
 """Tests for the Hunter Douglas PowerView integration setup and device removal."""
 
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiopvapi.helpers.aiorequest import PvApiEmptyData, PvApiMaintenance
@@ -13,6 +14,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util.json import JsonObjectType
 
 from .const import MOCK_SERIAL
 
@@ -47,6 +49,33 @@ async def test_setup_not_primary_hub(
     assert mock_config_entry.reason == (
         "PowerView Hub (1.2.3.4) is performing role of Secondary Hub. Only the"
         " Primary Hub can manage shades"
+    )
+
+
+@pytest.mark.usefixtures("mock_hunterdouglas_hub")
+@pytest.mark.parametrize("api_version", [1])
+async def test_setup_logs_schedule_with_missing_scene(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    automation_json: JsonObjectType,
+) -> None:
+    """Test that setup logs a schedule with a missing scene."""
+    schedule = automation_json["scheduledEventData"][0]
+    schedule_id = schedule["id"]
+    missing_scene_id = 65000
+    schedule["sceneId"] = missing_scene_id
+
+    mock_config_entry.add_to_hass(hass)
+    with caplog.at_level(
+        logging.DEBUG, f"homeassistant.components.{DOMAIN}.coordinator"
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert (
+        f"Skipping PowerView schedule {schedule_id} because scene {missing_scene_id} is missing"
+        in caplog.messages
     )
 
 
@@ -90,6 +119,24 @@ async def test_setup_retry_when_room_data_fails(
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("mock_hunterdouglas_hub")
+@pytest.mark.parametrize("api_version", [1, 2])
+async def test_setup_retry_when_schedule_data_fails(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test setup retries when fetching schedules fails."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "aiopvapi.automations.Automations.get_automations",
+        side_effect=TimeoutError,
+    ) as fetch_schedules:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    fetch_schedules.assert_awaited_once_with(fetch_scene_data=False)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
