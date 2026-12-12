@@ -463,13 +463,18 @@ class AbstractTemplateEntity(Entity):
                 *EntityCapabilityAttribute,
                 EntityStateAttribute.ASSUMED_STATE,
                 EntityStateAttribute.DEVICE_CLASS,
-                EntityStateAttribute.ENTITY_PICTURE,
                 EntityStateAttribute.FRIENDLY_NAME,
-                EntityStateAttribute.ICON,
                 EntityStateAttribute.RESTORED,
                 EntityStateAttribute.SUPPORTED_FEATURES,
                 EntityStateAttribute.UNIT_OF_MEASUREMENT,
             }
+            # Icon and entity picture are only managed separately when
+            # their top-level templates are configured. Otherwise they may
+            # come from the whole attributes map and must be restored.
+            if CONF_ICON in self._config:
+                blocked_attributes.add(EntityStateAttribute.ICON)
+            if CONF_PICTURE in self._config:
+                blocked_attributes.add(EntityStateAttribute.ENTITY_PICTURE)
             if self._blocked_attributes is not None:
                 blocked_attributes |= self._blocked_attributes.blocked(
                     last_state.attributes

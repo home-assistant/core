@@ -691,6 +691,51 @@ async def test_this_variable(hass: HomeAssistant, before: str, after: str) -> No
     assert hass.states.get(TEST_SENSOR.entity_id).state == after
 
 
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_restore_state_whole_attributes_icon_and_picture(
+    hass: HomeAssistant, style: ConfigurationStyle
+) -> None:
+    """Test whole-map icon and picture restore without top-level templates."""
+    await async_trigger(hass, TEST_STATE_SENSOR, None)
+
+    setup_mock_template_entity_restore_state(
+        hass,
+        TEST_SENSOR,
+        "not 44",
+        saved_extra_data={
+            "native_value": 44,
+            "native_unit_of_measurement": None,
+        },
+        saved_attributes={"plus_one": 55},
+    )
+    await setup_entity(
+        hass,
+        TEST_SENSOR,
+        style,
+        1,
+        {
+            "default_entity_id": TEST_SENSOR.entity_id,
+            "state": "{{ states('sensor.test_state') }}",
+            "attributes": (
+                "{{ {'plus_one': states('sensor.test_attribute') | int(0) + 1} }}"
+            ),
+        },
+    )
+
+    assert_state_and_attributes(
+        hass,
+        TEST_SENSOR,
+        "44",
+        {
+            "plus_one": 55,
+            "icon": "mdi:restored",
+            "entity_picture": "local/restored.png",
+        },
+    )
+
 @pytest.mark.parametrize(("count", "domain"), [(1, "template")])
 @pytest.mark.parametrize(
     "config",
