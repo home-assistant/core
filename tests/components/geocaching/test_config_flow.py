@@ -142,8 +142,11 @@ async def test_existing_entry(
         },
     )
 
-    await hass.config_entries.flow.async_configure(result["flow_id"])
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert "token" not in mock_config_entry.data
 
 
 @pytest.mark.usefixtures("current_request_with_host")
@@ -688,3 +691,93 @@ async def test_subentry_flow_maximum_with_concurrent_additions(
         result for result in results if result["type"] is FlowResultType.ABORT
     )
     assert abort_result["reason"] == "too_many_caches"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+async def test_reauthentication_rejects_other_account(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_geocaching_config_flow: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Reauth must not replace an entry with credentials for another account."""
+    mock_config_entry.add_to_hass(hass)
+    mock_geocaching_config_flow.update.return_value.user.username = "other_user"
+
+    await mock_config_entry.start_reauth_flow(hass)
+    flows = hass.config_entries.flow.async_progress()
+    result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"], {})
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": REDIRECT_URI,
+        },
+    )
+    client = await hass_client_no_auth()
+    response = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert response.status == HTTPStatus.OK
+
+    aioclient_mock.post(
+        CURRENT_ENVIRONMENT_URLS["token_url"],
+        json={
+            "access_token": "wrong-account-token",
+            "token_type": "bearer",
+            "expires_in": 3599,
+            "refresh_token": "wrong-account-refresh-token",
+        },
+    )
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
+    assert mock_config_entry.data == {
+        "id": "mock_user",
+        "auth_implementation": DOMAIN,
+    }
+    reload.assert_not_called()
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+async def test_oauth_api_connection_error(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_geocaching_config_flow: MagicMock,
+) -> None:
+    """Report an unavailable Geocaching API without creating an entry."""
+    mock_geocaching_config_flow.update.side_effect = GeocachingApiError(
+        "Geocaching API unavailable"
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": REDIRECT_URI,
+        },
+    )
+    client = await hass_client_no_auth()
+    response = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert response.status == HTTPStatus.OK
+
+    aioclient_mock.post(
+        CURRENT_ENVIRONMENT_URLS["token_url"],
+        json={
+            "access_token": "mock-access-token",
+            "token_type": "bearer",
+            "expires_in": 3599,
+            "refresh_token": "mock-refresh-token",
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+    assert not hass.config_entries.async_entries(DOMAIN)
