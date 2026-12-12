@@ -1521,3 +1521,21 @@ async def test_availability_blocks_value_template(
     await hass.async_block_till_done()
 
     assert error in caplog.text
+
+
+async def test_setup_fails_with_zero_scan_interval(hass: HomeAssistant) -> None:
+    """Test legacy platform setup fails when scan_interval is 0 (see #196881)."""
+    assert not await async_setup_component(
+        hass,
+        SENSOR_DOMAIN,
+        {
+            SENSOR_DOMAIN: {
+                "platform": DOMAIN,
+                "resource": "http://localhost",
+                "scan_interval": 0,
+                "name": "mockrest",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all(SENSOR_DOMAIN)) == 0
