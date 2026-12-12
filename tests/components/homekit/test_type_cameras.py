@@ -67,6 +67,7 @@ from homeassistant.components.homekit.type_cameras import (
     MOTION_EVENT_RESET_SECONDS,
     Camera,
     recording_ffmpeg_args,
+    with_default_input_timeout,
 )
 from homeassistant.components.homekit.type_switches import Switch
 from homeassistant.const import (
@@ -105,6 +106,50 @@ MOCK_END_POINTS_TLV = (
 MOCK_START_STREAM_SESSION_UUID = UUID("3303d503-17cc-469a-b672-92436a71a2f6")
 
 PID_THAT_WILL_NEVER_BE_ALIVE = 2147483647
+
+
+@pytest.mark.parametrize(
+    ("input_source", "expected"),
+    [
+        (
+            "-i rtsp://camera.local",
+            "-timeout 15000000 -i rtsp://camera.local",
+        ),
+        (
+            "-i rtsp://camera.local/path/-timeout",
+            "-timeout 15000000 -i rtsp://camera.local/path/-timeout",
+        ),
+        (
+            "-timeout 5000000 -i rtsp://camera.local",
+            "-timeout 5000000 -i rtsp://camera.local",
+        ),
+        (
+            "-rw_timeout 5000000 -i rtsp://camera.local",
+            "-rw_timeout 5000000 -i rtsp://camera.local",
+        ),
+        (
+            "-stimeout 5000000 -i rtsp://camera.local",
+            "-stimeout 5000000 -i rtsp://camera.local",
+        ),
+        (
+            "-i rtsp://one.local -i rtsps://two.local",
+            "-timeout 15000000 -i rtsp://one.local "
+            "-timeout 15000000 -i rtsps://two.local",
+        ),
+        (
+            "-i rtsp://one.local -timeout 5000000 -i rtsp://two.local",
+            "-timeout 15000000 -i rtsp://one.local "
+            "-timeout 5000000 -i rtsp://two.local",
+        ),
+        (
+            "-i http://camera.local",
+            "-i http://camera.local",
+        ),
+    ],
+)
+def test_with_default_input_timeout(input_source: str, expected: str) -> None:
+    """Test default timeout is added independently to RTSP inputs."""
+    assert with_default_input_timeout(input_source) == expected
 
 
 @pytest.fixture(autouse=True)
@@ -498,7 +543,7 @@ async def test_camera_stream_source_found(hass: HomeAssistant, run_driver) -> No
 
     working_ffmpeg.open.assert_called_with(
         cmd=[],
-        input_source="-i rtsp://example.local",
+        input_source="-timeout 15000000 -i rtsp://example.local",
         output=expected_output.format(**session_info),
         stdout_pipe=False,
         extra_cmd="-hide_banner -nostats",
@@ -524,7 +569,7 @@ async def test_camera_stream_source_found(hass: HomeAssistant, run_driver) -> No
 
     working_ffmpeg.open.assert_called_with(
         cmd=[],
-        input_source="-i rtsp://example2.local",
+        input_source="-timeout 15000000 -i rtsp://example2.local",
         output=expected_output.format(**session_info),
         stdout_pipe=False,
         extra_cmd="-hide_banner -nostats",
