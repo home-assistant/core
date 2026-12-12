@@ -82,7 +82,7 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from . import mock_config_entry, setup_platform
-from .const import COMMAND_OK, METADATA, PRODUCTS
+from .const import COMMAND_OK, GATEWAY_DIN, METADATA, PRODUCTS
 
 VEHICLE_VIN = "LRW3F7EK4NC700000"
 ADDRESS = "AA:BB:CC:DD:EE:FF"
@@ -1352,7 +1352,9 @@ def mock_powerwall_client() -> Generator[MagicMock]:
     client = MagicMock()
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=False)
-    client.connect = AsyncMock(side_effect=PowerwallConnectionError("unreachable"))
+    client.connect = AsyncMock(
+        return_value=GATEWAY_DIN, side_effect=PowerwallConnectionError("unreachable")
+    )
     client.get_status = AsyncMock()
     with patch(
         "homeassistant.components.teslemetry.helpers.PowerwallClient",
@@ -1446,7 +1448,9 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
     gateway = MagicMock()
     gateway.__aenter__ = AsyncMock(return_value=gateway)
     gateway.__aexit__ = AsyncMock(return_value=False)
-    gateway.connect = AsyncMock(side_effect=PowerwallConnectionError("unreachable"))
+    gateway.connect = AsyncMock(
+        return_value=GATEWAY_DIN, side_effect=PowerwallConnectionError("unreachable")
+    )
     gateway.get_status = AsyncMock()
     with patch(
         "homeassistant.components.teslemetry.helpers.PowerwallClient"
@@ -1516,6 +1520,9 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
             "key_not_approved",
             id="key_not_approved",
         ),
+        pytest.param(
+            ["1707000-30-L--TG00000000000A"], None, "wrong_gateway", id="wrong_gateway"
+        ),
     ],
 )
 async def test_gateway_repair_manual_address(
@@ -1526,7 +1533,7 @@ async def test_gateway_repair_manual_address(
     lookup_result: list[str | None] | Exception,
     expected_default: str,
     lookup_errors: dict[str, str],
-    connect_error: PowerwallError | None,
+    connect_error: PowerwallError | list[str] | None,
     status_error: PowerwallError | None,
     error: str,
 ) -> None:
