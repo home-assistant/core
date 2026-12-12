@@ -161,7 +161,7 @@ def event_dict_factory(obj: Iterable[tuple[str, Any]]) -> dict[str, str]:
     for name, value in obj:
         if isinstance(value, (dt.datetime, dt.date)):
             result[name] = value.isoformat()
-        elif value is not None:
+        elif value is not None and name != "availability":
             result[name] = str(value)
     return result
 
@@ -174,7 +174,7 @@ def api_event_dict_factory(obj: Iterable[tuple[str, Any]]) -> dict[str, Any]:
             result[name] = {"dateTime": dt_util.as_local(value).isoformat()}
         elif isinstance(value, dt.date):
             result[name] = {"date": value.isoformat()}
-        else:
+        elif name != "availability" or value is not None:
             result[name] = value
     return result
 

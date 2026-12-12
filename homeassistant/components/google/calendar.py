@@ -87,6 +87,7 @@ class GoogleCalendarEntityDescription(CalendarEntityDescription):
     offset: str | None
     search: str | None
     local_sync: bool
+    free_busy_only: bool = False
     device_id: str
     event_type: EventTypeEnum | None = None
 
@@ -146,6 +147,7 @@ def _get_entity_descriptions(
             offset=data.get(CONF_OFFSET, DEFAULT_CONF_OFFSET),
             search=search,
             local_sync=local_sync,
+            free_busy_only=calendar_item.access_role == AccessRole.FREE_BUSY_READER,
             entity_registry_enabled_default=entity_enabled,
             device_id=data[CONF_DEVICE_ID],
             initial_color=calendar_item.background_color,
@@ -418,7 +420,9 @@ class GoogleCalendarEntity(
         """Get all events in a specific time frame."""
         result_items = await self.coordinator.async_get_events(start_date, end_date)
         return [
-            _get_calendar_event(event)
+            _get_calendar_event(
+                event, free_busy_only=self.entity_description.free_busy_only
+            )
             for event in filter(self._event_filter, result_items)
         ]
 
@@ -502,7 +506,7 @@ class GoogleCalendarEntity(
         await self.coordinator.async_refresh()
 
 
-def _get_calendar_event(event: Event) -> CalendarEvent:
+def _get_calendar_event(event: Event, *, free_busy_only: bool = False) -> CalendarEvent:
     """Return a CalendarEvent from an API event."""
     rrule: str | None = None
     # Home Assistant expects a single RRULE: and all other
@@ -527,4 +531,7 @@ def _get_calendar_event(event: Event) -> CalendarEvent:
         # events when building the timeline, so only the statuses a calendar
         # entity reports reach here, already in lower case.
         status=CalendarEventStatus(event.status.value),
+        availability="busy"
+        if free_busy_only and event.transparency == OPAQUE
+        else None,
     )

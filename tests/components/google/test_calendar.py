@@ -883,6 +883,97 @@ async def test_all_day_iter_order(
     assert [event["summary"] for event in events] == event_order
 
 
+@pytest.mark.parametrize(
+    (
+        "calendar_access_role",
+        "event_fields",
+        "expected_summary",
+        "expected_availability",
+    ),
+    [
+        pytest.param(
+            "freeBusyReader", {}, "", "busy", id="omitted-title-and-transparency"
+        ),
+        pytest.param(
+            "freeBusyReader",
+            {"summary": "", "transparency": "opaque"},
+            "",
+            "busy",
+            id="empty-title",
+        ),
+        pytest.param(
+            "freeBusyReader",
+            {"summary": "Planning"},
+            "Planning",
+            "busy",
+            id="named-event",
+        ),
+        pytest.param(
+            "freeBusyReader",
+            {"transparency": "transparent"},
+            "",
+            None,
+            id="explicitly-free",
+        ),
+        pytest.param("reader", {}, "", None, id="ordinary-untitled-event"),
+        pytest.param(
+            "freeBusyReader",
+            {"recurringEventId": "series"},
+            "",
+            "busy",
+            id="recurring-instance",
+        ),
+    ],
+)
+async def test_free_busy_block_availability(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    mock_events_list_items: Callable[[list[dict[str, Any]]], None],
+    component_setup: ComponentSetup,
+    event_fields: dict[str, str],
+    expected_summary: str,
+    expected_availability: str | None,
+) -> None:
+    """Expose availability without rewriting provider summaries."""
+    start = dt_util.now().replace(microsecond=0)
+    event = {
+        **TEST_EVENT,
+        "start": {"dateTime": start.isoformat()},
+        "end": {"dateTime": (start + dt.timedelta(minutes=5)).isoformat()},
+    }
+    del event["summary"]
+    del event["transparency"]
+    event.update(event_fields)
+    mock_events_list_items([event])
+    assert await component_setup()
+
+    client = await hass_client()
+    response = await client.get(upcoming_event_url())
+    assert response.status == HTTPStatus.OK
+    (result,) = await response.json()
+    assert result["start"] == event["start"]
+    assert result["end"] == event["end"]
+    assert result["summary"] == expected_summary
+    state = hass.states.get(TEST_ENTITY)
+    assert state and state.attributes["message"] == expected_summary
+    assert result.get("availability") == expected_availability
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json_auto_id(
+        {
+            "type": "calendar/event/subscribe",
+            "entity_id": TEST_ENTITY,
+            "start": (start - dt.timedelta(hours=1)).isoformat(),
+            "end": (start + dt.timedelta(hours=1)).isoformat(),
+        }
+    )
+    assert (await ws.receive_json())["success"]
+    (event_update,) = (await ws.receive_json())["event"]["events"]
+    assert event_update["summary"] == expected_summary
+    assert event_update.get("availability") == expected_availability
+
+
 async def test_websocket_create(
     hass: HomeAssistant,
     component_setup: ComponentSetup,

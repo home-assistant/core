@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 import dataclasses
 import datetime as dt
 import logging
-from typing import Any, final, override
+from typing import Any, Literal, final, override
 
 import probatio
 
@@ -74,6 +74,7 @@ class CalendarEvent:
     recurrence_id: str | None = None
     rrule: str | None = None
     status: CalendarEventStatus | None = None
+    availability: Literal["busy"] | None = None
 
     @property
     def start_datetime_local(self) -> dt.datetime:
@@ -384,7 +385,12 @@ class CalendarEntity(Entity):
                 listener(None)
             return
 
-        event_list: list[JsonValueType] = [event.as_dict() for event in events]
+        event_list: list[JsonValueType] = [
+            {**event.as_dict(), "availability": event.availability}
+            if event.availability is not None
+            else event.as_dict()
+            for event in events
+        ]
         for listener in listeners:
             listener(event_list)
 
