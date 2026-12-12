@@ -10,7 +10,11 @@ from skoda_public_api.models.air_conditioning import AirConditioning
 from skoda_public_api.models.auxiliary_heating import AuxiliaryHeating
 from skoda_public_api.models.charging import Charging
 from skoda_public_api.models.driving_range import FuelStatus
-from skoda_public_api.models.enums import VehicleCapability, VehicleOperationName
+from skoda_public_api.models.enums import (
+    VehicleCapability,
+    VehicleDependentParameterName,
+    VehicleOperationName,
+)
 from skoda_public_api.models.vehicle import Odometer, VehicleObject, VehicleResponse
 
 from homeassistant.exceptions import HomeAssistantError
@@ -34,15 +38,23 @@ class SkodaEntityDescription(EntityDescription):
 
     required_capabilities: frozenset[VehicleCapability]
     required_operations: frozenset[VehicleOperationName]
+    required_parameters: frozenset[VehicleDependentParameterName] = frozenset()
 
     def is_supported(self, vehicle_response: VehicleResponse) -> bool:
         """Return whether the vehicle supports this entity.
 
         The operations list can be temporarily unavailable, in which case only
         the capabilities are checked so a transient error does not hide the entity.
+        Required parameters must be listed, as the API rejects the other ones.
         """
         if not self.required_capabilities <= vehicle_response.supported_capabilities():
             return False
+        if self.required_parameters:
+            return all(
+                self.required_parameters
+                <= (vehicle_response.supported_parameters(operation) or set())
+                for operation in self.required_operations
+            )
         operations = vehicle_response.supported_operations()
         return operations is None or self.required_operations <= operations
 
