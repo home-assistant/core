@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, tzinfo
 import logging
 from typing import override
 
+from pyicloud.base import PCS_ACCESS_ERROR
 from pyicloud.exceptions import PyiCloudAPIResponseException, PyiCloudException
 from pyicloud.services.calendar import CalendarService, EventObject
 from pyicloud.services.reminders.client import RemindersApiError, RemindersAuthError
@@ -13,9 +14,12 @@ from pyicloud.services.reminders.service import RemindersService
 from requests.exceptions import RequestException
 
 from homeassistant.components.calendar import CalendarEvent
+from homeassistant.components.todo import DOMAIN as TODO_DOMAIN
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.issue_registry import IssueSeverity
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -275,6 +279,20 @@ def _is_zone_not_found_error(err: Exception) -> bool:
     )
 
 
+def _is_pcs_access_error(err: Exception) -> bool:
+    """Return True if pyicloud could not obtain PCS access.
+
+    Reminders are end-to-end encrypted when Advanced Data Protection is on,
+    so pyicloud needs a Protected Cloud Storage key to read them. Apple only
+    grants one after the account owner approves the request on a trusted
+    device, which is a consent state rather than something the integration
+    can fix by asking again.
+    """
+    return (
+        isinstance(err, PyiCloudAPIResponseException) and err.reason == PCS_ACCESS_ERROR
+    )
+
+
 @dataclass(slots=True)
 class IcloudReminder:
     """A single reminder."""
@@ -312,11 +330,13 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
             update_interval=REMINDERS_SCAN_INTERVAL,
         )
         self.account = entry.runtime_data
+        self._entry = entry
         self._username = entry.data[CONF_USERNAME]
         self._warned_undecoded = False
         self._skipped_undecoded = False
         self._zone_missing = False
         self._fetch_offset = 0
+        self._pcs_unavailable = False
         # Fetching years of completed reminders means paging through tens of
         # thousands of CloudKit records on every refresh, which is what made
         # setup hang. The default excludes them; the option brings them back.
@@ -383,7 +403,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         total = len(lists)
         if not total:
             self._fetch_offset = 0
-            self._handle_zone_restored()
+            self._handle_available()
             self._warn_if_undecoded()
             return result
 
@@ -409,14 +429,20 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 list_id=list_id, name=name, reminders=reminders
             )
 
-        self._handle_zone_restored()
+        self._handle_available()
         self._warn_if_undecoded()
         return result
 
     @override
     async def _async_update_data(self) -> dict[str, IcloudReminderList]:
         """Fetch reminders from iCloud, one bounded list at a time."""
-        previous = self.data or {}
+        if not self._reminders_needed():
+            # Requesting the Reminders service asks Apple for PCS access,
+            # which prompts the user's devices. With nothing showing the
+            # lists there is no reason to ask, so keep the last snapshot.
+            return self.data_or_none or {}
+
+        previous = self.data_or_none or {}
         self._skipped_undecoded = False
         try:
             async with asyncio.timeout(FETCH_TIMEOUT):
@@ -431,6 +457,9 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 # Keep the last snapshot: returning {} here would make
                 # _sync_lists() delete every to-do entity from the registry.
                 return previous
+            if _is_pcs_access_error(err):
+                self._handle_pcs_unavailable()
+                return previous
             raise UpdateFailed(f"Error fetching reminders: {err}") from err
         except TimeoutError:
             # The global backstop fired during list discovery or a stuck list.
@@ -440,7 +469,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
 
         # Keep fetching the next list promptly until the whole account was
         # visited. A None interval means another state (such as refused PCS
-        # access in the pause PR) stopped polling, so leave it alone.
+        # access) stopped polling, so leave it alone.
         if self.update_interval is not None:
             self.update_interval = (
                 REMINDERS_SCAN_INTERVAL
@@ -448,6 +477,24 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 else timedelta(seconds=REMINDERS_LIST_DELAY)
             )
         return data
+
+    def _reminders_needed(self) -> bool:
+        """Return whether an enabled to-do entity can show the reminder lists.
+
+        A disabled to-do entity is not updated and cannot be read, so fetching
+        for it only triggers the PCS access prompt on the user's Apple
+        devices. Before any to-do entity exists the lists are still
+        undiscovered, so the first fetch has to run.
+        """
+        registry = er.async_get(self.hass)
+        entries = [
+            entry
+            for entry in er.async_entries_for_config_entry(
+                registry, self._entry.entry_id
+            )
+            if entry.domain == TODO_DOMAIN
+        ]
+        return not entries or any(entry.disabled_by is None for entry in entries)
 
     def _handle_missing_zone(self) -> None:
         """Accept that the account has no Reminders and stop hammering the zone."""
@@ -462,11 +509,43 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         # the lists still appear on their own if the account starts using them.
         self.update_interval = MISSING_ZONE_SCAN_INTERVAL
 
-    def _handle_zone_restored(self) -> None:
+    def _handle_pcs_unavailable(self) -> None:
+        """Stop retrying PCS access that only the user can grant.
+
+        Reading Reminders needs Protected Cloud Storage access, which Apple
+        only grants after the owner approves a prompt on a trusted device.
+        Retrying sends that prompt again, so pause polling and leave the retry
+        to a reload once the user has approved access.
+        """
+        if not self._pcs_unavailable:
+            self._pcs_unavailable = True
+            _LOGGER.warning(
+                "Access to iCloud Reminders for '%s' was not granted; approve "
+                "web access to iCloud data on an Apple device and reload the "
+                "integration to update the to-do lists",
+                self._username,
+            )
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"pcs_access_{self._entry.entry_id}",
+                is_fixable=False,
+                severity=IssueSeverity.WARNING,
+                translation_key="pcs_access",
+                translation_placeholders={"username": self._username},
+            )
+        self.update_interval = None
+
+    def _handle_available(self) -> None:
         """Return to normal polling after a successful fetch."""
-        if not self._zone_missing:
+        if not self._zone_missing and not self._pcs_unavailable:
             return
         self._zone_missing = False
+        if self._pcs_unavailable:
+            self._pcs_unavailable = False
+            ir.async_delete_issue(
+                self.hass, DOMAIN, f"pcs_access_{self._entry.entry_id}"
+            )
         self.update_interval = REMINDERS_SCAN_INTERVAL
 
     def _warn_if_undecoded(self) -> None:
