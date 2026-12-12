@@ -120,6 +120,8 @@ class NanoleafLight(NanoleafEntity, LightEntity):
         effect = kwargs.get(LightServiceArgument.EFFECT)
         transition = kwargs.get(LightServiceArgument.TRANSITION)
 
+        hue: int | None = None
+        saturation: int | None = None
         if effect:
             if effect not in self.effect_list:
                 raise ServiceValidationError(
@@ -132,24 +134,25 @@ class NanoleafLight(NanoleafEntity, LightEntity):
             else:
                 # Not a regular effect, so it is a Screen Mirroring mode.
                 await self._nanoleaf.set_emersion(effect)
+            color_temp_kelvin = None
         elif hs_color:
-            hue, saturation = hs_color
-            await self._nanoleaf.set_hue(int(hue))
-            await self._nanoleaf.set_saturation(int(saturation))
-        elif color_temp_kelvin:
-            await self._nanoleaf.set_color_temperature(color_temp_kelvin)
+            hue, saturation = int(hs_color[0]), int(hs_color[1])
+            color_temp_kelvin = None
+        brightness_pct: int | None = int(brightness / 2.55) if brightness else None
+        fade: int | None = None
         if transition:
-            if brightness:  # tune to the required brightness in n seconds
-                await self._nanoleaf.set_brightness(
-                    int(brightness / 2.55),
-                    transition=int(kwargs[LightServiceArgument.TRANSITION]),
-                )
-            else:  # If brightness is not specified, assume full brightness
-                await self._nanoleaf.set_brightness(100, transition=int(transition))
-        else:  # If no transition is occurring, turn on the light
-            await self._nanoleaf.turn_on()
-            if brightness:
-                await self._nanoleaf.set_brightness(int(brightness / 2.55))
+            fade = int(transition)
+            if brightness_pct is None:  # Fade to full brightness
+                brightness_pct = 100
+        # One request, so the panels do not show their previous brightness first.
+        await self._nanoleaf.set_state(
+            on=None if transition else True,
+            brightness=brightness_pct,
+            brightness_transition=fade,
+            color_temperature=color_temp_kelvin,
+            hue=hue,
+            saturation=saturation,
+        )
         await self.coordinator.async_refresh()
 
     @override
