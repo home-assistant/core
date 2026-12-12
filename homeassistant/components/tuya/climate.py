@@ -48,6 +48,7 @@ _TUYA_TO_HA_HVACMODE_MAPPINGS = {
 }
 _HA_TO_TUYA_HVACMODE_MAPPINGS = {v: k for k, v in _TUYA_TO_HA_HVACMODE_MAPPINGS.items()}
 
+
 _TUYA_TO_HA_SWING_MAPPINGS = {
     TuyaClimateSwingMode.BOTH: SWING_BOTH,
     TuyaClimateSwingMode.HORIZONTAL: SWING_HORIZONTAL,
@@ -219,6 +220,9 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
             )
             self._attr_max_humidity = round(
                 definition.target_humidity_wrapper.max_value
+            )
+            self._attr_target_humidity_step = round(
+                definition.target_humidity_wrapper.value_step
             )
 
         # Determine fan modes
