@@ -779,6 +779,58 @@ async def test_coiot_disabled_or_wrong_peer_issue(
     assert len(issue_registry.issues) == 0
 
 
+async def test_coiot_issue_removed_on_reload(
+    hass: HomeAssistant,
+    mock_block_device: Mock,
+    issue_registry: ir.IssueRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the CoIoT issue is removed by a push update after a reload."""
+    monkeypatch.setitem(
+        mock_block_device.settings,
+        "coiot",
+        {"enabled": True, "update_period": 15, "peer": "7.7.7.7:5683"},
+    )
+    issue_id = COIOT_UNCONFIGURED_ISSUE_ID.format(unique=MOCK_MAC)
+    entry = await init_integration(hass, 1)
+    await mock_block_device_push_update_failure(hass, mock_block_device)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    mock_block_device.mock_update()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_coiot_issue_stays_ignored_on_reload(
+    hass: HomeAssistant,
+    mock_block_device: Mock,
+    issue_registry: ir.IssueRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test an ignored CoIoT issue stays ignored after a reload."""
+    monkeypatch.setitem(
+        mock_block_device.settings,
+        "coiot",
+        {"enabled": True, "update_period": 15, "peer": "7.7.7.7:5683"},
+    )
+    issue_id = COIOT_UNCONFIGURED_ISSUE_ID.format(unique=MOCK_MAC)
+    entry = await init_integration(hass, 1)
+    await mock_block_device_push_update_failure(hass, mock_block_device)
+    issue_registry.async_ignore(DOMAIN, issue_id, True)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await mock_block_device_push_update_failure(hass, mock_block_device)
+
+    assert (issue := issue_registry.async_get_issue(DOMAIN, issue_id))
+    assert issue.dismissed_version
+
+
 async def test_coiot_exception(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
