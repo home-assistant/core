@@ -61,6 +61,7 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant import config_entries
+from homeassistant.components.assist_satellite import AssistSatelliteConfiguration
 from homeassistant.components.esphome.config_flow import PROBE_NOISE_PSK
 from homeassistant.components.esphome.const import (
     CONF_ALLOW_SERVICE_CALLS,
@@ -1335,6 +1336,137 @@ async def test_esphome_device_with_current_bluetooth(
             "esphome", "ble_firmware_outdated-11:22:33:44:55:AA"
         )
         is None
+    )
+
+
+VOICE_ASSISTANT_SPEAKER_ISSUE_ID = (
+    "voice_assistant_speaker_deprecated-11:22:33:44:55:AA"
+)
+VOICE_ASSISTANT_SPEAKER_FLAGS = (
+    VoiceAssistantFeature.VOICE_ASSISTANT
+    | VoiceAssistantFeature.SPEAKER
+    | VoiceAssistantFeature.API_AUDIO
+)
+VOICE_ASSISTANT_MEDIA_PLAYER_FLAGS = (
+    VoiceAssistantFeature.VOICE_ASSISTANT
+    | VoiceAssistantFeature.API_AUDIO
+    | VoiceAssistantFeature.ANNOUNCE
+    | VoiceAssistantFeature.START_CONVERSATION
+)
+
+
+async def test_esphome_device_with_voice_assistant_speaker(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a voice assistant with a speaker creates an issue and warns once."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={"voice_assistant_feature_flags": VOICE_ASSISTANT_SPEAKER_FLAGS},
+    )
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(DOMAIN, VOICE_ASSISTANT_SPEAKER_ISSUE_ID)
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity == ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+    assert issue.translation_placeholders == {"name": "Test"}
+    assert issue.config_entry_id == device.entry.entry_id
+
+    await reconnect_with_updated_entity_info(hass, device, [])
+    assert (
+        issue_registry.async_get_issue(DOMAIN, VOICE_ASSISTANT_SPEAKER_ISSUE_ID)
+        is not None
+    )
+    assert caplog.text.count("plays voice assistant responses on a speaker") == 1
+
+    await hass.config_entries.async_remove(device.entry.entry_id)
+    await hass.async_block_till_done()
+    assert (
+        issue_registry.async_get_issue(DOMAIN, VOICE_ASSISTANT_SPEAKER_ISSUE_ID) is None
+    )
+
+
+@pytest.mark.parametrize(
+    "voice_assistant_feature_flags",
+    [
+        pytest.param(0, id="no_voice_assistant"),
+        pytest.param(VOICE_ASSISTANT_MEDIA_PLAYER_FLAGS, id="media_player"),
+        pytest.param(
+            VoiceAssistantFeature.VOICE_ASSISTANT | VoiceAssistantFeature.API_AUDIO,
+            id="microphone_only",
+        ),
+        # UDP audio has its own deprecation issue
+        pytest.param(
+            VoiceAssistantFeature.VOICE_ASSISTANT | VoiceAssistantFeature.SPEAKER,
+            id="speaker_without_api_audio",
+        ),
+    ],
+)
+async def test_esphome_device_without_voice_assistant_speaker(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    issue_registry: ir.IssueRegistry,
+    voice_assistant_feature_flags: VoiceAssistantFeature,
+) -> None:
+    """Test a device that doesn't stream responses to a speaker creates no issue."""
+    mock_client.get_voice_assistant_configuration.return_value = (
+        AssistSatelliteConfiguration(
+            available_wake_words=[], active_wake_words=[], max_active_wake_words=1
+        )
+    )
+    await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={"voice_assistant_feature_flags": voice_assistant_feature_flags},
+    )
+    await hass.async_block_till_done()
+    assert (
+        issue_registry.async_get_issue(DOMAIN, VOICE_ASSISTANT_SPEAKER_ISSUE_ID) is None
+    )
+
+
+@pytest.mark.parametrize(
+    "voice_assistant_feature_flags",
+    [
+        pytest.param(VOICE_ASSISTANT_MEDIA_PLAYER_FLAGS, id="media_player"),
+        pytest.param(0, id="voice_assistant_removed"),
+    ],
+)
+async def test_voice_assistant_speaker_issue_removed_on_reconnect(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    issue_registry: ir.IssueRegistry,
+    voice_assistant_feature_flags: VoiceAssistantFeature,
+) -> None:
+    """Test the issue goes when the device reconnects without a speaker."""
+    mock_client.get_voice_assistant_configuration.return_value = (
+        AssistSatelliteConfiguration(
+            available_wake_words=[], active_wake_words=[], max_active_wake_words=1
+        )
+    )
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={"voice_assistant_feature_flags": VOICE_ASSISTANT_SPEAKER_FLAGS},
+    )
+    await hass.async_block_till_done()
+    assert (
+        issue_registry.async_get_issue(DOMAIN, VOICE_ASSISTANT_SPEAKER_ISSUE_ID)
+        is not None
+    )
+
+    await reconnect_with_updated_entity_info(
+        hass,
+        device,
+        [],
+        device_info={"voice_assistant_feature_flags": voice_assistant_feature_flags},
+    )
+    assert (
+        issue_registry.async_get_issue(DOMAIN, VOICE_ASSISTANT_SPEAKER_ISSUE_ID) is None
     )
 
 
