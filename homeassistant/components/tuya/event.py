@@ -11,6 +11,8 @@ from tuya_device_handlers.device_wrapper.common import DPCodeTypeInformationWrap
 from tuya_device_handlers.device_wrapper.event import (
     Base64Utf8RawEventWrapper,
     Base64Utf8StringEventWrapper,
+    BooleanTriggerEventWrapper,
+    IntegerUserIdEventWrapper,
     SimpleEventEnumWrapper,
 )
 from tuya_sharing import CustomerDevice, Manager
@@ -40,6 +42,67 @@ class TuyaEventEntityDescription(TuyaEntityDescription, EventEntityDescription):
 # default status set of each category (that don't have a set instruction)
 # end up being events.
 EVENTS: dict[DeviceCategory, tuple[TuyaEventEntityDescription, ...]] = {
+    DeviceCategory.JTMSPRO: (
+        TuyaEventEntityDescription(
+            key=DPCode.ALARM_LOCK,
+            translation_key="lock_alarm",
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.HIJACK,
+            translation_key="duress_alarm",
+            wrapper_class=BooleanTriggerEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.OPEN_INSIDE,
+            translation_key="opened_from_inside",
+            wrapper_class=BooleanTriggerEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_APP,
+            translation_key="unlock_app",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_BLE,
+            translation_key="unlock_ble",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_CARD,
+            translation_key="unlock_card",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_FACE,
+            translation_key="unlock_face",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_FINGERPRINT,
+            translation_key="unlock_fingerprint",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_KEY,
+            translation_key="unlock_key",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_PASSWORD,
+            translation_key="unlock_password",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_PHONE_REMOTE,
+            translation_key="unlock_phone_remote",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+        TuyaEventEntityDescription(
+            key=DPCode.UNLOCK_VOICE_REMOTE,
+            translation_key="unlock_voice_remote",
+            wrapper_class=IntegerUserIdEventWrapper,
+        ),
+    ),
     DeviceCategory.SP: (
         # Neither of these reports the doorbell being rung, which is what the
         # doorbell device class stands for; they carry what it sent along

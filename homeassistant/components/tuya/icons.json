@@ -43,6 +43,44 @@
         "default": "mdi:sleep"
       }
     },
+    "event": {
+      "duress_alarm": {
+        "default": "mdi:alarm-light"
+      },
+      "lock_alarm": {
+        "default": "mdi:lock-alert"
+      },
+      "opened_from_inside": {
+        "default": "mdi:door-open"
+      },
+      "unlock_app": {
+        "default": "mdi:cellphone-key"
+      },
+      "unlock_ble": {
+        "default": "mdi:bluetooth"
+      },
+      "unlock_card": {
+        "default": "mdi:card-account-details"
+      },
+      "unlock_face": {
+        "default": "mdi:face-recognition"
+      },
+      "unlock_fingerprint": {
+        "default": "mdi:fingerprint"
+      },
+      "unlock_key": {
+        "default": "mdi:key"
+      },
+      "unlock_password": {
+        "default": "mdi:form-textbox-password"
+      },
+      "unlock_phone_remote": {
+        "default": "mdi:cellphone"
+      },
+      "unlock_voice_remote": {
+        "default": "mdi:microphone"
+      }
+    },
     "number": {
       "cook_time": {
         "default": "mdi:timer"

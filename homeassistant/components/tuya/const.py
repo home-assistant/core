@@ -602,6 +602,7 @@ class DPCode(StrEnum):
     AIR_QUALITY = "air_quality"
     AIR_QUALITY_INDEX = "air_quality_index"
     ALARM_DELAY_TIME = "alarm_delay_time"
+    ALARM_LOCK = "alarm_lock"  # Lock alarm
     ALARM_MESSAGE = "alarm_message"
     ALARM_MSG = "alarm_msg"
     ALARM_STATE = "alarm_state"
@@ -767,6 +768,7 @@ class DPCode(StrEnum):
     GAS_SENSOR_VALUE = "gas_sensor_value"
     HEAT_INDEX = "heat_index"
     HEIGHT = "height"
+    HIJACK = "hijack"  # Duress (hijack) alarm (locks)
     HUMIDIFIER = "humidifier"  # Humidification
     HUMIDITY = "humidity"  # Humidity
     HUMIDITY_CURRENT = "humidity_current"  # Current humidity
@@ -819,6 +821,7 @@ class DPCode(StrEnum):
     MOVEMENT_DETECT_PIC = "movement_detect_pic"
     MUFFLING = "muffling"  # Muffling
     NEAR_DETECTION = "near_detection"
+    OPEN_INSIDE = "open_inside"  # Door opened from the inside (locks)
     OPPOSITE = "opposite"
     ORP_CURRENT = "orp_current"
     OUTLET_TEMP = "outlet_temp"  # Outlet temperature
@@ -1041,6 +1044,15 @@ class DPCode(StrEnum):
     TOTAL_POWER = "total_power"
     TOTAL_TIME = "total_time"
     TVOC = "tvoc"
+    UNLOCK_APP = "unlock_app"  # Unlocked, value = user id
+    UNLOCK_BLE = "unlock_ble"  # Unlocked, value = user id
+    UNLOCK_CARD = "unlock_card"  # Unlocked, value = user id
+    UNLOCK_FACE = "unlock_face"  # Unlocked, value = user id
+    UNLOCK_FINGERPRINT = "unlock_fingerprint"  # Unlocked, value = user id
+    UNLOCK_KEY = "unlock_key"  # Unlocked, value = user id
+    UNLOCK_PASSWORD = "unlock_password"  # Unlocked, value = user id
+    UNLOCK_PHONE_REMOTE = "unlock_phone_remote"  # Unlocked, value = user id
+    UNLOCK_VOICE_REMOTE = "unlock_voice_remote"  # Unlocked, value = user id
     UP_DOWN = "up_down"
     UPPER_TEMP = "upper_temp"
     UPPER_TEMP_F = "upper_temp_f"
