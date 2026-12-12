@@ -26,6 +26,7 @@ MOCK_OWPROXY_DEVICES = {
     "10.111111111111": {
         ATTR_INJECT_READS: {
             "/type": [b"DS18S20"],
+            "/power": [b"     0"],
             "/temperature": [b"    25.123"],
         },
     },
@@ -95,6 +96,7 @@ MOCK_OWPROXY_DEVICES = {
     "22.111111111111": {
         ATTR_INJECT_READS: {
             "/type": [b"DS1822"],
+            "/power": [b"     0"],
             "/temperature": [OWServerProtocolError],
         },
     },
@@ -118,6 +120,7 @@ MOCK_OWPROXY_DEVICES = {
     "28.111111111111": {
         ATTR_INJECT_READS: {
             "/type": [b"DS18B20"],
+            "/power": [b"     1"],
             "/temperature": [b"    26.984"],
             "/tempres": [b"    12"],
         },
@@ -126,6 +129,7 @@ MOCK_OWPROXY_DEVICES = {
         # This device has precision options in the config entry
         ATTR_INJECT_READS: {
             "/type": [b"DS18B20"],
+            "/power": [b"     1"],
             "/temperature9": [b"    26.984"],
         },
     },
@@ -133,6 +137,7 @@ MOCK_OWPROXY_DEVICES = {
         # This device has an illegal precision option in the config entry
         ATTR_INJECT_READS: {
             "/type": [b"DS18B20"],
+            "/power": [b"     0"],
             "/temperature": [b"    26.984"],
         },
     },
@@ -186,12 +191,14 @@ MOCK_OWPROXY_DEVICES = {
     "3B.111111111111": {
         ATTR_INJECT_READS: {
             "/type": [b"DS1825"],
+            "/power": [b"     1"],
             "/temperature": [b"    28.243"],
         },
     },
     "42.111111111111": {
         ATTR_INJECT_READS: {
             "/type": [b"DS28EA00"],
+            "/power": [b"     1"],
             "/temperature": [b"    29.123"],
         },
     },

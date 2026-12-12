@@ -1,0 +1,26 @@
+poll_simultaneous:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: onewire
+    entity_id:
+      selector:
+        entity:
+          multiple: true
+          filter:
+            integration: onewire
+            domain: sensor
+            device_class: temperature
+    conversion_wait:
+      example: 0.45
+      selector:
+        number:
+          min: 0.1
+          max: 2.0
+          step: 0.05
+          unit_of_measurement: s
+    include_parasitic:
+      default: true
+      selector:
+        boolean:
