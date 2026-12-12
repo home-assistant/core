@@ -99,9 +99,9 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
 
     @property
     @override
-    def preset_mode(self) -> str:
+    def preset_mode(self) -> str | None:
         """Return the current preset mode."""
-        return PRESET_MODES[self.spa_status.heat_mode]
+        return PRESET_MODES.get(self.spa_status.heat_mode)
 
     @property
     @override
