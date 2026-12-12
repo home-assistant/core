@@ -24,6 +24,9 @@ from .const import DOMAIN
 from .entity import IRobotEntity
 from .models import RoombaConfigEntry
 
+# A command may reconnect, which must not cut off another one in flight.
+PARALLEL_UPDATES = 1
+
 SUPPORT_IROBOT = (
     VacuumEntityFeature.PAUSE
     | VacuumEntityFeature.RETURN_HOME

@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -20,7 +20,11 @@ from homeassistant.components.roomba.connection import (
     TELEMETRY_QUIET_SECONDS,
 )
 from homeassistant.components.roomba.const import CONF_BLID, CONF_CONTINUOUS, DOMAIN
-from homeassistant.components.vacuum import DOMAIN as VACUUM_DOMAIN, VacuumService
+from homeassistant.components.vacuum import (
+    DOMAIN as VACUUM_DOMAIN,
+    VacuumService,
+    VacuumServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
@@ -1122,3 +1126,251 @@ async def test_failed_reconnect_keeps_recovering_interrupted_mission(
 
     assert periodic_roomba.connect.await_count > connects
     assert periodic_roomba.connected
+
+
+def _enable_carpet_boost(roomba: AsyncMock) -> None:
+    roomba.master_state["state"]["reported"]["cap"]["carpetBoost"] = 1
+
+
+def _set_fan_speed(hass: HomeAssistant, fan_speed: str) -> asyncio.Task[None]:
+    return hass.async_create_task(
+        hass.services.async_call(
+            VACUUM_DOMAIN,
+            VacuumService.SET_FAN_SPEED,
+            {
+                TargetKey.ENTITY_ID: VACUUM_ENTITY_ID,
+                VacuumServiceArgument.FAN_SPEED: fan_speed,
+            },
+            blocking=True,
+        )
+    )
+
+
+async def test_active_phase_without_cycle_keeps_session(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test a fresh active phase keeps the session before the cycle arrives."""
+    await _setup(hass, mock_config_entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+
+    async def _connect_running() -> None:
+        periodic_roomba.connected = True
+        _set_phase(periodic_roomba, "run")
+        _publish(periodic_roomba, {"cleanMissionStatus": {"phase": "run"}})
+
+    periodic_roomba.connect.side_effect = _connect_running
+    await _advance(hass, freezer, PERIODIC_UPDATE_INTERVAL)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+
+    assert periodic_roomba.connected
+
+
+async def test_mission_without_cycle_recovers_after_outage(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test an outage after an active phase without cycle still recovers the mission."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_CONTINUOUS: False}, pref_disable_polling=True
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+
+    async def _connect_running() -> None:
+        periodic_roomba.connected = True
+        _set_phase(periodic_roomba, "run")
+        _publish(periodic_roomba, {"cleanMissionStatus": {"phase": "run"}})
+
+    periodic_roomba.connect.side_effect = _connect_running
+    await _call_while_ticking(
+        hass, freezer, HA_DOMAIN, HomeAssistantService.UPDATE_ENTITY
+    )
+    on_state = periodic_roomba.register_on_connection_state_callback.call_args.args[0]
+    periodic_roomba.connected = False
+    on_state("disconnected", "Wi-Fi outage")
+    connects = periodic_roomba.connect.await_count
+
+    await _advance(hass, freezer, timedelta(seconds=MISSION_CHECK_SECONDS))
+    await _advance(hass, freezer, timedelta(seconds=MISSION_CHECK_SECONDS))
+
+    assert periodic_roomba.connect.await_count == connects + 1
+    assert periodic_roomba.connected
+
+
+async def test_refresh_returns_after_release(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test update_entity returns only once the robot has been released."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    await _setup(hass, mock_config_entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    released = asyncio.Event()
+
+    async def _slow_disconnect() -> None:
+        # Tearing down an already closed session before reconnecting is quick.
+        if periodic_roomba.connected:
+            await released.wait()
+        periodic_roomba.connected = False
+
+    periodic_roomba.disconnect.side_effect = _slow_disconnect
+    task = _call(hass, HA_DOMAIN, HomeAssistantService.UPDATE_ENTITY)
+    for _ in range(TELEMETRY_QUIET_SECONDS + 2):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    returned_before_release = task.done()
+
+    released.set()
+    await task
+
+    assert not returned_before_release
+    assert not periodic_roomba.connected
+
+
+async def test_commands_do_not_overlap(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test a command waits until a preference write in flight has finished."""
+    _enable_carpet_boost(periodic_roomba)
+    await _setup(hass, mock_config_entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    written = asyncio.Event()
+
+    async def _slow_preference(*_args: object) -> None:
+        await written.wait()
+
+    periodic_roomba.set_preference.side_effect = _slow_preference
+    fan_speed = _set_fan_speed(hass, "Eco")
+    for _ in range(5):
+        await asyncio.sleep(0)
+    locate = _call(hass, VACUUM_DOMAIN, VacuumService.LOCATE)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    periodic_roomba.send_command.assert_not_awaited()
+
+    written.set()
+    await fan_speed
+    await locate
+
+    periodic_roomba.send_command.assert_awaited_once_with("find", None)
+
+
+async def test_preference_reconnects_first(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test a preference action while disconnected reconnects before writing."""
+    _enable_carpet_boost(periodic_roomba)
+    await _setup(hass, mock_config_entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    assert not periodic_roomba.connected
+    connected_at_write: list[bool] = []
+
+    async def _record_preference(*_args: object) -> None:
+        connected_at_write.append(periodic_roomba.connected)
+
+    periodic_roomba.set_preference.side_effect = _record_preference
+    await _set_fan_speed(hass, "Eco")
+
+    assert connected_at_write == [True, True]
+    assert periodic_roomba.connect.await_count == 2
+
+
+async def test_return_to_base_pauses_fresh_mission(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test return to base pauses a mission found after reconnecting from docked."""
+    await _setup(hass, mock_config_entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    assert hass.states.get(VACUUM_ENTITY_ID).state == "docked"
+    status = periodic_roomba.master_state["state"]["reported"]["cleanMissionStatus"]
+
+    async def _connect_cleaning() -> None:
+        periodic_roomba.connected = True
+        status.update(phase="run", cycle="clean")
+        _publish(periodic_roomba, {"cleanMissionStatus": status})
+
+    async def _send_command(command: str, _params: object) -> None:
+        if command == "pause":
+            status.update(phase="pause")
+            _publish(periodic_roomba, {"cleanMissionStatus": status})
+
+    periodic_roomba.connect.side_effect = _connect_cleaning
+    periodic_roomba.send_command.side_effect = _send_command
+    await _call_while_ticking(
+        hass, freezer, VACUUM_DOMAIN, VacuumService.RETURN_TO_BASE
+    )
+
+    assert periodic_roomba.send_command.await_args_list == [
+        call("pause", None),
+        call("dock", None),
+    ]
+
+
+async def _dock_after_mission(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entry: MockConfigEntry,
+    roomba: AsyncMock,
+) -> None:
+    """Dock the robot one second before the mission session is checked."""
+    _set_phase(roomba, "run")
+    await _setup(hass, entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    await _advance(hass, freezer, timedelta(seconds=MISSION_CHECK_SECONDS - 1))
+    _set_phase(roomba, "charge")
+    _publish(roomba, {"cleanMissionStatus": {"cycle": "none", "phase": "charge"}})
+    await _advance(hass, freezer, timedelta(seconds=1))
+
+
+async def test_release_after_mission_waits_for_quiet(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test the robot's final state after docking is collected before releasing."""
+    await _dock_after_mission(hass, freezer, mock_config_entry, periodic_roomba)
+    assert periodic_roomba.connected
+
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+
+    assert not periodic_roomba.connected
+
+
+async def test_release_after_mission_is_bounded(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test a robot that keeps publishing after docking is still released."""
+    await _dock_after_mission(hass, freezer, mock_config_entry, periodic_roomba)
+
+    for _ in range(TELEMETRY_MAX_SECONDS):
+        _publish(periodic_roomba, {"batPct": 99})
+        await _advance(hass, freezer, timedelta(seconds=1))
+
+    assert not periodic_roomba.connected

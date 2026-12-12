@@ -91,12 +91,17 @@ class RoombaConnection:
         self._fresh = asyncio.Event()
         self._closed = False
         self._unreachable = False
+        self._quiet_until: float | None = None
+
+    @property
+    def _mission_status(self) -> dict[str, str]:
+        reported = self.roomba.master_state.get("state", {}).get("reported", {})
+        return reported.get("cleanMissionStatus", {})
 
     @property
     def robot_active(self) -> bool:
         """Return True while the robot is on a mission."""
-        reported = self.roomba.master_state.get("state", {}).get("reported", {})
-        status = reported.get("cleanMissionStatus", {})
+        status = self._mission_status
         phase = status.get("phase")
         if phase in ACTIVE_PHASES:
             return True
@@ -154,7 +159,7 @@ class RoombaConnection:
             self._last_message = time.monotonic()
         mission = reported.get("cleanMissionStatus") or {}
         self._mission_fields.update(MISSION_FIELDS.intersection(mission))
-        if self._interrupted and self._mission_fresh:
+        if self._interrupted and (self._mission_fresh or self._mission_active):
             self._interrupted = False
             self._recovery_attempts = 0
             self._cancel_recovery()
@@ -164,11 +169,21 @@ class RoombaConnection:
         """Return True once this session has reported the mission state."""
         return self._mission_fields >= MISSION_FIELDS
 
+    @property
+    def _mission_active(self) -> bool:
+        """Return True once this session has reported an ongoing mission.
+
+        An active phase is enough; charging mid-mission also needs the cycle.
+        """
+        if "phase" not in self._mission_fields or not self.robot_active:
+            return False
+        return self._mission_fresh or self._mission_status["phase"] in ACTIVE_PHASES
+
     @callback
     def _on_connection_state(self, state: str, _error: str | None) -> None:
         """Track sessions that the client drops and recovers on its own."""
         if state == "disconnected":
-            if self._mission_fresh and self.robot_active:
+            if self._mission_active:
                 self._interrupted = True
             self._mission_fields.clear()
         elif not self._opening and not self._closed:
@@ -294,8 +309,13 @@ class RoombaConnection:
                 return
             if self._last_message is None:
                 _LOGGER.debug("No state received within %s s", TELEMETRY_MAX_SECONDS)
-            self._fresh.set()
-            await self._async_release()
+            # The robot has gone quiet already, so release without waiting again.
+            self._quiet_until = time.monotonic()
+            try:
+                await self._async_release()
+            finally:
+                # Only now, so update_entity returns once the robot is free.
+                self._fresh.set()
 
         self._unsub_settle = async_call_later(self.hass, self._telemetry_wait(), _check)
 
@@ -342,14 +362,26 @@ class RoombaConnection:
         async with self._lock:
             if self._closed or self._unsub_settle:
                 return
-            if (hold_left := self._hold_until - time.monotonic()) > 0:
+            now = time.monotonic()
+            if (hold_left := self._hold_until - now) > 0:
+                self._quiet_until = None
                 self._schedule_release(hold_left)
                 return
             # A mission phase cached from an earlier session must not pin it.
-            if self._mission_fresh and self.robot_active:
+            if self._mission_active:
                 _LOGGER.debug("Robot on a mission, keeping the session open")
+                self._quiet_until = None
                 self._schedule_release(MISSION_CHECK_SECONDS)
                 return
+            # A robot that has just docked may still be publishing its state.
+            if self._quiet_until is None:
+                self._quiet_until = now + TELEMETRY_MAX_SECONDS
+            if self._last_message is not None:
+                quiet_left = self._last_message + TELEMETRY_QUIET_SECONDS - now
+                if quiet_left > 0 and now < self._quiet_until:
+                    self._schedule_release(min(quiet_left, self._quiet_until - now))
+                    return
+            self._quiet_until = None
             self._cancel_release()
             # A dropped session is torn down too, so it stops reconnecting.
             _LOGGER.debug("Robot idle, closing the session so it can sleep")
