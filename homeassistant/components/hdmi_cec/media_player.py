@@ -162,7 +162,7 @@ class CecPlayerEntity(CecEntity, MediaPlayerEntity):
     @override
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Flag media player features that are supported."""
-        if self.type_id == TYPE_RECORDER or self.type_id == TYPE_PLAYBACK:
+        if self.type_id in (TYPE_RECORDER, TYPE_PLAYBACK):
             return (
                 MediaPlayerEntityFeature.TURN_ON
                 | MediaPlayerEntityFeature.TURN_OFF
