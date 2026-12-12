@@ -56,7 +56,11 @@ BATT_MODE_BATTERY_FIRST = 1
 BATT_MODE_GRID_FIRST = 2
 
 # Supported device types for coordinator creation
-SUPPORTED_DEVICE_TYPES = ["inverter", "tlx", "storage", "mix", "min", "sph"]
+SUPPORTED_DEVICE_TYPES = ["inverter", "tlx", "storage", "mix", "min", "sph", "max"]
 
-# Maps V1 API device type integers to coordinator device-type strings
-V1_DEVICE_TYPES: dict[int, str] = {5: "sph", 7: "min"}
+# Maps V1 API device type integers to coordinator device-type strings.
+# Type 4 (MAX) uses the MAX endpoints: hardware testing showed the MIN/TLX
+# endpoints do not return data for these devices, while max_last_data does.
+# The same device can be reported as both type 1 and type 4, so only type 4
+# is mapped to keep a single coordinator per device serial number.
+V1_DEVICE_TYPES: dict[int, str] = {4: "max", 5: "sph", 7: "min"}

@@ -581,6 +581,7 @@ async def test_v1_api_unsupported_device_type(
         CONF_URL: "https://openapi.growatt.com/",
         "plant_id": "plant_123",
         CONF_AUTH_TYPE: AUTH_API_TOKEN,
+        CONF_NAME: "Test Plant",
     }
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -601,6 +602,208 @@ async def test_v1_api_unsupported_device_type(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     # Verify warning was logged for unsupported device
     assert "Device UNK999999 with type 3 not supported in Open API V1" in caplog.text
+
+
+async def test_v1_api_max_device_type_mapped_to_max(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+    caplog: pytest.LogCaptureFixture,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test V1 API maps MAX (type 4) devices to MAX handling."""
+    config = {
+        CONF_TOKEN: "test_token_123",
+        CONF_URL: "https://openapi.growatt.com/",
+        "plant_id": "plant_123",
+        CONF_AUTH_TYPE: AUTH_API_TOKEN,
+        CONF_NAME: "Test Plant",
+    }
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=config,
+        unique_id="plant_123",
+    )
+
+    # MOD inverters reported as type 4 use the MAX endpoints; the MIN/TLX
+    # endpoints do not return data for them. The same serial number can
+    # also appear as type 1, which must not warn since the device is
+    # already handled via type 4.
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [
+            {"device_sn": "MOD123456", "type": 1},
+            {"device_sn": "MOD123456", "type": 4},
+        ]
+    }
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    devices = mock_config_entry.runtime_data.devices
+    assert list(devices) == ["MOD123456"]
+    assert devices["MOD123456"].device_type == "max"
+    assert devices["MOD123456"].data["eacToday"] == 1.0
+    assert devices["MOD123456"].data["eacTotal"] == 686.5
+    mock_growatt_v1_api.session.post.assert_called_once_with(
+        url="https://openapi.growatt.com/v1/device/max/max_last_data",
+        data={"max_sn": "MOD123456"},
+    )
+    mock_growatt_v1_api.min_detail.assert_not_called()
+    assert "not supported in Open API V1" not in caplog.text
+    # MAX sensors are set up and report the max_last_data values.
+    for unique_id, expected in (
+        ("MOD123456-tlx_energy_today", "1.0"),
+        ("MOD123456-tlx_energy_total", "686.5"),
+        ("MOD123456-tlx_solar_generation_today", "1.0"),
+        ("MOD123456-tlx_solar_generation_total", "661.5"),
+        ("MOD123456-tlx_voltage_input_1", "132.8"),
+        ("MOD123456-tlx_voltage_input_2", "65.9"),
+    ):
+        entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected
+
+
+async def test_v1_api_max_rate_limited_marks_entities_unavailable(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a rate-limited MAX response marks entities unavailable."""
+    config = {
+        CONF_TOKEN: "test_token_123",
+        CONF_URL: "https://openapi.growatt.com/",
+        "plant_id": "plant_123",
+        CONF_AUTH_TYPE: AUTH_API_TOKEN,
+        CONF_NAME: "Test Plant",
+    }
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=config,
+        unique_id="plant_123",
+    )
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [{"device_sn": "MOD123456", "type": 4}]
+    }
+    # Rate-limited max_last_data calls return a string in "data".
+    mock_growatt_v1_api.process_response.side_effect = [
+        {"eacToday": 1.0, "eacTotal": 686.5},
+        "Too frequent, please try again later",
+    ]
+
+    await setup_integration(hass, mock_config_entry)
+
+    coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "MOD123456-tlx_energy_today"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "1.0"
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The refresh made a second MAX request, which was rate limited, so
+    # the update fails and entities become unavailable instead of
+    # showing stale readings.
+    assert mock_growatt_v1_api.session.post.call_count == 2
+    assert not coordinator.last_update_success
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("error_code", "expect_reauth"),
+    [
+        (GrowattV1ApiErrorCode.NO_PRIVILEGE, True),
+        (GrowattV1ApiErrorCode.RATE_LIMITED, False),
+    ],
+)
+async def test_v1_api_max_api_error(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+    freezer: FrozenDateTimeFactory,
+    error_code: GrowattV1ApiErrorCode,
+    expect_reauth: bool,
+) -> None:
+    """Test MAX API errors map to auth failure or a transient update failure."""
+    config = {
+        CONF_TOKEN: "test_token_123",
+        CONF_URL: "https://openapi.growatt.com/",
+        "plant_id": "plant_123",
+        CONF_AUTH_TYPE: AUTH_API_TOKEN,
+        CONF_NAME: "Test Plant",
+    }
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=config,
+        unique_id="plant_123",
+    )
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [{"device_sn": "MOD123456", "type": 4}]
+    }
+
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
+
+    mock_growatt_v1_api.process_response.side_effect = growattServer.GrowattV1ApiError(
+        message="MAX request failed",
+        error_code=error_code,
+        error_msg="dummy error",
+    )
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_growatt_v1_api.session.post.call_count == 2
+    assert not coordinator.last_update_success
+    flows = hass.config_entries.flow.async_progress()
+    assert (
+        any(
+            flow["context"]["source"] == "reauth"
+            and flow["context"]["entry_id"] == mock_config_entry.entry_id
+            for flow in flows
+        )
+        is expect_reauth
+    )
+
+
+async def test_v1_api_max_rate_limited_first_response_retries_setup(
+    hass: HomeAssistant,
+    mock_growatt_v1_api,
+) -> None:
+    """Test a non-dict first MAX response fails the first refresh."""
+    config = {
+        CONF_TOKEN: "test_token_123",
+        CONF_URL: "https://openapi.growatt.com/",
+        "plant_id": "plant_123",
+        CONF_AUTH_TYPE: AUTH_API_TOKEN,
+        CONF_NAME: "Test Plant",
+    }
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=config,
+        unique_id="plant_123",
+    )
+    mock_growatt_v1_api.device_list.return_value = {
+        "devices": [{"device_sn": "MOD123456", "type": 4}]
+    }
+    # A rate-limited string response is an update failure rather than a
+    # successful empty update.
+    mock_growatt_v1_api.process_response.side_effect = (
+        lambda _response, _operation_name="": "Too frequent, please try again later"
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_growatt_v1_api.session.post.assert_called_once_with(
+        url="https://openapi.growatt.com/v1/device/max/max_last_data",
+        data={"max_sn": "MOD123456"},
+    )
 
 
 async def test_migrate_version_bump(

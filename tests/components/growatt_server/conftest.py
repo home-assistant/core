@@ -18,6 +18,39 @@ from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_URL, CONF_USERNA
 from homeassistant.core import HomeAssistant
 
 
+def _mock_max_api(mock_v1_api: Mock) -> None:
+    """Mock the MAX endpoint called through the library session.
+
+    The library has no MAX device class yet, so the coordinator posts to
+    device/max/max_last_data through the library session.
+    """
+    mock_v1_api.session = Mock()
+    mock_v1_api.get_url.return_value = (
+        "https://openapi.growatt.com/v1/device/max/max_last_data"
+    )
+    mock_v1_api.session.post.return_value.json.return_value = {
+        "error_code": 0,
+        "data": {
+            "pac": 14.7,
+            "ppv": 14.9,
+            "eacToday": 1.0,
+            "eacTotal": 686.5,
+            "epvToday": 1.0,
+            "epvTotal": 661.5,
+            "vpv1": 132.8,
+            "vpv2": 65.9,
+            "fac": 50.04,
+            "temperature": 43.9,
+            "lost": True,
+        },
+    }
+
+    def _process_response(response: dict, _operation_name: str = "") -> dict:
+        return response["data"]
+
+    mock_v1_api.process_response.side_effect = _process_response
+
+
 @pytest.fixture
 def mock_growatt_v1_api():
     """Return a mocked Growatt V1 API.
@@ -136,6 +169,8 @@ def mock_growatt_v1_api():
             "eBatDischargeToday": 7.8,
             "eBatDischargeTotal": 180.5,
         }
+
+        _mock_max_api(mock_v1_api)
 
         # Called by total coordinator during refresh
         # Note: V1 API returns current_power in kW; the coordinator
