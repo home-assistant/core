@@ -7,11 +7,9 @@ from xknx.devices import Cover as XknxCover
 
 from homeassistant import config_entries
 from homeassistant.components.valve import (
-    ValveDeviceClass,
     ValveEntity,
     ValveEntityFeature,
     ValveEntityStateAttribute,
-    ValveServiceArgument,
 )
 from homeassistant.const import (
     CONF_DEVICE_CLASS,
@@ -37,7 +35,7 @@ from .entity import (
 )
 from .knx_module import KNXModule
 from .schema import ValveSchema
-from .storage.entity_store_schema import ValveKnxConfig, KnxEntityData
+from .storage.entity_store_schema import KnxEntityData, ValveKnxConfig
 from .storage.knx_selector import state_and_passive, write_and_passive
 
 

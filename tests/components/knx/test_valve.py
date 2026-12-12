@@ -6,14 +6,14 @@ import pytest
 from pytest_homeassistant.common import async_capture_events, mock_restore_cache
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
+from homeassistant.components.knx.const import CONF_SYNC_STATE
+from homeassistant.components.knx.schema import ValveSchema
+from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.valve import (
     ValveEntityFeature,
     ValveEntityStateAttribute,
     ValveState,
 )
-from homeassistant.components.knx.const import CONF_SYNC_STATE, ValveConf
-from homeassistant.components.knx.schema import ValveSchema
-from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.const import (
     CONF_NAME,
     STATE_UNAVAILABLE,
