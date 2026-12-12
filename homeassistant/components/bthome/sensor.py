@@ -478,7 +478,10 @@ class BTHomeBluetoothSensorEntity(
     @override
     def native_value(self) -> int | float | None:
         """Return the native value."""
-        return self.processor.entity_data.get(self.entity_key)
+        value = self.processor.entity_data.get(self.entity_key)
+        if self.device_class == SensorDeviceClass.TIMESTAMP and isinstance(value, str):
+            return None  # type: ignore[unreachable]
+        return value
 
     @property
     @override
