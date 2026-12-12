@@ -1,7 +1,15 @@
 """PyTest fixtures and test helpers."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Generator
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Generator,
+)
+from contextlib import suppress
 import time
 from typing import Any, override
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -119,6 +127,8 @@ class MockAssistantClient:
             steps if steps is not None else []
         )
         self.calls: list[dict[str, Any]] = []
+        self.received_audio: list[list[bytes]] = []
+        self.audio_ended_cleanly: list[bool] = []
         self.close = AsyncMock()
         self.stream_handler: Callable[..., AsyncGenerator[AssistEvent]] | None = None
 
@@ -129,14 +139,53 @@ class MockAssistantClient:
             async for event in self.stream_handler(**kwargs):
                 yield event
             return
-        step = self.steps.pop(0) if self.steps else []
-        if isinstance(step, Exception):
-            raise step
-        for item in step:
-            await asyncio.sleep(0)
-            if isinstance(item, Exception):
-                raise item
-            yield item
+
+        audio_in: AsyncIterable[bytes] | None = kwargs.get("audio_in")
+        received: list[bytes] = []
+        self.received_audio.append(received)
+        reader_task: asyncio.Task[None] | None = None
+        if audio_in is not None:
+
+            async def _read_audio() -> None:
+                async for chunk in audio_in:
+                    received.append(chunk)  # noqa: PERF401
+
+            reader_task = asyncio.create_task(_read_audio())
+            # Drain all immediately available PCM chunks before server events arrive.
+            idle_ticks = 0
+            last_count = -1
+            while idle_ticks < 6:
+                await asyncio.sleep(0)
+                if len(received) != last_count:
+                    last_count = len(received)
+                    idle_ticks = 0
+                else:
+                    idle_ticks += 1
+
+        try:
+            step = self.steps.pop(0) if self.steps else []
+            if isinstance(step, Exception):
+                raise step
+            for item in step:
+                await asyncio.sleep(0)
+                if isinstance(item, Exception):
+                    raise item
+                yield item
+        finally:
+            if reader_task is not None:
+                for _ in range(10):
+                    if reader_task.done():
+                        break
+                    await asyncio.sleep(0)
+                ended_cleanly = reader_task.done()
+                self.audio_ended_cleanly.append(ended_cleanly)
+                if not ended_cleanly:
+                    reader_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await reader_task
+                else:
+                    with suppress(Exception):
+                        await reader_task
 
 
 @pytest.fixture(name="mock_assistant_clients")
