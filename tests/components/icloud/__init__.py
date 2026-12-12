@@ -1,5 +1,7 @@
 """Tests for the iCloud component."""
 
+import threading
+
 
 class MockAppleDevice:
     """Mock Apple device implementing .status() used by the account."""
@@ -25,6 +27,7 @@ class MockDevicesContainer:
         self.user_info = userinfo
         self._devices = devices
         self.refresh_calls: list[bool] = []
+        self.stop_event = threading.Event()
 
     def refresh(self, locate: bool = False) -> None:
         """Record refresh calls made by the account."""

@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+import threading
 from typing import Any
 from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
@@ -190,8 +191,8 @@ async def test_setup_success_with_devices(
     assert account.owner_fullname == "user name"
     assert "johntravolta" in account.family_members_fullname
     assert account.family_members_fullname["johntravolta"] == "John TRAVOLTA"
-    # The account polls devices itself, so pyicloud's own Find My monitor is disabled.
-    assert mock_icloud_service.call_args.kwargs["refresh_interval"] is None
+    # Find My drops an idle session after minutes, so pyicloud's monitor keeps it alive.
+    assert mock_icloud_service.call_args.kwargs["refresh_interval"] == 300
     # The FindMyiPhoneServiceManager constructor just located every device, so
     # the first update must read that fresh data without a second active locate.
     assert mock_icloud_service.return_value.devices.refresh_calls == []
@@ -231,6 +232,7 @@ class LiveDevicesContainer:
         """Keep the payloads the container reports."""
         self.user_info = user_info
         self._payloads = payloads
+        self.stop_event = threading.Event()
 
     def refresh(self, locate: bool = False) -> None:
         """Match the FindMyiPhone service interface."""
@@ -1772,7 +1774,11 @@ async def test_setup_recovers_a_rejection_at_service_construction(
 async def test_setup_recovers_a_rejection_at_device_read(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """A session turned down while reading device info is replaced in setup."""
+    """A session turned down while reading device info is replaced in setup.
+
+    The rejected service's Find My keep-alive thread is stopped, so it does not
+    keep polling with the dead session next to the replacement's.
+    """
     device = MockAppleDeviceWithFeatures(dict(DEVICE))
     fresh_api = _setup_service(device)
     first_api = _RejectFirstDeviceRead(_setup_service(device), device)
@@ -1798,6 +1804,9 @@ async def test_setup_recovers_a_rejection_at_device_read(
             "homeassistant.components.icloud.account.track_point_in_utc_time",
             wraps=track_point_in_utc_time,
         ) as schedule,
+        patch(
+            "homeassistant.components.icloud.account.stop_find_my_monitor"
+        ) as stop_keep_alive,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -1805,6 +1814,7 @@ async def test_setup_recovers_a_rejection_at_device_read(
 
     assert attempts == 2
     assert first_api.reads == 1
+    stop_keep_alive.assert_called_once_with(first_api)
     await _assert_setup_recovered(hass, freezer, config_entry, device)
 
 
