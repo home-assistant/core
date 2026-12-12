@@ -67,6 +67,18 @@ class ArcamFmj(ArcamFmjEntity, MediaPlayerEntity):
 
     @property
     @override
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        """Flag media player features that are supported."""
+        features = self._attr_supported_features
+        if self._state.get_source() is SourceCodes.FM:
+            features |= (
+                MediaPlayerEntityFeature.NEXT_TRACK
+                | MediaPlayerEntityFeature.PREVIOUS_TRACK
+            )
+        return features
+
+    @property
+    @override
     def state(self) -> MediaPlayerState | None:
         """Return the state of the device.
 
@@ -154,6 +166,18 @@ class ArcamFmj(ArcamFmjEntity, MediaPlayerEntity):
     async def async_turn_off(self) -> None:
         """Turn the media player off."""
         await self._state.set_power(False)
+
+    @convert_exception
+    @override
+    async def async_media_next_track(self) -> None:
+        """Seek to the next FM station."""
+        await self._state.fm_scan(up=True)
+
+    @convert_exception
+    @override
+    async def async_media_previous_track(self) -> None:
+        """Seek to the previous FM station."""
+        await self._state.fm_scan(up=False)
 
     @override
     async def async_browse_media(

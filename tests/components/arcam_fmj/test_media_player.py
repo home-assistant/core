@@ -28,6 +28,7 @@ from homeassistant.components.homeassistant import (
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityFeature,
     MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
@@ -36,6 +37,7 @@ from homeassistant.components.media_player import (
 from homeassistant.const import (
     STATE_UNAVAILABLE,
     CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -363,6 +365,82 @@ async def test_volume_down(hass: HomeAssistant, state_1: State) -> None:
         blocking=True,
     )
     state_1.dec_volume.assert_called_with()
+
+
+@pytest.mark.parametrize(
+    ("source", "supported"),
+    [
+        pytest.param(SourceCodes.FM, True, id="fm"),
+        pytest.param(SourceCodes.DAB, False, id="dab"),
+        pytest.param(None, False, id="unknown"),
+    ],
+)
+@pytest.mark.usefixtures("player_setup")
+async def test_track_features(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    source: SourceCodes | None,
+    supported: bool,
+) -> None:
+    """Test next/previous track are only supported on FM."""
+    state_1.get_source.return_value = source
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    features = MediaPlayerEntityFeature(
+        data.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    )
+    assert (MediaPlayerEntityFeature.NEXT_TRACK in features) is supported
+    assert (MediaPlayerEntityFeature.PREVIOUS_TRACK in features) is supported
+
+
+@pytest.mark.parametrize(
+    ("service", "up"),
+    [
+        pytest.param(MediaPlayerService.MEDIA_NEXT_TRACK, True, id="next"),
+        pytest.param(MediaPlayerService.MEDIA_PREVIOUS_TRACK, False, id="previous"),
+    ],
+)
+@pytest.mark.usefixtures("player_setup")
+async def test_fm_scan(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    service: MediaPlayerService,
+    up: bool,
+) -> None:
+    """Test next/previous track seek the FM tuner."""
+    state_1.get_source.return_value = SourceCodes.FM
+    await update(hass, client, MOCK_ENTITY_ID)
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        service,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+    )
+    state_1.fm_scan.assert_called_once_with(up=up)
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_fm_scan_rejected(
+    hass: HomeAssistant, client: Mock, state_1: State
+) -> None:
+    """Test a rejected FM scan raises a translated error."""
+    state_1.get_source.return_value = SourceCodes.FM
+    await update(hass, client, MOCK_ENTITY_ID)
+    state_1.fm_scan.side_effect = CommandInvalidAtThisTime
+    with pytest.raises(
+        HomeAssistantError,
+        check=lambda e: (
+            e.translation_domain == "arcam_fmj"
+            and e.translation_key == "command_rejected"
+        ),
+    ):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+            blocking=True,
+        )
 
 
 @pytest.mark.usefixtures("player_setup")
