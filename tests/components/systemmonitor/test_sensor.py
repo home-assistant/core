@@ -327,6 +327,30 @@ async def test_sensor_network_sensors(
     assert throughput_network_out_sensor is not None
     assert float(throughput_network_out_sensor.state) == 0.0
 
+    # A counter that drops (e.g. interface reset) to exactly 0 gives unknown once,
+    # after which an unchanged 0 counter is reported as 0 and growth as a rate
+    # (eth0 keeps changing so the coordinator data differs between updates)
+    for step, (eth1_out, expected) in enumerate(
+        ((0, None), (0, 0.0), (60 * 1000**2, 1.0)), start=1
+    ):
+        eth0_out = (300 + step) * 1024**2
+        mock_psutil.net_io_counters.return_value = {
+            "eth0": snetio(eth0_out, eth0_out, 150, 150, 0, 0, 0, 0),
+            "eth1": snetio(eth1_out, eth1_out, 300, 300, 0, 0, 0, 0),
+        }
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        throughput_network_out_sensor = hass.states.get(
+            "sensor.system_monitor_network_throughput_out_eth1"
+        )
+        assert throughput_network_out_sensor is not None
+        if expected is None:
+            assert throughput_network_out_sensor.state == STATE_UNKNOWN
+        else:
+            assert float(throughput_network_out_sensor.state) == pytest.approx(expected)
+
     mock_psutil.net_io_counters.return_value = {
         "eth0": snetio(100 * 1024**2, 100 * 1024**2, 50, 50, 0, 0, 0, 0),
     }
