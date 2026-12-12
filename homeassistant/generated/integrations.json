@@ -7312,14 +7312,14 @@
     },
     "iperf3": {
       "name": "Iperf3",
-      "integration_type": "hub",
+      "integration_type": "service",
       "categories": [
         "computers_network.monitoring"
       ],
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "ipma": {

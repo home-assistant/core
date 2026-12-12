@@ -5,7 +5,7 @@ import logging
 import iperf3
 import probatio
 
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import (
     CONF_HOST,
     CONF_HOSTS,
@@ -14,12 +14,13 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_PROTOCOL,
     CONF_SCAN_INTERVAL,
+    Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.discovery import async_load_platform
 from homeassistant.helpers.dispatcher import dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -40,6 +41,8 @@ from .const import (
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
+
+type Iperf3ConfigEntry = ConfigEntry[Iperf3Data]
 
 SENSOR_KEYS: list[str] = [ATTR_DOWNLOAD, ATTR_UPLOAD]
 
@@ -79,31 +82,61 @@ CONFIG_SCHEMA = probatio.Schema(
     extra=probatio.ALLOW_EXTRA,
 )
 
+_PLATFORMS: list[Platform] = [Platform.SENSOR]
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the iperf3 component."""
-    hass.data[DOMAIN] = {}
-
-    conf = config[DOMAIN]
-    for host in conf[CONF_HOSTS]:
-        data = hass.data[DOMAIN][host[CONF_HOST]] = Iperf3Data(hass, host)
-
-        if not conf[CONF_MANUAL]:
-            async_track_time_interval(hass, data.update, conf[CONF_SCAN_INTERVAL])
 
     async_setup_services(hass)
 
-    hass.async_create_task(
-        async_load_platform(
-            hass,
-            SENSOR_DOMAIN,
-            DOMAIN,
-            {CONF_MONITORED_CONDITIONS: conf[CONF_MONITORED_CONDITIONS]},
-            config,
+    if DOMAIN not in config:
+        return True
+
+    for conf in config[DOMAIN][CONF_HOSTS]:
+        hass.async_create_task(
+            hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={"source": SOURCE_IMPORT},
+                data=conf,
+            )
         )
+    async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        breaks_in_ha_version="2027.7.0",
+        severity=IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": "Iperf3",
+        },
     )
 
     return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: Iperf3ConfigEntry) -> None:
+    """Set up Iperf3 from a config entry."""
+
+    client = Iperf3Data(hass, entry.data)
+
+    if not entry.pref_disable_polling:
+        entry.async_on_unload(
+            async_track_time_interval(hass, client.update, DEFAULT_INTERVAL)
+        )
+
+    entry.runtime_data = client
+
+    await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: Iperf3ConfigEntry) -> None:
+    """Unload a config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, _PLATFORMS)
 
 
 class Iperf3Data:
