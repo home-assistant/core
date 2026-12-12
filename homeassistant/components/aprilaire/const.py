@@ -2,6 +2,8 @@
 
 DOMAIN = "aprilaire"
 
+ISSUE_WRONG_DEVICE_PREFIX = "wrong_device_"
+
 FAN_CIRCULATE = "Circulate"
 
 PRESET_TEMPORARY_HOLD = "Temporary"
