@@ -25,7 +25,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .coordinator import HomevoltConfigEntry, HomevoltDataUpdateCoordinator
-from .entity import HomevoltEntity
+from .entity import HomevoltEntity, stable_device_id
 
 PARALLEL_UPDATES = 0  # Coordinator-based updates
 
@@ -321,7 +321,7 @@ class HomevoltSensor(HomevoltEntity, SensorEntity):
         sensor_data = coordinator.data.sensors[sensor_key]
         super().__init__(coordinator, sensor_data.device_identifier)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.data.unique_id}_{sensor_key}"
+        self._attr_unique_id = f"{stable_device_id(coordinator)}_{sensor_key}"
         self._sensor_key = sensor_key
 
     @property
