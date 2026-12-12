@@ -106,6 +106,24 @@ def signal_quality_to_percentage(data: StarlinkData) -> float | None:
     return signal_quality * 100
 
 
+SOFTWARE_UPDATE_STATES = [
+    "idle",
+    "fetching",
+    "pre_check",
+    "writing",
+    "post_check",
+    "reboot_required",
+    "disabled",
+    "faulted",
+]
+
+
+def software_update_state(data: StarlinkData) -> str | None:
+    """Return the software update state, or None if it is not a known state."""
+    state = (data.status["software_update_state"] or "").lower()
+    return state if state in SOFTWARE_UPDATE_STATES else None
+
+
 SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
     StarlinkSensorEntityDescription(
         key="ping",
@@ -185,6 +203,16 @@ SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         suggested_display_precision=0,
         value_fn=signal_quality_to_percentage,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="software_update_state",
+        translation_key="software_update_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=SOFTWARE_UPDATE_STATES,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=software_update_state,
         entity_class=StarlinkSensorEntity,
     ),
     StarlinkSensorEntityDescription(
