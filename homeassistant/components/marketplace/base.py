@@ -441,6 +441,9 @@ class MarketplaceManager:
         self.coordinators: dict[str, MarketplaceUpdateCoordinator] = {}
         # Repositories can claim the same folder, one changes the disk at a time
         self.filesystem_lock = asyncio.Lock()
+        # When GitHub last refused a request, the pause alone also comes from
+        # keeping a reserve of requests
+        self.github_refused_at: datetime | None = None
         # The catalogs the last request could not reach
         self.unreachable_categories: set[RepositoryCategory] = set()
         # The removed and critical feeds the last request could not reach
@@ -561,6 +564,8 @@ class MarketplaceManager:
         """Enable the Marketplace."""
         if self.system.disabled_reason is not None:
             self.system.disabled_reason = None
+            # The rate limit check found requests left
+            self.github_refused_at = None
             LOGGER.info("The Marketplace is enabled")
             self.async_dispatch(MarketplaceSignal.CONFIG, {})
 
@@ -619,6 +624,9 @@ class MarketplaceManager:
 
         try:
             response = await self.async_github_api_method(self.githubapi.rate_limit)
+            # Requests left lift a refusal, the reserve only pauses background work
+            if response.data.resources.core.remaining:
+                self.github_refused_at = None
             if ((limit := response.data.resources.core.remaining or 0) - 1000) >= 10:
                 return math.floor((limit - 1000) / 10)
             reset = dt_util.as_local(
@@ -682,6 +690,7 @@ class MarketplaceManager:
                 self.disable(DisabledReason.INVALID_TOKEN)
             _exception = exception
         except GitHubRatelimitException as exception:
+            self.github_refused_at = dt_util.utcnow()
             if not self.github_connected:
                 raise GitHubAnonymousRateLimitError from exception
             self.disable(DisabledReason.RATE_LIMIT)

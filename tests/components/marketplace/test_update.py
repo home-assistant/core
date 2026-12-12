@@ -1,5 +1,6 @@
 """Tests for the Marketplace update entities."""
 
+import asyncio
 from http import HTTPStatus
 import json
 import logging
@@ -8,16 +9,27 @@ import re
 from typing import Any
 from unittest.mock import patch
 
+from aiohttp import ClientError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
+from yarl import URL
 
 from homeassistant.auth.models import User
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOME_ASSISTANT_DOMAIN,
+    SERVICE_UPDATE_ENTITY,
+)
 from homeassistant.components.marketplace.base import MarketplaceManager
 from homeassistant.components.marketplace.const import CONF_WARNING_ACCEPTED, DOMAIN
 from homeassistant.components.marketplace.enums import (
+    DisabledReason,
     MarketplaceSignal,
     RepositoryCategory,
 )
@@ -26,7 +38,10 @@ from homeassistant.components.marketplace.exceptions import (
     NotModifiedError,
 )
 from homeassistant.components.marketplace.repositories.base import Repository
-from homeassistant.components.marketplace.update import RepositoryUpdateEntity
+from homeassistant.components.marketplace.update import (
+    GITHUB_RATE_LIMIT_WINDOW,
+    RepositoryUpdateEntity,
+)
 from homeassistant.components.update import (
     DOMAIN as UPDATE_DOMAIN,
     UpdateService,
@@ -38,6 +53,8 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from . import (
     CategoryTestData,
@@ -48,7 +65,13 @@ from . import (
     mocked_response,
 )
 from .conftest import MarketplaceResponses
-from .const import REPOSITORY_INTEGRATION, REPOSITORY_INTEGRATION_ID
+from .const import (
+    REPOSITORY_INTEGRATION,
+    REPOSITORY_INTEGRATION_ID,
+    REPOSITORY_PLUGIN,
+    REPOSITORY_PLUGIN_ID,
+    TOKEN,
+)
 
 
 @pytest.fixture
@@ -1070,3 +1093,222 @@ def test_release_url_points_at_the_release(marketplace: MarketplaceManager) -> N
     assert entity.release_url == (
         f"https://github.com/{REPOSITORY_INTEGRATION}/releases/tag/2.0.0"
     )
+
+
+@pytest.fixture
+async def update_entities(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    entity_registry: er.EntityRegistry,
+) -> list[str]:
+    """Return the update entities of an installed integration and plugin."""
+    for repository_id in (REPOSITORY_INTEGRATION_ID, REPOSITORY_PLUGIN_ID):
+        repository = marketplace.repositories.get_by_id(repository_id)
+        repository.data.installed = True
+        Path(repository.localpath).mkdir(parents=True, exist_ok=True)
+
+    await hass.config_entries.async_reload(
+        marketplace.configuration.config_entry.entry_id
+    )
+    await async_setup_component(hass, HOME_ASSISTANT_DOMAIN, {})
+    await hass.async_block_till_done()
+
+    return [
+        entity_registry.async_get_entity_id(Platform.UPDATE, DOMAIN, repository_id)
+        for repository_id in (REPOSITORY_INTEGRATION_ID, REPOSITORY_PLUGIN_ID)
+    ]
+
+
+async def _check_for_updates(hass: HomeAssistant, entity_ids: list[str]) -> None:
+    """Ask for updates the way the Updates page does."""
+    await hass.services.async_call(
+        HOME_ASSISTANT_DOMAIN,
+        SERVICE_UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: entity_ids},
+        blocking=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "disabled_reason",
+    [
+        pytest.param(None, id="running"),
+        # Paused only to keep a reserve of requests, GitHub did not refuse
+        pytest.param(DisabledReason.RATE_LIMIT, id="paused_for_the_reserve"),
+    ],
+)
+async def test_check_for_updates_refreshes_every_repository(
+    hass: HomeAssistant,
+    update_entities: list[str],
+    disabled_reason: DisabledReason | None,
+) -> None:
+    """Test checking for updates refreshes each installed repository."""
+    marketplace = get_marketplace(hass)
+    marketplace.system.disabled_reason = disabled_reason
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+
+    with (
+        patch.object(integration, "update_repository") as update_integration,
+        patch.object(plugin, "update_repository") as update_plugin,
+    ):
+        await _check_for_updates(hass, update_entities)
+
+    for update in (update_integration, update_plugin):
+        assert update.call_args.kwargs == {"ignore_issues": True, "force": True}
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(MarketplaceError("boom"), id="marketplace_error"),
+        # A manifest that is no JSON object
+        pytest.param(ValueError("not an object"), id="value_error"),
+    ],
+)
+async def test_check_for_updates_carries_on_after_a_failure(
+    hass: HomeAssistant,
+    update_entities: list[str],
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Test a repository that fails to refresh leaves the others refreshing."""
+    marketplace = get_marketplace(hass)
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+
+    with (
+        patch.object(integration, "update_repository", side_effect=error),
+        patch.object(plugin, "update_repository") as update_plugin,
+    ):
+        await _check_for_updates(hass, update_entities)
+
+    update_plugin.assert_called_once()
+    assert f"{integration.string} {error}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "github_token",
+    [pytest.param(None, id="anonymous"), pytest.param(TOKEN, id="connected")],
+)
+async def test_check_for_updates_stops_at_github_refusal(
+    hass: HomeAssistant,
+    update_entities: list[str],
+    response_mocker: MarketplaceResponses,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test GitHub refusing the first repository leaves the rest until it resets."""
+    for repository in (REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN):
+        url = f"https://api.github.com/repos/{repository}"
+        response_mocker.add(
+            url,
+            mocked_response(
+                url,
+                status=HTTPStatus.FORBIDDEN,
+                json_content={"message": "API rate limit exceeded for 127.0.0.1."},
+            ),
+            keep=True,
+        )
+
+    def asked_github() -> list[str]:
+        # The rate limit check of a connected account asks GitHub too
+        return [
+            url.path
+            for url in github_api_calls(aioclient_mock)[calls_before:]
+            if url.parts[1] == "repos"
+        ]
+
+    calls_before = len(github_api_calls(aioclient_mock))
+    await _check_for_updates(hass, update_entities)
+    # The refused request was the last, no releases, tree or other repository
+    assert len(asked_github()) == 1
+    # Refused, not unreachable
+    assert not any(
+        get_marketplace(hass).repositories.get_by_id(repository_id).unreachable
+        for repository_id in (REPOSITORY_INTEGRATION_ID, REPOSITORY_PLUGIN_ID)
+    )
+    # Told at info once, not as an error of the repository
+    assert not [
+        r
+        for r in caplog.records
+        if r.levelno >= logging.ERROR and r.filename == "update.py"
+    ]
+
+    calls_before = len(github_api_calls(aioclient_mock))
+    await _check_for_updates(hass, update_entities)
+    assert not asked_github()
+
+    # The limit has reset by the next hour
+    freezer.tick(GITHUB_RATE_LIMIT_WINDOW)
+    calls_before = len(github_api_calls(aioclient_mock))
+    await _check_for_updates(hass, update_entities)
+    assert len(asked_github()) == 1
+
+
+async def test_check_for_updates_after_the_rate_limit_lifted(
+    hass: HomeAssistant, update_entities: list[str]
+) -> None:
+    """Test the rate limit check finding requests left lets refreshes go on."""
+    marketplace = get_marketplace(hass)
+    marketplace.github_refused_at = dt_util.utcnow()
+    marketplace.disable(DisabledReason.RATE_LIMIT)
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    with patch.object(integration, "update_repository") as update_integration:
+        await _check_for_updates(hass, update_entities[:1])
+        update_integration.assert_not_called()
+
+        marketplace.enable()
+        await _check_for_updates(hass, update_entities[:1])
+        update_integration.assert_called_once()
+
+
+async def test_check_for_updates_waits_for_an_install(
+    hass: HomeAssistant, update_entities: list[str]
+) -> None:
+    """Test a refresh waits until a running install has written its files."""
+    marketplace = get_marketplace(hass)
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    with patch.object(integration, "update_repository") as update_integration:
+        # An install holds the lock while it reads the archive it downloaded
+        async with marketplace.filesystem_lock:
+            check = hass.async_create_task(
+                _check_for_updates(hass, update_entities[:1])
+            )
+            await asyncio.sleep(0)
+            update_integration.assert_not_called()
+
+        await check
+        update_integration.assert_called_once()
+
+
+async def test_check_for_updates_while_github_is_unreachable(
+    hass: HomeAssistant,
+    update_entities: list[str],
+    response_mocker: MarketplaceResponses,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test GitHub being unreachable is told once, not on every check."""
+    # Fetched once, so the repository object of the last check is at hand
+    await _check_for_updates(hass, update_entities)
+    caplog.clear()
+
+    def unreachable(url: str) -> AiohttpClientMockResponse | None:
+        if URL(url).host != "api.github.com":
+            return None
+        return AiohttpClientMockResponse("get", URL(url), exc=ClientError())
+
+    with patch.object(response_mocker, "pop", unreachable):
+        for _ in range(2):
+            await _check_for_updates(hass, update_entities)
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    told = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.INFO and "can not be reached" in r.getMessage()
+    ]
+    assert len(told) == len(update_entities)
