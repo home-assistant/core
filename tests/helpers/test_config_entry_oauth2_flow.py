@@ -924,6 +924,12 @@ async def test_full_flow(
     resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
     assert resp.status == 200
     assert resp.headers["content-type"] == "text/html; charset=utf-8"
+    response_body = await resp.text()
+    assert "<h1>Return to Home Assistant</h1>" in response_body
+    assert (
+        "You can close this page and continue setup in Home Assistant." in response_body
+    )
+    assert "window.close()" in response_body
 
     aioclient_mock.post(
         TOKEN_URL,
