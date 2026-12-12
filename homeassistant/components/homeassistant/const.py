@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
 DOMAIN = ha.DOMAIN
 
+CONTAINER_CORE_UPDATE_UNIQUE_ID = "home_assistant_core_container_update"
+
 DATA_EXPOSED_ENTITIES: HassKey[ExposedEntities] = HassKey(f"{DOMAIN}.exposed_entities")
 DATA_STOP_HANDLER = f"{DOMAIN}.stop_handler"
 

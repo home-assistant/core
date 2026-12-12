@@ -7,9 +7,9 @@ import logging
 import struct
 from typing import Any
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, RESTART_EXIT_CODE
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, RESTART_EXIT_CODE, Platform
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import discovery, issue_registry as ir
 from homeassistant.helpers.deprecation import (
     DeprecatedConstantEnum,
     check_if_deprecated_constant,
@@ -105,14 +105,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DATA_EXPOSED_ENTITIES] = exposed_entities
     async_set_stop_handler(hass)
 
-    async def _async_check_deprecation(event: Event) -> None:
-        """Check and create deprecation issues after startup."""
+    async def _async_check_installation(event: Event) -> None:
+        """Handle installation-specific setup after startup."""
         info = await async_get_system_info(hass)
 
         installation_type = info["installation_type"][15:]
         if installation_type in {"Core", "Container"}:
             deprecated_method = installation_type == "Core"
             bit32 = _is_32_bit()
+            if installation_type == "Container" and not bit32:
+                await discovery.async_load_platform(
+                    hass, Platform.UPDATE, DOMAIN, {}, config
+                )
             arch = info["arch"]
             if bit32 and installation_type == "Container":
                 arch = info.get("container_arch", arch)
@@ -158,8 +162,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 translation_key="unsupported_local_deps",
             )
 
-    # Delay deprecation check to make sure installation method is determined correctly
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _async_check_deprecation)
+    # Determine the installation method after Home Assistant has started
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _async_check_installation)
 
     async_at_started(hass, _async_remove_legacy_almond_user_and_data)
 
