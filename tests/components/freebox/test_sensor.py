@@ -284,7 +284,10 @@ async def test_lan_port_stats_failure(
 
 
 async def test_wifi_clients(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, router: Mock
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    router: Mock,
 ) -> None:
     """Test the Wi-Fi clients sensors, also after a network is renamed."""
     entry = await setup_platform(hass, SENSOR_DOMAIN)
@@ -302,7 +305,43 @@ async def test_wifi_clients(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(WIFI_2G_CLIENTS).state == "0"
+    state = hass.states.get(WIFI_2G_CLIENTS)
+    assert state.state == "0"
+    assert state.name == "Freebox Server (r2) Renamed 2.4 GHz clients"
+    assert (
+        entity_registry.async_get(WIFI_2G_CLIENTS).original_name
+        == "Renamed 2.4 GHz clients"
+    )
+    assert hass.states.get(WIFI_5G_CLIENTS).name == (
+        "Freebox Server (r2) Freebox-Test 5 GHz clients"
+    )
+
+
+@pytest.mark.parametrize(
+    "first_result",
+    [
+        pytest.param(TimeoutError(), id="failed_request"),
+        pytest.param(DATA_WIFI_GET_BSS[:1], id="network_created_later"),
+    ],
+)
+async def test_wifi_clients_added_after_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    router: Mock,
+    first_result: Exception | list[dict[str, Any]],
+) -> None:
+    """Test sensors are added for networks first seen after the setup."""
+    router().wifi.get_bss.side_effect = [first_result, DATA_WIFI_GET_BSS]
+    await setup_platform(hass, SENSOR_DOMAIN)
+
+    assert hass.states.get(WIFI_5G_CLIENTS) is None
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(WIFI_2G_CLIENTS).state == "7"
+    assert hass.states.get(WIFI_5G_CLIENTS).state == "3"
 
 
 @pytest.mark.parametrize(

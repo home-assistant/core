@@ -214,11 +214,6 @@ async def async_setup_entry(
     )
 
     entities.extend(
-        FreeboxWifiClientsSensor(router, bss_id, WIFI_CLIENTS_SENSOR)
-        for bss_id in router.wifi_networks
-    )
-
-    entities.extend(
         FreeboxBatterySensor(router, node, endpoint)
         for node in router.home_devices.values()
         for endpoint in node["show_endpoints"]
@@ -231,6 +226,30 @@ async def async_setup_entry(
 
     if entities:
         async_add_entities(entities, True)
+
+    tracked_wifi_networks: set[str] = set()
+
+    @callback
+    def async_add_wifi_sensors() -> None:
+        """Add a sensor for each Wi-Fi network not seen before."""
+        new_networks = [
+            bss_id
+            for bss_id in router.wifi_networks
+            if bss_id not in tracked_wifi_networks
+        ]
+        tracked_wifi_networks.update(new_networks)
+        async_add_entities(
+            FreeboxWifiClientsSensor(router, bss_id, WIFI_CLIENTS_SENSOR)
+            for bss_id in new_networks
+        )
+
+    # The networks can be missing at setup and new ones can be created later
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, router.signal_sensor_update, async_add_wifi_sensors
+        )
+    )
+    async_add_wifi_sensors()
 
 
 class FreeboxSensor(SensorEntity):
@@ -430,7 +449,8 @@ class FreeboxWifiClientsSensor(FreeboxSensor):
         super().__init__(router, description)
         self._bss_id = bss_id
         network = router.wifi_networks[bss_id]
-        placeholders = {"ssid": network["ssid"]}
+        self._ssid = network["ssid"]
+        placeholders = {"ssid": self._ssid}
         if band := network["band"]:
             placeholders["band"] = WIFI_BAND_NAMES.get(band.lower(), band)
         else:
@@ -444,8 +464,17 @@ class FreeboxWifiClientsSensor(FreeboxSensor):
         """Update the Freebox Wi-Fi clients sensor."""
         network = self._router.wifi_networks.get(self._bss_id)
         self._attr_available = network is not None
-        if network is not None:
-            self._attr_native_value = network["sta_count"]
+        if network is None:
+            return
+        self._attr_native_value = network["sta_count"]
+        if network["ssid"] != self._ssid:
+            self._ssid = network["ssid"]
+            self._attr_translation_placeholders = {
+                **self._attr_translation_placeholders,
+                "ssid": self._ssid,
+            }
+            # The name is cached, drop it so it is built with the new SSID
+            self.__dict__.pop("name", None)
 
 
 class FreeboxBatterySensor(FreeboxHomeEntity, SensorEntity):
