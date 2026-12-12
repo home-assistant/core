@@ -1,0 +1,7 @@
+{
+  "deviceID": "abcdef-123456",
+  "deviceName": "Test device",
+  "ip4": "192.0.2.10",
+  "Mac": "aa:bb:cc:dd:ee:ff",
+  "hostname4": "192.0.2.10"
+}

@@ -7,6 +7,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "invalid_discovery_info": "The device information payload does not contain a device ID",
       "unique_id_mismatch": "Please ensure you reconfigure the same device."
     },
     "error": {
