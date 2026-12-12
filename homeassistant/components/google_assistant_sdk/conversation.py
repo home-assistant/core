@@ -201,7 +201,6 @@ class GoogleAssistantConversationEntity(
             nonlocal input_ended
             if not input_ended and audio_in is not None:
                 input_ended = True
-                chat_log.end_audio_input = None
                 audio_in.async_end_input()
 
         if audio_in is not None and (

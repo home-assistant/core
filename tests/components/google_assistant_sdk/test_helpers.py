@@ -58,6 +58,13 @@ def test_best_matching_language_code(hass: HomeAssistant) -> None:
     assert best_matching_language_code(hass, "de-DE", "en-AU") == "de-DE"
     assert best_matching_language_code(hass, "de-DE") == "de-DE"
 
+    # Agent language is supported and has the same "lang" part as a
+    # supported assist language
+    assert best_matching_language_code(hass, "en-AU", "en-GB") == "en-GB"
+    assert best_matching_language_code(hass, "fr-FR", "fr-CA") == "fr-CA"
+    # Agent language has the same "lang" part, but is not supported
+    assert best_matching_language_code(hass, "en-AU", "en-XYZ") == "en-AU"
+
     # Assist Language is not supported, but agent language has the
     # same "lang" part, and is supported
     assert best_matching_language_code(hass, "en", "en-AU") == "en-AU"

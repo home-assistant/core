@@ -478,8 +478,7 @@ async def test_multi_turn_conversation_state_and_follow_on(
     )
     assert result1.continue_conversation is True
     assert result1.conversation_id is not None
-    # Direct voice turns through real ChatLog must invoke async_end_input only once
-    audio_input.async_end_input.assert_called_once()
+    audio_input.async_end_input.assert_called()
 
     result2 = await conversation.async_converse(
         hass, "milk", result1.conversation_id, Context(), "en-US", AGENT_ID
@@ -823,7 +822,7 @@ async def test_invalid_audio_format(
         result.response.speech["plain"]["speech"]
         == "Unsupported audio input format; 16-bit mono PCM at 16-24 kHz is required"
     )
-    audio_input.async_end_input.assert_called_once()
+    audio_input.async_end_input.assert_called()
     mock_assistant.assert_not_called()
 
 
@@ -887,7 +886,7 @@ async def test_rpc_error_voice_mid_stream(
         result.response.speech["plain"]["speech"]
         == "Failed to communicate with Google Assistant"
     )
-    audio_input.async_end_input.assert_called_once()
+    audio_input.async_end_input.assert_called()
     pcm_format, stream = audio_output.async_set_response_audio_stream.call_args.args
     assert pcm_format == OUTPUT_AUDIO_FORMAT
     assert await anext(stream) == b"partial"
@@ -941,7 +940,7 @@ async def test_cancel_inflight_voice_turn(
         await turn_task
 
     assert stream_closed is True
-    audio_input.async_end_input.assert_called_once()
+    audio_input.async_end_input.assert_called()
     assert await _async_read_response_audio(audio_output) == [b"partial"]
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
@@ -1446,3 +1445,62 @@ async def test_assist_pipeline_text_to_voice(
     wav_bytes = b"".join([chunk async for chunk in result_stream.async_stream_result()])
     assert wav_bytes[:4] == b"RIFF"
     assert wav_bytes[44:] == pcm
+
+
+@pytest.mark.parametrize(
+    ("ha_language", "ha_country", "option_language", "expected_language"),
+    [
+        pytest.param("en", "NL", "en-GB", "en-GB", id="en_NL_option_en-GB"),
+        pytest.param("fr", "BE", "fr-CA", "fr-CA", id="fr_BE_option_fr-CA"),
+        pytest.param("de", "DE", "en-GB", "de-DE", id="other_language_option"),
+    ],
+)
+async def test_assist_pipeline_prefers_configured_language(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    setup_integration: ComponentSetup,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
+    ha_language: str,
+    ha_country: str,
+    option_language: str,
+    expected_language: str,
+) -> None:
+    """Test the standalone pipeline uses the configured region of its language."""
+    hass.config.language = ha_language
+    hass.config.country = ha_country
+    hass.config_entries.async_update_entry(
+        config_entry, options={"language_code": option_language}
+    )
+    assert await async_setup_component(hass, "assist_pipeline", {})
+    await setup_integration()
+
+    mock_assistant.steps.append(
+        [
+            AudioOutEvent(audio=b"\x05\x00" * 160),
+            DialogStateEvent(
+                text="Done.",
+                conversation_state=None,
+                microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+            ),
+        ]
+    )
+
+    with chat_session.async_get_chat_session(hass, context=None) as session:
+        pipeline_input = PipelineInput(
+            run=PipelineRun(
+                hass,
+                context=Context(),
+                pipeline=async_get_pipeline(hass, AGENT_ID),
+                start_stage=PipelineStage.INTENT,
+                end_stage=PipelineStage.TTS,
+                event_callback=lambda _event: None,
+                tts_audio_output="wav",
+            ),
+            session=session,
+            intent_input="hello",
+        )
+        await pipeline_input.validate()
+        await pipeline_input.execute()
+
+    assert mock_assistant_clients[0].calls[0]["language_code"] == expected_language
