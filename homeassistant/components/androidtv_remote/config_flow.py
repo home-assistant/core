@@ -29,6 +29,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from homeassistant.util.network import is_ipv4_address
 
 from .const import CONF_APP_ICON, CONF_APP_NAME, CONF_APPS, CONF_ENABLE_IME, DOMAIN
 from .helpers import AndroidTVRemoteConfigEntry, create_api, get_enable_ime
@@ -194,6 +195,16 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
                     str(ip_address) for ip_address in discovery_info.ip_addresses
                 ]:
                     self.host = existing_host
+        # Right after a reboot, a device can announce only its IPv6 address. Don't
+        # replace a configured IPv4 host with it, since IPv6 may not be reachable
+        # from Home Assistant.
+        if (
+            existing_config_entry
+            and CONF_HOST in existing_config_entry.data
+            and discovery_info.ip_address.version == 6
+            and is_ipv4_address(existing_config_entry.data[CONF_HOST])
+        ):
+            self.host = existing_config_entry.data[CONF_HOST]
         self._abort_if_unique_id_configured(
             updates={CONF_HOST: self.host, CONF_NAME: self.name}
         )
