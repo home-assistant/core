@@ -149,6 +149,16 @@ SENSOR_TYPES: dict[str, SwitchBotSensorEntityDescription] = {
             ">=60%": "high",
         }.get(str(v)),
     ),
+    "battery_status": SwitchBotSensorEntityDescription(
+        key="battery_status",
+        translation_key="battery_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=["primary", "backup"],
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda v: (
+            {0: "primary", 2: "backup"}.get(int(v)) if v is not None else None
+        ),
+    ),
     "pm25": SwitchBotSensorEntityDescription(
         key="pm25",
         native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
