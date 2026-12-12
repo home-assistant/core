@@ -17,7 +17,7 @@ async def test_lock_simple(hass: HomeAssistant, knx: KNXTestKit):
     """Test simple KNX lock."""
     await knx.setup_integration(
         {
-            LockSchema.PLATFORM_NAME: {
+                LockSchema.PLATFORM: {
                 CONF_NAME: "test",
                 KNX_ADDRESS: "1/2/3",
             }
