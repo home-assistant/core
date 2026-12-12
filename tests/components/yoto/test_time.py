@@ -1,12 +1,13 @@
 """Tests for the Yoto time platform."""
 
+from dataclasses import replace
 from datetime import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
-from yoto_api import YotoError
+from yoto_api import Alarm, YotoError
 
 from homeassistant.components.time import (
     DOMAIN as TIME_DOMAIN,
@@ -121,3 +122,64 @@ async def test_set_value_failure(
             },
             blocking=True,
         )
+
+
+async def test_set_alarm_time(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Setting an alarm time rewrites the full list with only that alarm changed."""
+    await _setup(hass, mock_config_entry)
+    alarms = mock_yoto_client.players[PLAYER_ID].info.config.alarms
+
+    await hass.services.async_call(
+        TIME_DOMAIN,
+        TimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "time.nursery_yoto_alarm_1_time",
+            TimeServiceArgument.TIME: time(6, 0),
+        },
+        blocking=True,
+    )
+
+    # Fetched before the write to keep app-side changes, and after it to
+    # pick up the order Yoto stored.
+    assert mock_yoto_client.update_player_info.await_args_list == [call(PLAYER_ID)] * 2
+    mock_yoto_client.set_alarms.assert_awaited_once_with(
+        PLAYER_ID, [replace(alarms[0], time=time(6, 0)), alarms[1]]
+    )
+
+
+async def test_alarm_order_read_back_after_write(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Alarm entities show the order Yoto stored, not the order HA wrote."""
+    await _setup(hass, mock_config_entry)
+    config = mock_yoto_client.players[PLAYER_ID].info.config
+    stored = list(config.alarms)
+
+    async def _write(player_id: str, alarms: list[Alarm]) -> None:
+        stored[:] = sorted(alarms, key=lambda alarm: alarm.time)
+
+    async def _fetch(player_id: str) -> None:
+        config.alarms = list(stored)
+
+    mock_yoto_client.set_alarms.side_effect = _write
+    mock_yoto_client.update_player_info.side_effect = _fetch
+
+    await hass.services.async_call(
+        TIME_DOMAIN,
+        TimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "time.nursery_yoto_alarm_2_time",
+            TimeServiceArgument.TIME: time(6, 0),
+        },
+        blocking=True,
+    )
+
+    # Moving alarm 2 before alarm 1 swaps their slots.
+    assert hass.states.get("time.nursery_yoto_alarm_1_time").state == "06:00:00"
+    assert hass.states.get("time.nursery_yoto_alarm_2_time").state == "06:45:00"

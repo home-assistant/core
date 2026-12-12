@@ -97,6 +97,9 @@
       }
     },
     "switch": {
+      "alarm": {
+        "name": "Alarm {number}"
+      },
       "bluetooth_pairing": {
         "name": "Bluetooth pairing"
       },
@@ -111,6 +114,9 @@
       }
     },
     "time": {
+      "alarm_time": {
+        "name": "Alarm {number} time"
+      },
       "day_mode_start": {
         "name": "Day mode start"
       },
@@ -120,6 +126,9 @@
     }
   },
   "exceptions": {
+    "alarm_not_found": {
+      "message": "Alarm {number} no longer exists on the Yoto player."
+    },
     "authentication_failed": {
       "message": "Yoto credentials are no longer valid. Please reauthenticate your account."
     },
