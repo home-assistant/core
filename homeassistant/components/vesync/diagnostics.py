@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 
+from .common import device_id
 from .const import DOMAIN
 from .coordinator import VesyncConfigEntry
 
@@ -43,18 +44,8 @@ async def async_get_device_diagnostics(
     manager: VeSync = config_entry.runtime_data.manager
     vesync_device_id = next(iden[1] for iden in device.identifiers if iden[0] == DOMAIN)
 
-    def get_vesync_unique_id(dev: Any) -> str:
-        """Return the unique ID for a VeSync device."""
-        cid = getattr(dev, "cid", None)
-        sub_device_no = getattr(dev, "sub_device_no", None)
-        if cid is None:
-            return ""
-        if isinstance(sub_device_no, int):
-            return f"{cid}{sub_device_no!s}"
-        return str(cid)
-
     vesync_device = next(
-        dev for dev in manager.devices if get_vesync_unique_id(dev) == vesync_device_id
+        dev for dev in manager.devices if device_id(dev) == vesync_device_id
     )
 
     # Base device information, without sensitive information.
