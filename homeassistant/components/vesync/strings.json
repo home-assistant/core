@@ -75,6 +75,18 @@
       "resume_cooking_basket": {
         "name": "Basket {basket} resume cooking"
       },
+      "send_cook": {
+        "name": "Send to fryer"
+      },
+      "send_cook_basket": {
+        "name": "Basket {basket} send to fryer"
+      },
+      "start_cook": {
+        "name": "Start cooking"
+      },
+      "start_cook_basket": {
+        "name": "Basket {basket} start cooking"
+      },
       "stop_cooking": {
         "name": "Stop cooking"
       },
@@ -115,6 +127,18 @@
       }
     },
     "number": {
+      "cook_temp": {
+        "name": "Cooking temperature"
+      },
+      "cook_temp_basket": {
+        "name": "Basket {basket} cooking temperature"
+      },
+      "cook_time": {
+        "name": "Cooking time"
+      },
+      "cook_time_basket": {
+        "name": "Basket {basket} cooking time"
+      },
       "mist_level": {
         "name": "Mist level"
       },
@@ -129,6 +153,64 @@
           "default": "Default",
           "efficient": "Efficient",
           "quiet": "Quiet"
+        }
+      },
+      "cook_mode": {
+        "name": "Cooking mode",
+        "state": {
+          "airfry": "Air fry",
+          "bacon": "Bacon",
+          "bake": "Bake",
+          "bread": "Bread",
+          "broil": "Broil",
+          "chicken": "Chicken",
+          "custom": "Custom",
+          "dehydrate": "Dehydrate",
+          "desserts": "Desserts",
+          "dry": "Dry",
+          "french_fries": "French fries",
+          "frozen": "Frozen",
+          "grill": "Grill",
+          "preheat": "Preheat",
+          "proof": "Proof",
+          "reheat": "Reheat",
+          "roast": "Roast",
+          "root_vegetables": "Root vegetables",
+          "seafood": "Seafood",
+          "shrimp": "Shrimp",
+          "steak": "Steak",
+          "toast": "Toast",
+          "vegetables": "Vegetables",
+          "warm": "Warm"
+        }
+      },
+      "cook_mode_basket": {
+        "name": "Basket {basket} cooking mode",
+        "state": {
+          "airfry": "[%key:component::vesync::entity::select::cook_mode::state::airfry%]",
+          "bacon": "[%key:component::vesync::entity::select::cook_mode::state::bacon%]",
+          "bake": "[%key:component::vesync::entity::select::cook_mode::state::bake%]",
+          "bread": "[%key:component::vesync::entity::select::cook_mode::state::bread%]",
+          "broil": "[%key:component::vesync::entity::select::cook_mode::state::broil%]",
+          "chicken": "[%key:component::vesync::entity::select::cook_mode::state::chicken%]",
+          "custom": "[%key:component::vesync::entity::select::cook_mode::state::custom%]",
+          "dehydrate": "[%key:component::vesync::entity::select::cook_mode::state::dehydrate%]",
+          "desserts": "[%key:component::vesync::entity::select::cook_mode::state::desserts%]",
+          "dry": "[%key:component::vesync::entity::select::cook_mode::state::dry%]",
+          "french_fries": "[%key:component::vesync::entity::select::cook_mode::state::french_fries%]",
+          "frozen": "[%key:component::vesync::entity::select::cook_mode::state::frozen%]",
+          "grill": "[%key:component::vesync::entity::select::cook_mode::state::grill%]",
+          "preheat": "[%key:component::vesync::entity::select::cook_mode::state::preheat%]",
+          "proof": "[%key:component::vesync::entity::select::cook_mode::state::proof%]",
+          "reheat": "[%key:component::vesync::entity::select::cook_mode::state::reheat%]",
+          "roast": "[%key:component::vesync::entity::select::cook_mode::state::roast%]",
+          "root_vegetables": "[%key:component::vesync::entity::select::cook_mode::state::root_vegetables%]",
+          "seafood": "[%key:component::vesync::entity::select::cook_mode::state::seafood%]",
+          "shrimp": "[%key:component::vesync::entity::select::cook_mode::state::shrimp%]",
+          "steak": "[%key:component::vesync::entity::select::cook_mode::state::steak%]",
+          "toast": "[%key:component::vesync::entity::select::cook_mode::state::toast%]",
+          "vegetables": "[%key:component::vesync::entity::select::cook_mode::state::vegetables%]",
+          "warm": "[%key:component::vesync::entity::select::cook_mode::state::warm%]"
         }
       },
       "night_light_level": {
@@ -296,6 +378,15 @@
     },
     "entry_not_loaded": {
       "message": "The VeSync integration entry is not loaded"
+    },
+    "fryer_basket_busy": {
+      "message": "A cook can only be sent while the basket is idle or has finished. Stop the current cook or put the basket back in first."
+    },
+    "fryer_status_unknown": {
+      "message": "The air fryer did not report the basket status. Try again later."
+    },
+    "fryer_unit_changed": {
+      "message": "The air fryer changed its temperature unit. Check the cooking temperature and time, then try again."
     },
     "invalid_auth": {
       "message": "[%key:common::config_flow::error::invalid_auth%]"

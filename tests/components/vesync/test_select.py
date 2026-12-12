@@ -10,7 +10,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pyvesync import VeSync
 from pyvesync.base_devices.outlet_base import VeSyncOutlet
 from pyvesync.base_devices.purifier_base import VeSyncPurifier
-from pyvesync.const import DeviceStatus, ProductTypes
+from pyvesync.const import DeviceStatus, ProductTypes, TemperatureUnits
 from pyvesync.utils.errors import ResponseInfo
 from syrupy.assertion import SnapshotAssertion
 
@@ -27,6 +27,7 @@ from homeassistant.components.vesync.const import (
     OUTLET_NIGHT_LIGHT_LEVEL_AUTO,
     PURIFIER_NIGHT_LIGHT_LEVEL_ON,
 )
+from homeassistant.components.vesync.fryer import FryerCookSettings
 from homeassistant.components.vesync.select import (
     HA_TO_VS_HUMIDIFIER_NIGHT_LIGHT_LEVEL_MAP,
     _set_purifier_auto_preference,
@@ -459,3 +460,37 @@ def test_auto_preference_unsupported_device() -> None:
         )
 
     assert exc_info.value.translation_key == "auto_preference_not_supported"
+
+
+async def test_fryer_cook_mode(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a new cooking mode sets its default temperature and time."""
+    mock_devices_response(aioclient_mock, "Dual Air Fryer")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = "select.dual_air_fryer_basket_2_cooking_mode"
+    assert hass.states.get(entity_id).state == "airfry"
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "dry"},
+        blocking=True,
+    )
+
+    assert hass.states.get(entity_id).state == "dry"
+    coordinator = config_entry.runtime_data
+    fryer = coordinator.manager.devices.air_fryers[0]
+    assert coordinator.fryer_cook_settings(fryer, 2) == FryerCookSettings(
+        cook_mode="dry",
+        temperature=55,
+        temp_unit=TemperatureUnits.CELSIUS,
+        cook_time=21600,
+    )
+    # The other basket keeps its settings
+    assert coordinator.fryer_cook_settings(fryer, 1).cook_mode == "airfry"

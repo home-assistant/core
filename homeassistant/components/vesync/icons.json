@@ -30,6 +30,18 @@
       "resume_cooking_basket": {
         "default": "mdi:play"
       },
+      "send_cook": {
+        "default": "mdi:send"
+      },
+      "send_cook_basket": {
+        "default": "mdi:send"
+      },
+      "start_cook": {
+        "default": "mdi:play-circle"
+      },
+      "start_cook_basket": {
+        "default": "mdi:play-circle"
+      },
       "stop_cooking": {
         "default": "mdi:stop"
       },
@@ -71,6 +83,18 @@
       }
     },
     "number": {
+      "cook_temp": {
+        "default": "mdi:thermometer"
+      },
+      "cook_temp_basket": {
+        "default": "mdi:thermometer"
+      },
+      "cook_time": {
+        "default": "mdi:timer-outline"
+      },
+      "cook_time_basket": {
+        "default": "mdi:timer-outline"
+      },
       "mist_level": {
         "default": "mdi:water-percent"
       },
@@ -86,6 +110,12 @@
           "efficient": "mdi:leaf",
           "quiet": "mdi:volume-low"
         }
+      },
+      "cook_mode": {
+        "default": "mdi:chef-hat"
+      },
+      "cook_mode_basket": {
+        "default": "mdi:chef-hat"
       },
       "night_light_level": {
         "default": "mdi:brightness-6",
