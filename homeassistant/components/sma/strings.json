@@ -100,31 +100,31 @@
         "name": "Grid frequency"
       },
       "l1_current": {
-        "name": "l1 current"
+        "name": "L1 current"
       },
       "l1_power_net": {
-        "name": "l1 grid power"
+        "name": "L1 grid power"
       },
       "l1_voltage": {
-        "name": "l1 voltage"
+        "name": "L1 voltage"
       },
       "l2_current": {
-        "name": "l2 current"
+        "name": "L2 current"
       },
       "l2_power_net": {
-        "name": "l2 grid power"
+        "name": "L2 grid power"
       },
       "l2_voltage": {
-        "name": "l2 voltage"
+        "name": "L2 voltage"
       },
       "l3_current": {
-        "name": "l3 current"
+        "name": "L3 current"
       },
       "l3_power_net": {
-        "name": "l3 grid power"
+        "name": "L3 grid power"
       },
       "l3_voltage": {
-        "name": "l3 voltage"
+        "name": "L3 voltage"
       },
       "power_export": {
         "name": "Grid export power"
