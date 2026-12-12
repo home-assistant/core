@@ -1,13 +1,28 @@
 """Test OTBR Utility functions."""
 
+from collections.abc import Generator
+import dataclasses
+from http import HTTPStatus
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import python_otbr_api
+from python_otbr_api import (
+    ActiveDataSet,
+    PendingDatasetOutcomeUnknownError,
+    PendingDatasetRejectedError,
+    Timestamp,
+    tlv_parser,
+)
 
 from homeassistant.components import otbr
+from homeassistant.components.thread import async_get_dataset_lock, dataset_store
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+
+from . import BASE_URL, DATASET_CH16
 
 OTBR_MULTIPAN_URL = "http://core-silabs-multiprotocol:8081"
 OTBR_NON_MULTIPAN_URL = "/dev/ttyAMA1"
@@ -127,3 +142,244 @@ async def test_factory_reset_error_2(
 
     delete_active_dataset_mock.assert_called_once_with()
     factory_reset_mock.assert_called_once_with()
+
+
+# The pending dataset a change of DATASET_CH16 to channel 15 has the router hold
+DATASET_CH16_PENDING = (
+    "0E080000000000020000"  # ACTIVETIMESTAMP
+    "340400006699"  # DELAYTIMER
+    "000300000F"  # CHANNEL
+    "35060004001FFFE0"  # CHANNELMASK
+    "0208F642646DA209B1C0"  # EXTPANID
+    "0708FDF57B5A0FE2AAF6"  # MESHLOCALPREFIX
+    "0510DE98B5BA1A528FEE049D4B4B01835375"  # NETWORKKEY
+    "030D4F70656E546872656164204841"  # NETWORKNAME
+    "010225A4"  # PANID
+    "0410F5DD18371BFD29E1A601EF6FFAD94C03"  # PSKC
+    "0C0402A0F7F8"  # SECURITYPOLICY
+)
+
+
+@pytest.fixture
+def router_on_its_network() -> Generator[None]:
+    """Have the router report the network of DATASET_CH16 as its active one."""
+    with patch(
+        "python_otbr_api.OTBR.get_active_dataset",
+        return_value=ActiveDataSet(
+            channel=16,
+            extended_pan_id="F642646DA209B1C0",
+            active_timestamp=Timestamp(seconds=1, ticks=0),
+        ),
+    ):
+        yield
+
+
+async def _set_channel(hass: HomeAssistant, channel: int) -> None:
+    """Change the router's channel as its websocket command does."""
+    (entry,) = hass.config_entries.async_entries(otbr.DOMAIN)
+    async with async_get_dataset_lock(hass):
+        await entry.runtime_data.set_channel(hass, channel, delay=300)
+
+
+def _puts(aioclient_mock: AiohttpClientMocker) -> list[Any]:
+    return [call for call in aioclient_mock.mock_calls if call[0].upper() == "PUT"]
+
+
+def _dataset_without(tag: tlv_parser.MeshcopTLVType) -> bytes:
+    """Return DATASET_CH16 without one of its TLVs."""
+    dataset = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    dataset.pop(tag)
+    return bytes.fromhex(tlv_parser.encode_tlv(dataset))
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan", "router_on_its_network")
+async def test_a_pending_dataset_on_the_router_refuses_the_change(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """python-otbr-api asks the router for a pending dataset before writing one."""
+    aioclient_mock.get(f"{BASE_URL}/node/dataset/pending", text=DATASET_CH16_PENDING)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == "pending_dataset_in_place"
+    assert _puts(aioclient_mock) == []
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan", "router_on_its_network")
+async def test_a_failed_pending_dataset_read_writes_nothing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A router whose pending dataset cannot be read is not written to."""
+    aioclient_mock.get(
+        f"{BASE_URL}/node/dataset/pending",
+        status=HTTPStatus.INTERNAL_SERVER_ERROR,
+    )
+
+    with pytest.raises(HomeAssistantError):
+        await _set_channel(hass, 15)
+
+    assert _puts(aioclient_mock) == []
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan", "router_on_its_network")
+async def test_the_router_refuses_a_second_pending_dataset(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A router that checks If-None-Match itself refuses a second pending dataset."""
+    aioclient_mock.get(f"{BASE_URL}/node/dataset/pending", status=HTTPStatus.NO_CONTENT)
+    aioclient_mock.put(
+        f"{BASE_URL}/node/dataset/pending",
+        status=HTTPStatus.PRECONDITION_FAILED,
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == "pending_dataset_in_place"
+    ((_, _, _, headers),) = _puts(aioclient_mock)
+    assert headers["If-None-Match"] == "*"
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_router_behind_the_store_is_refused(hass: HomeAssistant) -> None:
+    """A router running an older dataset than the one stored is refused unsent."""
+    newer = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    newer[tlv_parser.MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        tlv_parser.MeshcopTLVType.ACTIVETIMESTAMP, seconds=10
+    )
+    await dataset_store.async_add_dataset(hass, "otbr", tlv_parser.encode_tlv(newer))
+
+    with (
+        patch("python_otbr_api.OTBR.set_channel") as mock_set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    mock_set_channel.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_router_apart_from_the_store_is_refused(hass: HomeAssistant) -> None:
+    """A router running another dataset at the stored timestamp is refused unsent."""
+    store = await dataset_store.async_get_store(hass)
+    (entry,) = store.datasets.values()
+    renamed = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    renamed[tlv_parser.MeshcopTLVType.NETWORKNAME] = tlv_parser.NetworkName(
+        tlv_parser.MeshcopTLVType.NETWORKNAME, b"Renamed"
+    )
+    store.datasets[entry.id] = dataclasses.replace(
+        entry, tlv=tlv_parser.encode_tlv(renamed)
+    )
+
+    with (
+        patch("python_otbr_api.OTBR.set_channel") as mock_set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    mock_set_channel.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_channel_outside_the_thread_band_is_refused(
+    hass: HomeAssistant,
+) -> None:
+    """A channel outside 11 to 26 is refused before anything is read or built."""
+    with (
+        patch("python_otbr_api.OTBR.set_channel") as mock_set_channel,
+        patch("python_otbr_api.OTBR.get_active_dataset_tlvs") as mock_get_active,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 27)
+
+    assert exc_info.value.translation_key == "invalid_channel"
+    assert exc_info.value.translation_placeholders == {"channel": "27"}
+    mock_set_channel.assert_not_awaited()
+    mock_get_active.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "active_tlvs",
+    [
+        bytes.fromhex("0E0800000000"),
+        _dataset_without(tlv_parser.MeshcopTLVType.EXTPANID),
+    ],
+    ids=["truncated", "no_extended_pan_id"],
+)
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_router_dataset_naming_no_network_is_refused(
+    hass: HomeAssistant, get_active_dataset_tlvs: AsyncMock, active_tlvs: bytes
+) -> None:
+    """A router whose active dataset names no network is refused unsent."""
+    get_active_dataset_tlvs.return_value = active_tlvs
+    with (
+        patch("python_otbr_api.OTBR.set_channel") as mock_set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == "router_dataset_invalid"
+    mock_set_channel.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_router_without_an_active_timestamp_is_behind_the_store(
+    hass: HomeAssistant, get_active_dataset_tlvs: AsyncMock
+) -> None:
+    """A router reporting no active timestamp is behind any stored one."""
+    get_active_dataset_tlvs.return_value = _dataset_without(
+        tlv_parser.MeshcopTLVType.ACTIVETIMESTAMP
+    )
+    with (
+        patch("python_otbr_api.OTBR.set_channel") as mock_set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    mock_set_channel.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("reason", "translation_key"),
+    [
+        ("rejected by leader", "pending_dataset_rejected_by_leader"),
+        ("not attached", "pending_dataset_refused"),
+        ("", "pending_dataset_refused"),
+    ],
+)
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_rejected_change_is_reported(
+    hass: HomeAssistant, reason: str, translation_key: str
+) -> None:
+    """A change the router or the leader rejected is reported, in translated words."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.set_channel",
+            side_effect=PendingDatasetRejectedError(reason),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders is None
+    assert exc_info.value.__cause__.reason == reason
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_an_unanswered_change_is_reported(hass: HomeAssistant) -> None:
+    """A change whose outcome is unknown is reported as such."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.set_channel",
+            side_effect=PendingDatasetOutcomeUnknownError("no answer"),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == "pending_dataset_unanswered"

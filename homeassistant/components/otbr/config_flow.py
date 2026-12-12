@@ -13,7 +13,10 @@ import yarl
 
 from homeassistant.components.hassio import AddonError, AddonManager
 from homeassistant.components.homeassistant_yellow import hardware as yellow_hardware
-from homeassistant.components.thread import async_get_preferred_dataset
+from homeassistant.components.thread import (
+    async_get_dataset_lock,
+    async_get_preferred_dataset,
+)
 from homeassistant.config_entries import (
     SOURCE_HASSIO,
     SOURCE_RECONFIGURE,
@@ -87,6 +90,14 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _set_dataset(self, api: python_otbr_api.OTBR, otbr_url: str) -> None:
         """Connect to the OTBR and create or apply a dataset if it doesn't have one."""
+        # A channel change in between would leave this router on the old channel.
+        async with async_get_dataset_lock(self.hass):
+            await self._async_set_dataset(api, otbr_url)
+
+    async def _async_set_dataset(
+        self, api: python_otbr_api.OTBR, otbr_url: str
+    ) -> None:
+        """Create or apply a dataset. The caller holds the dataset lock."""
         if await api.get_active_dataset_tlvs() is None:
             allowed_channel = await get_allowed_channel(self.hass, otbr_url)
 
