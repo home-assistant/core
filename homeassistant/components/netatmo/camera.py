@@ -1,5 +1,6 @@
 """Support for the Netatmo cameras."""
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -18,6 +19,7 @@ from .const import (
     CAMERA_TRIGGERS,
     CONF_URL_SECURITY,
     DOMAIN,
+    DOORBELL_TRIGGERS,
     EVENT_TYPE_CONNECTION,
     EVENT_TYPE_DISCONNECTION,
     EVENT_TYPE_LIGHT_MODE,
@@ -26,6 +28,7 @@ from .const import (
     MANUFACTURER,
     NETATMO_ALIM_STATUS_ONLINE,
     NETATMO_CREATE_CAMERA,
+    NETATMO_DOORBELLS,
     WEBHOOK_PUSH_TYPE,
     NetatmoServiceArgument,
 )
@@ -42,6 +45,15 @@ PARALLEL_UPDATES = 0
 
 DEFAULT_QUALITY = "high"
 
+CAMERA_ERRORS = (
+    aiohttp.ClientPayloadError,
+    aiohttp.ContentTypeError,
+    aiohttp.ServerDisconnectedError,
+    aiohttp.ClientConnectorError,
+    NetatmoApiError,
+    TimeoutError,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -52,7 +64,13 @@ async def async_setup_entry(
 
     @callback
     def _create_entity(netatmo_device: NetatmoDevice) -> None:
-        entity = NetatmoCamera(netatmo_device)
+        """Create a Netatmo camera entity."""
+        entity: NetatmoCamera | NetatmoDoorbell
+
+        if netatmo_device.device.device_type in NETATMO_DOORBELLS:
+            entity = NetatmoDoorbell(netatmo_device)
+        else:
+            entity = NetatmoCamera(netatmo_device)
         async_add_entities([entity])
 
     entry.async_on_unload(
@@ -60,16 +78,16 @@ async def async_setup_entry(
     )
 
 
-class NetatmoCamera(NetatmoModuleEntity, Camera):
-    """Representation of a Netatmo camera."""
+class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
+    """Representation of a Netatmo base camera."""
 
     _attr_brand = MANUFACTURER
-    _attr_supported_features = CameraEntityFeature.STREAM
     _attr_configuration_url = CONF_URL_SECURITY
     device: NaModules.Camera
     _quality = DEFAULT_QUALITY
-    _monitoring: bool | None = None
     _attr_name = None
+    _override_connection: bool | None = None
+    _monitoring: bool = True
 
     def __init__(
         self,
@@ -91,11 +109,13 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
                     "name": HOME,
                     "home_id": self.home.entity_id,
                     SIGNAL_NAME: f"{HOME}-{self.home.entity_id}",
+                    "update_callback": self.async_home_update_callback,
                 },
                 {
                     "name": EVENT,
                     "home_id": self.home.entity_id,
                     SIGNAL_NAME: f"{EVENT}-{self.home.entity_id}",
+                    "update_callback": self.async_event_update_callback,
                 },
             ]
         )
@@ -105,109 +125,55 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
         """Entity created."""
         await super().async_added_to_hass()
 
-        for event_type in CAMERA_TRIGGERS:
-            self.async_on_remove(
-                async_dispatcher_connect(
-                    self.hass,
-                    f"signal-{DOMAIN}-webhook-{event_type}",
-                    self.handle_event,
-                )
-            )
-
-        self.data_handler.cameras[self.device.entity_id] = self.device.name
-
-    @callback
-    def handle_event(self, event: dict) -> None:
-        """Handle webhook events."""
-        data = event["data"]
-        event_type = data.get(ATTR_EVENT_TYPE)
-        push_type = data.get(WEBHOOK_PUSH_TYPE)
-
-        if not push_type:
-            _LOGGER.debug("Event has no push_type, returning")
-            return
-
-        if not data.get("camera_id"):
-            _LOGGER.debug("Event %s has no camera ID, returning", event_type)
-            return
-
-        if (
-            data["home_id"] == self.home.entity_id
-            and data["camera_id"] == self.device.entity_id
-        ):
-            # device_type to be stripped "DeviceType."
-            device_push_type = f"{self.device_type.name}-{event_type}"
-            if push_type != device_push_type:
-                _LOGGER.debug(
-                    "Event push_type %s does not match device push_type %s, returning",
-                    push_type,
-                    device_push_type,
-                )
-                return
-
-            if event_type in [EVENT_TYPE_DISCONNECTION, EVENT_TYPE_OFF]:
-                _LOGGER.debug(
-                    "Camera %s has received %s event,"
-                    " turning off and idleing streaming",
-                    data["camera_id"],
-                    event_type,
-                )
-                self._attr_is_streaming = False
-                self._monitoring = False
-            elif event_type in [EVENT_TYPE_CONNECTION, EVENT_TYPE_ON]:
-                _LOGGER.debug(
-                    "Camera %s has received %s event,"
-                    " turning on and enabling streaming"
-                    " if applicable",
-                    data["camera_id"],
-                    event_type,
-                )
-                if self.device_type != "NDB":
-                    self._attr_is_streaming = True
-                self._monitoring = True
-            elif event_type == EVENT_TYPE_LIGHT_MODE:
-                if data.get("sub_type"):
-                    self._light_state = data["sub_type"]
-                else:
-                    _LOGGER.debug(
-                        "Camera %s has received light mode event without sub_type",
-                        data["camera_id"],
-                    )
-            else:
-                _LOGGER.debug(
-                    "Camera %s has received unexpected event as type %s",
-                    data["camera_id"],
-                    event_type,
-                )
-
-            self.async_write_ha_state()
-            return
+        self.async_event_update_callback()
 
     @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image response from the camera."""
+        if not self._is_power_ok:
+            _LOGGER.debug(
+                "Camera %s has power issue, cannot fetch live image", self.device.name
+            )
+            return None
         try:
             return cast(bytes, await self.device.async_get_live_snapshot())
-        except (
-            aiohttp.ClientPayloadError,
-            aiohttp.ContentTypeError,
-            aiohttp.ServerDisconnectedError,
-            aiohttp.ClientConnectorError,
-            NetatmoApiError,
-        ) as err:
+        except CAMERA_ERRORS as err:
             _LOGGER.debug("Could not fetch live camera image (%s)", err)
         return None
 
     @property
+    def _is_power_ok(self) -> bool:
+        """Return true if power allows camera to monitor."""
+        return self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
+
+    @property
+    def _is_monitoring(self) -> bool:
+        """Return true if native monitoring is desired/enabled on the camera."""
+        return True
+
+    @property
     @override
-    def supported_features(self) -> CameraEntityFeature:
-        """Return supported features."""
-        supported_features = CameraEntityFeature.ON_OFF
-        if self.device_type != "NDB":
-            supported_features |= CameraEntityFeature.STREAM
-        return supported_features
+    def is_on(self) -> bool:
+        """Return whether monitoring is enabled."""
+        return self._is_monitoring and super().is_on
+
+    @property
+    @override
+    def motion_detection_enabled(self) -> bool:
+        """Return motion detection state as False."""
+        return False
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the camera can currently operate."""
+        if not super().available:
+            return False
+        if self._override_connection is not None:
+            return self._override_connection
+        return self.device.reachable is not False
 
     @property
     @override
@@ -215,7 +181,7 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
         """Return entity specific state attributes."""
         return {
             "id": self.device.entity_id,
-            "monitoring": self._monitoring,
+            "monitoring": self._is_monitoring,
             "sd_status": self.device.sd_status,
             "alim_status": self.device.alim_status,
             "is_local": self.device.is_local,
@@ -224,56 +190,33 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
             "light_state": self._light_state,
         }
 
-    @override
-    async def async_turn_off(self) -> None:
-        """Turn off camera."""
-        await self.device.async_monitoring_off()
-
-    @override
-    async def async_turn_on(self) -> None:
-        """Turn on camera."""
-        await self.device.async_monitoring_on()
-
-    @override
-    async def stream_source(self) -> str:
-        """Return the stream source."""
-        if self.device.is_local:
-            await self.device.async_update_camera_urls()
-
-        if self.device.local_url:
-            return f"{self.device.local_url}/live/files/{self._quality}/index.m3u8"
-        return f"{self.device.vpn_url}/live/files/{self._quality}/index.m3u8"
-
     @callback
     @override
     def async_update_callback(self) -> None:
-        """Update the entity's state."""
-        self._attr_is_on = self.device.alim_status is not None
-        self._attr_available = self.device.alim_status is not None
+        """Update the entity's state (fallback/default callback)."""
+        self.async_home_update_callback()
 
-        if self.device_type == "NDB":
-            self._monitoring = self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
-        elif self.device.monitoring is not None:
-            self._monitoring = self.device.monitoring
-            self._attr_is_streaming = self.device.monitoring
-            self._attr_motion_detection_enabled = self.device.monitoring
+    @callback
+    def async_home_update_callback(self) -> None:
+        """Update the entity's state from a full HOME poll (/homestatus)."""
+        home_publisher = self.data_handler.publisher[f"{HOME}-{self.home.entity_id}"]
+        if home_publisher.last_error is None:
+            self._override_connection = None
 
         self.data_handler.events[self.device.entity_id] = self.process_events(
             self.device.events
         )
 
-        # The vpn_url expires, so move a running stream to the new one
-        if self.device.vpn_url != self._vpn_url:
-            self._vpn_url = self.device.vpn_url
-            if (stream := self.stream) is not None:
-                self.hass.async_create_task(self._async_update_stream_source(stream))
-
         self.async_write_ha_state()
 
-    async def _async_update_stream_source(self, stream: Stream) -> None:
-        """Move the stream to the current camera URL."""
-        if (source := await self.stream_source()) != stream.source:
-            stream.update_source(source)
+    @callback
+    def async_event_update_callback(self) -> None:
+        """Update entity state from an EVENT poll (/getevents)."""
+        self.data_handler.events[self.device.entity_id] = self.process_events(
+            self.device.events
+        )
+
+        self.async_write_ha_state()
 
     def process_events(self, event_list: list[NaEvent]) -> dict:
         """Add meta data to events."""
@@ -290,6 +233,21 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
             event_data["media_url"] = self.get_video_url(video_id)
             events[event.event_time] = event_data
         return events
+
+    @override
+    async def stream_source(self) -> str | None:
+        """Return the stream source."""
+        if not self._is_power_ok:
+            _LOGGER.debug(
+                "Camera %s has power issue, cannot fetch live stream", self.device.name
+            )
+            return None
+        if self.device.is_local:
+            await self.device.async_update_camera_urls()
+
+        if self.device.local_url:
+            return f"{self.device.local_url}/live/files/{self._quality}/index.m3u8"
+        return f"{self.device.vpn_url}/live/files/{self._quality}/index.m3u8"
 
     def get_video_url(self, video_id: str) -> str:
         """Get video url."""
@@ -365,3 +323,251 @@ class NetatmoCamera(NetatmoModuleEntity, Camera):
         mode = str(kwargs.get(NetatmoServiceArgument.CAMERA_LIGHT_MODE))
         _LOGGER.debug("Turn %s camera light for '%s'", mode, self._attr_name)
         await self.device.async_set_floodlight_state(mode)
+
+
+class NetatmoCamera(NetatmoBaseCamera):
+    """Representation of a Netatmo camera."""
+
+    _override_on: bool | None = None
+
+    def __init__(
+        self,
+        netatmo_device: NetatmoDevice,
+    ) -> None:
+        """Initialize the camera."""
+        super().__init__(netatmo_device)
+        # Serialize async_turn_on and async_turn_off to prevent races on monitoring state and _override_on
+        self._lock = asyncio.Lock()
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Entity created."""
+        await super().async_added_to_hass()
+
+        for event_type in CAMERA_TRIGGERS:
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass,
+                    f"signal-{DOMAIN}-webhook-{event_type}",
+                    self.handle_webhook_event,
+                )
+            )
+
+        self.data_handler.cameras[self.device.entity_id] = self.device.name
+
+    @callback
+    def handle_webhook_event(self, event: dict) -> None:
+        """Handle webhook events."""
+        data = event["data"]
+        event_type = data.get(ATTR_EVENT_TYPE)
+        push_type = data.get(WEBHOOK_PUSH_TYPE)
+
+        if not push_type:
+            _LOGGER.debug("Event has no push_type, returning")
+            return
+
+        if not data.get("camera_id"):
+            _LOGGER.debug("Event %s has no camera ID, returning", event_type)
+            return
+
+        if (
+            data["home_id"] == self.home.entity_id
+            and data["camera_id"] == self.device.entity_id
+        ):
+            # device_type to be stripped "DeviceType."
+            device_push_type = f"{self.device_type.name}-{event_type}"
+            if push_type != device_push_type:
+                _LOGGER.debug(
+                    "Event push_type %s does not match device push_type %s, returning",
+                    push_type,
+                    device_push_type,
+                )
+                return
+
+            if event_type == EVENT_TYPE_DISCONNECTION:
+                _LOGGER.debug(
+                    "Camera %s has received %s event, marking as unavailable",
+                    data["camera_id"],
+                    event_type,
+                )
+                self._override_connection = False
+            elif event_type == EVENT_TYPE_OFF:
+                _LOGGER.debug(
+                    "Camera %s has received %s event, turning monitoring off",
+                    data["camera_id"],
+                    event_type,
+                )
+                self._override_on = False
+            elif event_type == EVENT_TYPE_CONNECTION:
+                _LOGGER.debug(
+                    "Camera %s has received %s event, marking as available",
+                    data["camera_id"],
+                    event_type,
+                )
+                self._override_connection = True
+            elif event_type == EVENT_TYPE_ON:
+                _LOGGER.debug(
+                    "Camera %s has received %s event, turning monitoring on",
+                    data["camera_id"],
+                    event_type,
+                )
+                self._override_on = True
+            elif event_type == EVENT_TYPE_LIGHT_MODE:
+                if data.get("sub_type"):
+                    self._light_state = data["sub_type"]
+                else:
+                    _LOGGER.debug(
+                        "Camera %s has received light mode event without sub_type",
+                        data["camera_id"],
+                    )
+
+            self.async_write_ha_state()
+            return
+
+    @callback
+    @override
+    def async_home_update_callback(self) -> None:
+        """Update the entity's state from a full HOME poll (/homestatus)."""
+        home_publisher = self.data_handler.publisher[f"{HOME}-{self.home.entity_id}"]
+        if home_publisher.last_error is None:
+            self._override_connection = None
+            self._override_on = None
+
+        self.data_handler.events[self.device.entity_id] = self.process_events(
+            self.device.events
+        )
+
+        # The vpn_url expires, so move a running stream to the new one
+        if self.device.vpn_url != self._vpn_url and self._is_power_ok:
+            if (stream := self.stream) is not None:
+                self.hass.async_create_task(self._async_update_stream_source(stream))
+            else:
+                self._vpn_url = self.device.vpn_url
+        self.async_write_ha_state()
+
+    async def _async_update_stream_source(self, stream: Stream) -> None:
+        """Move the stream to the current camera URL."""
+        if (source := await self.stream_source()) is None:
+            return
+        self._vpn_url = self.device.vpn_url
+        if source != stream.source:
+            stream.update_source(source)
+
+        self.async_write_ha_state()
+
+    @property
+    @override
+    def _is_monitoring(self) -> bool:
+        """Return true if native monitoring is desired/enabled on the camera."""
+        if self._override_on is not None:
+            return self._override_on
+        return bool(self.device.monitoring)
+
+    @property
+    @override
+    def motion_detection_enabled(self) -> bool:
+        """Return motion detection state derived directly from camera state."""
+        return self._is_monitoring
+
+    @property
+    @override
+    def supported_features(self) -> CameraEntityFeature:
+        """Return supported features."""
+        supported_features = CameraEntityFeature.ON_OFF
+        supported_features |= CameraEntityFeature.STREAM
+        return supported_features
+
+    @override
+    async def async_turn_off(self) -> None:
+        """Turn off camera."""
+        async with self._lock:
+            try:
+                await self.device.async_monitoring_off()
+                self._override_on = False
+                self.async_write_ha_state()
+            except CAMERA_ERRORS as err:
+                raise HomeAssistantError(f"Could not turn off camera: {err}") from err
+
+    @override
+    async def async_turn_on(self) -> None:
+        """Turn on camera."""
+        async with self._lock:
+            try:
+                await self.device.async_monitoring_on()
+                self._override_on = True
+                self.async_write_ha_state()
+            except CAMERA_ERRORS as err:
+                raise HomeAssistantError(f"Could not turn on camera: {err}") from err
+
+
+class NetatmoDoorbell(NetatmoBaseCamera):
+    """Representation of a Netatmo doorbell."""
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Entity created."""
+        await super().async_added_to_hass()
+
+        for event_type in DOORBELL_TRIGGERS:
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass,
+                    f"signal-{DOMAIN}-webhook-{event_type}",
+                    self.handle_webhook_event,
+                )
+            )
+
+        self.data_handler.cameras[self.device.entity_id] = self.device.name
+
+    @callback
+    def handle_webhook_event(self, event: dict) -> None:
+        """Handle webhook events."""
+        data = event["data"]
+        event_type = data.get(ATTR_EVENT_TYPE)
+        push_type = data.get(WEBHOOK_PUSH_TYPE)
+
+        if not push_type:
+            _LOGGER.debug("Event has no push_type, returning")
+            return
+
+        if not data.get("camera_id"):
+            _LOGGER.debug("Event %s has no camera ID, returning", event_type)
+            return
+
+        if (
+            data["home_id"] == self.home.entity_id
+            and data["camera_id"] == self.device.entity_id
+        ):
+            # device_type to be stripped "DeviceType."
+            device_push_type = f"{self.device_type.name}-{event_type}"
+            if push_type != device_push_type:
+                _LOGGER.debug(
+                    "Event push_type %s does not match device push_type %s, returning",
+                    push_type,
+                    device_push_type,
+                )
+                return
+
+            if event_type == EVENT_TYPE_DISCONNECTION:
+                _LOGGER.debug(
+                    "Doorbell %s has received %s event, marking as unavailable",
+                    data["camera_id"],
+                    event_type,
+                )
+                self._override_connection = False
+            elif event_type == EVENT_TYPE_CONNECTION:
+                _LOGGER.debug(
+                    "Doorbell %s has received %s event, marking as available",
+                    data["camera_id"],
+                    event_type,
+                )
+                self._override_connection = True
+
+            self.async_write_ha_state()
+            return
+
+    @property
+    @override
+    def supported_features(self) -> CameraEntityFeature:
+        """Return supported features."""
+        return CameraEntityFeature(0)
