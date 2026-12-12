@@ -102,6 +102,14 @@
       },
       "rate_up": {
         "name": "Upload speed"
+      },
+      "wifi_clients": {
+        "name": "{ssid} {band} clients",
+        "unit_of_measurement": "clients"
+      },
+      "wifi_clients_unknown_band": {
+        "name": "{ssid} clients",
+        "unit_of_measurement": "clients"
       }
     },
     "switch": {

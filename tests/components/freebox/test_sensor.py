@@ -23,10 +23,13 @@ from .const import (
     DATA_STORAGE_GET_DISKS,
     DATA_SWITCH_GET_PORT_STATS,
     DATA_SWITCH_GET_STATUS,
+    DATA_WIFI_GET_BSS,
 )
 
 ETHERNET_1_RECEIVE_RATE = "sensor.freebox_server_r2_ethernet_1_receive_rate"
 ETHERNET_1_TRANSMIT_RATE = "sensor.freebox_server_r2_ethernet_1_transmit_rate"
+WIFI_2G_CLIENTS = "sensor.freebox_server_r2_freebox_test_2_4_ghz_clients"
+WIFI_5G_CLIENTS = "sensor.freebox_server_r2_freebox_test_5_ghz_clients"
 
 
 @pytest.mark.usefixtures("router", "entity_registry_enabled_by_default")
@@ -278,3 +281,86 @@ async def test_lan_port_stats_failure(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(ETHERNET_1_RECEIVE_RATE).state == "12.345"
+
+
+async def test_wifi_clients(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, router: Mock
+) -> None:
+    """Test the Wi-Fi clients sensors, also after a network is renamed."""
+    entry = await setup_platform(hass, SENSOR_DOMAIN)
+
+    assert hass.states.get(WIFI_2G_CLIENTS).state == "7"
+    assert hass.states.get(WIFI_5G_CLIENTS).state == "3"
+    # The Wi-Fi keys returned by the API are not kept
+    assert "not-a-real-key" not in str(entry.runtime_data.wifi_networks)
+
+    data_wifi_get_bss_changed = deepcopy(DATA_WIFI_GET_BSS)
+    data_wifi_get_bss_changed[0]["config"]["ssid"] = "Renamed"
+    data_wifi_get_bss_changed[0]["status"]["sta_count"] = 0
+    router().wifi.get_bss.return_value = data_wifi_get_bss_changed
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(WIFI_2G_CLIENTS).state == "0"
+
+
+@pytest.mark.parametrize(
+    "get_bss_result",
+    [
+        pytest.param(HttpRequestError("Request failed"), id="request_error"),
+        pytest.param(TimeoutError(), id="timeout"),
+        pytest.param([None], id="empty_response"),
+    ],
+)
+async def test_wifi_clients_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    router: Mock,
+    get_bss_result: Exception | list[None],
+) -> None:
+    """Test Wi-Fi sensors become unavailable without affecting other sensors."""
+    await setup_platform(hass, SENSOR_DOMAIN)
+
+    router().wifi.get_bss.side_effect = get_bss_result
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(WIFI_2G_CLIENTS).state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.freebox_server_r2_download_speed").state == "198.9"
+
+    router().wifi.get_bss.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(WIFI_2G_CLIENTS).state == "7"
+
+
+@pytest.mark.parametrize(
+    ("band", "entity_id"),
+    [
+        pytest.param(
+            None,
+            "sensor.freebox_server_r2_freebox_test_clients",
+            id="no_band",
+        ),
+        pytest.param(
+            "new_band",
+            "sensor.freebox_server_r2_freebox_test_new_band_clients",
+            id="unknown_band",
+        ),
+    ],
+)
+async def test_wifi_clients_band(
+    hass: HomeAssistant, router: Mock, band: str | None, entity_id: str
+) -> None:
+    """Test the sensor name when the band is missing or not known."""
+    data_wifi_get_bss = deepcopy(DATA_WIFI_GET_BSS[:1])
+    data_wifi_get_bss[0]["status"]["band"] = band
+    router().wifi.get_bss.return_value = data_wifi_get_bss
+
+    await setup_platform(hass, SENSOR_DOMAIN)
+
+    assert hass.states.get(entity_id).state == "7"

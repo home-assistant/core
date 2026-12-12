@@ -23,7 +23,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, LAN_PORT_STATS_FAILED
+from .const import DOMAIN, LAN_PORT_STATS_FAILED, WIFI_BAND_NAMES
 from .entity import FreeboxHomeEntity
 from .router import FreeboxConfigEntry, FreeboxRouter, lan_port_translation
 
@@ -130,6 +130,13 @@ LAN_PORT_SPEED_SENSOR = SensorEntityDescription(
     entity_category=EntityCategory.DIAGNOSTIC,
 )
 
+WIFI_CLIENTS_SENSOR = SensorEntityDescription(
+    key="sta_count",
+    translation_key="wifi_clients",
+    state_class=SensorStateClass.MEASUREMENT,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -204,6 +211,11 @@ async def async_setup_entry(
     entities.extend(
         FreeboxLanPortSpeedSensor(router, port_id, LAN_PORT_SPEED_SENSOR)
         for port_id in router.lan_ports
+    )
+
+    entities.extend(
+        FreeboxWifiClientsSensor(router, bss_id, WIFI_CLIENTS_SENSOR)
+        for bss_id in router.wifi_networks
     )
 
     entities.extend(
@@ -403,6 +415,37 @@ class FreeboxLanPortSpeedSensor(FreeboxLanPortSensor):
         port = self._router.lan_ports[self._port_id]
         # A port that is down still reports a speed
         self._attr_native_value = int(port["speed"]) if port["link"] == "up" else None
+
+
+class FreeboxWifiClientsSensor(FreeboxSensor):
+    """Representation of the number of clients of a Freebox Wi-Fi network."""
+
+    def __init__(
+        self,
+        router: FreeboxRouter,
+        bss_id: str,
+        description: SensorEntityDescription,
+    ) -> None:
+        """Initialize a Freebox Wi-Fi clients sensor."""
+        super().__init__(router, description)
+        self._bss_id = bss_id
+        network = router.wifi_networks[bss_id]
+        placeholders = {"ssid": network["ssid"]}
+        if band := network["band"]:
+            placeholders["band"] = WIFI_BAND_NAMES.get(band.lower(), band)
+        else:
+            self._attr_translation_key = "wifi_clients_unknown_band"
+        self._attr_translation_placeholders = placeholders
+        self._attr_unique_id = f"{router.mac} wifi {bss_id} {description.key}"
+
+    @callback
+    @override
+    def async_update_state(self) -> None:
+        """Update the Freebox Wi-Fi clients sensor."""
+        network = self._router.wifi_networks.get(self._bss_id)
+        self._attr_available = network is not None
+        if network is not None:
+            self._attr_native_value = network["sta_count"]
 
 
 class FreeboxBatterySensor(FreeboxHomeEntity, SensorEntity):

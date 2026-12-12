@@ -198,6 +198,8 @@ class FreeboxRouter:
         self.supports_raid = True
         self.raids: dict[int, dict[str, Any]] = {}
         self.lan_ports: dict[int, dict[str, Any]] = {}
+        # Wi-Fi networks (BSS) keyed by BSSID
+        self.wifi_networks: dict[str, dict[str, Any]] = {}
         # Enabled traffic sensors per port, stats are only fetched for these ports
         self.lan_ports_stats_listeners: Counter[int] = Counter()
         self.sensors_temperature: dict[str, int] = {}
@@ -305,6 +307,7 @@ class FreeboxRouter:
         await self._update_disks_sensors()
         await self._update_raids_sensors()
         await self._update_lan_ports_sensors()
+        await self._update_wifi_sensors()
 
         async_dispatcher_send(self.hass, self.signal_sensor_update)
 
@@ -370,6 +373,25 @@ class FreeboxRouter:
         except (HttpRequestError, ClientError, TimeoutError) as err:
             _LOGGER.debug("Failed to get the stats of LAN port %s: %r", port_id, err)
             return LAN_PORT_STATS_FAILED
+
+    async def _update_wifi_sensors(self) -> None:
+        """Update the number of clients of each Wi-Fi network."""
+        try:
+            fbx_bss: list[dict[str, Any]] = await self._api.wifi.get_bss() or []
+        except (HttpRequestError, ClientError, TimeoutError) as err:
+            _LOGGER.debug("Failed to get the Wi-Fi networks: %r", err)
+            self.wifi_networks = {}
+            return
+
+        # The response also holds the Wi-Fi keys, only keep what the sensors need
+        self.wifi_networks = {
+            bss["id"]: {
+                "ssid": bss["config"]["ssid"],
+                "band": bss["status"].get("band"),
+                "sta_count": bss["status"].get("sta_count"),
+            }
+            for bss in fbx_bss
+        }
 
     async def update_home_devices(self) -> None:
         """Update Home devices (alarm, light, sensor, switch, remote ...)."""
