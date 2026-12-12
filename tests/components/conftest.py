@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import string
+from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -71,7 +72,10 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import components, loader
 from homeassistant.components import device_automation, repairs
-from homeassistant.components.device_automation import DeviceAutomationType
+from homeassistant.components.device_automation import (
+    DeviceAutomationType,
+    helpers as device_automation_helpers,
+)
 from homeassistant.config_entries import (
     DISCOVERY_SOURCES,
     ConfigEntriesFlowManager,
@@ -1726,3 +1730,67 @@ def check_device_automation_base_keys() -> Generator[list[str]]:
 
     if violations:
         pytest.fail("\n".join(violations))
+
+
+@pytest.fixture(autouse=True)
+def check_device_automation_static_schema() -> Generator[list[str]]:
+    """Check that static device automation schemas accept what the validators do.
+
+    A device automation platform's static schema (TRIGGER_SCHEMA, CONDITION_SCHEMA
+    or ACTION_SCHEMA) is used alone when the dynamic validator can't run, so it
+    must accept every config the platform's dynamic validator
+    (async_validate_trigger_config, async_validate_condition_config or
+    async_validate_action_config) accepts.
+
+    Start the dynamic validator by applying the static schema, and apply it only
+    once; keep checks which need runtime data out of the static schema.
+    """
+    violations: list[str] = []
+    original_get_platform = (
+        device_automation_helpers.async_get_device_automation_platform
+    )
+
+    async def _async_get_platform(
+        hass: HomeAssistant, domain: str, automation_type: DeviceAutomationType
+    ) -> Any:
+        platform = await original_get_platform(hass, domain, automation_type)
+        static_name = device_automation_helpers.STATIC_VALIDATOR[automation_type]
+        dynamic_name = device_automation_helpers.DYNAMIC_VALIDATOR[automation_type]
+        # Platforms mocked with Mock objects are not checked, a mocked validator
+        # accepts anything
+        if (
+            not isinstance(platform, ModuleType)
+            or not hasattr(platform, static_name)
+            or not hasattr(platform, dynamic_name)
+        ):
+            return platform
+
+        async def _async_validate(hass: HomeAssistant, config: ConfigType) -> Any:
+            raw_config = deepcopy(config)
+            validated_config = await getattr(platform, dynamic_name)(hass, config)
+            try:
+                getattr(platform, static_name)(raw_config)
+            except probatio.Invalid as err:
+                violations.append(
+                    f"{static_name} of {platform.__name__} rejects a config which "
+                    f"{dynamic_name} accepts: {raw_config}: {err}. The static schema "
+                    "must accept every config the dynamic validator accepts"
+                )
+            return validated_config
+
+        return SimpleNamespace(
+            **{
+                static_name: getattr(platform, static_name),
+                dynamic_name: _async_validate,
+            }
+        )
+
+    with patch.object(
+        device_automation_helpers,
+        "async_get_device_automation_platform",
+        _async_get_platform,
+    ):
+        yield violations
+
+    if violations:
+        pytest.fail("\n".join(dict.fromkeys(violations)))

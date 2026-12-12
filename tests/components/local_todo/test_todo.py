@@ -16,8 +16,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.local_todo.store import LocalTodoListStore
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
 )
 from homeassistant.const import TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
@@ -105,7 +105,7 @@ async def test_add_item_write_error(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TodoServiceArgument.ITEM: "replace batteries"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
@@ -161,7 +161,7 @@ async def test_add_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "replace batteries", **item_data},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -204,7 +204,7 @@ async def test_remove_item(
     """Test removing a todo item."""
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "replace batteries", **item_data},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -224,7 +224,7 @@ async def test_remove_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TodoServiceArgument.ITEM: [items[0]["uid"]]},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -247,7 +247,7 @@ async def test_bulk_remove(
     for i in range(5):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TodoServiceArgument.ITEM: f"soda #{i}"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
@@ -263,7 +263,7 @@ async def test_bulk_remove(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TodoServiceArgument.ITEM: uids},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -325,7 +325,7 @@ async def test_update_item(
     # Create new item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "soda"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -348,7 +348,7 @@ async def test_update_item(
     with freeze_time(update_time):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {TodoServiceArgument.ITEM: item["uid"], **item_data},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
@@ -451,7 +451,7 @@ async def test_update_existing_field(
     # Create new item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TodoServiceArgument.ITEM: "soda",
             TodoServiceArgument.DESCRIPTION: "Additional detail",
@@ -474,7 +474,7 @@ async def test_update_existing_field(
     with freeze_time(update_time):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {TodoServiceArgument.ITEM: item["uid"], **item_data},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
@@ -500,7 +500,7 @@ async def test_rename(
     # Create new item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "soda"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -520,7 +520,7 @@ async def test_rename(
     # Rename item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: item["uid"], TodoServiceArgument.RENAME: "water"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -577,7 +577,7 @@ async def test_move_item(
     for i in range(1, 5):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TodoServiceArgument.ITEM: f"item {i}"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
@@ -623,7 +623,7 @@ async def test_move_item_previous_unknown(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "item 1"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -786,7 +786,7 @@ async def test_susbcribe(
     # Create new item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "soda"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -819,7 +819,7 @@ async def test_susbcribe(
     # Rename item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: uid, TodoServiceArgument.RENAME: "milk"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -847,7 +847,7 @@ async def test_reset_item_via_update(
     # Create new item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "soda"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -871,7 +871,7 @@ async def test_reset_item_via_update(
     with freeze_time(update_time):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
                 TodoServiceArgument.ITEM: item_uid,
                 TodoServiceArgument.STATUS: "completed",
@@ -902,7 +902,7 @@ async def test_reset_item_via_update(
     with freeze_time(update_time):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
                 TodoServiceArgument.ITEM: item_uid,
                 TodoServiceArgument.STATUS: "needs_action",
@@ -1080,7 +1080,7 @@ async def test_description_newlines_preserved(
     description = "Line 1\nLine 2\n\nLine 3"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TodoServiceArgument.ITEM: "Item 1",
             TodoServiceArgument.DESCRIPTION: description,
@@ -1095,7 +1095,7 @@ async def test_description_newlines_preserved(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: items[0]["uid"],
             TodoServiceArgument.DESCRIPTION: f"Updated\n{description}",
@@ -1126,7 +1126,7 @@ async def test_crlf_description_preserved_on_reload(
     """Test that items added with CRLF descriptions are saved cleanly and load on reload."""
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TodoServiceArgument.ITEM: "Item CRLF",
             TodoServiceArgument.DESCRIPTION: "Line 1\r\nLine 2\r\n\r\nLine 3",

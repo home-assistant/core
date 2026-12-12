@@ -1,6 +1,7 @@
 """Google config for Cloud."""
 
 import asyncio
+from datetime import datetime, timedelta
 from http import HTTPStatus
 import logging
 from typing import TYPE_CHECKING, Any, override
@@ -40,6 +41,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er, 
 from homeassistant.helpers.entity import get_device_class
 from homeassistant.helpers.entityfilter import EntityFilter
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ENTITY_CONFIG,
@@ -57,6 +59,10 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 CLOUD_GOOGLE = f"{DOMAIN}.{GOOGLE_DOMAIN}"
+
+# gRPC NOT_FOUND, returned when Google doesn't know the agent user or a device.
+REPORT_STATE_NOT_FOUND = "5"
+NOT_FOUND_SYNC_COOLDOWN = timedelta(hours=2)
 
 
 SUPPORTED_DOMAINS = {
@@ -275,6 +281,7 @@ class CloudGoogleConfig(AbstractConfig):
         self._prefs = prefs
         self._cloud = cloud
         self._sync_entities_lock = asyncio.Lock()
+        self._not_found_sync_at: datetime | None = None
 
     @property
     @override
@@ -417,6 +424,18 @@ class CloudGoogleConfig(AbstractConfig):
             await self._cloud.google_report_state.async_send_message(message)
         except ErrorResponse as err:
             _LOGGER.warning("Error reporting state - %s: %s", err.code, err.message)
+            if str(err.code) != REPORT_STATE_NOT_FOUND:
+                return
+
+            # NOT_FOUND, confirm if the account exist withy sync which will disconnect on 404
+            now = dt_util.utcnow()
+            if (
+                self._not_found_sync_at is not None
+                and now - self._not_found_sync_at < NOT_FOUND_SYNC_COOLDOWN
+            ):
+                return
+            self._not_found_sync_at = now
+            self.async_schedule_google_sync(agent_user_id)
 
     @override
     async def _async_request_sync_devices(self, agent_user_id: str) -> HTTPStatus | int:

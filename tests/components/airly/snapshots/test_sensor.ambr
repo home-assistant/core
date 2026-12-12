@@ -107,7 +107,7 @@
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by Airly',
       'description': 'Great air here today!',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Common air quality index',
-      'level': 'very low',
+      'level': 'very_low',
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'CAQI',
     }),
     'context': <ANY>,

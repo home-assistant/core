@@ -228,15 +228,19 @@ def _dpt_matches(ga_dpt: DPTType | None, valid_dpt: DPTMainSubDict) -> bool:
 
 def _ga_dpt_valid_for_selector(ga_dpt: DPTType | None, selector: GASelector) -> bool:
     """Check whether a group addresses DPT is accepted by a GASelector."""
+    dpt_classes = _selector_dpt_classes(selector)
     if selector.valid_dpt is not None:
-        return any(
+        valid = any(
             _dpt_matches(ga_dpt, dpt_string_to_dict(dpt)) for dpt in selector.valid_dpt
         )
+        if valid or dpt_classes is None:
+            # with DPT classes `valid_dpt` only names additional DPTs
+            return valid
     if (dpt_enum := _selector_dpt_enum(selector)) is not None:
         return any(
             _dpt_matches(ga_dpt, dpt_string_to_dict(item.value)) for item in dpt_enum
         )
-    if (dpt_classes := _selector_dpt_classes(selector)) is not None:
+    if dpt_classes is not None:
         # the `dpt` config key is set from the project DPT - optional ones may be unset
         return (
             not selector.dpt_required or _supported_dpt(ga_dpt, dpt_classes) is not None
