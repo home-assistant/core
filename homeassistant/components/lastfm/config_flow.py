@@ -44,6 +44,7 @@ from .const import (
     CONF_USERS,
     DOMAIN,
     ERROR_CODE_LOGIN_REQUIRED,
+    ERROR_CODE_PRO_REQUIRED,
     ERROR_CODE_TOKEN_UNAUTHORIZED,
     ERROR_CODES_INVALID_AUTH,
     ERROR_CODES_RETRYABLE,
@@ -129,11 +130,18 @@ def get_lastfm_user(
     ).get_user(username)
     errors = {}
     try:
-        user.get_playcount()
+        try:
+            user.get_playcount()
+        except WSError as error:
+            if error.status != ERROR_CODE_PRO_REQUIRED:
+                raise
+
         if check_recent_tracks:
             user.get_recent_tracks(limit=1)
     except WSError as error:
-        if error.status == ERROR_CODE_LOGIN_REQUIRED:
+        if error.status == ERROR_CODE_PRO_REQUIRED:
+            pass
+        elif error.status == ERROR_CODE_LOGIN_REQUIRED:
             errors["base"] = "hidden_recent_tracks"
         elif error.details == "User not found":
             errors["base"] = "invalid_account"
@@ -178,7 +186,12 @@ def validate_lastfm_users(
 def get_user_friends(api_key: str, username: str) -> list[str]:
     """Get the usernames of the friends of a Last.fm user."""
     user = LastFMNetwork(api_key=api_key).get_user(username)
-    return [friend.get_name() for friend in user.get_friends()]
+    try:
+        return [friend.get_name() for friend in user.get_friends()]
+    except WSError as error:
+        if error.status == ERROR_CODE_PRO_REQUIRED:
+            return []
+        raise
 
 
 def get_web_auth_url(api_key: str, api_secret: str) -> tuple[SessionKeyGenerator, str]:
