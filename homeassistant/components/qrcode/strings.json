@@ -1,0 +1,8 @@
+{
+  "issues": {
+    "integration_removed": {
+      "description": "The QR Code integration has been removed from Home Assistant.\n\nThe integration required `zbar-tools` to be installed manually on the host system, which is only possible with the unsupported Home Assistant Core installation method.\n\nTo resolve this issue, remove the QR Code integration configuration from your `configuration.yaml` file and restart Home Assistant.\n\nOnce the configuration has been removed and Home Assistant has restarted, this issue will no longer be shown.",
+      "title": "QR Code integration has been removed"
+    }
+  }
+}
