@@ -1,7 +1,8 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "reconfigure_nibegw_unsupported": "The connection of a NibeGW unit can't be changed. Remove the integration and add it again with the new settings."
     },
     "error": {
       "address": "Invalid remote address specified. Address must be an IP address or a resolvable hostname.",
@@ -41,6 +42,17 @@
           "remote_write_port": "The port the NibeGW unit is listening for write requests on."
         },
         "description": "Before attempting to configure the integration, verify that:\n - The NibeGW unit is connected to a heat pump.\n - The MODBUS40 accessory has been enabled in the heat pump configuration.\n - The pump has not gone into an alarm state about missing MODBUS40 accessory."
+      },
+      "reconfigure": {
+        "data": {
+          "modbus_unit": "[%key:component::nibe_heatpump::config::step::modbus::data::modbus_unit%]",
+          "modbus_url": "[%key:component::nibe_heatpump::config::step::modbus::data::modbus_url%]"
+        },
+        "data_description": {
+          "modbus_unit": "[%key:component::nibe_heatpump::config::step::modbus::data_description::modbus_unit%]",
+          "modbus_url": "[%key:component::nibe_heatpump::config::step::modbus::data_description::modbus_url%]"
+        },
+        "description": "Change the connection to your heat pump. The model can't be changed here."
       },
       "user": {
         "description": "Pick the connection method to your pump. In general, F-series pumps require a NibeGW custom accessory, while an S-series pump has Modbus support built-in.",

@@ -64,9 +64,8 @@ STEP_NIBEGW_DATA_SCHEMA = probatio.Schema(
 )
 
 
-STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
+STEP_MODBUS_CONNECTION_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONF_MODEL): probatio.In(list(Model.__members__)),
         probatio.Required(CONF_MODBUS_URL): selector.TextSelector(),
         probatio.Required(CONF_MODBUS_UNIT, default=0): probatio.All(
             selector.NumberSelector(
@@ -78,6 +77,10 @@ STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
         ),
     }
 )
+
+STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_MODEL): probatio.In(list(Model.__members__))}
+).extend(STEP_MODBUS_CONNECTION_SCHEMA.schema)
 
 
 STEP_MODBUS_PLACEHOLDERS = {
@@ -269,6 +272,50 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="nibegw", data_schema=STEP_NIBEGW_DATA_SCHEMA, errors=errors
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the Modbus connection to the pump.
+
+        The model isn't part of the form: it decides which entities exist.
+        """
+        entry = self._get_reconfigure_entry()
+        if entry.data[CONF_CONNECTION_TYPE] != CONF_CONNECTION_TYPE_MODBUS:
+            # Testing a NibeGW connection needs the listening port the entry holds
+            return self.async_abort(reason="reconfigure_nibegw_unsupported")
+
+        errors = {}
+        if user_input is not None:
+            connection = {
+                CONF_MODBUS_URL: user_input[CONF_MODBUS_URL],
+                CONF_MODBUS_UNIT: user_input[CONF_MODBUS_UNIT],
+            }
+            self._async_abort_entries_match(connection)
+
+            try:
+                await validate_modbus_input(self.hass, {**entry.data, **connection})
+            except FieldError as exception:
+                LOGGER.debug("Validation error %s", exception)
+                errors[exception.field] = exception.error
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                # Another flow may have added the same pump while this one connected
+                self._async_abort_entries_match(connection)
+                return self.async_update_reload_and_abort(
+                    entry, data_updates=connection
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_MODBUS_CONNECTION_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+            description_placeholders=STEP_MODBUS_PLACEHOLDERS,
         )
 
     @staticmethod
