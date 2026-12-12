@@ -1247,3 +1247,24 @@ async def test_failed_power_on_does_not_write_mode(
             "climate", "turn_on", {"entity_id": ROOM_AC_ENTITY_ID}, blocking=True
         )
     matter_client.write_attribute.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_room_airconditioner"])
+@pytest.mark.parametrize(
+    ("attributes", "fan_only"),
+    [
+        ({"0/40/2": 0x0001, "0/40/4": 0x0100}, False),
+        ({"0/40/2": 0x0001, "0/40/4": 0x0101}, True),
+        ({"0/40/2": 0x0001, "0/40/4": 0x0149}, True),
+        ({"0/40/2": 0x0001, "0/40/4": 0x014A}, False),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_panasonic_room_ac_fan_only(
+    hass: HomeAssistant,
+    fan_only: bool,
+) -> None:
+    """Test fan_only is offered for the Panasonic Room AC product IDs."""
+    state = hass.states.get(ROOM_AC_ENTITY_ID)
+    assert state
+    assert (HVACMode.FAN_ONLY in state.attributes["hvac_modes"]) is fan_only
