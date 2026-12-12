@@ -4349,6 +4349,40 @@ _VALID_ACTION = {"delay": 1}
         ),
         pytest.param(
             {
+                "triggers": [
+                    {
+                        "trigger": "state",
+                        "alias": "outer",
+                        "options": {
+                            "entity_id": "light.test",
+                            "alias": "inner",
+                            "id": "inner",
+                        },
+                    },
+                    {
+                        "triggers": [
+                            {
+                                "trigger": "state",
+                                "options": {"platform": "time", "at": "10:00:00"},
+                            }
+                        ]
+                    },
+                ],
+                "actions": [
+                    {
+                        "wait_for_trigger": [
+                            {
+                                "trigger": "time",
+                                "options": {"at": "10:00:00", "enabled": False},
+                            }
+                        ]
+                    }
+                ],
+            },
+            id="trigger_base_keys_in_options",
+        ),
+        pytest.param(
+            {
                 "triggers": [{"trigger": 5}, {"triggers": [{"trigger": 5}]}],
                 "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
             },
