@@ -123,6 +123,7 @@ async def test_setup_with_local_config(
                 "status": "ok",
             },
         ) as mock_connect,
+        patch("mill_local.Mill.fetch_limited_heating_power", return_value=65),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
 

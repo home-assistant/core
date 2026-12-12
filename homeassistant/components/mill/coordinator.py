@@ -1,9 +1,12 @@
 """Coordinator for the mill component."""
 
+import asyncio
 from datetime import timedelta
+from http import HTTPStatus
 import logging
 from typing import Any, cast, override
 
+from aiohttp import ClientError, ClientResponseError
 from mill import Heater, Mill
 from mill_local import Mill as MillLocal
 
@@ -25,11 +28,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.unit_conversion import EnergyConverter
 
-from .const import DOMAIN
+from .const import DOMAIN, LIMITED_HEATING_POWER
 
 _LOGGER = logging.getLogger(__name__)
 
 TWO_YEARS_DAYS = 2 * 365
+LIMITED_HEATING_POWER_TIMEOUT = 5
 
 
 class MillDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -46,15 +50,55 @@ class MillDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         """Initialize global Mill data updater."""
         self.mill_data_connection = mill_data_connection
+        self.supports_limited_heating_power: bool | None = None
 
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_method=mill_data_connection.fetch_heater_and_sensor_data,
+            update_method=(
+                self._async_update_local_data
+                if isinstance(mill_data_connection, MillLocal)
+                else mill_data_connection.fetch_heater_and_sensor_data
+            ),
             update_interval=update_interval,
         )
+
+    async def _async_update_local_data(self) -> dict[str, Any]:
+        """Fetch the control status and optional settings of a local heater."""
+        conn = cast(MillLocal, self.mill_data_connection)
+        data = dict(await conn.fetch_heater_and_sensor_data())
+        data[LIMITED_HEATING_POWER] = await self._async_fetch_limited_heating_power(
+            conn
+        )
+        return data
+
+    async def _async_fetch_limited_heating_power(self, conn: MillLocal) -> int | None:
+        """Probe for the power limit, then read it only while an entity uses it."""
+        supported = self.supports_limited_heating_power
+        if supported is False or (
+            supported and LIMITED_HEATING_POWER not in self.async_contexts()
+        ):
+            return None
+        try:
+            async with asyncio.timeout(LIMITED_HEATING_POWER_TIMEOUT):
+                value = await conn.fetch_limited_heating_power()
+        except (ClientError, TimeoutError, KeyError, TypeError, ValueError) as err:
+            if (
+                supported is None
+                and isinstance(err, ClientResponseError)
+                and err.status == HTTPStatus.NOT_FOUND
+            ):
+                self.supports_limited_heating_power = False
+            else:
+                _LOGGER.debug("Unable to read the heating power limit: %s", err)
+        else:
+            if type(value) is int and 10 <= value <= 100:
+                self.supports_limited_heating_power = True
+                return value
+            _LOGGER.debug("Invalid heating power limit: %s", value)
+        return None
 
 
 type MillConfigEntry = ConfigEntry[MillDataUpdateCoordinator]
