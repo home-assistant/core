@@ -1,12 +1,17 @@
 """Tests for history LLM tools."""
 
+import asyncio
 from datetime import timedelta
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
 from pytest_homeassistant.common import MockUser
-from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+from pytest_homeassistant.components.recorder.common import (
+    async_recorder_block_till_done,
+    async_wait_recording_done,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import history
@@ -38,6 +43,8 @@ ENERGY_ENTITY_ID = "sensor.energy"
 OTHER_ENTITY_ID = "sensor.humidity"
 POWER_ENTITY_ID = "sensor.power"
 EXTERNAL_STATISTIC_ID = "opower:electricity"
+LIGHT_ENTITY_ID = "light.kitchen"
+STATUS_ENTITY_ID = "sensor.status"
 
 
 @pytest.fixture
@@ -116,6 +123,53 @@ async def recorded_statistics(
     await async_wait_recording_done(hass)
 
 
+@pytest.fixture
+async def recorded_states(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Record states between 2026-10-12 08:00 and 10:30 UTC, then move to 12:00."""
+    assert await async_setup_component(hass, history.DOMAIN, {})
+    for time, entity_id, state, attributes, context_id in (
+        ("08:00", LIGHT_ENTITY_ID, "off", {}, "01J00000000000000000000001"),
+        (
+            "09:00",
+            LIGHT_ENTITY_ID,
+            "on",
+            {"brightness": 100},
+            "01J00000000000000000000002",
+        ),
+        # Only an attribute changes.
+        (
+            "09:30",
+            LIGHT_ENTITY_ID,
+            "on",
+            {"brightness": 200},
+            "01J00000000000000000000003",
+        ),
+        # Only an attribute that is not asked for changes.
+        (
+            "09:45",
+            LIGHT_ENTITY_ID,
+            "on",
+            {"brightness": 200, "effect": "rainbow"},
+            "01J00000000000000000000008",
+        ),
+        ("10:00", LIGHT_ENTITY_ID, "off", {}, "01J00000000000000000000004"),
+        ("10:00", STATUS_ENTITY_ID, "idle, waiting", {}, "01J00000000000000000000005"),
+        # An empty state, unlike a removed entity.
+        ("10:15", STATUS_ENTITY_ID, "", {}, "01J0000000000000000000000A"),
+    ):
+        freezer.move_to(f"2026-10-12 {time}:00+00:00")
+        hass.states.async_set(
+            entity_id, state, attributes, context=Context(id=context_id)
+        )
+    # A removed entity is recorded without a state.
+    freezer.move_to("2026-10-12 10:30:00+00:00")
+    hass.states.async_remove(
+        STATUS_ENTITY_ID, context=Context(id="01J00000000000000000000006")
+    )
+    freezer.move_to("2026-10-12 12:00:00+00:00")
+    await async_wait_recording_done(hass)
+
+
 async def test_async_get_tools(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:
@@ -131,6 +185,7 @@ async def test_async_get_tools(
         "history__search_statistics",
     ]
     assert home_assistant_tools.prompt is None
+    assert "At most 100 rows are returned per call" in GetHistoryTool.description
 
 
 def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
@@ -152,6 +207,10 @@ def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
         pytest.param({"statistic_ids": ["opower:"]}, id="invalid_statistic_id"),
         pytest.param({"statistic_ids": [ENTITY_ID], "period": "year"}, id="period"),
         pytest.param({"statistic_ids": [ENTITY_ID], "unknown": True}, id="unknown"),
+        pytest.param(
+            {"statistic_ids": [ENTITY_ID], "include_attributes": "yes"},
+            id="include_attributes",
+        ),
     ],
 )
 async def test_invalid_parameters(
@@ -208,7 +267,7 @@ async def test_invalid_time_span(
     assert result == llm.ToolResult(data={"error": error}, error=True)
 
 
-@pytest.mark.usefixtures("recorder_mock", "recorded_statistics")
+@pytest.mark.usefixtures("recorder_mock", "recorded_statistics", "recorded_states")
 async def test_call_through_api(
     hass: HomeAssistant, hass_admin_user: MockUser, llm_context: llm.LLMContext
 ) -> None:
@@ -226,7 +285,7 @@ async def test_call_through_api(
         llm.ToolInput(
             tool.name,
             {
-                "statistic_ids": [ENERGY_ENTITY_ID],
+                "statistic_ids": [ENERGY_ENTITY_ID, LIGHT_ENTITY_ID],
                 "start_time": "2026-10-12T10:00:00Z",
                 "period": "hour",
             },
@@ -242,6 +301,13 @@ async def test_call_through_api(
                         "csv": "start,change\n"
                         "2026-10-12T03:00:00-07:00,1.5\n"
                         "2026-10-12T04:00:00-07:00,1.5\n",
+                    }
+                },
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "state_at_start": "on",
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004\n",
                     }
                 },
             }
@@ -362,7 +428,9 @@ async def test_statistics_state_unit(
     expected: JsonObjectType,
 ) -> None:
     """Test statistics are converted to the unit of the entity when possible."""
-    hass.states.async_set(entity_id, "1", {"unit_of_measurement": unit})
+    hass.states.async_set(
+        entity_id, "1", {"unit_of_measurement": unit, "state_class": "measurement"}
+    )
     tool = GetHistoryTool()
     result = await tool.async_call(
         hass,
@@ -463,6 +531,616 @@ async def test_get_external_statistics(
                 },
             }
         }
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+@pytest.mark.parametrize(
+    "tool_args",
+    [
+        pytest.param({}, id="defaults"),
+        pytest.param({"start_time": "2026-10-12T08:30:00Z"}, id="state_at_start"),
+        pytest.param(
+            {
+                "start_time": "2026-10-12T08:30:00Z",
+                "include_attributes": ["brightness"],
+            },
+            id="include_attributes",
+        ),
+        pytest.param(
+            {"start_time": "2026-10-12T11:00:00Z"}, id="no_changes_in_time_span"
+        ),
+        pytest.param(
+            {
+                "start_time": "2026-10-12T07:00:00Z",
+                "end_time": "2026-10-12T07:30:00Z",
+            },
+            id="before_first_state",
+        ),
+    ],
+)
+async def test_get_state_changes(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    snapshot: SnapshotAssertion,
+    tool_args: JsonObjectType,
+) -> None:
+    """Test getting the state changes of entities without statistics."""
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {"statistic_ids": [LIGHT_ENTITY_ID, STATUS_ENTITY_ID], **tool_args},
+        ),
+        llm_context,
+    )
+
+    assert result.error is False
+    assert result.data == snapshot
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_truncated(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test only the newest state changes are returned when there are too many."""
+    monkeypatch.setattr(history_llm, "_MAX_STATE_ROWS", 1)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID, LIGHT_ENTITY_ID],
+                "start_time": "2026-10-12T08:30:00Z",
+            },
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004\n",
+                        "truncated": True,
+                    }
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+@pytest.mark.parametrize(
+    ("max_size", "end_time", "csv"),
+    [
+        pytest.param(
+            22,
+            "2026-10-12T12:00:00Z",
+            "2026-10-12T02:30:00.000-07:00,on,01J00000000000000000000003,"
+            '"{""brightness"":200}"\n'
+            "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004,\n",
+            id="over_limit",
+        ),
+        pytest.param(
+            10,
+            "2026-10-12T09:59:00Z",
+            "2026-10-12T02:30:00.000-07:00,on,01J00000000000000000000003,"
+            '"{""brightness"":200}"\n',
+            id="newest_row_over_limit",
+        ),
+    ],
+)
+async def test_get_state_changes_attributes_truncated(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+    max_size: int,
+    end_time: str,
+    csv: str,
+) -> None:
+    """Test only the newest state changes are returned when attributes are large.
+
+    The newest row is kept even when its attributes are over the limit.
+    """
+    monkeypatch.setattr(history_llm, "_MAX_ATTRIBUTES_SIZE", max_size)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID],
+                "start_time": "2026-10-12T08:30:00Z",
+                "end_time": end_time,
+                "include_attributes": ["brightness"],
+            },
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "csv": f"time,state,context_id,attributes\n{csv}",
+                        "truncated": True,
+                    }
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize("recorder_config", [{"commit_interval": 30}])
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_not_committed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Test state changes that are not written yet are included."""
+    hass.states.async_set(
+        LIGHT_ENTITY_ID, "on", context=Context(id="01J00000000000000000000009")
+    )
+    await hass.async_block_till_done()
+    # The recorder holds the state change until its next commit.
+    await async_recorder_block_till_done(hass)
+    freezer.move_to("2026-10-12 12:30:00+00:00")
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {"statistic_ids": [LIGHT_ENTITY_ID], "start_time": "2026-10-12T11:00:00Z"},
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "state_at_start": "off",
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T05:00:00.000-07:00,on,01J00000000000000000000009\n",
+                    }
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_commit_timeout(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a recorder that does not write in time is not waited for."""
+    monkeypatch.setattr(history_llm, "_COMMIT_TIMEOUT", 0)
+    commit_future: asyncio.Future[None] = hass.loop.create_future()
+    monkeypatch.setattr(
+        get_instance(hass), "async_get_commit_future", lambda: commit_future
+    )
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {"statistic_ids": [LIGHT_ENTITY_ID], "start_time": "2026-10-12T11:00:00Z"},
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "state_at_start": "off",
+                        "csv": "time,state,context_id\n",
+                    }
+                }
+            }
+        }
+    )
+    assert commit_future.cancelled()
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_invalid_attributes(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test attributes that can not be read are left out."""
+
+    def json_loads_object(value: str) -> None:
+        raise ValueError(value)
+
+    monkeypatch.setattr(history_llm, "json_loads_object", json_loads_object)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID],
+                "start_time": "2026-10-12T08:30:00Z",
+                "include_attributes": ["brightness"],
+            },
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "state_at_start": "off",
+                        "csv": "time,state,context_id,attributes\n"
+                        "2026-10-12T02:00:00.000-07:00,on,01J00000000000000000000002,\n"
+                        "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004,\n",
+                    }
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize("recorder_config", [{"exclude": {"entities": [ENTITY_ID]}}])
+@pytest.mark.usefixtures("recorder_mock", "recorded_statistics")
+async def test_get_statistics_excluded_later(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test statistics of an entity the recorder does not record anymore."""
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [ENTITY_ID, EXTERNAL_STATISTIC_ID],
+                "start_time": "2026-10-12T10:00:00Z",
+                "period": "hour",
+            },
+        ),
+        llm_context,
+    )
+
+    assert not result.error
+    statistics = result.data["result"]["statistics"]
+    assert statistics[ENTITY_ID]["note"] == (
+        "The recorder is set up to not record this entity anymore, "
+        "so later changes are missing."
+    )
+    assert statistics[ENTITY_ID]["csv"].count("\n") == 3
+    assert "note" not in statistics[EXTERNAL_STATISTIC_ID]
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+@pytest.mark.parametrize(
+    ("max_rows", "tool_args", "expected"),
+    [
+        pytest.param(
+            100,
+            {"start_time": "2026-10-12T09:40:00Z", "end_time": "2026-10-12T09:50:00Z"},
+            {"state_at_start": "on", "csv": "time,state,context_id,attributes\n"},
+            id="row_before_start_time",
+        ),
+        pytest.param(
+            1,
+            {"start_time": "2026-10-12T08:30:00Z", "end_time": "2026-10-12T09:50:00Z"},
+            {
+                "csv": "time,state,context_id,attributes\n"
+                "2026-10-12T02:45:00.000-07:00,on,01J00000000000000000000008,"
+                '"{""brightness"":200}"\n',
+                "truncated": True,
+            },
+            id="truncated_keeps_newest_row",
+        ),
+        pytest.param(
+            2,
+            {"start_time": "2026-10-12T08:30:00Z", "end_time": "2026-10-12T09:50:00Z"},
+            {
+                "csv": "time,state,context_id,attributes\n"
+                "2026-10-12T02:30:00.000-07:00,on,01J00000000000000000000003,"
+                '"{""brightness"":200}"\n',
+                "truncated": True,
+            },
+            id="truncated_row_before",
+        ),
+    ],
+)
+async def test_get_state_changes_attributes_baseline(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+    max_rows: int,
+    tool_args: JsonObjectType,
+    expected: JsonObjectType,
+) -> None:
+    """Test updates of other attributes are compared with the row before."""
+    monkeypatch.setattr(history_llm, "_MAX_STATE_ROWS", max_rows)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID],
+                "include_attributes": ["brightness"],
+                **tool_args,
+            },
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={"result": {"state_changes": {LIGHT_ENTITY_ID: expected}}}
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_shared_limit(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the row limit is shared between the entities with recorded states."""
+    monkeypatch.setattr(history_llm, "_MAX_STATE_ROWS", 2)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID, STATUS_ENTITY_ID, "switch.unknown"],
+                "start_time": "2026-10-12T08:30:00Z",
+            },
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004\n",
+                        "truncated": True,
+                    },
+                    STATUS_ENTITY_ID: {
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T03:30:00.000-07:00,<removed>,"
+                        "01J00000000000000000000006\n",
+                        "truncated": True,
+                    },
+                    "switch.unknown": {"error": "No history is recorded for this ID."},
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_shared_attributes_limit(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the attribute size limit is shared between the entities of a call."""
+    monkeypatch.setattr(history_llm, "_MAX_ATTRIBUTES_SIZE", 44)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [LIGHT_ENTITY_ID, STATUS_ENTITY_ID],
+                "start_time": "2026-10-12T08:30:00Z",
+                "include_attributes": ["brightness"],
+            },
+        ),
+        llm_context,
+    )
+
+    assert not result.error
+    light = result.data["result"]["state_changes"][LIGHT_ENTITY_ID]
+    assert light == {
+        "csv": "time,state,context_id,attributes\n"
+        "2026-10-12T02:30:00.000-07:00,on,01J00000000000000000000003,"
+        '"{""brightness"":200}"\n'
+        "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004,\n",
+        "truncated": True,
+    }
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_statistics", "recorded_states")
+async def test_get_statistics_and_state_changes(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test statistics and state changes in one call.
+
+    An entity with statistics returns its statistics, even when it has
+    recorded states.
+    """
+    hass.states.async_set(
+        ENERGY_ENTITY_ID,
+        "100",
+        {"unit_of_measurement": "kWh", "state_class": "total_increasing"},
+    )
+    await async_wait_recording_done(hass)
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {
+                "statistic_ids": [
+                    ENERGY_ENTITY_ID,
+                    LIGHT_ENTITY_ID,
+                    "opower:gas",
+                    "switch.unknown",
+                ],
+                "start_time": "2026-10-12T09:30:00Z",
+                "period": "hour",
+            },
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "period": "hour",
+                "statistics": {
+                    ENERGY_ENTITY_ID: {
+                        "unit": "kWh",
+                        "csv": "start,change\n"
+                        "2026-10-12T03:00:00-07:00,1.5\n"
+                        "2026-10-12T04:00:00-07:00,1.5\n",
+                    },
+                    "opower:gas": {"error": "No statistics are recorded for this ID."},
+                },
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "state_at_start": "on",
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T03:00:00.000-07:00,off,01J00000000000000000000004\n",
+                    },
+                    "switch.unknown": {"error": "No history is recorded for this ID."},
+                },
+            }
+        }
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_statistics")
+async def test_get_state_changes_no_state_class(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Test a sensor without a state class anymore returns its state changes.
+
+    Its statistics are left from when it had a state class.
+    """
+    freezer.move_to("2026-10-12 12:30:00+00:00")
+    hass.states.async_set(
+        ENTITY_ID, "unavailable", context=Context(id="01J00000000000000000000007")
+    )
+    await async_wait_recording_done(hass)
+    freezer.move_to("2026-10-12 13:00:00+00:00")
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name,
+            {"statistic_ids": [ENTITY_ID], "start_time": "2026-10-12T10:00:00Z"},
+        ),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    ENTITY_ID: {
+                        "csv": "time,state,context_id\n"
+                        "2026-10-12T05:30:00.000-07:00,unavailable,"
+                        "01J00000000000000000000007\n",
+                    }
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "recorder_config", [{"exclude": {"entities": [LIGHT_ENTITY_ID]}}]
+)
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_excluded(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an entity that the recorder excludes returns a message."""
+    tool = GetHistoryTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(tool.name, {"statistic_ids": [LIGHT_ENTITY_ID]}),
+        llm_context,
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "result": {
+                "state_changes": {
+                    LIGHT_ENTITY_ID: {
+                        "error": "The recorder is set up to not record this entity."
+                    }
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool_args", "expected"),
+    [
+        pytest.param(
+            {
+                "start_time": "2026-10-12T07:00:00Z",
+                "end_time": "2026-10-12T07:30:00Z",
+            },
+            {
+                "note": "The recorder is set up to not record this entity anymore, "
+                "so later changes are missing.",
+                "csv": "time,state,context_id\n",
+            },
+            id="no_rows",
+        ),
+        pytest.param(
+            {"start_time": "2026-10-12T11:00:00Z"},
+            {
+                "note": "The recorder is set up to not record this entity anymore, "
+                "so later changes are missing.",
+                "state_at_start": "off",
+                "csv": "time,state,context_id\n",
+            },
+            id="rows_from_before",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("recorder_mock", "recorded_states")
+async def test_get_state_changes_excluded_later(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    tool_args: JsonObjectType,
+    expected: JsonObjectType,
+) -> None:
+    """Test an entity that was recorded before the recorder excluded it."""
+    tool = GetHistoryTool()
+    with patch.object(history_llm, "is_entity_recorded", return_value=False):
+        result = await tool.async_call(
+            hass,
+            llm.ToolInput(tool.name, {"statistic_ids": [LIGHT_ENTITY_ID], **tool_args}),
+            llm_context,
+        )
+
+    assert result == llm.ToolResult(
+        data={"result": {"state_changes": {LIGHT_ENTITY_ID: expected}}}
     )
 
 
