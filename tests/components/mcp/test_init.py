@@ -743,7 +743,25 @@ async def test_llm_tool_annotations(
         ),
         pytest.param(
             CallToolResult(
-                content=[TextContent(type="text", text='{"birth_month": "February"}')],
+                content=[
+                    TextContent(type="text", text='{"birth_month": "February"}'),
+                    ImageContent(type="image", data="aW1hZ2U=", mimeType="image/png"),
+                ],
+                structuredContent={"birth_month": "February"},
+            ),
+            llm.ToolResult(
+                data={
+                    "content": [
+                        {"text": '{"birth_month": "February"}', "type": "text"},
+                        {"data": "aW1hZ2U=", "mimeType": "image/png", "type": "image"},
+                    ]
+                }
+            ),
+            id="structured_content_dropped_when_content_present",
+        ),
+        pytest.param(
+            CallToolResult(
+                content=[],
                 structuredContent={"birth_month": "February"},
             ),
             llm.ToolResult(
@@ -752,42 +770,7 @@ async def test_llm_tool_annotations(
                     "structuredContent": {"birth_month": "February"},
                 }
             ),
-            id="structured_content_drops_serialized_text",
-        ),
-        pytest.param(
-            CallToolResult(
-                content=[
-                    TextContent(type="text", text='{"birth_month": "February"}'),
-                    TextContent(type="text", text="Found 1 memory"),
-                    TextContent(type="text", text='{"birth_month": "March"}'),
-                    ImageContent(type="image", data="aW1hZ2U=", mimeType="image/png"),
-                ],
-                structuredContent={"birth_month": "February"},
-            ),
-            llm.ToolResult(
-                data={
-                    "content": [
-                        {"text": "Found 1 memory", "type": "text"},
-                        {"text": '{"birth_month": "March"}', "type": "text"},
-                        {"data": "aW1hZ2U=", "mimeType": "image/png", "type": "image"},
-                    ],
-                    "structuredContent": {"birth_month": "February"},
-                }
-            ),
-            id="structured_content_keeps_other_content",
-        ),
-        pytest.param(
-            CallToolResult(
-                content=[TextContent(type="text", text='{"enabled": true}')],
-                structuredContent={"enabled": 1},
-            ),
-            llm.ToolResult(
-                data={
-                    "content": [{"text": '{"enabled": true}', "type": "text"}],
-                    "structuredContent": {"enabled": 1},
-                }
-            ),
-            id="structured_content_keeps_boolean_vs_number",
+            id="structured_content_kept_when_content_empty",
         ),
     ],
 )
