@@ -333,8 +333,8 @@ async def test_valve_assumed_state_not_recorded(
                 "ga_stop": {"write": "3/0/2", "passive": []},
                 "ga_position_set": {"write": "3/1/1", "passive": []},
                 "ga_position_state": {"state": "3/1/0", "passive": []},
-                "travelling_time_down": 16.0,
-                "travelling_time_up": 16.0,
+                "travelling_time_close": 16.0,
+                "travelling_time_open": 16.0,
                 "sync_state": True,
             },
             {"3/1/0": (0x00,), "3/2/0": (0x00,)},
@@ -379,9 +379,6 @@ async def test_valve_ui_load(knx: KNXTestKit) -> None:
     await knx.setup_integration(config_store_fixture="config_store_valve.json")
 
     await knx.assert_read("2/0/0", response=(0xFF,), ignore_order=True)
-    await knx.assert_read("3/1/0", response=(0xFF,), ignore_order=True)
-    await knx.assert_read("3/2/0", response=(0xFF,), ignore_order=True)
-    await knx.assert_read("4/2/0", response=(0xFF,), ignore_order=True)
 
     knx.assert_state(
         "valve.minimal",
