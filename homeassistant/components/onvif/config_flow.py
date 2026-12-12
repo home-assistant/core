@@ -75,6 +75,16 @@ def wsdiscovery() -> list[Service]:
         discovery.stop()
 
 
+def _device_address(device: dict[str, Any]) -> str:
+    """Return the address of a discovered device, with a non-default port."""
+    host = device[CONF_HOST]
+    if ":" in host:
+        host = f"[{host}]"
+    if device[CONF_PORT] == DEFAULT_PORT:
+        return host
+    return f"{host}:{device[CONF_PORT]}"
+
+
 async def async_discovery(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Return if there are devices that can be discovered."""
     LOGGER.debug("Starting ONVIF discovery")
@@ -287,7 +297,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_configure()
 
             for device in self.devices:
-                if device[CONF_HOST] == user_input[CONF_HOST]:
+                if _device_address(device) == user_input[CONF_HOST]:
                     self.device_id = device[CONF_DEVICE_ID]
                     self.discovered_name = device[CONF_NAME]
                     self.onvif_config = {
@@ -298,8 +308,11 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
 
         discovery = await async_discovery(self.hass)
         for device in discovery:
+            # Devices without a MAC scope can only be matched by their address
             configured = any(
                 entry.unique_id == device[CONF_DEVICE_ID]
+                or (entry.data[CONF_HOST], entry.data[CONF_PORT])
+                == (device[CONF_HOST], device[CONF_PORT])
                 for entry in self._async_current_entries()
             )
 
@@ -312,10 +325,11 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
         if self.devices:
             devices = {CONF_MANUAL_INPUT: CONF_MANUAL_INPUT}
             for device in self.devices:
-                description = f"{device[CONF_NAME]} ({device[CONF_HOST]})"
+                address = _device_address(device)
+                description = f"{device[CONF_NAME]} ({address})"
                 if hardware := device[CONF_HARDWARE]:
                     description += f" [{hardware}]"
-                devices[device[CONF_HOST]] = description
+                devices[address] = description
 
             return self.async_show_form(
                 step_id="device",
