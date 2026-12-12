@@ -61,6 +61,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
 
     entry.runtime_data = account
 
+    async def _async_close_account() -> None:
+        await hass.async_add_executor_job(account.close)
+
+    # Registered before setup so a setup that fails after it scheduled a fetch
+    # or after pyicloud started its keep-alive thread cleans both up too: only
+    # unload callbacks run for that, not async_unload_entry.
+    entry.async_on_unload(_async_close_account)
+
     await hass.async_add_executor_job(account.setup)
 
     account.calendar_coordinator = IcloudCalendarCoordinator(hass, entry)

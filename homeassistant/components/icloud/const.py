@@ -13,6 +13,9 @@ CONF_INCLUDE_COMPLETED = "include_completed"
 
 DEFAULT_WITH_FAMILY = False
 DEFAULT_MAX_INTERVAL = 30  # min
+# Find My drops an idle web session after 8-17 minutes, so pyicloud's monitor
+# thread has to refresh it more often than that, whatever the poll interval is.
+FIND_MY_KEEP_ALIVE_INTERVAL = 300  # s
 DEFAULT_GPS_ACCURACY_THRESHOLD = 500  # meters
 DEFAULT_INCLUDE_COMPLETED = False
 
