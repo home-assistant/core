@@ -364,10 +364,11 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
     ) -> None:
         """Refresh right away when the machine reports a new mode or temperature."""
         if telemetry.machine_mode is not None:
-            # the mode updates the dashboard that the config entities read
+            # the mode updates the dashboard, which entities read from cloud or Bluetooth
             self._async_update_all_listeners()
         else:
-            # only the water heaters read the frequent boiler temperatures
+            # the rest of the telemetry only comes from Bluetooth, so only entities
+            # listening to the Bluetooth coordinator show it
             self.async_update_listeners()
 
     async def _async_connect_shot_timer(self) -> None:
