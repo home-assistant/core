@@ -3,11 +3,13 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "no_plants": "No plants have been found on this account"
+      "no_plants": "No plants have been found on this account",
+      "rate_limited": "[%key:component::growatt_server::config::error::rate_limited%]"
     },
     "error": {
       "cannot_connect": "Cannot connect to Growatt servers. Please check your internet connection and try again.",
-      "invalid_auth": "Authentication failed. Please check your credentials and try again."
+      "invalid_auth": "Authentication failed. Please check your credentials and try again.",
+      "rate_limited": "The Growatt rate limit was exceeded, which can last up to 24 hours. Please wait and try again later."
     },
     "step": {
       "password_auth": {
@@ -661,6 +663,9 @@
     },
     "no_devices_configured": {
       "message": "No {device_type} devices with token authentication are configured. Actions require {device_type} devices with V1 API access."
+    },
+    "rate_limit_exceeded": {
+      "message": "The Growatt rate limit was exceeded, will retry later"
     },
     "rate_limited": {
       "message": "Growatt API rate limited, will retry: {error}"
