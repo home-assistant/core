@@ -38,6 +38,7 @@ from homeassistant.core import (
     CALLBACK_TYPE,
     DOMAIN as HOMEASSISTANT_DOMAIN,
     Event,
+    EventStateChangedData,
     HomeAssistant,
     State,
     callback,
@@ -62,6 +63,7 @@ from homeassistant.helpers.entityfilter import (
     CONF_INCLUDE_ENTITIES,
     FILTER_SCHEMA,
 )
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import IntegrationNotFound, async_get_integration
@@ -83,11 +85,13 @@ from . import (  # noqa: F401
     type_thermostats,
 )
 from .accessories import (
+    RELOAD_ON_CHANGE_ATTRS,
     HomeAccessory,
     HomeBridge,
     HomeDriver,
     async_resolve_accessory_type,
     get_accessory,
+    get_accessory_type,
 )
 from .aidmanager import AccessoryAidStorage
 from .const import (
@@ -554,6 +558,7 @@ class HomeKit:
         # Entities the bridge should share but could not add, already logged
         self.not_added: set[str] = set()
         self._cancel_reload_dispatcher: CALLBACK_TYPE | None = None
+        self._cancel_wait_supported: CALLBACK_TYPE | None = None
         # True while running the first ever start of this entry (no
         # persisted pairing state yet); accessory mode uses it to tell a
         # brand new entry from one that predates the HeaterCooler.
@@ -651,6 +656,9 @@ class HomeKit:
             self.driver.accessory = new_acc
             new_acc.run()
             self._async_update_accessories_hash()
+        else:
+            # Started again, it waits until the entity is supported
+            self.hass.config_entries.async_schedule_reload(self._entry_id)
 
     def _async_remove_accessories_by_entity_id(
         self, entity_ids: Iterable[str]
@@ -923,8 +931,18 @@ class HomeKit:
             # Reloading only recreates accessories, so try the ones it could not add
             if not changed.isdisjoint(self.not_added):
                 await self.async_sync_bridged_entities()
+        elif self.start_stalled:
+            # Options that made its entity unsupported can be fixed now; every
+            # entry hears of every entity, so only its own counts
+            if not changed.isdisjoint(self._entity_ids()):
+                self.hass.config_entries.async_schedule_reload(self._entry_id)
         elif self.status == STATUS_WAIT:
             self._changed_while_starting |= changed
+
+    @property
+    def start_stalled(self) -> bool:
+        """Return if it waits to start, for an entity missing or unsupported."""
+        return self._cancel_wait_supported is not None
 
     async def async_start(self, *args: Any) -> None:
         """Load storage and start."""
@@ -1096,6 +1114,10 @@ class HomeKit:
                 self._name,
                 self._entity_ids(),
             )
+            if entity_ids := self._entity_ids():
+                self._async_wait_until_supported(
+                    entity_ids[0], None, self._config.get(entity_ids[0], {}).copy()
+                )
             return None
         state = entity_states[0]
         conf = self._config.get(state.entity_id, {}).copy()
@@ -1113,10 +1135,60 @@ class HomeKit:
                 self._name,
                 state.entity_id,
             )
+            self._async_wait_until_supported(state.entity_id, state, conf)
             return None
         if pending_type:
             self.aid_storage.async_set_accessory_type(state.entity_id, pending_type)
         return acc
+
+    @callback
+    def _async_wait_until_supported(
+        self, entity_id: str, state_seen: State | None, conf: dict[str, Any]
+    ) -> None:
+        """Start again once the entity is there, and one HomeKit supports.
+
+        A media player can tell its device class or controls only later.
+        """
+
+        @callback
+        def _async_start_if_supported(state: State) -> None:
+            # With the options as they are now, which can have been fixed
+            if get_accessory_type(state, self._config.get(state.entity_id, conf)):
+                self._async_stop_waiting_until_supported()
+                self.hass.config_entries.async_schedule_reload(self._entry_id)
+
+        @callback
+        def _state_changed(event: Event[EventStateChangedData]) -> None:
+            new_state = event.data["new_state"]
+            old_state = event.data["old_state"]
+            if new_state is None:
+                return
+            # Only what decides the accessory, as the lookup logs each time
+            if old_state is not None and all(
+                old_state.attributes.get(attr) == new_state.attributes.get(attr)
+                for attr in RELOAD_ON_CHANGE_ATTRS
+            ):
+                return
+            _async_start_if_supported(new_state)
+
+        self._async_stop_waiting_until_supported()
+        # Stopped while it started, so nothing is to start again
+        if self.status != STATUS_WAIT:
+            return
+        self._cancel_wait_supported = async_track_state_change_event(
+            self.hass, [entity_id], _state_changed
+        )
+        # It may have come or changed while the start looked at an older state
+        if (state := self.hass.states.get(entity_id)) is not None and (
+            state_seen is None or state.attributes != state_seen.attributes
+        ):
+            _async_start_if_supported(state)
+
+    @callback
+    def _async_stop_waiting_until_supported(self) -> None:
+        if self._cancel_wait_supported:
+            self._cancel_wait_supported()
+            self._cancel_wait_supported = None
 
     async def _async_create_bridge_accessory(
         self, entity_states: Iterable[State]
@@ -1217,6 +1289,7 @@ class HomeKit:
         if self._cancel_reload_dispatcher:
             self._cancel_reload_dispatcher()
             self._cancel_reload_dispatcher = None
+        self._async_stop_waiting_until_supported()
         # Starting checks for this and gives up, and whoever stops it waits
         # for that, before its storage is used by the next start
         if self._starting is not None and not self._starting.is_set():

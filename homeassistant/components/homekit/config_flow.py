@@ -106,9 +106,6 @@ MODE_EXCLUDE = "exclude"
 INCLUDE_EXCLUDE_MODES = [MODE_EXCLUDE, MODE_INCLUDE]
 
 
-CAMERA_ENTITY_PREFIX = f"{CAMERA_DOMAIN}."
-
-
 SUPPORTED_DOMAINS = [
     "alarm_control_panel",
     "automation",
@@ -306,31 +303,29 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_accessory(
         self, accessory_input: dict[str, Any]
     ) -> ConfigFlowResult:
-        """Handle creation a single accessory in accessory mode."""
+        """Pair a single entity on its own."""
         entity_id = accessory_input[CONF_ENTITY_ID]
-        port = accessory_input[CONF_PORT]
-
-        state = self.hass.states.get(entity_id)
-        assert state is not None
-        name = (
-            state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or state.entity_id
+        # It can go while a repair about it is open
+        if (state := self.hass.states.get(entity_id)) is None:
+            return self.async_abort(reason="not_found")
+        port = async_find_next_available_port(self.hass, DEFAULT_CONFIG_FLOW_PORT)
+        title = state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
+        # A name in another script has no character mDNS takes
+        name = self._async_available_name(
+            title if re.search("[A-Za-z0-9]", title) else entity_id
         )
 
         entry_data = {
             CONF_PORT: port,
-            CONF_NAME: self._async_available_name(name),
+            CONF_NAME: name,
             CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
-            CONF_UNIQUE_LINKED_SENSORS: True,
+            # One from a bridge links the sensors as it did there
+            CONF_UNIQUE_LINKED_SENSORS: accessory_input.get(
+                CONF_UNIQUE_LINKED_SENSORS, True
+            ),
             CONF_FILTER: _make_entity_filter(include_entities=[entity_id]),
         }
-        if entity_id.startswith(CAMERA_ENTITY_PREFIX):
-            entry_data[CONF_ENTITY_CONFIG] = {
-                entity_id: {CONF_VIDEO_CODEC: VIDEO_CODEC_COPY}
-            }
-
-        return self.async_create_entry(
-            title=f"{name}:{entry_data[CONF_PORT]}", data=entry_data
-        )
+        return self.async_create_entry(title=title, data=entry_data)
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a bridge or accessory from YAML once."""
