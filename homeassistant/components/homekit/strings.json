@@ -49,8 +49,10 @@
     "new_accessory": {
       "fix_flow": {
         "abort": {
+          "already_paired": "{name} is already paired with Apple Home.",
           "cannot_add": "Home Assistant could not add {name} to Apple Home. Check that it is available, then try again from the Apple Home page under **Settings** > **Smart home platforms**.",
           "not_running": "{name} was added to Apple Home but has not started, so it has no pairing code yet. Check the logs, then pair it from the Apple Home page under **Settings** > **Smart home platforms** once it runs.",
+          "option_conflict": "Your bridges use different HomeKit options for {name}. Choose the options to keep in the repair about them first, then try again.",
           "paused": "Apple Home is switched off. Switch it on to add {name}."
         },
         "progress": {
@@ -77,6 +79,9 @@
       "fix_flow": {
         "abort": {
           "not_running": "The bridge “{bridge}” has not started, so it has no pairing code yet. Check the logs, then try again once it runs."
+        },
+        "error": {
+          "not_paired": "The bridge “{bridge}” is not paired yet. Add it in the Apple Home app first, then select **Submit** again."
         },
         "step": {
           "confirm": {
@@ -108,6 +113,12 @@
     },
     "option_conflict": {
       "fix_flow": {
+        "abort": {
+          "resolved": "{name} uses the same settings everywhere now, so there is nothing to choose."
+        },
+        "error": {
+          "entry_removed": "The one you picked was removed meanwhile. Pick another."
+        },
         "step": {
           "choose": {
             "data": {
