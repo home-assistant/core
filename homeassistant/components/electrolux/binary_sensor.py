@@ -142,6 +142,60 @@ HOOD_ELECTROLUX_SENSORS: tuple[ElectroluxBinarySensorDescription[HDAppliance], .
     ),
 )
 
+# Alert codes laundry appliances declare under their "alerts" capability
+CARE_ALERT_CODES = (
+    "CHECK_DOOR",
+    "CHECK_DRAIN_FILTER",
+    "CHECK_INLET_TAP",
+    "CLEAN_FLUFF_DRAWER",
+    "DETERGENT_OVERDOSING",
+    "DOOR",
+    "EMPTY_WATER_CONTAINER",
+    "MACHINE_RESTART",
+    "POWER_FAILURE",
+    "STEAM_TANK_EMPTY",
+    "STEAM_TANK_FULL",
+    "TOP_UP_SALT",
+    "UNBALANCED_LAUNDRY",
+    "UNSTABLE_SUPPLY_VOLTAGE",
+    "WATER_CONTAINER",
+    "WATER_LEAK",
+)
+
+
+def _declared_alert_codes(
+    appliance: DWAppliance | TDAppliance | WDAppliance | WMAppliance,
+) -> dict[str, Any]:
+    """Return the alert codes the appliance declares in its capabilities."""
+    if TYPE_CHECKING:
+        assert appliance.details
+
+    return appliance.details.capabilities.get("alerts", {}).get("values", {})
+
+
+def _active_alert_codes(
+    appliance: DWAppliance | TDAppliance | WDAppliance | WMAppliance,
+) -> set[str]:
+    """Return the codes of the alerts the appliance currently reports."""
+    alerts: list[Any] = appliance.get_current_alerts() or []
+    return {alert.get("code") for alert in alerts}
+
+
+def _care_alert_description(
+    code: str,
+) -> ElectroluxBinarySensorDescription[
+    DWAppliance | TDAppliance | WDAppliance | WMAppliance
+]:
+    """Return the description of the problem sensor for one alert code."""
+    return ElectroluxBinarySensorDescription(
+        key=f"alert_{code.lower()}",
+        translation_key=f"alert_{code.lower()}",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        exists_fn=lambda appliance: code in _declared_alert_codes(appliance),
+        value_fn=lambda appliance: code in _active_alert_codes(appliance),
+    )
+
+
 CARE_ELECTROLUX_SENSORS: tuple[
     ElectroluxBinarySensorDescription[
         DWAppliance | TDAppliance | WDAppliance | WMAppliance
@@ -163,6 +217,7 @@ CARE_ELECTROLUX_SENSORS: tuple[
         value_fn=lambda appliance: appliance.get_current_ui_lock_mode(),
         mapping={True: False, False: True},
     ),
+    *(_care_alert_description(code) for code in CARE_ALERT_CODES),
 )
 
 OVEN_ELECTROLUX_SENSORS: tuple[ElectroluxBinarySensorDescription[OVAppliance], ...] = (
