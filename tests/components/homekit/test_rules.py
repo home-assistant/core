@@ -303,9 +303,12 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
         "other": ["switch.fountain"],
     }
 
+    lights = Rules(domains=frozenset({"light"}))
+
     preview = async_preview_rules(
         hass,
         Rules(domains=frozenset({"light", "media_player"})),
+        Rules(),
         bridges,
         ["main", "other"],
         set(),
@@ -315,9 +318,7 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     # One unavailable can look unsupported, so it is not judged on that
     assert preview.no_longer_matching == ["switch.fountain"]
     # but the rules still decide on it, when they leave its domain out
-    preview = async_preview_rules(
-        hass, Rules(domains=frozenset({"light"})), bridges, ["main"], set()
-    )
+    preview = async_preview_rules(hass, lights, Rules(), bridges, ["main"], set())
     assert preview.no_longer_matching == ["media_player.speaker"]
     # or never share it
     preview = async_preview_rules(
@@ -325,6 +326,7 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
         Rules(domains=frozenset({"light", "media_player"})).with_never(
             ["media_player.speaker"]
         ),
+        Rules(),
         bridges,
         ["main"],
         set(),
@@ -334,11 +336,22 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     preview = async_preview_rules(
         hass,
         Rules(domains=frozenset({"light", "media_player"})),
+        Rules(),
         bridges,
         ["main"],
         {"light.porch"},
     )
     assert preview.added == []
+    assert preview.no_longer_matching == []
+    # One the current rules already don't share is not lost by the change
+    preview = async_preview_rules(
+        hass,
+        lights.with_always(["light.porch"]),
+        lights,
+        bridges,
+        ["main", "other"],
+        set(),
+    )
     assert preview.no_longer_matching == []
 
 
