@@ -766,6 +766,7 @@ class DPCode(StrEnum):
     GAS_SENSOR_STATUS = "gas_sensor_status"
     GAS_SENSOR_VALUE = "gas_sensor_value"
     HEAT_INDEX = "heat_index"
+    HEATING_DOOR = "heating_door"
     HEIGHT = "height"
     HUMIDIFIER = "humidifier"  # Humidification
     HUMIDITY = "humidity"  # Humidity

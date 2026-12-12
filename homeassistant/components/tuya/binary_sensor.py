@@ -312,6 +312,13 @@ BINARY_SENSORS: dict[DeviceCategory, tuple[TuyaBinarySensorEntityDescription, ..
         ),
         TAMPER_BINARY_SENSOR,
     ),
+    DeviceCategory.KT: (
+        TuyaBinarySensorEntityDescription(
+            key=DPCode.HEATING_DOOR,
+            translation_key="door_heater",
+            device_class=BinarySensorDeviceClass.RUNNING,
+        ),
+    ),
     DeviceCategory.LDCG: (TAMPER_BINARY_SENSOR,),
     DeviceCategory.MC: (
         TuyaBinarySensorEntityDescription(
