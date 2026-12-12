@@ -1,7 +1,7 @@
 """Tests for the Alexa Devices timer list platform."""
 
 from copy import deepcopy
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -317,6 +317,94 @@ async def test_timer_cancel(
     assert msg["event"]["timer"]["ended_at"] is not None
 
     # The running timer is gone, leaving no active timers
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"
+
+
+@pytest.mark.freeze_time("2023-10-01 07:05:00+00:00")
+async def test_timer_add_time_to_paused_reports_time_changed(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test adding time to a paused timer reports unpaused and the signed delta."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # Amazon re-arms (resumes) the paused timer to apply the change
+    resumed = deepcopy(TEST_TIMERS)
+    paused = resumed[TEST_DEVICE_1_SN][1]
+    paused.status = TIMER_STATUS_RUNNING
+    paused.finishes_at = datetime(2023, 10, 1, 7, 7, 30, tzinfo=UTC)
+    paused.remaining_duration = None
+
+    async def _sync_resumed() -> None:
+        await event_handler(deepcopy(resumed))
+
+    mock_amazon_devices_client.sync_timers.side_effect = _sync_resumed
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.ADD_TIME,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ATTR_TIMER_ID: TEST_TIMER_PAUSED_ID,
+            ATTR_DURATION: {"seconds": 30},
+        },
+        blocking=True,
+    )
+
+    unpaused = await ws_client.receive_json()
+    assert unpaused["event"]["event_type"] == "unpaused"
+
+    time_changed = await ws_client.receive_json()
+    assert time_changed["event"]["event_type"] == "time_changed"
+    assert time_changed["event"]["timer"]["timer_id"] == TEST_TIMER_PAUSED_ID
+    # The requested delta, not derived across the pause boundary
+    assert time_changed["event"]["delta"] == 30.0
+
+
+async def test_timer_cancel_survives_unrelated_update(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a cancelled timer is not resurrected by an unrelated coordinator update."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.CANCEL_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
+        blocking=True,
+    )
+    assert (await ws_client.receive_json())["event"]["event_type"] == "cancelled"
+
+    # An unrelated push (here DND) refreshes listeners while the coordinator's
+    # timer cache still lists the cancelled timer; it must not come back.
+    dnd_handler = mock_amazon_devices_client.on_dnd_event.append.call_args.args[0]
+    await dnd_handler({TEST_DEVICE_1_SN: True})
+    await hass.async_block_till_done()
+
+    timers = await _get_timers(hass)
+    assert all(timer["timer_id"] != TEST_TIMER_RUNNING_ID for timer in timers)
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == "0"
 

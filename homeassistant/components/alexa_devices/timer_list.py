@@ -118,6 +118,8 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         self._timers: dict[str, TimerItem] = {
             item.timer_id: item for item in self._current_items(dt_util.utcnow())
         }
+        self._pending_add_time: dict[str, timedelta] = {}
+        self._cancelled: set[str] = set()
 
     def _current_items(self, now: datetime) -> list[TimerItem]:
         """Return the device's timers as timer list items."""
@@ -170,14 +172,23 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
     async def async_add_time(self, timer_id: str, duration: timedelta) -> None:
         """Add (or, with a negative duration, subtract) time on a timer.
 
-        Amazon re-arms the timer to apply the change, so a paused timer resumes.
+        Amazon re-arms the timer to apply the change, so adding time to a paused
+        timer resumes it. The reconcile reports that as unpaused and cannot
+        derive the delta across the pause, so the requested signed delta is
+        carried in and emitted as the time change the action contract promises.
         """
         if not duration:
             return
         self._get_timer(timer_id)
-        await self._mutate(
-            partial(self.coordinator.api.change_timer, timer_id, duration)
-        )
+        self._pending_add_time[timer_id] = duration
+        try:
+            await self._mutate(
+                partial(self.coordinator.api.change_timer, timer_id, duration)
+            )
+        finally:
+            # The reconcile on the refresh consumes it; drop a leftover (an
+            # unchanged or clamped result) so it cannot attach to a later change.
+            self._pending_add_time.pop(timer_id, None)
 
     @override
     async def async_cancel_timer(self, timer_id: str) -> None:
@@ -193,6 +204,9 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         async with alexa_api_call(self.coordinator):
             await self.coordinator.api.delete_timer(timer_id)
         cancelled = self._timers.pop(timer_id)
+        # The coordinator cache still lists it until the next timer sync; hold
+        # the id so an unrelated push cannot resurrect it as a new timer.
+        self._cancelled.add(timer_id)
         cancelled.status = TimerStatus.CANCELLED
         cancelled.finishes_at = None
         cancelled.paused_remaining = None
@@ -206,6 +220,17 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         current = {
             item.timer_id: item for item in self._current_items(dt_util.utcnow())
         }
+
+        # A just-cancelled timer lingers in the coordinator cache until the next
+        # timer sync. Drop it from this snapshot so an unrelated push cannot
+        # re-add it, and forget the id once the cache has caught up.
+        if self._cancelled:
+            self._cancelled &= current.keys()
+            current = {
+                timer_id: item
+                for timer_id, item in current.items()
+                if timer_id not in self._cancelled
+            }
 
         for timer_id in self._timers.keys() - current.keys():
             self._notify(TimerListEventType.REMOVED, self._timers.pop(timer_id))
@@ -221,15 +246,26 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
 
             if previous is None:
                 self._notify(TimerListEventType.CREATED, item)
-            elif previous.status != item.status:
+                continue
+
+            status_changed = previous.status != item.status
+            if status_changed:
                 event_type = (
                     TimerListEventType.UNPAUSED
                     if item.status == TimerStatus.ACTIVE
                     else TimerListEventType.PAUSED
                 )
                 self._notify(event_type, item)
-            elif (delta := self._time_delta(previous, item)) is not None:
-                self._notify(TimerListEventType.TIME_CHANGED, item, delta=delta)
+
+            # An add_time of ours reports the exact requested delta, even when it
+            # crossed a pause boundary above; a change seen from elsewhere falls
+            # back to the delta observed between snapshots.
+            observed = None if status_changed else self._time_delta(previous, item)
+            if status_changed or observed is not None:
+                pending = self._pending_add_time.pop(timer_id, None)
+                delta = pending if pending is not None else observed
+                if delta is not None:
+                    self._notify(TimerListEventType.TIME_CHANGED, item, delta=delta)
 
         # Written unconditionally so an availability change is reflected even
         # when no timer changed
