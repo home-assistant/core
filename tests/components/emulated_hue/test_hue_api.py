@@ -1114,7 +1114,10 @@ async def test_set_position_cover(
 
     assert len(cover_result_json) == 2
     assert True, cover_result_json[0]["success"][f"/lights/{cover_number}/state/on"]
-    assert cover_result_json[1]["success"][f"/lights/{cover_number}/state/bri"] == level
+    assert cover_result_json[1]["success"][f"/lights/{cover_number}/state/bri"] == brightness
+
+    cover_json = await perform_get_light_state(hue_client, cover_id, HTTPStatus.OK)
+    assert cover_json["state"][HUE_API_STATE_BRI] == brightness
 
     for _ in range(100):
         future = dt_util.utcnow() + timedelta(seconds=1)
