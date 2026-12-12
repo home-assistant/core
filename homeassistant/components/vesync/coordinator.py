@@ -8,6 +8,7 @@ from typing import Any, override
 
 from pyvesync import VeSync
 from pyvesync.base_devices import VeSyncBaseDevice
+from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -23,6 +24,7 @@ from .const import (
     UPDATE_INTERVAL_FIRMWARE,
     VS_DISCOVERY,
 )
+from .fryer import FryerCookSettings, default_cook_mode, mode_settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +81,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         self.manager = manager
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
+        self._fryer_settings: dict[tuple[str, int], FryerCookSettings] = {}
         self.device_list_lock = asyncio.Lock()
 
         super().__init__(
@@ -99,6 +102,28 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     def should_check_firmware(self) -> bool:
         """Test if the firmware check interval has been exceeded."""
         return time.time() - self.firmware_update_time >= UPDATE_INTERVAL_FIRMWARE
+
+    def fryer_cook_settings(
+        self, device: VeSyncFryer, chamber: int
+    ) -> FryerCookSettings:
+        """Return the cook settings selected for a fryer basket."""
+        key = (device.cid, chamber)
+        settings = self._fryer_settings.get(key)
+        # Start over with the mode's defaults if the fryer changed its unit
+        if settings is None or settings.temp_unit != device.temp_unit:
+            settings = mode_settings(
+                device,
+                settings.cook_mode if settings else default_cook_mode(device),
+            )
+            self._fryer_settings[key] = settings
+        return settings
+
+    def set_fryer_cook_settings(
+        self, device: VeSyncFryer, chamber: int, settings: FryerCookSettings
+    ) -> None:
+        """Store the cook settings for a fryer basket and update its entities."""
+        self._fryer_settings[(device.cid, chamber)] = settings
+        self.async_update_listeners()
 
     @override
     async def _async_update_data(self) -> None:
