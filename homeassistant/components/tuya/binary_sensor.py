@@ -304,6 +304,23 @@ BINARY_SENSORS: dict[DeviceCategory, tuple[TuyaBinarySensorEntityDescription, ..
         ),
         TAMPER_BINARY_SENSOR,
     ),
+    DeviceCategory.JTMSPRO: (
+        TuyaBinarySensorEntityDescription(
+            key=DPCode.CLOSED_OPENED,
+            device_class=BinarySensorDeviceClass.DOOR,
+            on_value="open",
+        ),
+        # lock_motor_state is true when the lock is unlocked, which matches
+        # the "on means unlocked" convention of the lock device class
+        TuyaBinarySensorEntityDescription(
+            key=DPCode.LOCK_MOTOR_STATE,
+            device_class=BinarySensorDeviceClass.LOCK,
+        ),
+        TuyaBinarySensorEntityDescription(
+            key=DPCode.REVERSE_LOCK,
+            translation_key="double_lock",
+        ),
+    ),
     DeviceCategory.JWBJ: (
         TuyaBinarySensorEntityDescription(
             key=DPCode.CH4_SENSOR_STATE,

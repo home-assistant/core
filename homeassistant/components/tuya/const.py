@@ -643,6 +643,7 @@ class DPCode(StrEnum):
     BRIGHTNESS_MIN_1 = "brightness_min_1"
     BRIGHTNESS_MIN_2 = "brightness_min_2"
     BRIGHTNESS_MIN_3 = "brightness_min_3"
+    CLOSED_OPENED = "closed_opened"  # Door open/closed state (locks)
     C_F = "c_f"  # Temperature unit switching
     CAT_WEIGHT = "cat_weight"
     CH2O_STATE = "ch2o_state"
@@ -800,6 +801,7 @@ class DPCode(StrEnum):
     LIQUID_LEVEL_PERCENT = "liquid_level_percent"
     LIQUID_STATE = "liquid_state"
     LOCK = "lock"  # Lock / Child lock
+    LOCK_MOTOR_STATE = "lock_motor_state"  # Lock motor state: true = unlocked
     MACH_OPERATE = "mach_operate"
     MANUAL_CLEAN = "manual_clean"
     MANUAL_FEED = "manual_feed"
@@ -918,6 +920,7 @@ class DPCode(StrEnum):
     REVERSE_ENERGY1 = "reverse_energy1"
     REVERSE_ENERGY2 = "reverse_energy2"
     REVERSE_ENERGY_TOTAL = "reverse_energy_total"
+    REVERSE_LOCK = "reverse_lock"  # Double lock engaged (locks)
     ROLL_BRUSH = "roll_brush"
     SEEK = "seek"
     SENSITIVITY = "sensitivity"  # Sensitivity
