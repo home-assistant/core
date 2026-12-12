@@ -317,9 +317,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     devices: list[str] = options.get(CONF_DEVICES, [])
     entity_ids: Callable[[], list[str]]
     if entry_is_accessory(entry):
-        # The options flow can still switch a bridge to accessory mode
-        if entry.entry_id in manager.data.bridges:
-            manager.async_remove_bridge(entry)
         entity_ids = partial(_accessory_entity_ids, entry)
     else:
         # Apple Home decides what a bridge shares
@@ -437,23 +434,13 @@ def _saved_config(entry: HomeKitConfigEntry) -> dict[str, Any]:
 
 def _static_config(config: dict[str, Any]) -> dict[str, Any]:
     """Return the config that needs a restart of the bridge to change."""
-    return {
-        key: value
-        for key, value in config.items()
-        if key not in (CONF_ENTITY_CONFIG, CONF_RULES)
-    }
+    return {key: value for key, value in config.items() if key != CONF_RULES}
 
 
 async def _async_update_listener(
     hass: HomeAssistant, entry: HomeKitConfigEntry
 ) -> None:
     """Apply changed settings, restarting the bridge only when it has to."""
-    # The options flow still edits entity options in the entry, all of them;
-    # taking them changes the entry again, which comes back here
-    manager: AppleHomeManager = hass.data[DATA_MANAGER]
-    if await manager.async_take_entity_config(entry, replace=True):
-        await manager.async_push_entity_config()
-        return
     entry_data = entry.runtime_data
     old, new = entry_data.saved_config, _saved_config(entry)
     if _static_config(old) != _static_config(new):

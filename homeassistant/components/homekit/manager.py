@@ -515,35 +515,10 @@ class AppleHomeManager:
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 
-    async def async_take_entity_config(
-        self, entry: HomeKitConfigEntry, *, replace: bool = False
-    ) -> bool:
-        """Keep the entity options an entry has, as YAML and the options flow add them.
-
-        Replace when they are all of them, as the options flow saves, which
-        starts from the ones the entry uses: what it changed is shared, and
-        options the entry keeps of its own stay where it left them. Returns
-        whether it had any.
-        """
-        if CONF_ENTITY_CONFIG not in entry.data | entry.options:
-            return False
-        if not replace:
+    async def async_take_entity_config(self, entry: HomeKitConfigEntry) -> None:
+        """Keep the entity options an entry has, as YAML imports add them."""
+        if CONF_ENTITY_CONFIG in entry.data | entry.options:
             await self._async_take_entity_configs([entry], with_defaults=False)
-            return True
-        before = self.entity_config_for(entry.entry_id)
-        after = entry_config(entry)[CONF_ENTITY_CONFIG]
-        shared = self.data.entity_config
-        overrides = self.data.entity_config_overrides.get(entry.entry_id, {})
-        for entity_id in before.keys() | after.keys():
-            if before.get(entity_id) == after.get(entity_id):
-                continue
-            if entity_id in after:
-                shared[entity_id] = after[entity_id]
-            else:
-                shared.pop(entity_id, None)
-            overrides.pop(entity_id, None)
-        await self._async_drop_entity_config(entry)
-        return True
 
     async def _async_take_entity_configs(
         self, entries: list[HomeKitConfigEntry], *, with_defaults: bool

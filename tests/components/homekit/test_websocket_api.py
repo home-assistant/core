@@ -3279,27 +3279,6 @@ async def test_deleted_trigger_device_leaves_the_bridge(hass: HomeAssistant) -> 
     shutdown.assert_called_once_with(doorbell)
 
 
-async def test_bridge_switched_to_accessory_mode_leaves_the_bridges(
-    hass: HomeAssistant,
-) -> None:
-    """Test a bridge the options flow switches to accessory mode is no bridge."""
-    _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
-    first.add_to_hass(hass)
-    second = _legacy_bridge(
-        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
-    )
-    second.add_to_hass(hass)
-    await async_setup_homekit(hass)
-
-    hass.config_entries.async_update_entry(
-        second, options={**second.options, CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY}
-    )
-    await hass.async_block_till_done()
-
-    assert second.entry_id not in hass.data[DATA_MANAGER].data.bridges
-
-
 async def test_options_changed_while_starting_reach_the_accessory(
     hass: HomeAssistant,
 ) -> None:
@@ -3333,33 +3312,6 @@ async def test_options_changed_while_starting_reach_the_accessory(
         await hass.async_block_till_done()
 
     reload.assert_called_once_with(entry.runtime_data.homekit, {"light.porch"})
-
-
-async def test_options_flow_saves_all_entity_options(hass: HomeAssistant) -> None:
-    """Test what the options flow saves replaces the entity options, also removals."""
-    _set_states(hass)
-    bridge = _legacy_bridge(
-        "First",
-        21063,
-        {CONF_INCLUDE_DOMAINS: ["light"]},
-        {
-            "light.kitchen": {CONF_NAME: "Kitchen"},
-            "light.porch": {CONF_NAME: "Porch"},
-        },
-    )
-    bridge.add_to_hass(hass)
-    await async_setup_homekit(hass)
-
-    hass.config_entries.async_update_entry(
-        bridge,
-        options={
-            **bridge.options,
-            "entity_config": {"light.kitchen": {CONF_NAME: "Kitchen light"}},
-        },
-    )
-    await hass.async_block_till_done()
-
-    assert _entity_config(hass) == {"light.kitchen": {CONF_NAME: "Kitchen light"}}
 
 
 async def test_legacy_bridge_added_while_running_keeps_what_it_paired(
@@ -4077,37 +4029,6 @@ async def test_every_stop_waits_for_the_start(hass: HomeAssistant) -> None:
         release.set()
         await asyncio.gather(*stops)
         await hass.async_block_till_done()
-
-
-async def test_options_flow_with_a_restart_saves_all_entity_options(
-    hass: HomeAssistant,
-) -> None:
-    """Test options flow changes that restart the bridge replace the entity options."""
-    _set_states(hass)
-    bridge = _legacy_bridge(
-        "First",
-        21063,
-        {CONF_INCLUDE_DOMAINS: ["light"]},
-        {
-            "light.kitchen": {CONF_NAME: "Kitchen"},
-            "light.porch": {CONF_NAME: "Porch"},
-        },
-    )
-    bridge.add_to_hass(hass)
-    await async_setup_homekit(hass)
-
-    hass.config_entries.async_update_entry(
-        bridge,
-        options={
-            **bridge.options,
-            "devices": [],
-            "entity_config": {"light.kitchen": {CONF_NAME: "Kitchen light"}},
-        },
-    )
-    await hass.async_block_till_done()
-
-    assert _entity_config(hass) == {"light.kitchen": {CONF_NAME: "Kitchen light"}}
-    assert "entity_config" not in bridge.options
 
 
 async def test_rename_before_the_bridge_starts_keeps_its_accessory_id(
@@ -5933,55 +5854,6 @@ async def test_failed_bridge_keeps_home_assistant_managing(
         await ws_client.error(type="homekit/bridge/create")
 
     assert manager.data.management == MANAGEMENT_AUTO
-
-
-async def test_options_flow_keeps_the_options_a_bridge_has_of_its_own(
-    hass: HomeAssistant,
-) -> None:
-    """Test saving an unrelated change in the options flow keeps a bridge's own options."""
-    _set_states(hass)
-    first = _legacy_bridge(
-        "First",
-        21063,
-        {CONF_INCLUDE_DOMAINS: ["light"]},
-        {"light.kitchen": {CONF_NAME: "Kitchen"}},
-    )
-    second = _legacy_bridge(
-        "Second",
-        21064,
-        {CONF_INCLUDE_DOMAINS: ["light"]},
-        {
-            "light.kitchen": {CONF_NAME: "Ceiling"},
-            "light.porch": {CONF_NAME: "Porch"},
-        },
-    )
-    first.add_to_hass(hass)
-    second.add_to_hass(hass)
-    await async_setup_homekit(hass)
-    manager = hass.data[DATA_MANAGER]
-    assert manager.entity_config_for(second.entry_id)["light.kitchen"] == {
-        CONF_NAME: "Ceiling"
-    }
-
-    result = await hass.config_entries.options.async_init(second.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={"domains": ["light"], "include_exclude_mode": "exclude"},
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input={"entities": ["light.porch"]}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input={"devices": []}
-    )
-    await hass.async_block_till_done()
-
-    assert manager.entity_config_for(second.entry_id)["light.kitchen"] == {
-        CONF_NAME: "Ceiling"
-    }
-    assert manager.entity_config_for(first.entry_id)["light.kitchen"] == {
-        CONF_NAME: "Kitchen"
-    }
 
 
 @pytest.mark.usefixtures("bridge_size")
