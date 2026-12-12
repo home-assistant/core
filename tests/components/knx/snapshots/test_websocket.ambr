@@ -2292,6 +2292,195 @@
     'type': 'result',
   })
 # ---
+# name: test_knx_get_schema[valve]
+  dict({
+    'id': 1,
+    'result': list([
+      dict({
+        'default': None,
+        'name': 'ga_open_close',
+        'optional': True,
+        'options': dict({
+          'passive': True,
+          'state': False,
+          'validDPTs': list([
+            dict({
+              'main': 1,
+              'sub': None,
+            }),
+          ]),
+          'write': dict({
+            'required': False,
+          }),
+        }),
+        'required': False,
+        'type': 'knx_group_address',
+      }),
+      dict({
+        'default': False,
+        'name': 'invert_open_close',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'boolean': dict({
+          }),
+        }),
+        'type': 'ha_selector',
+      }),
+      dict({
+        'default': None,
+        'name': 'ga_stop',
+        'optional': True,
+        'options': dict({
+          'passive': True,
+          'state': False,
+          'validDPTs': list([
+            dict({
+              'main': 1,
+              'sub': None,
+            }),
+          ]),
+          'write': dict({
+            'required': False,
+          }),
+        }),
+        'required': False,
+        'type': 'knx_group_address',
+      }),
+      dict({
+        'default': None,
+        'name': 'ga_step',
+        'optional': True,
+        'options': dict({
+          'passive': True,
+          'state': False,
+          'validDPTs': list([
+            dict({
+              'main': 1,
+              'sub': None,
+            }),
+          ]),
+          'write': dict({
+            'required': False,
+          }),
+        }),
+        'required': False,
+        'type': 'knx_group_address',
+      }),
+      dict({
+        'collapsible': True,
+        'name': 'section_position_control',
+        'required': False,
+        'type': 'knx_section_flat',
+      }),
+      dict({
+        'default': None,
+        'name': 'ga_position_set',
+        'optional': True,
+        'options': dict({
+          'passive': True,
+          'state': False,
+          'validDPTs': list([
+            dict({
+              'main': 5,
+              'sub': 1,
+            }),
+            dict({
+              'main': 1,
+              'sub': None,
+            }),
+          ]),
+          'write': dict({
+            'required': False,
+          }),
+        }),
+        'required': False,
+        'type': 'knx_group_address',
+      }),
+      dict({
+        'default': None,
+        'name': 'ga_position_state',
+        'optional': True,
+        'options': dict({
+          'passive': True,
+          'state': dict({
+            'required': False,
+          }),
+          'validDPTs': list([
+            dict({
+              'main': 5,
+              'sub': 1,
+            }),
+            dict({
+              'main': 1,
+              'sub': None,
+            }),
+          ]),
+          'write': False,
+        }),
+        'required': False,
+        'type': 'knx_group_address',
+      }),
+      dict({
+        'default': False,
+        'name': 'invert_position',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'boolean': dict({
+          }),
+        }),
+        'type': 'ha_selector',
+      }),
+      dict({
+        'collapsible': False,
+        'name': 'section_travel_time',
+        'required': False,
+        'type': 'knx_section_flat',
+      }),
+      dict({
+        'default': 25,
+        'name': 'travelling_time_open',
+        'required': True,
+        'selector': dict({
+          'number': dict({
+            'max': 1000.0,
+            'min': 0.0,
+            'mode': 'slider',
+            'step': 0.1,
+            'unit_of_measurement': 's',
+          }),
+        }),
+        'type': 'ha_selector',
+      }),
+      dict({
+        'default': 25,
+        'name': 'travelling_time_close',
+        'required': True,
+        'selector': dict({
+          'number': dict({
+            'max': 1000.0,
+            'min': 0.0,
+            'mode': 'slider',
+            'step': 0.1,
+            'unit_of_measurement': 's',
+          }),
+        }),
+        'type': 'ha_selector',
+      }),
+      dict({
+        'allow_false': False,
+        'default': True,
+        'name': 'sync_state',
+        'optional': True,
+        'required': False,
+        'type': 'knx_sync_state',
+      }),
+    ]),
+    'success': True,
+    'type': 'result',
+  })
+# ---
 # name: test_knx_get_schema[weather]
   dict({
     'id': 1,
