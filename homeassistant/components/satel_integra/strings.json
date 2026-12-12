@@ -187,6 +187,12 @@
   },
   "entity": {
     "binary_sensor": {
+      "alarm": {
+        "name": "Alarm"
+      },
+      "alarm_memory": {
+        "name": "Alarm memory"
+      },
       "bypass": {
         "name": "Bypass"
       },
@@ -246,6 +252,12 @@
       },
       "system_trouble": {
         "name": "System trouble"
+      },
+      "tamper_alarm": {
+        "name": "Tamper alarm"
+      },
+      "tamper_alarm_memory": {
+        "name": "Tamper alarm memory"
       },
       "telephone_line_bad_signal_trouble": {
         "name": "Telephone line bad signal trouble"
