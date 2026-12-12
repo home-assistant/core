@@ -448,6 +448,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) ->
         switchbot_model,
         entry,
     )
+    entry.async_on_unload(
+        device.subscribe(coordinator.async_update_device_registry_versions)
+    )
     entry.async_on_unload(coordinator.async_start())
     if not await coordinator.async_wait_ready():
         raise ConfigEntryNotReady(
@@ -459,6 +462,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) ->
     await hass.config_entries.async_forward_entry_setups(
         entry, PLATFORMS_BY_TYPE[sensor_type]
     )
+    # The device registry entry only exists once the platforms above have
+    # created their entities, so apply any version already learned by the
+    # initial poll that ran while the device was starting up.
+    coordinator.async_update_device_registry_versions()
 
 
 def _entry_address(entry: SwitchbotConfigEntry) -> str:

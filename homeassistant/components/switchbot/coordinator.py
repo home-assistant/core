@@ -14,6 +14,7 @@ from homeassistant.components.bluetooth.active_update_coordinator import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 
 if TYPE_CHECKING:
     from bleak.backends.device import BLEDevice
@@ -86,6 +87,37 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         await self.device.update()
 
     @callback
+    def async_update_device_registry_versions(self) -> None:
+        """Update the device registry with firmware/hardware versions, if known."""
+        parsed_data = self.device.parsed_data
+        # soc_version (vacuums only) is the full app-displayed version,
+        # parsed from the advertisement; firmware is the BLE radio's own
+        # version, read over an active connection.
+        sw_version = parsed_data.get("soc_version") or parsed_data.get("firmware")
+        hw_version = parsed_data.get("hardware")
+        if sw_version is None and hw_version is None:
+            return
+        device_registry = dr.async_get(self.hass)
+        device_entry = device_registry.async_get_device_by_connection(
+            (dr.CONNECTION_BLUETOOTH, self.ble_device.address),
+            self.config_entry.entry_id,
+        )
+        if not device_entry:
+            return
+        new_sw_version = str(sw_version) if sw_version is not None else None
+        new_hw_version = str(hw_version) if hw_version is not None else None
+        if (
+            device_entry.sw_version == new_sw_version
+            and device_entry.hw_version == new_hw_version
+        ):
+            return
+        device_registry.async_update_device(
+            device_entry.id,
+            sw_version=new_sw_version,
+            hw_version=new_hw_version,
+        )
+
+    @callback
     @override
     def _async_handle_unavailable(
         self, service_info: bluetooth.BluetoothServiceInfoBleak
@@ -120,6 +152,7 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         self._was_unavailable = False
         _LOGGER.info("Device %s is online", self.device_name)
         self.device.update_from_advertisement(adv)
+        self.async_update_device_registry_versions()
         super()._async_handle_bluetooth_event(service_info, change)
 
     async def async_wait_ready(self) -> bool:
