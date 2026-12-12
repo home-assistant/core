@@ -1012,3 +1012,19 @@ class HomeIIDManager(IIDManager):  # type: ignore[misc]
                 f" {self.objs[iid]}"
             )
         return iid
+
+    def move_service(self, service: Service, unique_id: str) -> None:
+        """Keep the IIDs of a service and its characteristics under a new unique id."""
+        aid = service.broker.aid
+        self._iid_storage.move_iid(
+            aid, self.get_iid(service), service.type_id, unique_id, None, None
+        )
+        for char in service.characteristics:
+            self._iid_storage.move_iid(
+                aid,
+                self.get_iid(char),
+                service.type_id,
+                unique_id,
+                char.type_id,
+                char.unique_id,
+            )

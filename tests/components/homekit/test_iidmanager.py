@@ -1,6 +1,7 @@
 """Tests for the HomeKit IID manager."""
 
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID
 
 from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
@@ -193,3 +194,40 @@ async def test_iid_generation_and_restore_v2(
     )
     assert accessory_info_service_iid == 1
     assert iid_storage.allocated_iids == {"1": [1, 2, 3], "2": [1]}
+
+
+async def test_iid_moved_to_new_unique_id(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test IIDs moved to a new unique id are kept after a restore."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    iid_storage = AccessoryIIDStorage(hass, entry.entry_id)
+    await iid_storage.async_initialize()
+    service_uuid = UUID(random_uuid_hex())
+    char_uuid = UUID(random_uuid_hex())
+    service_iid = iid_storage.get_or_allocate_iid(1, service_uuid, "Game A", None, None)
+    char_iid = iid_storage.get_or_allocate_iid(
+        1, service_uuid, "Game A", char_uuid, None
+    )
+
+    with patch.object(iid_storage, "_async_schedule_save") as mock_save:
+        iid_storage.move_iid(1, service_iid, service_uuid, "Game B", None, None)
+        iid_storage.move_iid(1, char_iid, service_uuid, "Game B", char_uuid, None)
+    assert mock_save.call_count == 2
+    await iid_storage.async_save()
+
+    restored = AccessoryIIDStorage(hass, entry.entry_id)
+    await restored.async_initialize()
+    assert (
+        restored.get_or_allocate_iid(1, service_uuid, "Game B", None, None)
+        == service_iid
+    )
+    assert (
+        restored.get_or_allocate_iid(1, service_uuid, "Game B", char_uuid, None)
+        == char_iid
+    )
+    # The old unique id no longer owns the moved IIDs
+    assert restored.get_or_allocate_iid(1, service_uuid, "Game A", None, None) not in (
+        service_iid,
+        char_iid,
+    )
