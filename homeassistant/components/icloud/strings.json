@@ -189,6 +189,12 @@
       "message": "Unsupported media type"
     }
   },
+  "issues": {
+    "pcs_access": {
+      "description": "Home Assistant could not access the iCloud Reminders for {username} because access to iCloud data on the web was not approved. Approve the request on an Apple device, or turn on \"Access iCloud Data on the Web\" in your iCloud settings, then reload the integration. Polling for to-do lists stays paused until then.",
+      "title": "Approve iCloud web access for Reminders"
+    }
+  },
   "options": {
     "step": {
       "init": {

@@ -4,7 +4,7 @@ from typing import Any
 
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -93,6 +93,7 @@ async def _async_first_refresh(account: IcloudAccount) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
     """Unload a config entry."""
     account = entry.runtime_data
+    ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     for unsub in account.listeners:
         unsub()

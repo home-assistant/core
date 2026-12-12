@@ -5,6 +5,11 @@ import logging
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from pyicloud.base import PCS_ACCESS_ERROR
+from pyicloud.exceptions import (
+    PyiCloudAPIResponseException,
+    PyiCloudPCSTimeoutException,
+)
 from pyicloud.services.reminders.client import RemindersApiError
 import pytest
 from pytest_homeassistant.common import (
@@ -20,6 +25,7 @@ from homeassistant.components.icloud.coordinator import (
     MISSING_ZONE_SCAN_INTERVAL,
     REMINDERS_SCAN_INTERVAL,
     UNDECODED_TITLE,
+    _is_pcs_access_error,
     _is_zone_not_found_error,
 )
 from homeassistant.components.todo import (
@@ -31,7 +37,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 ENTITY_ID = "todo.test_icloud_account_groceries"
 
@@ -966,6 +972,230 @@ async def test_zone_not_found_keeps_existing_entities(
         "Milk",
         "Bread",
     ]
+
+
+@pytest.mark.parametrize(
+    ("err", "expected"),
+    [
+        pytest.param(
+            PyiCloudAPIResponseException(PCS_ACCESS_ERROR),
+            True,
+            id="consent_not_sent",
+        ),
+        pytest.param(
+            PyiCloudPCSTimeoutException(PCS_ACCESS_ERROR),
+            True,
+            id="pcs_retries_exhausted",
+        ),
+        pytest.param(
+            PyiCloudAPIResponseException("Something else"),
+            False,
+            id="other_api_error",
+        ),
+        pytest.param(RemindersApiError("boom"), False, id="reminders_api_error"),
+        pytest.param(LookupError("gone"), False, id="no_api_error"),
+    ],
+)
+def test_pcs_access_error_detection(err: Exception, expected: bool) -> None:
+    """Test that only the PCS access errors are reclassified."""
+    assert _is_pcs_access_error(err) is expected
+
+
+async def test_reminders_not_fetched_when_todo_entities_disabled(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that disabling every to-do entity stops the Reminders fetch.
+
+    Requesting the Reminders service asks Apple for PCS access, which prompts
+    the user's Apple devices. A disabled to-do entity cannot show the lists,
+    so the prompt must not be triggered for it.
+    """
+    await _setup(hass, config_entry)
+    entity_registry.async_update_entity(
+        ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    fetches = reminders.lists.call_count
+
+    freezer.tick(REMINDERS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert reminders.lists.call_count == fetches
+    # Skipping must not look like an empty snapshot, which would remove the
+    # to-do entities from the registry.
+    assert entity_registry.async_get(ENTITY_ID) is not None
+
+
+async def test_reminders_fetched_when_todo_entity_enabled_again(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that re-enabling a to-do entity resumes the Reminders fetch."""
+    await _setup(hass, config_entry)
+    entity_registry.async_update_entity(
+        ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    freezer.tick(REMINDERS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    fetches = reminders.lists.call_count
+
+    entity_registry.async_update_entity(ENTITY_ID, disabled_by=None)
+    await hass.async_block_till_done()
+    freezer.tick(REMINDERS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert reminders.lists.call_count > fetches
+
+
+async def test_pcs_access_error_is_tolerated(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that a refused PCS consent pauses polling and raises a repair.
+
+    Only the user can approve the prompt on an Apple device, so retrying it
+    as a failure every few minutes achieves nothing but more prompts.
+    """
+    caplog.set_level(logging.INFO)
+    reminders.lists.side_effect = PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
+
+    await _setup(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert "Error fetching" not in caplog.text
+    assert "was not granted" in caplog.text
+    coordinator = config_entry.runtime_data.reminders_coordinator
+    assert coordinator is not None
+    assert coordinator.update_interval is None
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is not None
+    )
+
+
+async def test_pcs_access_error_stops_polling(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a refused PCS consent is not retried and explained once."""
+    caplog.set_level(logging.INFO)
+    reminders.lists.side_effect = PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
+
+    await _setup(hass, config_entry)
+    assert caplog.text.count("was not granted") == 1
+    fetches = reminders.lists.call_count
+
+    freezer.tick(REMINDERS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert reminders.lists.call_count == fetches
+    assert caplog.text.count("was not granted") == 1
+
+
+async def test_pcs_access_error_keeps_existing_entities(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a refused PCS consent keeps the last successful snapshot."""
+    await _setup(hass, config_entry)
+    assert hass.states.get(ENTITY_ID) is not None
+
+    reminders.lists.side_effect = PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
+    freezer.tick(REMINDERS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            TODO_DOMAIN, DOMAIN, f"{config_entry.unique_id}_list1"
+        )
+        is not None
+    )
+    items = await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+        return_response=True,
+    )
+    assert [item["summary"] for item in items[ENTITY_ID]["items"]] == [
+        "Milk",
+        "Bread",
+    ]
+
+
+async def test_pcs_access_error_recovers(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that reloading after PCS access is granted resumes polling."""
+    reminders.lists.side_effect = PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
+    await _setup(hass, config_entry)
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is not None
+    )
+
+    reminders.lists.side_effect = None
+    config_entry.runtime_data.listeners = []
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = config_entry.runtime_data.reminders_coordinator
+    assert coordinator is not None
+    assert coordinator.update_interval == REMINDERS_SCAN_INTERVAL
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is None
+    )
+    assert hass.states.get(ENTITY_ID) is not None
+
+
+async def test_pcs_access_issue_removed_on_unload(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that unloading the entry does not leave the repair behind."""
+    reminders.lists.side_effect = PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
+    await _setup(hass, config_entry)
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is not None
+    )
+
+    config_entry.runtime_data.listeners = []
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is None
+    )
 
 
 @pytest.mark.parametrize(
