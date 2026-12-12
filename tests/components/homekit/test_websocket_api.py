@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock, patch
@@ -399,6 +400,46 @@ async def test_area_change_raises_repair(
     assert issue.config_entry_id == bridge_id
     overview = await ws_client.overview()
     assert overview["bridges"][0]["no_longer_matching"] == ["light.lamp"]
+
+
+async def test_rules_change_leaves_out_what_the_rules_already_dropped(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a change does not ask about an entity the rules dropped before it.
+
+    The repair for it asks instead, and removing what the change drops keeps it.
+    """
+    kitchen = area_registry.async_create("Kitchen")
+    garden = area_registry.async_create("Garden")
+    lamp = entity_registry.async_get_or_create(
+        "light", "demo", "1", suggested_object_id="lamp"
+    )
+    entity_registry.async_update_entity(lamp.entity_id, area_id=kitchen.id)
+    hass.states.async_set(lamp.entity_id, "on")
+    bridge_id = await async_set_up_apple_home(hass, "recommended")
+    rules = Rules(areas=frozenset({kitchen.id}))
+    await ws_client.command(type="homekit/rules/update", rules=rules.as_dict())
+    entity_registry.async_update_entity(lamp.entity_id, area_id=garden.id)
+    await async_reconcile(hass, freezer)
+
+    rules = replace(rules, always_globs=("light.nothing_*",))
+    preview = await ws_client.command(
+        type="homekit/rules/preview", rules=rules.as_dict()
+    )
+    assert preview["no_longer_matching"] == []
+    await ws_client.command(
+        type="homekit/rules/update",
+        rules=rules.as_dict(),
+        unmatched="remove",
+        preview=preview["token"],
+    )
+    await async_reconcile(hass, freezer)
+
+    assert bridged_entities(hass, bridge_id) == {"light.lamp"}
 
 
 async def test_removing_after_an_area_change_keeps_it_off_bridges(
