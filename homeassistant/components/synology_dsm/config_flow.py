@@ -62,9 +62,11 @@ from .const import (
     CONF_BACKUP_PATH,
     CONF_BACKUP_SHARE,
     CONF_DEVICE_TOKEN,
+    CONF_MONITOR_EXTERNAL_USB,
     CONF_SNAPSHOT_QUALITY,
     CONF_VOLUMES,
     DEFAULT_BACKUP_PATH,
+    DEFAULT_MONITOR_EXTERNAL_USB,
     DEFAULT_PORT,
     DEFAULT_PORT_SSL,
     DEFAULT_SNAPSHOT_QUALITY,
@@ -448,9 +450,14 @@ class SynologyDSMFlowHandler(ConfigFlow, domain=DOMAIN):
         return await self.async_validate_input_create_entry(user_input, step_id=step)
 
     async def async_step_2sa(
-        self, user_input: dict[str, Any], errors: dict[str, str] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
+        errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Enter 2SA code to anthenticate."""
+        if user_input is None:
+            # The form is shown again, the credentials are already saved
+            user_input = {}
         if not self.saved_user_input:
             self.saved_user_input = user_input
 
@@ -540,6 +547,12 @@ class SynologyDSMOptionsFlowHandler(OptionsFlowWithReload):
                         CONF_SNAPSHOT_QUALITY, DEFAULT_SNAPSHOT_QUALITY
                     ),
                 ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=2)),
+                probatio.Required(
+                    CONF_MONITOR_EXTERNAL_USB,
+                    default=self.config_entry.options.get(
+                        CONF_MONITOR_EXTERNAL_USB, DEFAULT_MONITOR_EXTERNAL_USB
+                    ),
+                ): bool,
             }
         )
 

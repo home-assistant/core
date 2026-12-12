@@ -1,10 +1,9 @@
 {
   "domain": "crownstone",
   "name": "Crownstone",
-  "categories": ["plugs_switches"],
   "codeowners": [],
-  "connectivity": ["cloud", "serial"],
   "documentation": "https://www.home-assistant.io/integrations/crownstone",
+  "integration_type": "system",
   "iot_class": "cloud_push",
   "requirements": []
 }

@@ -81,6 +81,7 @@ from .validation import (
     ga_list_validator,
     ga_validator,
     numeric_type_validator,
+    sensor_entity_type_validator,
     sensor_type_validator,
     string_type_validator,
     sync_state_no_false_validator,
@@ -550,6 +551,9 @@ class CoverSchema(KNXPlatformSchema):
                 probatio.Optional(CoverConf.INVERT_UPDOWN, default=False): cv.boolean,
                 probatio.Optional(CoverConf.INVERT_POSITION, default=False): cv.boolean,
                 probatio.Optional(CoverConf.INVERT_ANGLE, default=False): cv.boolean,
+                probatio.Optional(
+                    CoverConf.OPEN_TILT_POSITION, default=100
+                ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=100)),
                 probatio.Optional(CONF_DEVICE_CLASS): COVER_DEVICE_CLASSES_SCHEMA,
                 probatio.Optional(
                     CONF_SYNC_STATE, default=True
@@ -942,7 +946,7 @@ class SensorSchema(KNXPlatformSchema):
                 probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
                 probatio.Optional(CONF_ALWAYS_CALLBACK, default=False): cv.boolean,
                 probatio.Optional(CONF_SENSOR_STATE_CLASS): STATE_CLASSES_SCHEMA,
-                probatio.Required(CONF_TYPE): sensor_type_validator,
+                probatio.Required(CONF_TYPE): sensor_entity_type_validator,
                 probatio.Required(CONF_STATE_ADDRESS): ga_list_validator,
                 probatio.Optional(CONF_DEVICE_CLASS): SENSOR_DEVICE_CLASSES_SCHEMA,
                 probatio.Optional(CONF_UNIT_OF_MEASUREMENT): cv.string,

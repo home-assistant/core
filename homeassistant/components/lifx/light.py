@@ -23,6 +23,7 @@ from lifx import (
     MirrorLightState,
     MultiZoneLight,
     MultiZoneLightState,
+    TileEffectSkyType,
 )
 from lifx.products import supports_sky_effect
 
@@ -33,19 +34,33 @@ from homeassistant.components.light import (
     LightEntityFeature,
     LightServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.const import ENTITY_MATCH_ALL, Platform, TargetKey
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    callback,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.group import IntegrationSpecificGroup
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.service import remove_entity_service_fields
+from homeassistant.helpers.target import (
+    TargetSelection,
+    async_extract_excluded_entity_ids,
+    async_extract_referenced_entity_ids,
+)
 
 from .const import (
     DATA_LIFX_MANAGER,
     DOMAIN,
     INFRARED_BRIGHTNESS,
     LOGGER,
+    LIFXComponent,
     LIFXService,
     LIFXServiceArgument,
 )
@@ -71,11 +86,21 @@ LIFX_MIN_COLOR_RAMP = 0.25
 
 # Matrix firmware effects run on the whole device, and stopping covers every effect
 COMPONENT_FORWARDED_EFFECTS = {
+    LIFXService.EFFECT_CLOUDS,
     LIFXService.EFFECT_COLORSWEEP,
     LIFXService.EFFECT_FLAME,
     LIFXService.EFFECT_MORPH,
     LIFXService.EFFECT_SKY,
     LIFXService.EFFECT_STOP,
+    LIFXService.EFFECT_SUNRISE,
+    LIFXService.EFFECT_SUNSET,
+}
+
+# Each sky type the Sky effect runs is an action of its own
+SKY_TYPE_EFFECTS = {
+    TileEffectSkyType.CLOUDS: LIFXService.EFFECT_CLOUDS,
+    TileEffectSkyType.SUNRISE: LIFXService.EFFECT_SUNRISE,
+    TileEffectSkyType.SUNSET: LIFXService.EFFECT_SUNSET,
 }
 
 
@@ -185,13 +210,16 @@ async def async_setup_entry(
         entity = LIFXColor(coordinator, manager)
     else:
         entity = LIFXLight(coordinator, manager)
+    component_unique_ids = [cast(str, component.unique_id) for component in components]
+    if component_unique_ids:
+        entity.group = IntegrationSpecificGroup(entity, component_unique_ids)
     async_add_entities([entity, *components])
-    if components:
+    if component_unique_ids:
         _async_setup_component_sync(
             hass,
             entry,
             cast(str, entity.unique_id),
-            {cast(str, component.unique_id) for component in components},
+            set(component_unique_ids),
         )
 
 
@@ -262,6 +290,12 @@ class LIFXLight(LIFXEntity, LightEntity):
             # UNKNOWN member, which no effect list offers
             and effect.name in FirmwareEffect.__members__
         ):
+            if effect is FirmwareEffect.SKY:
+                # A sky type not read back, or not documented, is reported as no effect
+                tile_effect = cast(MatrixLight, self.device).tile_effect
+                return (
+                    SKY_TYPE_EFFECTS.get(tile_effect.sky_type) if tile_effect else None
+                )
             # Action names drop the underscore, as in effect_colorsweep
             return f"effect_{effect.name.lower().replace('_', '')}"
         return None
@@ -293,6 +327,10 @@ class LIFXLight(LIFXEntity, LightEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         await self.set_state(**{**kwargs, LIFXServiceArgument.POWER: False})
+
+    async def async_handle_set_state(self, call: ServiceCall) -> None:
+        """Carry out a lifx.set_state call."""
+        await self.set_state(**remove_entity_service_fields(call))
 
     async def set_state(self, **kwargs: Any) -> None:
         """Set a color on the light and turn it on/off."""
@@ -579,7 +617,7 @@ class LIFXMatrix(LIFXColor):
         if supports_sky_effect(
             state.capabilities.has_matrix, state.host_firmware.version_major
         ):
-            effects.append(LIFXService.EFFECT_SKY)
+            effects.extend(SKY_TYPE_EFFECTS.values())
         self._attr_effect_list = [
             *effects,
             *self._model_effects,
@@ -659,8 +697,8 @@ CEILING_COMPONENTS: tuple[
     LIFXComponentDescription[CeilingLight, CeilingLightState], ...
 ] = (
     LIFXComponentDescription[CeilingLight, CeilingLightState](
-        key="uplight",
-        translation_key="uplight",
+        key=LIFXComponent.UPLIGHT,
+        translation_key=LIFXComponent.UPLIGHT,
         is_on_fn=lambda state: state.uplight_is_on,
         colors_fn=lambda state: [state.uplight_color],
         partner_colors_fn=lambda state: state.downlight_colors,
@@ -671,8 +709,8 @@ CEILING_COMPONENTS: tuple[
         turn_off_fn=attrgetter("turn_uplight_off"),
     ),
     LIFXComponentDescription[CeilingLight, CeilingLightState](
-        key="downlight",
-        translation_key="downlight",
+        key=LIFXComponent.DOWNLIGHT,
+        translation_key=LIFXComponent.DOWNLIGHT,
         is_on_fn=lambda state: state.downlight_is_on,
         colors_fn=lambda state: state.downlight_colors,
         partner_colors_fn=lambda state: [state.uplight_color],
@@ -686,8 +724,8 @@ MIRROR_COMPONENTS: tuple[
     LIFXComponentDescription[MirrorLight, MirrorLightState], ...
 ] = (
     LIFXComponentDescription[MirrorLight, MirrorLightState](
-        key="front",
-        translation_key="front",
+        key=LIFXComponent.FRONT,
+        translation_key=LIFXComponent.FRONT,
         is_on_fn=lambda state: state.front_is_on,
         colors_fn=lambda state: state.front_colors,
         partner_colors_fn=lambda state: state.back_colors,
@@ -696,8 +734,8 @@ MIRROR_COMPONENTS: tuple[
         turn_off_fn=attrgetter("turn_front_off"),
     ),
     LIFXComponentDescription[MirrorLight, MirrorLightState](
-        key="back",
-        translation_key="back",
+        key=LIFXComponent.BACK,
+        translation_key=LIFXComponent.BACK,
         is_on_fn=lambda state: state.back_is_on,
         colors_fn=lambda state: state.back_colors,
         partner_colors_fn=lambda state: state.front_colors,
@@ -745,7 +783,7 @@ class LIFXComponentLight[
 
     entity_description: LIFXComponentDescription[DeviceT, StateT]
 
-    _attr_entity_registry_enabled_default = False
+    _attr_entity_registry_visible_default = False
     _attr_supported_features = LightEntityFeature.TRANSITION
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP, ColorMode.HS}
 
@@ -910,6 +948,38 @@ class LIFXComponentLight[
         """Turn the component off."""
         await self._async_apply(kwargs, power=False)
 
+    async def async_handle_set_state(self, call: ServiceCall) -> None:
+        """Carry out a lifx.set_state call, unless its main light carries it out.
+
+        The main light applies the call to the whole device, which a component
+        would only repeat, or step a second time.
+        """
+        if self._main_light_targeted(call):
+            return
+        await self.set_state(**remove_entity_service_fields(call))
+
+    def _main_light_targeted(self, call: ServiceCall) -> bool:
+        """Return whether a call also targets the main light of this component."""
+        selection = TargetSelection(call.data)
+        if call.data.get(TargetKey.ENTITY_ID) == ENTITY_MATCH_ALL:
+            return self._main_entity_id not in async_extract_excluded_entity_ids(
+                self.hass, selection
+            )
+        referenced = async_extract_referenced_entity_ids(self.hass, selection)
+        return self._main_entity_id in (
+            referenced.referenced | referenced.indirectly_referenced
+        )
+
+    @property
+    def _main_entity_id(self) -> str:
+        """Return the entity ID of the main light of this component."""
+        return cast(
+            str,
+            er.async_get(self.hass).async_get_entity_id(
+                Platform.LIGHT, DOMAIN, self.coordinator.serial_number
+            ),
+        )
+
     async def set_state(self, **kwargs: Any) -> None:
         """Carry out lifx.set_state on the component as far as it can."""
         if LIFXServiceArgument.INFRARED in kwargs:
@@ -940,14 +1010,10 @@ class LIFXComponentLight[
                     "effect": effect,
                 },
             )
-        entity_id = er.async_get(self.hass).async_get_entity_id(
-            Platform.LIGHT, DOMAIN, self.coordinator.serial_number
-        )
-        assert entity_id is not None
         await self.hass.services.async_call(
             DOMAIN,
             effect,
-            {TargetKey.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: self._main_entity_id},
             blocking=True,
             context=self._context,
         )

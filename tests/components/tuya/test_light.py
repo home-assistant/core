@@ -10,9 +10,8 @@ from tuya_device_handlers.device_wrapper.light import ColorTempWrapper
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.light import (
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityCapabilityAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -41,6 +40,22 @@ async def test_platform_setup_and_discovery(
 ) -> None:
     """Test platform setup and discovery."""
     await initialize_entry(hass, mock_manager, mock_config_entry, mock_devices)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize("mock_device_code", ["jg_z3srxdwcicg3bla4"])
+async def test_wine_cooler_light(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the light of a wine cooler re-categorized as kt by a quirk."""
+    # The kt category is only provided by a quirk
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
@@ -122,6 +137,20 @@ async def test_platform_setup_and_discovery(
             [{"code": "switch_led", "value": False}],
         ),
         (
+            "jg_z3srxdwcicg3bla4",
+            "light.evol_beer_wine_jc_115_light",
+            LightService.TURN_ON,
+            {},
+            [{"code": "switch_led", "value": True}],
+        ),
+        (
+            "jg_z3srxdwcicg3bla4",
+            "light.evol_beer_wine_jc_115_light",
+            LightService.TURN_OFF,
+            {},
+            [{"code": "switch_led", "value": False}],
+        ),
+        (
             "dj_ilddqqih3tucdk68",
             "light.ieskas",
             LightService.TURN_ON,
@@ -183,5 +212,9 @@ async def test_color_temp_range_override(
 
     state = hass.states.get("light.ieskas")
     assert state is not None
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 1600
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 4000
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 1600
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 4000
+    )
