@@ -299,17 +299,29 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     hass.states.async_set("switch.fountain", "off")
     bridges = {"main": ["light.kitchen"], "other": ["switch.fountain"]}
 
+    lights = Rules(domains=frozenset({"light"}))
+
     preview = async_preview_rules(
-        hass, Rules(domains=frozenset({"light"})), bridges, ["main", "other"], set()
+        hass, lights, Rules(), bridges, ["main", "other"], set()
     )
 
     assert preview.added == ["light.porch"]
     assert preview.no_longer_matching == ["switch.fountain"]
     # Only the bridges in scope are checked, and accessories are never added
     preview = async_preview_rules(
-        hass, Rules(domains=frozenset({"light"})), bridges, ["main"], {"light.porch"}
+        hass, lights, Rules(), bridges, ["main"], {"light.porch"}
     )
     assert preview.added == []
+    assert preview.no_longer_matching == []
+    # One the current rules already don't share is not lost by the change
+    preview = async_preview_rules(
+        hass,
+        lights.with_always(["light.porch"]),
+        lights,
+        bridges,
+        ["main", "other"],
+        set(),
+    )
     assert preview.no_longer_matching == []
 
 
