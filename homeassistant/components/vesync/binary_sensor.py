@@ -6,6 +6,7 @@ import logging
 from typing import Any, override
 
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
+from pyvesync.const import DeviceStatus
 from pyvesync.device_container import DeviceContainer
 
 from homeassistant.components.binary_sensor import (
@@ -13,11 +14,12 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .common import is_air_fryer, rgetattr
+from .common import is_air_fryer, is_purifier, rgetattr
 from .const import VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
@@ -57,6 +59,19 @@ SENSOR_DESCRIPTIONS: tuple[VeSyncBinarySensorEntityDescription, ...] = (
         translation_key="sync_chambers",
         is_on=lambda device: device.state.sync_chambers,
         exists_fn=lambda device: is_air_fryer(device) and device.is_dual_chamber,
+    ),
+    VeSyncBinarySensorEntityDescription(
+        key="light_detection_status",
+        translation_key="dark_room",
+        # The device keeps its last reading while light detection is off
+        is_on=lambda device: (
+            device.state.light_detection_switch == DeviceStatus.ON
+            and device.state.light_detection_status == DeviceStatus.ON
+        ),
+        exists_fn=lambda device: (
+            is_purifier(device) and device.supports_light_detection
+        ),
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
 )
 
