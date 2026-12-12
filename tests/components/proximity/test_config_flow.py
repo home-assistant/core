@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.proximity.const import (
     CONF_IGNORED_ZONES,
-    CONF_TOLERANCE,
+    CONF_MIN_SPEED,
     CONF_TRACKED_ENTITIES,
     DOMAIN,
 )
@@ -30,7 +30,7 @@ from homeassistant.data_entry_flow import FlowResultType
                 CONF_ZONE: "zone.home",
                 CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
                 CONF_IGNORED_ZONES: [],
-                CONF_TOLERANCE: 1,
+                CONF_MIN_SPEED: 0.5,
             },
         ),
         (
@@ -38,13 +38,13 @@ from homeassistant.data_entry_flow import FlowResultType
                 CONF_ZONE: "zone.home",
                 CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
                 CONF_IGNORED_ZONES: ["zone.work"],
-                CONF_TOLERANCE: 10,
+                CONF_MIN_SPEED: 1.5,
             },
             {
                 CONF_ZONE: "zone.home",
                 CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
                 CONF_IGNORED_ZONES: ["zone.work"],
-                CONF_TOLERANCE: 10,
+                CONF_MIN_SPEED: 1.5,
             },
         ),
     ],
@@ -85,7 +85,7 @@ async def test_user_flow(
             {
                 CONF_TRACKED_ENTITIES: ["device_tracker.test2"],
                 CONF_IGNORED_ZONES: [],
-                CONF_TOLERANCE: 1,
+                CONF_MIN_SPEED: 0.5,
             },
             2,
             id="changed",
@@ -94,10 +94,19 @@ async def test_user_flow(
             {
                 CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
                 CONF_IGNORED_ZONES: ["zone.work"],
-                CONF_TOLERANCE: 10,
+                CONF_MIN_SPEED: 0.5,
             },
             1,
             id="unchanged",
+        ),
+        pytest.param(
+            {
+                CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
+                CONF_IGNORED_ZONES: ["zone.work"],
+                CONF_MIN_SPEED: 2.0,
+            },
+            2,
+            id="min_speed_changed",
         ),
     ],
 )
@@ -110,11 +119,12 @@ async def test_options_flow(
         domain=DOMAIN,
         title="home",
         version=2,
+        minor_version=2,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
             CONF_IGNORED_ZONES: ["zone.work"],
-            CONF_TOLERANCE: 10,
+            CONF_MIN_SPEED: 0.5,
         },
         unique_id=f"{DOMAIN}_home",
     )
@@ -147,12 +157,12 @@ async def test_abort_duplicated_entry(hass: HomeAssistant) -> None:
         CONF_ZONE: "zone.home",
         CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
         CONF_IGNORED_ZONES: ["zone.work"],
-        CONF_TOLERANCE: 10,
     }
     mock_config = MockConfigEntry(
         domain=DOMAIN,
         title="home",
         version=2,
+        minor_version=2,
         options=DATA,
         unique_id=f"{DOMAIN}_home",
     )
@@ -180,11 +190,11 @@ async def test_avoid_duplicated_title(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         title="home",
         version=2,
+        minor_version=2,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
             CONF_IGNORED_ZONES: ["zone.work"],
-            CONF_TOLERANCE: 10,
         },
         unique_id=f"{DOMAIN}_home",
     ).add_to_hass(hass)
@@ -193,11 +203,11 @@ async def test_avoid_duplicated_title(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         title="home 3",
         version=2,
+        minor_version=2,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test2"],
             CONF_IGNORED_ZONES: ["zone.work"],
-            CONF_TOLERANCE: 10,
         },
         unique_id=f"{DOMAIN}_home_3",
     ).add_to_hass(hass)
@@ -214,7 +224,6 @@ async def test_avoid_duplicated_title(hass: HomeAssistant) -> None:
                 CONF_ZONE: "zone.home",
                 CONF_TRACKED_ENTITIES: ["device_tracker.test3"],
                 CONF_IGNORED_ZONES: [],
-                CONF_TOLERANCE: 10,
             },
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -231,7 +240,6 @@ async def test_avoid_duplicated_title(hass: HomeAssistant) -> None:
                 CONF_ZONE: "zone.home",
                 CONF_TRACKED_ENTITIES: ["device_tracker.test4"],
                 CONF_IGNORED_ZONES: [],
-                CONF_TOLERANCE: 10,
             },
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY

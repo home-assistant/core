@@ -1,8 +1,12 @@
 """Data update coordinator for the Proximity integration."""
 
-from collections import defaultdict
-from dataclasses import dataclass
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from datetime import datetime
+from itertools import pairwise
 import logging
+import math
+from statistics import median
 from typing import cast, override
 
 from homeassistant.components.device_tracker import (
@@ -27,6 +31,7 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import (
+    CALLBACK_TYPE,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -34,20 +39,25 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.util.location import distance
+from homeassistant.util import dt as dt_util
+from homeassistant.util.location import distance as haversine_distance
 
 from .const import (
     ATTR_DIR_OF_TRAVEL,
     ATTR_DIST_TO,
     ATTR_IN_IGNORED_ZONE,
     ATTR_NEAREST,
+    ATTR_SPEED,
     CONF_IGNORED_ZONES,
-    CONF_TOLERANCE,
+    CONF_MIN_SPEED,
     CONF_TRACKED_ENTITIES,
     DEFAULT_DIR_OF_TRAVEL,
     DEFAULT_DIST_TO_ZONE,
+    DEFAULT_MIN_SPEED,
     DEFAULT_NEAREST,
+    DEFAULT_SPEED,
     DOMAIN,
 )
 
@@ -81,11 +91,129 @@ def async_create_tracked_entity_removed_issue(
     )
 
 
+# Movement tuning
+
+HISTORY_S: float = 600.0
+"""Length (seconds) of the history used to compute the speed and the direction.
+
+Samples older than this are dropped, so an entity whose tracker went silent
+reads exactly 0 m/s at most HISTORY_S (10 minutes) after its last position
+report, provided the decay timer keeps refreshing it."""
+
+SAMPLE_INTERVAL_S: int = 60
+"""Resolution of the history: only the latest position of each interval is
+kept, so the result does not depend on how often the tracker reports and GPS
+noise averages out instead of piling up."""
+
+DIRECTION_MIN_DISTANCE_M: float = 50.0
+"""The direction is measured against the most recent sample at least this far
+from the current position (about the GPS noise level)."""
+
+DIRECTION_MIN_AGE_S: float = 30.0
+"""The direction reference sample must be at least this old."""
+
+DOT_THRESHOLD_COS: float = 0.5
+"""cos(60 deg) - minimum absolute cosine between v_move and v_zone for the
+direction to be resolved as 'towards' or 'away_from'.  Below this threshold
+(roughly perpendicular movement, e.g. orbiting) the last valid direction is
+preserved instead."""
+
+STATIONARY_WINDOW_S: float = 180.0
+"""Time span checked by the stationary rule: an entity whose recent positions
+all stay within a small radius is stationary, without waiting for the
+HISTORY_S window to clear."""
+
+STATIONARY_MIN_HISTORY_S: float = 150.0
+"""The stationary rule needs positions covering at least this many seconds."""
+
+STATIONARY_QUANTILE: float = 0.8
+"""Share of recent positions that must be inside the stationary radius.  Using
+a quantile instead of every position keeps isolated GPS outliers from defeating
+the rule.  The radius is min_speed * STATIONARY_WINDOW_S / 2, i.e. the
+displacement that an entity moving at min_speed would have around its median
+position."""
+
+STATIONARY_JUMP_FACTOR: float = 3.0
+"""A position further than this many radii from the median position of the
+stationary rule ends the stationary state at once.  GPS noise does not do that;
+an entity that drives away does, even when it reports only once a minute."""
+
+RECENT_MAX_SAMPLES: int = 120
+"""Upper bound on the raw positions kept for the stationary rule."""
+
+DECAY_INTERVAL_S: float = 120.0
+"""Interval between two decay refreshes while a silent entity still has a
+non-zero speed.  HISTORY_S / DECAY_INTERVAL_S = 5 refreshes are enough for the
+speed to reach 0."""
+
+_EARTH_RADIUS_M: float = 6_371_000.0
+
+
+# Data structures
+
+
+@dataclass
+class PositionSample:
+    """A single GPS position sample with its wall-clock timestamp."""
+
+    timestamp: datetime
+    latitude: float
+    longitude: float
+
+
+@dataclass
+class EntityMovementState:
+    """Per-entity movement state persisted across coordinator refreshes.
+
+    Not exposed directly to sensors; sensors read from ProximityData.
+    """
+
+    name: str
+    # History: the latest position of each SAMPLE_INTERVAL_S, oldest first.
+    samples: list[PositionSample] = field(default_factory=list)
+    # Raw recent positions, used by the stationary rule only.
+    recent: deque[PositionSample] = field(
+        default_factory=lambda: deque(maxlen=RECENT_MAX_SAMPLES)
+    )
+    # Number of positions ever recorded; speed is unknown until there are two.
+    samples_seen: int = 0
+    distance_to_zone: int | None = None
+    speed: float | None = None
+    direction: str | None = None
+    # Preserved when movement is perpendicular to the zone vector.
+    last_valid_direction: str | None = None
+    # Set while in the monitored zone: the entity leaving it is moving away.
+    was_in_zone: bool = False
+    # Set from the moment the entity leaves the zone until its direction can be
+    # computed from its movement, or it stops.
+    departing: bool = False
+    in_ignored_zone: bool = False
+
+
+@dataclass
+class ProximityData:
+    """ProximityCoordinatorData class."""
+
+    proximity: dict[str, str | int | float | None]
+    entities: dict[str, dict[str, str | int | float | None]]
+
+
+DEFAULT_PROXIMITY_DATA: dict[str, str | int | float | None] = {
+    ATTR_DIST_TO: DEFAULT_DIST_TO_ZONE,
+    ATTR_DIR_OF_TRAVEL: DEFAULT_DIR_OF_TRAVEL,
+    ATTR_NEAREST: DEFAULT_NEAREST,
+    ATTR_SPEED: DEFAULT_SPEED,
+}
+
+
+# Zone membership helpers (preserved from original)
+
+
 def _tracked_in_zones(state: State) -> list[str] | None:
     """Return the zone membership of a tracked entity state.
 
     Only person and device_tracker entities report zone membership; each
-    exposes it under its own platform enum. Any other domain returns None.
+    exposes it under its own platform enum.  Any other domain returns None.
     """
     if state.domain == PERSON_DOMAIN:
         return state.attributes.get(PersonEntityStateAttribute.IN_ZONES)
@@ -94,32 +222,53 @@ def _tracked_in_zones(state: State) -> list[str] | None:
     return None
 
 
-@dataclass
-class StateChangedData:
-    """StateChangedData class."""
-
-    entity_id: str
-    old_state: State | None
-    new_state: State | None
-
-
-@dataclass
-class ProximityData:
-    """ProximityCoordinatorData class."""
-
-    proximity: dict[str, str | int | None]
-    entities: dict[str, dict[str, str | int | None]]
-
-
-DEFAULT_PROXIMITY_DATA: dict[str, str | int | None] = {
-    ATTR_DIST_TO: DEFAULT_DIST_TO_ZONE,
-    ATTR_DIR_OF_TRAVEL: DEFAULT_DIR_OF_TRAVEL,
-    ATTR_NEAREST: DEFAULT_NEAREST,
-}
+# Coordinator
 
 
 class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
-    """Proximity data update coordinator."""
+    """Proximity data update coordinator.
+
+    Design
+
+    The coordinator is event-driven (update_interval=None).  Distance is
+    recomputed on every tracked-entity state-change event.  Speed and direction
+    come from a history that keeps the latest position of each minute for the
+    last HISTORY_S seconds, which makes them independent of the reporting rate
+    of the tracker and robust to GPS noise.
+
+    Speed
+        Path length between consecutive history samples divided by the time
+        elapsed since the oldest one, at most HISTORY_S.  The history also
+        keeps the last known position of an entity that was silent or
+        stationary for a long time, so that its next position shows a movement
+        right away.  The speed is None until two positions have been recorded
+        and reads 0 once the history is empty.  speed < min_speed ->
+        "stationary".
+
+    Stationary rule
+        If 80 % of the positions of the last STATIONARY_WINDOW_S seconds lie
+        within min_speed * STATIONARY_WINDOW_S / 2 metres of their median, the
+        entity is stationary and its speed is 0, without waiting for the
+        history to clear.
+
+    Direction
+        Dot product of v_move (from the most recent sample at least
+        DIRECTION_MIN_DISTANCE_M away to the current position, in a local
+        equirectangular frame) and v_zone (current position -> zone centre).
+        The reference follows the speed of the entity: a few seconds back in a
+        car, tens of seconds on foot.  Perpendicular movement (|cos a| <=
+        DOT_THRESHOLD_COS) preserves the last valid direction, which handles
+        the "orbiting" case without introducing a new state.
+
+    Decay
+        When a position arrives and the speed is > 0, a one-shot timer
+        (async_call_later) is scheduled for DECAY_INTERVAL_S seconds.  On fire
+        it refreshes, so that old samples expire, and reschedules itself while
+        the speed is still > 0.  The timer is cancelled as soon as the next
+        position arrives.  Timers only run while there is something left to
+        decay and stop once the speed is exactly 0, which happens at most
+        HISTORY_S after the last position report.
+    """
 
     config_entry: ProximityConfigEntry
 
@@ -127,10 +276,12 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         """Initialize the Proximity coordinator."""
         self.ignored_zone_ids: list[str] = config_entry.options[CONF_IGNORED_ZONES]
         self.tracked_entities: list[str] = config_entry.options[CONF_TRACKED_ENTITIES]
-        self.tolerance: int = config_entry.options[CONF_TOLERANCE]
         self.proximity_zone_id: str = config_entry.options[CONF_ZONE]
         self.unit_of_measurement: str = config_entry.options.get(
             CONF_UNIT_OF_MEASUREMENT, hass.config.units.length_unit
+        )
+        self.speed_threshold: float = float(
+            config_entry.options.get(CONF_MIN_SPEED, DEFAULT_MIN_SPEED)
         )
         self.entity_mapping: dict[str, list[str]] = defaultdict(list)
 
@@ -139,16 +290,22 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
             _LOGGER,
             config_entry=config_entry,
             name=config_entry.title,
+            # Event-driven only; decay is handled by async_call_later timers.
             update_interval=None,
         )
 
-        self.data = ProximityData(DEFAULT_PROXIMITY_DATA, {})
+        self.data = ProximityData(dict(DEFAULT_PROXIMITY_DATA), {})
 
-        self.state_change_data: StateChangedData | None = None
+        # Per-entity movement history.
+        self._movement: dict[str, EntityMovementState] = {}
+        # One pending decay timer per entity; value is the cancel callback.
+        self._decay_timers: dict[str, CALLBACK_TYPE] = {}
+
+    # Public helpers
 
     @callback
     def async_add_entity_mapping(self, tracked_entity_id: str, entity_id: str) -> None:
-        """Add an tracked entity to proximity entity mapping."""
+        """Register a tracked-entity -> proximity-sensor mapping."""
         self.entity_mapping[tracked_entity_id].append(entity_id)
 
     @callback
@@ -159,21 +316,48 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         entity_ids = self.entity_mapping[tracked_entity_id]
         entity_ids[entity_ids.index(old_entity_id)] = new_entity_id
 
+    # Event handlers
+
     async def async_check_proximity_state_change(
         self,
         event: Event[EventStateChangedData],
     ) -> None:
-        """Fetch and process state change event."""
+        """Handle a state-changed event for a tracked entity.
+
+        Sequence
+
+        1. Cancel any pending decay timer - a real GPS fix just arrived.
+        2. If the new state carries coordinates, record the position.
+        3. Refresh all sensors.
+        4. If the entity is still moving, schedule the next decay timer.
+        """
         data = event.data
-        self.state_change_data = StateChangedData(
-            data["entity_id"], data["old_state"], data["new_state"]
-        )
+        entity_id: str = data["entity_id"]
+        new_state: State | None = data["new_state"]
+
+        # A position arrived - the decay timer is no longer needed; it is
+        # rescheduled below if there is still speed to decay.
+        self._cancel_decay(entity_id)
+
+        if new_state is not None:
+            lat = new_state.attributes.get(EntityStateAttribute.LATITUDE)
+            lon = new_state.attributes.get(EntityStateAttribute.LONGITUDE)
+            if lat is not None and lon is not None:
+                self._add_position_sample(
+                    entity_id, float(lat), float(lon), new_state.last_updated
+                )
+
         await self.async_refresh()
+
+        # Schedule decay only while there is speed left to decay, so timers
+        # never pile up for stationary or unavailable entities.
+        if self._has_speed_to_decay(entity_id):
+            self._schedule_decay(entity_id)
 
     async def async_check_tracked_entity_change(
         self, event: Event[er.EventEntityRegistryUpdatedData]
     ) -> None:
-        """Fetch and process tracked entity change event."""
+        """Handle entity-registry updates for tracked entities."""
         data = event.data
         if data["action"] == "remove":
             async_create_tracked_entity_removed_issue(
@@ -181,52 +365,109 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
             )
 
         if data["action"] == "update" and "entity_id" in data["changes"]:
-            old_tracked_entity_id = data["old_entity_id"]
-            new_tracked_entity_id = data["entity_id"]
+            old_id: str = data["old_entity_id"]
+            new_id: str = data["entity_id"]
+
+            # Migrate the movement history to the renamed entity.  The pending
+            # decay timer is bound to the old entity id, so drop it; the entry
+            # is reloaded right after.
+            self._cancel_decay(old_id)
+            if old_id in self._movement:
+                self._movement[new_id] = self._movement.pop(old_id)
 
             self.hass.config_entries.async_update_entry(
                 self.config_entry,
                 options={
                     **self.config_entry.options,
                     CONF_TRACKED_ENTITIES: [
-                        tracked_entity
-                        for tracked_entity in (
-                            *self.tracked_entities,
-                            new_tracked_entity_id,
-                        )
-                        if tracked_entity != old_tracked_entity_id
+                        e for e in (*self.tracked_entities, new_id) if e != old_id
                     ],
                 },
             )
 
+    # Decay timer management
+
+    def _has_speed_to_decay(self, entity_id: str) -> bool:
+        """Return whether *entity_id* still has a non-zero speed to decay."""
+        mov = self._movement.get(entity_id)
+        return mov is not None and mov.speed is not None and mov.speed > 0
+
+    def _schedule_decay(self, entity_id: str) -> None:
+        """Schedule a decay refresh for *entity_id* after DECAY_INTERVAL_S seconds.
+
+        Any previously scheduled timer for this entity is cancelled first so
+        only one timer per entity is ever live.
+        """
+        self._cancel_decay(entity_id)
+
+        @callback
+        def _on_decay(_now: datetime) -> None:
+            # Remove from dict before creating the task so _cancel_decay called
+            # from inside _async_decay_entity (via async_check_proximity_*) is
+            # a no-op and doesn't try to cancel an already-fired timer.
+            self._decay_timers.pop(entity_id, None)
+            self.hass.async_create_task(
+                self._async_decay_entity(entity_id),
+                name=f"proximity_decay_{entity_id}",
+            )
+
+        self._decay_timers[entity_id] = async_call_later(
+            self.hass, DECAY_INTERVAL_S, _on_decay
+        )
+        _LOGGER.debug(
+            "%s: decay timer scheduled for %s (%.0f s)",
+            self.name,
+            entity_id,
+            DECAY_INTERVAL_S,
+        )
+
+    def _cancel_decay(self, entity_id: str) -> None:
+        """Cancel any pending decay timer for *entity_id*."""
+        if cancel := self._decay_timers.pop(entity_id, None):
+            cancel()
+
+    async def _async_decay_entity(self, entity_id: str) -> None:
+        """Refresh so that old samples expire, then reschedule if needed.
+
+        Called by the decay timer.  Nothing is added to the history: as the
+        samples that recorded the last movement age out of the HISTORY_S window
+        the speed falls, reaching 0 when none is left.
+        """
+        await self.async_refresh()
+
+        # Keep decaying until the speed has fully dropped to 0.
+        if self._has_speed_to_decay(entity_id):
+            self._schedule_decay(entity_id)
+
+    # Zone membership (preserved from original)
+
     def _tracked_entity_in_zone(self, zone: State, tracked_entity_state: State) -> bool:
-        """Return whether the tracked entity is currently in the proximity zone."""
+        """Return whether the tracked entity is currently in the proximity zone.
 
-        # Modern entity-based trackers and person entities always report zone
-        # membership authoritatively in the ``in_zones`` attribute (a list of zone
-        # entity IDs), so a present, empty list genuinely means "in no zone".
+        Modern entity-based trackers and person entities always report zone
+        membership authoritatively in the ``in_zones`` attribute (a list of
+        zone entity IDs), so a present, empty list genuinely means "in no zone".
 
-        # The state-based fallback below is a temporary shim for two deprecated
-        # producers whose ``in_zones`` cannot be trusted as authoritative:
+        The state-based fallback below is a temporary shim for two deprecated
+        producers whose ``in_zones`` cannot be trusted as authoritative:
 
-        # - Legacy (non-entity) device trackers omit ``in_zones`` entirely
-        # (deprecated, removed in HA Core 2027.5).
-        # - Trackers using the deprecated ``location_name`` report an empty
-        # ``in_zones`` while their state still names their location
-        # (deprecated, removed in HA Core 2027.7).
+        - Legacy (non-entity) device trackers omit ``in_zones`` entirely
+          (deprecated, removed in HA Core 2027.5).
+        - Trackers using the deprecated ``location_name`` report an empty
+          ``in_zones`` while their state still names their location
+          (deprecated, removed in HA Core 2027.7).
 
-        # For both, an empty or absent ``in_zones`` does not imply "in no zone", so we
-        # fall back to matching the tracked entity state against the zone's friendly name
-        # (what a tracked entity's state is set to for non-home zones), plus an explicit
-        # home-zone check. Once both deprecations are gone, ``in_zones`` is
-        # authoritative for every tracked entity and this method should reduce to the
-        # membership check alone; the fallback must be removed, as second-guessing an
-        # empty list would then be incorrect.
+        For both, an empty or absent ``in_zones`` does not imply "in no zone",
+        so we fall back to matching the tracked entity state against the zone's
+        friendly name, plus an explicit home-zone check.  Once both deprecations
+        are gone, ``in_zones`` is authoritative and this method should reduce to
+        the membership check alone.
+        """
         if in_zones := _tracked_in_zones(tracked_entity_state):
             return zone.entity_id in in_zones
 
         # Remove once legacy device trackers (2027.5) and location_name (2027.7)
-        # are gone, see detailed comment above
+        # are gone; see detailed comment above.
         zone_friendly_name = zone.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         return (
             zone_friendly_name is not None
@@ -236,6 +477,50 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
             and zone.entity_id == ENTITY_ID_HOME
         )
 
+    # Position sample management
+
+    def _add_position_sample(
+        self,
+        entity_id: str,
+        latitude: float,
+        longitude: float,
+        timestamp: datetime,
+    ) -> None:
+        """Record a position of *entity_id*, lazily creating its state.
+
+        *timestamp* is the time the position was reported (the state's
+        ``last_updated``), not the time it is processed, so that processing
+        delays and restored states do not distort the computed speed.
+        """
+        if entity_id not in self._movement:
+            self._movement[entity_id] = EntityMovementState(name="")
+        self._record_sample(
+            self._movement[entity_id], PositionSample(timestamp, latitude, longitude)
+        )
+
+    @staticmethod
+    def _record_sample(mov: EntityMovementState, sample: PositionSample) -> None:
+        """Add *sample* to the history, keeping one sample per interval.
+
+        A position reported in the same SAMPLE_INTERVAL_S interval as the
+        newest history sample replaces it, so the history always ends with the
+        latest known position.
+        """
+        mov.samples_seen += 1
+        mov.recent.append(sample)
+
+        interval = int(sample.timestamp.timestamp() // SAMPLE_INTERVAL_S)
+        if (
+            mov.samples
+            and int(mov.samples[-1].timestamp.timestamp() // SAMPLE_INTERVAL_S)
+            == interval
+        ):
+            mov.samples[-1] = sample
+        else:
+            mov.samples.append(sample)
+
+    # Distance
+
     def _calc_distance_to_zone(
         self,
         zone: State,
@@ -243,6 +528,13 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         latitude: float | None,
         longitude: float | None,
     ) -> int | None:
+        """Return distance from the entity to the zone edge in metres.
+
+        Returns 0 when the entity is inside the zone (using authoritative zone
+        membership where available, with a legacy fallback - see
+        _tracked_entity_in_zone).  Returns None when no coordinates are
+        available and the entity is not inside the zone.
+        """
         if self._tracked_entity_in_zone(zone, tracked_entity_state):
             _LOGGER.debug(
                 "%s: %s in zone -> distance=0",
@@ -259,185 +551,443 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
             )
             return None
 
-        distance_to_centre = distance(
+        distance_to_centre = haversine_distance(
             zone.attributes[EntityStateAttribute.LATITUDE],
             zone.attributes[EntityStateAttribute.LONGITUDE],
             latitude,
             longitude,
         )
-
-        # it is ensured, that distance can't be None,
-        # since zones must have lat/lon coordinates
+        # Zones always have lat/lon, so distance_to_centre is never None here.
         assert distance_to_centre is not None
 
         zone_radius: float = zone.attributes[ZoneEntityStateAttribute.RADIUS]
-        if zone_radius > distance_to_centre:
-            # we've arrived the zone
+        if zone_radius >= distance_to_centre:
             return 0
         return round(distance_to_centre - zone_radius)
 
-    def _calc_direction_of_travel(
-        self,
-        zone: State,
-        tracked_entity_state: State,
-        old_latitude: float | None,
-        old_longitude: float | None,
-        new_latitude: float | None,
-        new_longitude: float | None,
-    ) -> str | None:
-        if self._tracked_entity_in_zone(zone, tracked_entity_state):
-            _LOGGER.debug(
-                "%s: %s in zone -> direction_of_travel=arrived",
-                self.name,
-                tracked_entity_state.entity_id,
-            )
-            return "arrived"
+    # Speed and stationarity
 
-        if (
-            old_latitude is None
-            or old_longitude is None
-            or new_latitude is None
-            or new_longitude is None
+    @staticmethod
+    def _prune_history(mov: EntityMovementState, now: datetime) -> None:
+        """Drop the samples that fell out of the history windows.
+
+        The last known position of an entity is kept even when it is older than
+        the history, so that the next position it reports has a reference:
+        without it, an entity that starts moving after a long silence would
+        have no history to show it.
+
+        - With no recent sample at all, only the newest sample is kept.
+        - With a single recent sample that was reported after a gap of at least
+          HISTORY_S, the sample before the gap is kept as its reference.
+        - Otherwise the expired samples are dropped, so that the speed of an
+          entity that stopped reporting falls to 0 as its samples age out.
+        """
+        samples = mov.samples
+        fresh = [
+            index
+            for index, sample in enumerate(samples)
+            if (now - sample.timestamp).total_seconds() < HISTORY_S
+        ]
+        if not fresh:
+            first = max(len(samples) - 1, 0)
+        else:
+            first = fresh[0]
+            if (
+                len(fresh) < 2
+                and first > 0
+                and (
+                    samples[first].timestamp - samples[first - 1].timestamp
+                ).total_seconds()
+                >= HISTORY_S
+            ):
+                first -= 1
+        mov.samples = samples[first:]
+        while (
+            mov.recent
+            and (now - mov.recent[0].timestamp).total_seconds() > STATIONARY_WINDOW_S
         ):
-            return None
+            mov.recent.popleft()
 
-        old_distance = distance(
-            zone.attributes[EntityStateAttribute.LATITUDE],
-            zone.attributes[EntityStateAttribute.LONGITUDE],
-            old_latitude,
-            old_longitude,
+    @staticmethod
+    def _calc_speed(
+        samples: list[PositionSample], now: datetime, samples_seen: int
+    ) -> float | None:
+        """Return the average speed (m/s) over the history at time *now*.
+
+        The speed is the length of the path through the history samples divided
+        by the time elapsed since the oldest of them, at most HISTORY_S.  Time
+        without a new sample counts as time without movement, so the speed
+        keeps falling while the tracker is silent and is 0 once every sample
+        but the last known position has expired.
+
+        Returns None while fewer than two positions have ever been recorded.
+        """
+        if len(samples) < 2:
+            return 0.0 if samples_seen >= 2 else None
+
+        path = sum(
+            haversine_distance(
+                previous.latitude,
+                previous.longitude,
+                current.latitude,
+                current.longitude,
+            )
+            or 0.0
+            for previous, current in pairwise(samples)
         )
-        new_distance = distance(
-            zone.attributes[EntityStateAttribute.LATITUDE],
-            zone.attributes[EntityStateAttribute.LONGITUDE],
-            new_latitude,
-            new_longitude,
+        # The oldest sample is older than HISTORY_S when it is the position kept
+        # by _prune_history after a gap: the movement is then assumed to have
+        # happened within the history window.
+        elapsed = min((now - samples[0].timestamp).total_seconds(), HISTORY_S)
+        return path / elapsed if elapsed > 0 else 0.0
+
+    @staticmethod
+    def _is_stationary(
+        recent: deque[PositionSample], now: datetime, radius: float
+    ) -> bool:
+        """Return whether the recent positions stay within *radius* metres.
+
+        True when STATIONARY_QUANTILE of the positions reported during the last
+        STATIONARY_WINDOW_S seconds lie within *radius* of their median, at
+        least one of the two newest ones is too, the newest is not further than
+        STATIONARY_JUMP_FACTOR * *radius*, and they cover at least
+        STATIONARY_MIN_HISTORY_S seconds.
+        """
+        points = [
+            sample
+            for sample in recent
+            if (now - sample.timestamp).total_seconds() <= STATIONARY_WINDOW_S
+        ]
+        if (
+            len(points) < 2
+            or (now - points[0].timestamp).total_seconds() < STATIONARY_MIN_HISTORY_S
+        ):
+            return False
+
+        newest = points[-1]
+        offsets = [
+            ProximityDataUpdateCoordinator._to_cartesian(
+                newest.latitude, newest.longitude, point.latitude, point.longitude
+            )
+            for point in points
+        ]
+        centre_x = median(x for x, _ in offsets)
+        centre_y = median(y for _, y in offsets)
+        distances = sorted(math.hypot(x - centre_x, y - centre_y) for x, y in offsets)
+
+        # At least one of the two newest positions must be inside the area too:
+        # two positions in a row far from the others are a departure, not noise
+        # (a single outlier is), and so is a position very far from them.
+        newest_distances = [
+            math.hypot(x - centre_x, y - centre_y) for x, y in offsets[-2:]
+        ]
+        return (
+            distances[
+                min(len(distances) - 1, int(STATIONARY_QUANTILE * len(distances)))
+            ]
+            <= radius
+            and min(newest_distances) <= radius
+            and newest_distances[-1] <= STATIONARY_JUMP_FACTOR * radius
         )
 
-        # it is ensured, that distance can't be None,
-        # since zones must have lat/lon coordinates
-        assert old_distance is not None
-        assert new_distance is not None
-        distance_travelled = round(new_distance - old_distance, 1)
+    # Direction
 
-        if distance_travelled < self.tolerance * -1:
-            return "towards"
+    @staticmethod
+    def _to_cartesian(
+        ref_lat: float, ref_lon: float, lat: float, lon: float
+    ) -> tuple[float, float]:
+        """Equirectangular projection centred on (ref_lat, ref_lon) -> metres.
 
-        if distance_travelled > self.tolerance:
-            return "away_from"
+        x grows eastward, y grows northward.  Accurate enough for the
+        distances (< ~100 km) typical of proximity zones.
+        """
+        cos_ref = math.cos(math.radians(ref_lat))
+        x = math.radians(lon - ref_lon) * cos_ref * _EARTH_RADIUS_M
+        y = math.radians(lat - ref_lat) * _EARTH_RADIUS_M
+        return x, y
 
-        return "stationary"
+    def _calc_direction(
+        self,
+        name: str,
+        samples: list[PositionSample],
+        now: datetime,
+        zone_lat: float,
+        zone_lon: float,
+        last_valid: str | None,
+    ) -> str | None:
+        """Resolve direction using the dot product of v_move and v_zone.
+
+        Both vectors are expressed in a local equirectangular frame centred on
+        the newest sample so that longitude distortion is minimised.
+
+        v_move = pos[-1] - reference
+            The reference is the most recent earlier sample that is at least
+            DIRECTION_MIN_AGE_S old and DIRECTION_MIN_DISTANCE_M away from the
+            current position, so the displacement always stands out from the
+            GPS noise.  It is close in time for a fast entity and further back
+            for a slow one.
+
+        v_zone = zone_centre - pos[-1]
+            Points from the current position toward the zone centre.
+
+        Decision
+
+        cos a = (v_move . v_zone) / (|v_move| * |v_zone|)
+
+          cos a > +DOT_THRESHOLD_COS  ->  "towards"
+          cos a < -DOT_THRESHOLD_COS  ->  "away_from"
+          |cos a| <= DOT_THRESHOLD_COS  ->  perpendicular (e.g. orbiting);
+                                            return *last_valid* unchanged.
+
+        *samples* is not empty.  *last_valid* is also returned when there is no
+        reference sample yet.
+        """
+        last = samples[-1]
+        reference = next(
+            (
+                sample
+                for sample in reversed(samples[:-1])
+                if (now - sample.timestamp).total_seconds() >= DIRECTION_MIN_AGE_S
+                and (
+                    haversine_distance(
+                        sample.latitude,
+                        sample.longitude,
+                        last.latitude,
+                        last.longitude,
+                    )
+                    or 0.0
+                )
+                >= DIRECTION_MIN_DISTANCE_M
+            ),
+            None,
+        )
+        if reference is None:
+            return last_valid
+
+        # In the local frame the newest sample is the origin.
+        x_ref, y_ref = self._to_cartesian(
+            last.latitude, last.longitude, reference.latitude, reference.longitude
+        )
+        vx_move, vy_move = -x_ref, -y_ref
+        vx_zone, vy_zone = self._to_cartesian(
+            last.latitude, last.longitude, zone_lat, zone_lon
+        )
+
+        # Both magnitudes are positive: the reference is at least
+        # DIRECTION_MIN_DISTANCE_M away, and the direction is only resolved for
+        # an entity outside the zone, hence away from its centre.
+        mag_move = math.hypot(vx_move, vy_move)
+        mag_zone = math.hypot(vx_zone, vy_zone)
+
+        cos_a = (vx_move * vx_zone + vy_move * vy_zone) / (mag_move * mag_zone)
+
+        if abs(cos_a) <= DOT_THRESHOLD_COS:
+            _LOGGER.debug(
+                "%s: movement perpendicular to zone (cos a=%.2f) -> keeping '%s'",
+                name,
+                cos_a,
+                last_valid,
+            )
+            return last_valid
+
+        return "towards" if cos_a > 0 else "away_from"
+
+    # Core update
 
     @override
     async def _async_update_data(self) -> ProximityData:
-        """Calculate Proximity data."""
+        """Recalculate proximity data for every tracked entity.
+
+        Called on every state-change event and on every decay-timer tick.
+
+        Correctness properties
+
+        * entities_data is built from scratch on every run - no partial
+          mutation of self.data, so self.data stays fully consistent after
+          each successful update even if an exception is raised midway.
+        * Distance uses _tracked_entity_in_zone (authoritative in_zones
+          attribute with legacy fallback) then raw GPS coordinates.
+        * Speed and direction use a one-sample-per-minute history, not a
+          snapshot of two consecutive states, so they are stable against
+          GPS noise and independent of the tracker's reporting rate.
+        """
         if (zone_state := self.hass.states.get(self.proximity_zone_id)) is None:
             _LOGGER.debug(
                 "%s: zone %s does not exist -> reset",
                 self.name,
                 self.proximity_zone_id,
             )
-            return ProximityData(DEFAULT_PROXIMITY_DATA, {})
+            return ProximityData(dict(DEFAULT_PROXIMITY_DATA), {})
 
-        entities_data = self.data.entities
+        zone_lat: float = zone_state.attributes[EntityStateAttribute.LATITUDE]
+        zone_lon: float = zone_state.attributes[EntityStateAttribute.LONGITUDE]
+        now = dt_util.utcnow()
 
-        # calculate distance for all tracked entities
+        # Build fresh - never mutate self.data in place.
+        entities_data: dict[str, dict[str, str | int | float | None]] = {}
+
         for entity_id in self.tracked_entities:
-            if (tracked_entity_state := self.hass.states.get(entity_id)) is None:
-                if entities_data.pop(entity_id, None) is not None:
-                    _LOGGER.debug(
-                        "%s: %s does not exist -> remove", self.name, entity_id
-                    )
+            tracked_state = self.hass.states.get(entity_id)
+            if tracked_state is None:
+                self._movement.pop(entity_id, None)
+                self._cancel_decay(entity_id)
+                _LOGGER.debug("%s: %s does not exist -> skipped", self.name, entity_id)
                 continue
 
-            if entity_id not in entities_data:
+            # Lazily initialise movement state and seed with current position.
+            if entity_id not in self._movement:
                 _LOGGER.debug("%s: %s is new -> add", self.name, entity_id)
-                entities_data[entity_id] = {
-                    ATTR_DIST_TO: None,
-                    ATTR_DIR_OF_TRAVEL: None,
-                    ATTR_NAME: tracked_entity_state.name,
-                    ATTR_IN_IGNORED_ZONE: False,
-                }
-            entities_data[entity_id][ATTR_IN_IGNORED_ZONE] = (
-                f"{ZONE_DOMAIN}.{tracked_entity_state.state.lower()}"
-                in self.ignored_zone_ids
-            )
-            entities_data[entity_id][ATTR_DIST_TO] = self._calc_distance_to_zone(
+                self._movement[entity_id] = EntityMovementState(name=tracked_state.name)
+                lat = tracked_state.attributes.get(EntityStateAttribute.LATITUDE)
+                lon = tracked_state.attributes.get(EntityStateAttribute.LONGITUDE)
+                if lat is not None and lon is not None:
+                    self._record_sample(
+                        self._movement[entity_id],
+                        PositionSample(
+                            timestamp=tracked_state.last_updated,
+                            latitude=float(lat),
+                            longitude=float(lon),
+                        ),
+                    )
+
+            mov = self._movement[entity_id]
+            mov.name = tracked_state.name
+
+            # Distance
+            lat = tracked_state.attributes.get(EntityStateAttribute.LATITUDE)
+            lon = tracked_state.attributes.get(EntityStateAttribute.LONGITUDE)
+            dist = self._calc_distance_to_zone(
                 zone_state,
-                tracked_entity_state,
-                tracked_entity_state.attributes.get(EntityStateAttribute.LATITUDE),
-                tracked_entity_state.attributes.get(EntityStateAttribute.LONGITUDE),
+                tracked_state,
+                float(lat) if lat is not None else None,
+                float(lon) if lon is not None else None,
             )
-            if entities_data[entity_id][ATTR_DIST_TO] is None:
-                _LOGGER.debug(
-                    "%s: %s has unknown distance got -> direction_of_travel=None",
-                    self.name,
-                    entity_id,
-                )
-                entities_data[entity_id][ATTR_DIR_OF_TRAVEL] = None
+            mov.distance_to_zone = dist
 
-        # calculate direction of travel only for last updated tracked entity
-        if (state_change_data := self.state_change_data) is not None and (
-            new_state := state_change_data.new_state
-        ) is not None:
-            _LOGGER.debug(
-                "%s: calculate direction of travel for %s",
-                self.name,
-                state_change_data.entity_id,
+            # Speed
+            self._prune_history(mov, now)
+            mov.speed = self._calc_speed(mov.samples, now, mov.samples_seen)
+            in_small_area = mov.speed is not None and self._is_stationary(
+                mov.recent, now, self.speed_threshold * STATIONARY_WINDOW_S / 2
             )
+            if in_small_area:
+                mov.speed = 0.0
 
-            if (old_state := state_change_data.old_state) is not None:
-                old_lat = old_state.attributes.get(EntityStateAttribute.LATITUDE)
-                old_lon = old_state.attributes.get(EntityStateAttribute.LONGITUDE)
+            # Direction
+            if dist == 0:
+                direction: str | None = "arrived"
+                # Arriving is not a movement: forget the previous direction so
+                # it cannot resurface when the entity leaves the zone again.
+                mov.last_valid_direction = None
+                mov.was_in_zone = True
+                mov.departing = False
+            elif dist is None or mov.speed is None:
+                direction = None
             else:
-                old_lat = None
-                old_lon = None
+                if mov.speed < self.speed_threshold:
+                    direction = "stationary"
+                else:
+                    direction = self._calc_direction(
+                        mov.name,
+                        mov.samples,
+                        now,
+                        zone_lat,
+                        zone_lon,
+                        mov.last_valid_direction,
+                    )
+                    if direction not in (None, "stationary"):
+                        mov.last_valid_direction = direction
 
-            entities_data[state_change_data.entity_id][ATTR_DIR_OF_TRAVEL] = (
-                self._calc_direction_of_travel(
-                    zone_state,
-                    new_state,
-                    old_lat,
-                    old_lon,
-                    new_state.attributes.get(EntityStateAttribute.LATITUDE),
-                    new_state.attributes.get(EntityStateAttribute.LONGITUDE),
-                )
+                # An entity that leaves the zone is moving away from it.  Its
+                # speed is still averaged with the time it spent in the zone
+                # and its recent positions are still mostly there, so the
+                # movement alone would not show it yet.
+                if mov.was_in_zone and not in_small_area:
+                    mov.departing = True
+                    mov.was_in_zone = False
+                # The speed is 0 when the entity stopped (see above) or when the
+                # history is empty: the departure is over.
+                if mov.departing and mov.speed == 0.0:
+                    mov.departing = False
+                if mov.departing:
+                    if direction in ("towards", "away_from"):
+                        mov.departing = False
+                    else:
+                        direction = "away_from"
+                elif direction in ("towards", "away_from"):
+                    mov.was_in_zone = False
+
+            mov.direction = direction
+
+            # Ignored-zone flag
+            mov.in_ignored_zone = (
+                f"{ZONE_DOMAIN}.{tracked_state.state.lower()}" in self.ignored_zone_ids
             )
 
-        # takeover data for legacy proximity entity
-        proximity_data: dict[str, str | int | None] = {
-            ATTR_DIST_TO: DEFAULT_DIST_TO_ZONE,
-            ATTR_DIR_OF_TRAVEL: DEFAULT_DIR_OF_TRAVEL,
-            ATTR_NEAREST: DEFAULT_NEAREST,
-        }
+            entities_data[entity_id] = {
+                ATTR_NAME: mov.name,
+                ATTR_DIST_TO: mov.distance_to_zone,
+                ATTR_DIR_OF_TRAVEL: mov.direction,
+                ATTR_SPEED: round(mov.speed, 2) if mov.speed is not None else None,
+                ATTR_IN_IGNORED_ZONE: mov.in_ignored_zone,
+            }
+
+            _LOGGER.debug(
+                "%s: %-40s  dist=%-8s  speed=%s m/s  dir=%s",
+                self.name,
+                entity_id,
+                mov.distance_to_zone,
+                mov.speed,
+                mov.direction,
+            )
+
+        # Legacy proximity sensor (nearest non-ignored entity)
+        proximity_data: dict[str, str | int | float | None] = dict(
+            DEFAULT_PROXIMITY_DATA
+        )
+
         for entity_data in entities_data.values():
-            if (distance_to := entity_data[ATTR_DIST_TO]) is None or entity_data[
-                ATTR_IN_IGNORED_ZONE
-            ]:
+            if entity_data[ATTR_IN_IGNORED_ZONE] or entity_data[ATTR_DIST_TO] is None:
                 continue
 
-            if isinstance((nearest_distance_to := proximity_data[ATTR_DIST_TO]), str):
+            current_dist = cast(int, entity_data[ATTR_DIST_TO])
+
+            if isinstance(proximity_data[ATTR_DIST_TO], str):
+                # First eligible entity (sentinel is a str "not set").
                 _LOGGER.debug("set first entity_data: %s", entity_data)
                 proximity_data = {
-                    ATTR_DIST_TO: distance_to,
+                    ATTR_DIST_TO: current_dist,
                     ATTR_DIR_OF_TRAVEL: entity_data[ATTR_DIR_OF_TRAVEL],
                     ATTR_NEAREST: str(entity_data[ATTR_NAME]),
+                    ATTR_SPEED: entity_data[ATTR_SPEED],
                 }
                 continue
 
-            if cast(int, nearest_distance_to) > int(distance_to):
+            nearest_dist = cast(int, proximity_data[ATTR_DIST_TO])
+
+            if nearest_dist > current_dist:
                 _LOGGER.debug("set closer entity_data: %s", entity_data)
                 proximity_data = {
-                    ATTR_DIST_TO: distance_to,
+                    ATTR_DIST_TO: current_dist,
                     ATTR_DIR_OF_TRAVEL: entity_data[ATTR_DIR_OF_TRAVEL],
                     ATTR_NEAREST: str(entity_data[ATTR_NAME]),
+                    ATTR_SPEED: entity_data[ATTR_SPEED],
                 }
-                continue
-
-            if cast(int, nearest_distance_to) == int(distance_to):
+            elif nearest_dist == current_dist:
                 _LOGGER.debug("set equally close entity_data: %s", entity_data)
                 proximity_data[ATTR_NEAREST] = (
                     f"{proximity_data[ATTR_NEAREST]}, {entity_data[ATTR_NAME]!s}"
                 )
 
         return ProximityData(proximity_data, entities_data)
+
+    # Lifecycle
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Cancel all pending decay timers before shutting down."""
+        for entity_id in list(self._decay_timers):
+            self._cancel_decay(entity_id)
+        await super().async_shutdown()
+
+    # Issue reporting
