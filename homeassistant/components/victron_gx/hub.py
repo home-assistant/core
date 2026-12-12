@@ -79,6 +79,7 @@ class Hub:
             installation_id=config.get(CONF_INSTALLATION_ID) or None,
             operation_mode=OperationMode.FULL,
             update_frequency_seconds=UPDATE_FREQUENCY_AUTO,
+            checkpoint_path=hass.config.path(DOMAIN, f"{entry.entry_id}.json"),
         )
         self._hub.on_new_metric = self._on_new_metric
         self._hub.on_firmware_update = self._on_firmware_update

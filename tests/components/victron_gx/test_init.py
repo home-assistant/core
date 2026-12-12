@@ -20,6 +20,7 @@ from homeassistant.components.victron_gx import async_remove_config_entry_device
 from homeassistant.components.victron_gx.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    CONF_HOST,
     EVENT_HOMEASSISTANT_STOP,
     STATE_OFF,
     STATE_ON,
@@ -202,6 +203,29 @@ async def test_load_unload_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_checkpoint_path_per_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_victron_hub_library: MagicMock,
+) -> None:
+    """Each entry has its own checkpoint and reuses it on reload."""
+    second_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="second-gx", data={CONF_HOST: "gx-2.local"}
+    )
+    for entry in (mock_config_entry, second_entry):
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+
+    first_path = hass.config.path(DOMAIN, f"{mock_config_entry.entry_id}.json")
+    second_path = hass.config.path(DOMAIN, f"{second_entry.entry_id}.json")
+    assert [
+        call.kwargs["checkpoint_path"]
+        for call in mock_victron_hub_library.call_args_list
+    ] == [first_path, second_path, first_path]
 
 
 async def test_discovery_during_disconnect_does_not_survive_reload(
