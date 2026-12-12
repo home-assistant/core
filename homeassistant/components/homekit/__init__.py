@@ -21,10 +21,6 @@ from pyhap.service import Service
 from zeroconf.asyncio import AsyncZeroconf
 
 from homeassistant.components import device_automation, network, zeroconf
-from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
-from homeassistant.components.device_automation.trigger import (  # pylint: disable=home-assistant-component-root-import
-    async_validate_trigger_config,
-)
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
@@ -144,10 +140,12 @@ from .util import (
     async_import_new_bridges_from_yaml,
     async_port_is_available,
     async_show_setup_message,
+    async_supported_triggers,
     get_persist_fullpath_for_entry_id,
     remove_state_files_for_entry_id,
     validate_entity_config,
 )
+from .websocket_api import async_setup_websocket_api
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -227,6 +225,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         manager.async_shutdown()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown)
+    async_setup_websocket_api(hass)
     if DOMAIN not in config:
         return True
 
@@ -1230,6 +1229,9 @@ class HomeKit:
             else:
                 # A main or composite device is a valid HomeKit accessory
                 valid_device_ids.append(device_id)
+        # No devices would mean the triggers of every device
+        if not valid_device_ids:
+            return
         for device_id, device_triggers in (
             await device_automation.async_get_device_automations(
                 self.hass,
@@ -1239,33 +1241,9 @@ class HomeKit:
         ).items():
             device = dev_reg.async_get(device_id, include_child_devices=False)
             assert device is not None
-            valid_device_triggers: list[dict[str, Any]] = []
-            for trigger in device_triggers:
-                try:
-                    validated_trigger = await async_validate_trigger_config(
-                        self.hass, trigger
-                    )
-                except (probatio.Invalid, InvalidDeviceAutomationConfig) as ex:
-                    _LOGGER.debug(
-                        (
-                            "%s: cannot add unsupported trigger %s because it requires"
-                            " additional inputs which are not supported by HomeKit: %s"
-                        ),
-                        self._name,
-                        trigger,
-                        ex,
-                    )
-                    continue
-                except Exception:
-                    # A bug in the validator of an integration
-                    _LOGGER.exception(
-                        "%s: Unexpected error validating trigger %s",
-                        self._name,
-                        trigger,
-                    )
-                    continue
-                valid_device_triggers.append(validated_trigger)
-            await self.add_bridge_triggers_accessory(device, valid_device_triggers)
+            await self.add_bridge_triggers_accessory(
+                device, await async_supported_triggers(self.hass, device_triggers)
+            )
 
     async def _async_create_accessories(self) -> bool:
         """Create the accessories."""

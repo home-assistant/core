@@ -908,8 +908,8 @@ async def test_homekit_device_trigger_validator_unexpected_error(
         if record.exc_info
     ] == [
         (
-            "homeassistant.components.homekit",
-            f"{BRIDGE_NAME}: Unexpected error validating trigger {triggers[0]}",
+            "homeassistant.components.homekit.util",
+            f"Unexpected error validating trigger {triggers[0]}",
             KeyError,
         )
     ]
@@ -989,6 +989,54 @@ async def test_homekit_start_with_a_child_device(
         " accessory" in caplog.text
     )
     assert "missing from the device registry" not in caplog.text
+    await homekit.async_stop()
+
+
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_homekit_start_without_a_valid_device(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test HomeKit adds no buttons and doorbells when no listed device can be added.
+
+    Asking for the triggers of no device returns the triggers of every device.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
+    )
+    assert await async_setup_component(hass, "homeassistant", {})
+    await hass.async_block_till_done()
+
+    device_config_entry = MockConfigEntry(domain="test", data={})
+    device_config_entry.add_to_hass(hass)
+    parent = device_registry.async_get_or_create(
+        config_entry_id=device_config_entry.entry_id,
+        identifiers={("test", "parent")},
+    )
+    child = device_registry.async_get_or_create_child(
+        config_entry_id=device_config_entry.entry_id,
+        identifiers={("test", "child")},
+        parent_device_id=parent.id,
+    )
+
+    await async_init_entry(hass, entry)
+    homekit = _mock_homekit(
+        hass, entry, HOMEKIT_MODE_BRIDGE, devices=["missing", child.id]
+    )
+    homekit.driver = hk_driver
+    homekit.aid_storage = MagicMock()
+
+    with (
+        patch(f"{PATH_HOMEKIT}.get_accessory", side_effect=Exception),
+        patch(f"{PATH_HOMEKIT}.async_show_setup_message"),
+        patch.object(homekit, "add_bridge_triggers_accessory") as add_triggers,
+    ):
+        await homekit.async_start()
+        await hass.async_block_till_done()
+
+    assert homekit.status == STATUS_RUNNING
+    add_triggers.assert_not_called()
     await homekit.async_stop()
 
 

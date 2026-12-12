@@ -1,0 +1,516 @@
+# serializer version: 1
+# name: test_catalog_counts_domains
+  dict({
+    'areas': dict({
+      'kitchen': 1,
+    }),
+    'domains': list([
+      dict({
+        'count': 2,
+        'default': True,
+        'id': 'light',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 1,
+        'default': True,
+        'id': 'switch',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'input_boolean',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'remote',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'cover',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'climate',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'fan',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'humidifier',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'water_heater',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 1,
+        'default': True,
+        'id': 'media_player',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'vacuum',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'lawn_mower',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': True,
+        'id': 'valve',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'binary_sensor',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 2,
+        'default': False,
+        'id': 'sensor',
+        'unsupported': 2,
+        'unsupported_entities': list([
+          'sensor.unsupported',
+          'sensor.power',
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'person',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'device_tracker',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'alarm_control_panel',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'scene',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'script',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'automation',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'button',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'input_button',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'select',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+      dict({
+        'count': 0,
+        'default': False,
+        'id': 'input_select',
+        'unsupported': 0,
+        'unsupported_entities': list([
+        ]),
+      }),
+    ]),
+    'floors': dict({
+      'ground_floor': 1,
+    }),
+    'labels': dict({
+      'outside': 1,
+    }),
+  })
+# ---
+# name: test_legacy_bridges_migrate_unchanged[entities]
+  dict({
+    'light.kitchen': dict({
+      'entry_id': '<entry First>',
+      'entry_ids': list([
+        '<entry First>',
+        '<entry Second>',
+      ]),
+      'kind': 'bridge',
+      'show_as': None,
+    }),
+    'media_player.tv': dict({
+      'entry_id': '<entry Second>',
+      'entry_ids': list([
+        '<entry Second>',
+      ]),
+      'kind': 'bridge',
+      'show_as': None,
+    }),
+  })
+# ---
+# name: test_legacy_bridges_migrate_unchanged[overview]
+  dict({
+    'accessories': list([
+    ]),
+    'bridges': list([
+      dict({
+        'advertise_ip': list([
+        ]),
+        'capacity': 149,
+        'devices': list([
+        ]),
+        'disabled': False,
+        'entity_count': 1,
+        'entry_id': '<entry First>',
+        'ip_address': None,
+        'main': True,
+        'name': 'First',
+        'no_longer_matching': list([
+        ]),
+        'not_added': list([
+        ]),
+        'paired': False,
+        'pairing_qr_url': '<pairing_qr_url>',
+        'port': 21063,
+        'rules': dict({
+          'always': list([
+          ]),
+          'always_globs': list([
+          ]),
+          'domains': list([
+            'light',
+          ]),
+          'never': list([
+            'light.porch',
+          ]),
+          'never_globs': list([
+          ]),
+          'where': None,
+        }),
+        'setup_code': '<setup_code>',
+        'status': 'running',
+        'title': 'First',
+        'waiting': list([
+        ]),
+      }),
+      dict({
+        'advertise_ip': list([
+        ]),
+        'capacity': 149,
+        'devices': list([
+        ]),
+        'disabled': False,
+        'entity_count': 2,
+        'entry_id': '<entry Second>',
+        'ip_address': None,
+        'main': False,
+        'name': 'Second',
+        'no_longer_matching': list([
+        ]),
+        'not_added': list([
+        ]),
+        'paired': False,
+        'pairing_qr_url': '<pairing_qr_url>',
+        'port': 21070,
+        'rules': dict({
+          'always': list([
+            'light.kitchen',
+            'media_player.tv',
+          ]),
+          'always_globs': list([
+          ]),
+          'domains': list([
+          ]),
+          'never': list([
+          ]),
+          'never_globs': list([
+          ]),
+          'where': None,
+        }),
+        'setup_code': '<setup_code>',
+        'status': 'running',
+        'title': 'Second',
+        'waiting': list([
+        ]),
+      }),
+    ]),
+    'enabled': True,
+    'management': 'manual',
+    'rules': dict({
+      'always': list([
+      ]),
+      'always_globs': list([
+      ]),
+      'domains': list([
+        'light',
+      ]),
+      'never': list([
+        'light.porch',
+      ]),
+      'never_globs': list([
+      ]),
+      'where': None,
+    }),
+    'suggestions': list([
+      dict({
+        'entity_id': 'media_player.tv',
+        'reason': 'on_bridge',
+      }),
+    ]),
+    'waiting': list([
+    ]),
+  })
+# ---
+# name: test_onboarding_empty[entities]
+  dict({
+  })
+# ---
+# name: test_onboarding_empty[overview]
+  dict({
+    'accessories': list([
+    ]),
+    'bridges': list([
+      dict({
+        'advertise_ip': list([
+        ]),
+        'capacity': 149,
+        'devices': list([
+        ]),
+        'disabled': False,
+        'entity_count': 0,
+        'entry_id': '<entry Home Assistant>',
+        'ip_address': None,
+        'main': True,
+        'name': 'Home Assistant',
+        'no_longer_matching': list([
+        ]),
+        'not_added': list([
+        ]),
+        'paired': False,
+        'pairing_qr_url': '<pairing_qr_url>',
+        'port': 21064,
+        'rules': None,
+        'setup_code': '<setup_code>',
+        'status': 'running',
+        'title': 'Home Assistant',
+        'waiting': list([
+        ]),
+      }),
+    ]),
+    'enabled': True,
+    'management': 'auto',
+    'rules': dict({
+      'always': list([
+      ]),
+      'always_globs': list([
+      ]),
+      'domains': list([
+      ]),
+      'never': list([
+      ]),
+      'never_globs': list([
+      ]),
+      'where': None,
+    }),
+    'suggestions': list([
+      dict({
+        'entity_id': 'media_player.tv',
+        'reason': 'not_shared',
+      }),
+    ]),
+    'waiting': list([
+    ]),
+  })
+# ---
+# name: test_onboarding_recommended[entities]
+  dict({
+    'light.kitchen': dict({
+      'entry_id': '<entry Home Assistant>',
+      'entry_ids': list([
+        '<entry Home Assistant>',
+      ]),
+      'kind': 'bridge',
+      'show_as': None,
+    }),
+    'light.porch': dict({
+      'entry_id': '<entry Home Assistant>',
+      'entry_ids': list([
+        '<entry Home Assistant>',
+      ]),
+      'kind': 'bridge',
+      'show_as': None,
+    }),
+    'media_player.tv': dict({
+      'entry_id': '<entry media_player.tv>',
+      'entry_ids': list([
+        '<entry media_player.tv>',
+      ]),
+      'kind': 'accessory',
+      'show_as': None,
+    }),
+    'switch.fountain': dict({
+      'entry_id': '<entry Home Assistant>',
+      'entry_ids': list([
+        '<entry Home Assistant>',
+      ]),
+      'kind': 'bridge',
+      'show_as': None,
+    }),
+  })
+# ---
+# name: test_onboarding_recommended[overview]
+  dict({
+    'accessories': list([
+      dict({
+        'advertise_ip': list([
+        ]),
+        'disabled': False,
+        'entity_id': 'media_player.tv',
+        'entry_id': '<entry media_player.tv>',
+        'ip_address': None,
+        'name': 'media player tv',
+        'paired': False,
+        'pairing_qr_url': '<pairing_qr_url>',
+        'port': 21065,
+        'setup_code': '<setup_code>',
+        'status': 'running',
+        'title': 'media_player.tv',
+      }),
+    ]),
+    'bridges': list([
+      dict({
+        'advertise_ip': list([
+        ]),
+        'capacity': 149,
+        'devices': list([
+        ]),
+        'disabled': False,
+        'entity_count': 3,
+        'entry_id': '<entry Home Assistant>',
+        'ip_address': None,
+        'main': True,
+        'name': 'Home Assistant',
+        'no_longer_matching': list([
+        ]),
+        'not_added': list([
+        ]),
+        'paired': False,
+        'pairing_qr_url': '<pairing_qr_url>',
+        'port': 21064,
+        'rules': None,
+        'setup_code': '<setup_code>',
+        'status': 'running',
+        'title': 'Home Assistant',
+        'waiting': list([
+        ]),
+      }),
+    ]),
+    'enabled': True,
+    'management': 'auto',
+    'rules': dict({
+      'always': list([
+      ]),
+      'always_globs': list([
+      ]),
+      'domains': None,
+      'never': list([
+      ]),
+      'never_globs': list([
+      ]),
+      'where': None,
+    }),
+    'suggestions': list([
+    ]),
+    'waiting': list([
+    ]),
+  })
+# ---

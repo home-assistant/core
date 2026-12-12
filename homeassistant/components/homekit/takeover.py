@@ -19,11 +19,17 @@ from .const import (
     BRIDGE_NAME,
     CONF_RULES,
     DOMAIN,
+    ERR_PREVIEW_OUTDATED,
     FIRST_BRIDGE_NAME,
     MANAGEMENT_AUTO,
     TYPE_THERMOSTAT,
 )
-from .models import entry_config, entry_is_accessory, running_entry_data
+from .models import (
+    ChangeNotApplied,
+    entry_config,
+    entry_is_accessory,
+    running_entry_data,
+)
 from .repairs import async_rename_new_bridge_issue
 from .rules import Preview, Rules, async_merge_exceptions
 from .util import with_yaml_identity
@@ -52,11 +58,14 @@ def async_preview_take_over(manager: AppleHomeManager) -> Preview:
     )
 
 
-async def async_take_over(manager: AppleHomeManager) -> None:
+async def async_take_over(
+    manager: AppleHomeManager, preview_token: str | None = None
+) -> None:
     """Let Home Assistant manage the bridges, merging what fits.
 
     Runs under the manager's lock, so nothing else changes the bridges
-    meanwhile.
+    meanwhile. Raises ChangeNotApplied when the plan is no longer the preview
+    the user confirmed.
     """
     hass = manager.hass
     data = manager.data
@@ -75,6 +84,12 @@ async def async_take_over(manager: AppleHomeManager) -> None:
             break
         await async_keep_climate_types(manager, moves)
         copied.update(moves)
+    # What changed while it waited can make the plan differ from what the
+    # user confirmed, like a bridge more to remove
+    if preview_token is not None and preview_token != (
+        manager.management_preview_token(async_preview_take_over(manager))
+    ):
+        raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
     for entry_id in plan.removed_bridges:
         manager.async_drop_bridge(entry_id)
     for entry_id, entities in plan.entities.items():

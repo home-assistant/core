@@ -470,6 +470,36 @@ async def test_rules_from_legacy_config_over_the_limit(hass: HomeAssistant) -> N
 
 
 @pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_unloaded_keep_their_slots(
+    hass: HomeAssistant,
+) -> None:
+    """Test entities not loaded yet keep their place, and loaded ones over the limit wait."""
+    config = {"filter": {"include_domains": ["light", "lock"]}}
+
+    with patch("homeassistant.components.homekit.rules.MAX_DEVICES", 3):
+        _, shared = async_rules_from_legacy_config(hass, config, ["lock.front_door"])
+
+    assert shared == ["lock.front_door", "light.kitchen"]
+
+
+async def test_merge_keeps_a_bridged_entity_that_is_also_an_accessory(
+    hass: HomeAssistant,
+) -> None:
+    """Test an entity a bridge shares stays shared, though it has an accessory too."""
+    hass.states.async_set("switch.fountain", "off")
+
+    exceptions = async_merge_exceptions(
+        hass,
+        Rules(domains=frozenset({"light"})),
+        [],
+        {"other": ["switch.fountain"]},
+        {"switch.fountain"},
+    )
+
+    assert exceptions == ["switch.fountain"]
+
+
+@pytest.mark.usefixtures("legacy_states")
 async def test_rules_from_legacy_config_leaves_room_for_devices(
     hass: HomeAssistant,
 ) -> None:

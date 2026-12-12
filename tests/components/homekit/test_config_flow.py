@@ -10,6 +10,7 @@ from homeassistant import config_entries
 from homeassistant.components.homekit.const import (
     CONF_FILTER,
     CONF_UNIQUE_LINKED_SENSORS,
+    DEFAULT_PORT,
     DOMAIN,
     FIRST_BRIDGE_NAME,
 )
@@ -18,7 +19,10 @@ from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_IMPORT, ConfigFlo
 from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ENTITY_ID, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entityfilter import CONF_INCLUDE_DOMAINS
+
+from .util import mock_device_triggers
 
 
 async def test_user_adds_bridge(hass: HomeAssistant) -> None:
@@ -1225,3 +1229,118 @@ async def test_options_flow_climate_step_with_whole_domain_included(
         "entity_config": {"climate.new": {"type": "heater_cooler"}},
     }
     await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def test_import_next_to_an_entry_without_data(hass: HomeAssistant) -> None:
+    """Test importing next to an entry from before, disabled since, with no data.
+
+    Its name and port are the defaults.
+    """
+    MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_IMPORT,
+        data={},
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data={CONF_NAME: "Other", CONF_PORT: DEFAULT_PORT},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "port_name_in_use"
+
+
+async def test_options_flow_offers_devices_the_bridge_adds(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test the options flow offers the buttons and doorbells the page does.
+
+    A device without a trigger HomeKit supports, and a child device, are left
+    out, as the bridge skips them.
+    """
+    device_entry = MockConfigEntry(domain="test")
+    device_entry.add_to_hass(hass)
+    hass.config.components.add("test")
+    doorbell, dial = (
+        device_registry.async_get_or_create(
+            config_entry_id=device_entry.entry_id,
+            identifiers={("test", name)},
+            name=name,
+        )
+        for name in ("doorbell", "dial")
+    )
+    chime = device_registry.async_get_or_create_child(
+        config_entry_id=device_entry.entry_id,
+        identifiers={("test", "chime")},
+        parent_device_id=doorbell.id,
+    )
+    mock_device_triggers(
+        hass,
+        {
+            doorbell.id: [{"event_type": "ring"}],
+            dial.id: [{}],
+            chime.id: [{"event_type": "ring"}],
+        },
+    )
+    config_entry = _mock_config_entry_with_options_populated()
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("light.kitchen", "on")
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"domains": ["light"], "include_exclude_mode": "exclude"},
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"entities": []}
+    )
+
+    assert result["step_id"] == "bridged_device_triggers"
+    assert result["data_schema"].schema["devices"].options == {doorbell.id: "doorbell"}
+
+
+async def test_options_flow_keeps_a_chosen_device_without_triggers(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test a button whose triggers are not there now stays chosen.
+
+    Saving another change keeps it, so its button comes back with them.
+    """
+    device_entry = MockConfigEntry(domain="test")
+    device_entry.add_to_hass(hass)
+    hass.config.components.add("test")
+    dial = device_registry.async_get_or_create(
+        config_entry_id=device_entry.entry_id,
+        identifiers={("test", "dial")},
+        name="dial",
+    )
+    # The bridge skips a child device, so it is not offered again
+    chime = device_registry.async_get_or_create_child(
+        config_entry_id=device_entry.entry_id,
+        identifiers={("test", "chime")},
+        parent_device_id=dial.id,
+    )
+    mock_device_triggers(hass, {dial.id: [{}]})
+    config_entry = _mock_config_entry_with_options_populated()
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, options={**config_entry.options, "devices": [dial.id, chime.id]}
+    )
+    hass.states.async_set("light.kitchen", "on")
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"domains": ["light"], "include_exclude_mode": "exclude"},
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"entities": []}
+    )
+
+    assert result["step_id"] == "bridged_device_triggers"
+    assert result["data_schema"].schema["devices"].options == {dial.id: "dial"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"devices": [dial.id]}
+    )
+    assert config_entry.options["devices"] == [dial.id]

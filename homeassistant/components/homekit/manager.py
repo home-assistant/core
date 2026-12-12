@@ -73,6 +73,9 @@ from .const import (
     CONF_UNIQUE_LINKED_SENSORS,
     CONF_VIDEO_CODEC,
     DOMAIN,
+    ERR_OPTION_CONFLICT,
+    ERR_PAUSED,
+    ERR_PREVIEW_OUTDATED,
     EXTRA_BRIDGE_NAMES,
     FIRST_BRIDGE_NAME,
     MANAGEMENT_AUTO,
@@ -86,6 +89,7 @@ from .const import (
 )
 from .iidmanager import AccessoryIIDStorage
 from .models import (
+    ChangeNotApplied,
     EntryNotCreated,
     HomeKitConfigEntry,
     entry_config,
@@ -497,6 +501,11 @@ class AppleHomeManager:
     async def async_save(self) -> None:
         """Save Apple Home's data now."""
         await self._store.async_save()
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Return the lock that keeps changes to the bridges apart."""
+        return self._lock
 
     @callback
     def _async_track(self, entry_id: str, target: Coroutine[Any, Any, None]) -> None:
@@ -1030,14 +1039,16 @@ class AppleHomeManager:
                 data.rules = self.bridge_rules(main.entry_id)
 
     @callback
-    def _async_manage_manually(self) -> None:
+    def _async_manage_manually(self, keep: Collection[str] = ()) -> None:
         """Let the user manage the bridges, moving nothing.
 
         The main bridge takes Apple Home's rules; the others keep what they
-        have, without taking more.
+        have, without taking more, except the ones to keep the rules of.
         """
         data = self.data
         for entry_id, entities in data.bridges.items():
+            if entry_id in keep:
+                continue
             # Legacy bridges get their rules when they are converted
             if (
                 entry := self.hass.config_entries.async_get_entry(entry_id)
@@ -1457,13 +1468,42 @@ class AppleHomeManager:
     ) -> HomeKitConfigEntry:
         """Create an entry through the config flow, raising when it is not."""
         if self.paused:
-            raise EntryNotCreated("paused")
+            raise EntryNotCreated(ERR_PAUSED)
         result = await self.hass.config_entries.flow.async_init(
             DOMAIN, context={"source": source}, data=data
         )
         if result["type"] is not FlowResultType.CREATE_ENTRY:
             raise EntryNotCreated(result.get("reason") or "not_created")
         entry: HomeKitConfigEntry = result["result"]
+        return entry
+
+    async def async_add_bridge_for_user(
+        self, name: str | None, rules: Rules
+    ) -> HomeKitConfigEntry:
+        """Add a bridge the user asked for, so the user manages the bridges.
+
+        The first bridge is like setting up Apple Home again: its rules become
+        Apple Home's, and Home Assistant keeps managing the bridges. Raises
+        EntryNotCreated when it is not added, and then the bridges are managed
+        as before.
+        """
+        data = self.data
+        # Under the lock, so the empty bridge is not removed as unused before
+        # the user manages the bridges
+        async with self._lock:
+            switched = data.management == MANAGEMENT_AUTO and bool(data.bridges)
+            entry = await self.async_create_bridge_entry(name, rules)
+            if switched:
+                self._async_manage_manually(keep=[entry.entry_id])
+                self._store.async_schedule_save()
+        if switched:
+            # The bridge is there, so a retry must not add another one; the
+            # next reconcile catches up
+            try:
+                await self.async_reconcile(data.bridges)
+            except Exception:
+                _LOGGER.exception("Could not share with the new HomeKit bridge yet")
+                self.async_schedule_reconcile()
         return entry
 
     async def async_create_bridge_entry(
@@ -1514,7 +1554,7 @@ class AppleHomeManager:
             raise EntryNotCreated("not_found")
         # Its accessory would use the shared options, so the user picks first
         if entity_id in self.option_conflicts:
-            raise EntryNotCreated("option_conflict")
+            raise EntryNotCreated(ERR_OPTION_CONFLICT)
         bridged_on = self.bridges_sharing(entity_id)
         flow_data: dict[str, Any] = {CONF_ENTITY_ID: entity_id}
         if bridged_on:
@@ -1637,13 +1677,29 @@ class AppleHomeManager:
         )
 
     async def async_set_rules(
-        self, entry_id: str | None, rules: Rules, unmatched: Unmatched
+        self,
+        entry_id: str | None,
+        rules: Rules,
+        unmatched: Unmatched,
+        preview_token: str | None = None,
     ) -> None:
-        """Save the rules of a bridge, or Apple Home, deciding on paired entities."""
-        # The main bridge's rules stand for Apple Home while the user manages them
-        entry_id = self._rules_entry(entry_id)
+        """Save the rules of a bridge, or Apple Home, deciding on paired entities.
+
+        Raises ChangeNotApplied when the bridge is gone, or the preview the
+        user confirmed is no longer what saving does.
+        """
         async with self._lock:
+            if entry_id is not None and entry_id not in self.data.bridges:
+                raise ChangeNotApplied("not_found")
+            # The main bridge's rules stand for Apple Home while the user
+            # manages them
+            entry_id = self._rules_entry(entry_id)
             preview = self.async_preview(entry_id, rules)
+            if (
+                preview_token is not None
+                and self.rules_preview_token(entry_id, rules, preview) != preview_token
+            ):
+                raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
             if unmatched == Unmatched.KEEP:
                 rules = rules.with_always(preview.no_longer_matching)
             elif entry_id is None or self.data.management == MANAGEMENT_AUTO:
@@ -1724,11 +1780,34 @@ class AppleHomeManager:
             return Preview([], [])
         return async_preview_take_over(self)
 
-    async def async_set_management(self, management: str) -> None:
-        """Switch between Home Assistant and the user managing the bridges."""
+    def rules_preview_token(
+        self, entry_id: str | None, rules: Rules, preview: Preview
+    ) -> str:
+        """Return the token of a rules preview, bound to the rules and their bridges."""
+        return preview.token(
+            self.data.management, self._rules_entry(entry_id), rules.as_dict()
+        )
+
+    def management_preview_token(self, preview: Preview) -> str:
+        """Return the token of a preview of switching who manages the bridges."""
+        return preview.token(self.data.management, self.data.main_bridge)
+
+    async def async_set_management(
+        self, management: str, preview_token: str | None = None
+    ) -> None:
+        """Switch between Home Assistant and the user managing the bridges.
+
+        Raises ChangeNotApplied when the preview the user confirmed is no
+        longer what switching does.
+        """
         data = self.data
         # Nothing else changes the bridges while they are planned and moved
         async with self._lock:
+            if preview_token is not None and (
+                self.management_preview_token(self.async_preview_management(management))
+                != preview_token
+            ):
+                raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
             if management == data.management:
                 return
             # Its rules become Apple Home's, which are not known before that
@@ -1747,7 +1826,7 @@ class AppleHomeManager:
                 self._async_manage_manually()
                 self._store.async_schedule_save()
             else:
-                await async_take_over(self)
+                await async_take_over(self, preview_token)
         await self.async_reconcile(data.bridges)
 
     def trigger_devices(self, entry_id: str) -> list[str]:
