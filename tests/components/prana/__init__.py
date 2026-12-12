@@ -1,8 +1,15 @@
 """Mock inputs for Prana tests."""
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
+
+# Use with @pytest.mark.parametrize to run a test against a Prana Neo device.
+NEO_FIXTURES = pytest.mark.parametrize(
+    ("device_info_fixture", "state_fixture"),
+    [("device_info_neo.json", "state_neo.json")],
+)
 
 
 async def async_init_integration(

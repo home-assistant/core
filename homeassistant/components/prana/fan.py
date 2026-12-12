@@ -94,13 +94,24 @@ class PranaFan(PranaBaseEntity, FanEntity):
     """Representation of a Prana fan entity."""
 
     entity_description: PranaFanEntityDescription
-    _attr_preset_modes = ["night", "boost"]
     _attr_supported_features = (
         FanEntityFeature.SET_SPEED
         | FanEntityFeature.TURN_ON
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.PRESET_MODE
     )
+
+    def __init__(
+        self,
+        coordinator: PranaCoordinator,
+        description: PranaFanEntityDescription,
+    ) -> None:
+        """Initialize the Prana fan entity."""
+        super().__init__(coordinator, description)
+        # Prana Neo has no boost mode.
+        self._attr_preset_modes = (
+            ["night"] if coordinator.is_neo else ["night", "boost"]
+        )
 
     @property
     def _api_target_key(self) -> str:
