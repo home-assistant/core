@@ -1853,6 +1853,133 @@ async def test_releases_with_an_unusable_tag_are_left_out(
     ]
 
 
+async def test_same_day_prereleases_are_sorted_newest_first(
+    marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
+) -> None:
+    """Test out-of-order same-day releases still pick and list the newest first."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.show_beta = True
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    releases = [
+        {
+            "name": tag,
+            "tag_name": tag,
+            "created_at": created_at,
+            "published_at": published_at,
+            "prerelease": True,
+            "draft": False,
+        }
+        for tag, created_at, published_at in (
+            ("v0.1.0-alpha.9", "2026-12-10T13:52:40Z", "2026-12-10T13:55:05Z"),
+            ("v0.1.0-alpha.8", "2026-12-10T13:36:38Z", "2026-12-10T13:39:13Z"),
+            ("v0.1.0-alpha.12", "2026-12-10T14:39:20Z", "2026-12-10T14:41:39Z"),
+            ("v0.1.0-alpha.11", "2026-12-10T14:26:43Z", "2026-12-10T14:29:29Z"),
+            ("v0.1.0-alpha.10", "2026-12-10T14:10:01Z", "2026-12-10T14:12:21Z"),
+        )
+    ]
+    response_mocker.add(url, mocked_response(url, json_content=releases), keep=True)
+
+    await repository._async_update_releases()
+
+    expected_order = [
+        "v0.1.0-alpha.12",
+        "v0.1.0-alpha.11",
+        "v0.1.0-alpha.10",
+        "v0.1.0-alpha.9",
+        "v0.1.0-alpha.8",
+    ]
+    assert repository.data.prerelease == "v0.1.0-alpha.12"
+    assert repository.data.published_tags == expected_order
+    assert [
+        release.tag_name
+        for release in await repository.get_releases(prerelease=True, returnlimit=2)
+    ] == ["v0.1.0-alpha.12", "v0.1.0-alpha.11"]
+
+
+@pytest.mark.parametrize(
+    ("releases_data", "expected_last_version", "expected_prerelease"),
+    [
+        pytest.param(
+            [
+                ("v1.0.0-rc.1", True, "2026-12-10T10:00:00Z"),
+                ("v1.0.0", False, "2026-12-10T12:00:00Z"),
+            ],
+            "v1.0.0",
+            None,
+            id="stable_newer_than_prerelease",
+        ),
+        pytest.param(
+            [
+                ("v1.1.0-beta.1", True, "2026-12-10T11:00:00Z"),
+                ("v1.0.0", False, "2026-12-10T10:00:00Z"),
+                ("v1.1.0-beta.2", True, "2026-12-10T12:00:00Z"),
+            ],
+            "v1.0.0",
+            "v1.1.0-beta.2",
+            id="prerelease_newer_than_stable",
+        ),
+    ],
+)
+async def test_out_of_order_mixed_stable_and_prereleases(
+    marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    releases_data: list[tuple[str, bool, str]],
+    expected_last_version: str,
+    expected_prerelease: str | None,
+) -> None:
+    """Test picking the newest stable and pre-release when GitHub lists them out of order."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    releases = [
+        {
+            "name": tag,
+            "tag_name": tag,
+            "published_at": published_at,
+            "prerelease": is_prerelease,
+            "draft": False,
+        }
+        for tag, is_prerelease, published_at in releases_data
+    ]
+    response_mocker.add(url, mocked_response(url, json_content=releases))
+
+    await repository._async_update_releases()
+
+    assert repository.data.last_version == expected_last_version
+    assert repository.data.prerelease == expected_prerelease
+
+
+async def test_releases_fall_back_to_created_at_when_published_at_is_missing(
+    marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
+) -> None:
+    """Test releases without published_at still sort newest first by created_at."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    releases = [
+        {
+            "name": tag,
+            "tag_name": tag,
+            "created_at": created_at,
+            "published_at": None,
+            "prerelease": False,
+            "draft": False,
+        }
+        for tag, created_at in (
+            ("1.0.9", "2026-12-10T10:00:00Z"),
+            ("1.0.10", "2026-12-10T12:00:00Z"),
+        )
+    ]
+    response_mocker.add(url, mocked_response(url, json_content=releases), keep=True)
+
+    assert [release.tag_name for release in await repository.get_releases()] == [
+        "1.0.10",
+        "1.0.9",
+    ]
+    assert [release.tag_name for release in await repository.async_get_releases()] == [
+        "1.0.10",
+        "1.0.9",
+    ]
+
+
 async def test_download_zip_release(
     marketplace: MarketplaceManager,
     response_mocker: MarketplaceResponses,
