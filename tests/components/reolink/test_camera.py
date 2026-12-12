@@ -85,11 +85,12 @@ async def test_camera(
 
 
 @pytest.mark.parametrize(
-    ("protocol", "two_way_audio_supported", "expected_two_way_audio"),
+    ("protocol", "two_way_audio_supported", "is_nvr", "expected_two_way_audio"),
     [
-        pytest.param("rtsp", True, True, id="supported"),
-        pytest.param("rtsp", False, False, id="not_supported"),
-        pytest.param("rtmp", True, False, id="not_rtsp"),
+        pytest.param("rtsp", True, False, True, id="supported"),
+        pytest.param("rtsp", False, False, False, id="not_supported"),
+        pytest.param("rtsp", True, True, False, id="nvr_channel"),
+        pytest.param("rtmp", True, False, False, id="not_rtsp"),
     ],
 )
 async def test_camera_two_way_audio(
@@ -99,10 +100,12 @@ async def test_camera_two_way_audio(
     reolink_host: MagicMock,
     protocol: str,
     two_way_audio_supported: bool,
+    is_nvr: bool,
     expected_two_way_audio: bool,
 ) -> None:
     """Test two way audio capability of the camera entity."""
     reolink_host.protocol = protocol
+    reolink_host.is_nvr = is_nvr
     reolink_host.supported.side_effect = lambda ch, capability: {
         "ext_stream": False,
         "two_way_audio": two_way_audio_supported,
