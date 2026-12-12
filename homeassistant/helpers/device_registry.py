@@ -2097,6 +2097,8 @@ def _validate_area_and_labels(
     Only new values are checked, so removing a label or an area still works
     when the device refers to one that no longer exists.
     """
+    if "area_id" not in new_values and "labels" not in new_values:
+        return
     # Circular dep
     from . import area_registry as ar, label_registry as lr  # noqa: PLC0415
 

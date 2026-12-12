@@ -657,6 +657,12 @@
           "ready": "[%key:common::state::standby%]"
         }
       },
+      "photovoltaic_string_power": {
+        "name": "PV string {string} power"
+      },
+      "photovoltaic_string_voltage": {
+        "name": "PV string {string} voltage"
+      },
       "power_consumption_current": {
         "name": "Power consumption"
       },

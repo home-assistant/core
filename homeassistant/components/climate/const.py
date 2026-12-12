@@ -1,9 +1,17 @@
 """Provides the constants needed for component."""
 
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
-from homeassistant.helpers.deprecation import EnumWithDeprecatedMembers
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    DeprecatedConstantEnum,
+    EnumWithDeprecatedMembers,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -19,6 +27,9 @@ DEFAULT_MIN_TEMP = 7
 DEFAULT_MAX_TEMP = 35
 DEFAULT_MIN_HUMIDITY = 30
 DEFAULT_MAX_HUMIDITY = 99
+
+CONF_HVAC_MODE = "hvac_mode"
+CONF_PRESET_MODE = "preset_mode"
 
 
 class HVACMode(StrEnum):
@@ -114,29 +125,6 @@ class HVACAction(StrEnum):
 CURRENT_HVAC_ACTIONS = [cls.value for cls in HVACAction]
 
 
-ATTR_CURRENT_HUMIDITY = "current_humidity"
-ATTR_CURRENT_TEMPERATURE = "current_temperature"
-ATTR_FAN_MODES = "fan_modes"
-ATTR_FAN_MODE = "fan_mode"
-ATTR_PRESET_MODE = "preset_mode"
-ATTR_PRESET_MODES = "preset_modes"
-ATTR_HUMIDITY = "humidity"
-ATTR_MAX_HUMIDITY = "max_humidity"
-ATTR_MIN_HUMIDITY = "min_humidity"
-ATTR_MAX_TEMP = "max_temp"
-ATTR_MIN_TEMP = "min_temp"
-ATTR_HVAC_ACTION = "hvac_action"
-ATTR_HVAC_MODES = "hvac_modes"
-ATTR_HVAC_MODE = "hvac_mode"
-ATTR_SWING_MODES = "swing_modes"
-ATTR_SWING_MODE = "swing_mode"
-ATTR_SWING_HORIZONTAL_MODE = "swing_horizontal_mode"
-ATTR_SWING_HORIZONTAL_MODES = "swing_horizontal_modes"
-ATTR_TARGET_HUMIDITY_STEP = "target_humidity_step"
-ATTR_TARGET_TEMP_HIGH = "target_temp_high"
-ATTR_TARGET_TEMP_LOW = "target_temp_low"
-ATTR_TARGET_TEMP_STEP = "target_temp_step"
-
 DEFAULT_MIN_TEMP = 7
 DEFAULT_MAX_TEMP = 35
 DEFAULT_MIN_HUMIDITY = 30
@@ -145,14 +133,6 @@ DEFAULT_MAX_HUMIDITY = 99
 
 INTENT_SET_FAN_MODE = "HassClimateSetFanMode"
 INTENT_SET_TEMPERATURE = "HassClimateSetTemperature"
-
-SERVICE_SET_FAN_MODE = "set_fan_mode"
-SERVICE_SET_PRESET_MODE = "set_preset_mode"
-SERVICE_SET_HUMIDITY = "set_humidity"
-SERVICE_SET_HVAC_MODE = "set_hvac_mode"
-SERVICE_SET_SWING_MODE = "set_swing_mode"
-SERVICE_SET_SWING_HORIZONTAL_MODE = "set_swing_horizontal_mode"
-SERVICE_SET_TEMPERATURE = "set_temperature"
 
 
 class ClimateEntityCapabilityAttribute(StrEnum):
@@ -243,3 +223,112 @@ class ClimateServiceArgument(StrEnum):
     TARGET_TEMP_HIGH = "target_temp_high"
     TARGET_TEMP_LOW = "target_temp_low"
     TEMPERATURE = "temperature"
+
+
+_DEPRECATED_ATTR_CURRENT_HUMIDITY = DeprecatedConstantEnum(
+    ClimateEntityStateAttribute.CURRENT_HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_CURRENT_TEMPERATURE = DeprecatedConstantEnum(
+    ClimateEntityStateAttribute.CURRENT_TEMPERATURE, "2028.2.0"
+)
+_DEPRECATED_ATTR_FAN_MODE = DeprecatedConstant(
+    ClimateEntityStateAttribute.FAN_MODE,
+    "ClimateEntityStateAttribute.FAN_MODE or ClimateServiceArgument.FAN_MODE",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_FAN_MODES = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.FAN_MODES, "2028.2.0"
+)
+_DEPRECATED_ATTR_HUMIDITY = DeprecatedConstant(
+    ClimateEntityStateAttribute.TARGET_HUMIDITY,
+    "ClimateEntityStateAttribute.TARGET_HUMIDITY or ClimateServiceArgument.HUMIDITY",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_HVAC_ACTION = DeprecatedConstantEnum(
+    ClimateEntityStateAttribute.HVAC_ACTION, "2028.2.0"
+)
+_DEPRECATED_ATTR_HVAC_MODE = DeprecatedConstantEnum(
+    ClimateServiceArgument.HVAC_MODE, "2028.2.0"
+)
+_DEPRECATED_ATTR_HVAC_MODES = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.HVAC_MODES, "2028.2.0"
+)
+_DEPRECATED_ATTR_MAX_HUMIDITY = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.MAX_HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_MAX_TEMP = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.MAX_TEMP, "2028.2.0"
+)
+_DEPRECATED_ATTR_MIN_HUMIDITY = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.MIN_HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_MIN_TEMP = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.MIN_TEMP, "2028.2.0"
+)
+_DEPRECATED_ATTR_PRESET_MODE = DeprecatedConstant(
+    ClimateServiceArgument.PRESET_MODE,
+    "ClimateServiceArgument.PRESET_MODE or ClimateEntityStateAttribute.PRESET_MODE",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_PRESET_MODES = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.PRESET_MODES, "2028.2.0"
+)
+_DEPRECATED_ATTR_SWING_HORIZONTAL_MODE = DeprecatedConstant(
+    ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE,
+    "ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE or ClimateServiceArgument.SWING_HORIZONTAL_MODE",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_SWING_HORIZONTAL_MODES = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.SWING_HORIZONTAL_MODES, "2028.2.0"
+)
+_DEPRECATED_ATTR_SWING_MODE = DeprecatedConstant(
+    ClimateEntityStateAttribute.SWING_MODE,
+    "ClimateEntityStateAttribute.SWING_MODE or ClimateServiceArgument.SWING_MODE",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_SWING_MODES = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.SWING_MODES, "2028.2.0"
+)
+_DEPRECATED_ATTR_TARGET_HUMIDITY_STEP = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP, "2028.2.0"
+)
+_DEPRECATED_ATTR_TARGET_TEMP_HIGH = DeprecatedConstant(
+    ClimateServiceArgument.TARGET_TEMP_HIGH,
+    "ClimateServiceArgument.TARGET_TEMP_HIGH or ClimateEntityStateAttribute.TARGET_TEMP_HIGH",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_TARGET_TEMP_LOW = DeprecatedConstant(
+    ClimateServiceArgument.TARGET_TEMP_LOW,
+    "ClimateServiceArgument.TARGET_TEMP_LOW or ClimateEntityStateAttribute.TARGET_TEMP_LOW",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_TARGET_TEMP_STEP = DeprecatedConstantEnum(
+    ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_FAN_MODE = DeprecatedConstantEnum(
+    ClimateService.SET_FAN_MODE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_HUMIDITY = DeprecatedConstantEnum(
+    ClimateService.SET_HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_HVAC_MODE = DeprecatedConstantEnum(
+    ClimateService.SET_HVAC_MODE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_PRESET_MODE = DeprecatedConstantEnum(
+    ClimateService.SET_PRESET_MODE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_SWING_HORIZONTAL_MODE = DeprecatedConstantEnum(
+    ClimateService.SET_SWING_HORIZONTAL_MODE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_SWING_MODE = DeprecatedConstantEnum(
+    ClimateService.SET_SWING_MODE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_TEMPERATURE = DeprecatedConstantEnum(
+    ClimateService.SET_TEMPERATURE, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())
