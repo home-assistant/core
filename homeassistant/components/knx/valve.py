@@ -73,7 +73,7 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class _KnxValve(ValveEntity, RestoreEntity):
+class _KnxValve(ValveEntity):
     """Representation of a KNX valve."""
 
     _device: XknxCover
