@@ -341,10 +341,43 @@ async def test_reconfigure(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert len(mock_setup_entry.mock_calls) == 1
+    mock_slide_api.slide_add.assert_awaited_once_with("127.0.0.3", "", 2)
 
     entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
     assert entry
     assert entry.data[CONF_HOST] == "127.0.0.3"
+
+
+async def test_reconfigure_uses_saved_password(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Use the saved API-v1 password when reconfiguring the host."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: HOST,
+            CONF_API_VERSION: 1,
+            CONF_PASSWORD: "pwd",
+        },
+        unique_id="12:34:56:78:90:ab",
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_HOST: "127.0.0.3"},
+    )
+
+    assert result["reason"] == "reconfigure_successful"
+    mock_slide_api.slide_add.assert_awaited_once_with("127.0.0.3", "pwd", 1)
+
+    entry = hass.config_entries.async_get_entry(config_entry.entry_id)
+    assert entry
+    assert entry.data[CONF_API_VERSION] == 1
+    assert entry.data[CONF_PASSWORD] == "pwd"
 
 
 @DISCOVERY_PARAMS
@@ -396,6 +429,7 @@ async def test_zeroconf_duplicate_entry(
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert entries[0].data[CONF_HOST] == HOST
+    mock_slide_api.slide_info.assert_not_called()
 
 
 @DISCOVERY_PARAMS
@@ -409,7 +443,9 @@ async def test_zeroconf_update_duplicate_entry(
     """Test updating an existing entry from discovery."""
 
     MockConfigEntry(
-        domain=DOMAIN, data={CONF_HOST: "127.0.0.3"}, unique_id="12:34:56:78:90:ab"
+        domain=DOMAIN,
+        data={CONF_HOST: "127.0.0.3", CONF_API_VERSION: 2},
+        unique_id="12:34:56:78:90:ab",
     ).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
@@ -433,7 +469,7 @@ async def test_zeroconf_does_not_update_entry_for_mismatched_mac(
     """Do not associate a discovered identity with a different responding device."""
     MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_HOST: "127.0.0.3"},
+        data={CONF_HOST: "127.0.0.3", CONF_API_VERSION: 2},
         unique_id="12:34:56:78:90:ab",
     ).add_to_hass(hass)
     mock_slide_api.slide_info.return_value = get_data() | {"mac": "98f4ab0404ec"}
@@ -446,6 +482,55 @@ async def test_zeroconf_does_not_update_entry_for_mismatched_mac(
     assert result["reason"] == "discovery_identity_mismatch"
     entries = hass.config_entries.async_entries(DOMAIN)
     assert entries[0].data[CONF_HOST] == "127.0.0.3"
+
+
+@DISCOVERY_PARAMS
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_zeroconf_updates_api_1_entry_with_saved_password(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Use the configured API-v1 credentials to verify an updated host."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: "127.0.0.3",
+            CONF_API_VERSION: 1,
+            CONF_PASSWORD: "pwd",
+        },
+        unique_id="12:34:56:78:90:ab",
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": source}, data=discovery_info
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert entries[0].data[CONF_HOST] == "127.0.0.2"
+    assert entries[0].data[CONF_API_VERSION] == 1
+    assert entries[0].data[CONF_PASSWORD] == "pwd"
+    mock_slide_api.slide_add.assert_awaited_once_with("127.0.0.2", "pwd", 1)
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_zeroconf_does_not_fallback_to_api_1(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+) -> None:
+    """Don't create a new entry when v2 discovery fails."""
+    mock_slide_api.slide_info.return_value = None
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=MOCK_ZEROCONF_DATA
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "discovery_connection_failed"
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    mock_slide_api.slide_add.assert_awaited_once_with("127.0.0.2", "", 2)
 
 
 @pytest.mark.parametrize(

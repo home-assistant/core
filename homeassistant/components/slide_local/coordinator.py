@@ -73,7 +73,11 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_validate_device(self) -> None:
         """Verify the configured host still responds as the configured Slide."""
-        await self._async_get_data()
+        try:
+            await self._async_get_data()
+        except HomeAssistantError as err:
+            self.async_set_update_error(err)
+            raise
 
     async def _async_get_data(self) -> dict[str, Any]:
         """Fetch data and verify the configured device identity."""
