@@ -22,6 +22,7 @@ from . import (
     LOCK_ULTRA_SERVICE_INFO,
     LOCK_VISION_PRO_SERVICE_INFO,
     LOCK_VISION_SERVICE_INFO,
+    UWB_LOCK_SERVICE_INFO,
     WOLOCKPRO_SERVICE_INFO,
 )
 
@@ -34,6 +35,7 @@ from . import (
         ("lock_lite", LOCK_LITE_SERVICE_INFO),
         ("lock_ultra", LOCK_ULTRA_SERVICE_INFO),
         ("lock_ultra_max", LOCK_ULTRA_MAX_SERVICE_INFO),
+        ("uwb_lock", UWB_LOCK_SERVICE_INFO),
         ("lock_vision", LOCK_VISION_SERVICE_INFO),
         ("lock_vision_pro", LOCK_VISION_PRO_SERVICE_INFO),
         ("lock_pro_wifi", LOCK_PRO_WIFI_SERVICE_INFO),
@@ -86,6 +88,7 @@ async def test_lock_services(
         ("lock_lite", LOCK_LITE_SERVICE_INFO),
         ("lock_ultra", LOCK_ULTRA_SERVICE_INFO),
         ("lock_ultra_max", LOCK_ULTRA_MAX_SERVICE_INFO),
+        ("uwb_lock", UWB_LOCK_SERVICE_INFO),
         ("lock_vision", LOCK_VISION_SERVICE_INFO),
         ("lock_vision_pro", LOCK_VISION_PRO_SERVICE_INFO),
         ("lock_pro_wifi", LOCK_PRO_WIFI_SERVICE_INFO),
@@ -325,3 +328,19 @@ async def test_lock_ultra_uses_lock_ultra_class(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert isinstance(entry.runtime_data.device, SwitchbotLockUltra)
+
+
+async def test_uwb_lock_uses_ultra_class(
+    hass: HomeAssistant,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+) -> None:
+    """Set up a saved UWB Lock entry with the Ultra implementation."""
+    inject_bluetooth_service_info(hass, UWB_LOCK_SERVICE_INFO)
+    entry = mock_entry_encrypted_factory(sensor_type="uwb_lock")
+    entry.add_to_hass(hass)
+    with patch.object(SwitchbotLockUltra, "update", return_value=None):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert isinstance(entry.runtime_data.device, SwitchbotLockUltra)
+    assert hass.states.get("sensor.test_name_battery").state == "100"
+    assert hass.states.get("binary_sensor.test_name").state == STATE_ON
