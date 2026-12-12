@@ -403,7 +403,6 @@ async def test_create_backup_network_controller(
     aioclient_mock.post(
         f"https://{config_entry_setup.data[CONF_HOST]}:1234"
         f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}/cmd/backup",
-        json={"meta": {"rc": "ok"}, "data": [{"url": "/dl/backup/file.unf"}]},
     )
 
     await hass.services.async_call(DOMAIN, UnifiService.CREATE_BACKUP, blocking=True)
@@ -428,7 +427,6 @@ async def test_create_backup_console_falls_back_to_network(
     aioclient_mock.post(
         f"https://{config_entry_setup.data[CONF_HOST]}:1234"
         f"/proxy/network/api/s/{config_entry_setup.data[CONF_SITE_ID]}/cmd/backup",
-        json={"meta": {"rc": "ok"}, "data": []},
     )
 
     config_entry_setup.runtime_data.api.connectivity.is_unifi_os = True
@@ -454,7 +452,6 @@ async def test_create_backup_console_forbidden(
     aioclient_mock.post(
         f"https://{config_entry_setup.data[CONF_HOST]}:1234"
         f"/proxy/network/api/s/{config_entry_setup.data[CONF_SITE_ID]}/cmd/backup",
-        json={"meta": {"rc": "ok"}, "data": []},
     )
 
     config_entry_setup.runtime_data.api.connectivity.is_unifi_os = True
