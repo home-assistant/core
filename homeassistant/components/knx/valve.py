@@ -195,9 +195,9 @@ class KnxYamlValve(_KnxValve, KnxYamlEntity):
                 ValveSchema.CONF_POSITION_STATE_ADDRESS
             ),
             group_address_position=config.get(ValveSchema.CONF_POSITION_ADDRESS),
-            travel_time_down=config[ValveConf.TRAVELLING_TIME_DOWN],
-            travel_time_up=config[ValveConf.TRAVELLING_TIME_UP],
-            invert_updown=config[ValveConf.INVERT_UPDOWN],
+            travel_time_down=config[ValveConf.TRAVELLING_TIME_CLOSE],
+            travel_time_up=config[ValveConf.TRAVELLING_TIME_OPEN],
+            invert_updown=config[ValveConf.INVERT_OPEN_CLOSE],
             invert_position=config[ValveConf.INVERT_POSITION],
             sync_state=config[CONF_SYNC_STATE],
         )
@@ -209,7 +209,7 @@ class KnxYamlValve(_KnxValve, KnxYamlEntity):
             ),
             entity_config=config,
         )
-        self.init_base(config[ValveConf.OPEN_TILT_POSITION])
+        self.init_base()
         if custom_device_class := config.get(CONF_DEVICE_CLASS):
             self._attr_device_class = custom_device_class
 
