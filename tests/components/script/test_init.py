@@ -1496,6 +1496,76 @@ async def test_turn_on_logs_error_of_run_once(
     ] == [error_message]
 
 
+@pytest.mark.parametrize(
+    ("script_config", "runs", "warning_msg"),
+    [
+        pytest.param({"mode": "single"}, 1, "Already running", id="single"),
+        pytest.param(
+            {"mode": "parallel", "max": 2},
+            2,
+            "Maximum number of runs exceeded",
+            id="parallel",
+        ),
+        pytest.param(
+            {"mode": "queued", "max": 2},
+            2,
+            "Maximum number of runs exceeded",
+            id="queued",
+        ),
+    ],
+)
+async def test_turn_on_does_not_wait_for_running_script(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    script_config: dict[str, Any],
+    runs: int,
+    warning_msg: str,
+) -> None:
+    """Test script.turn_on returns when the script mode does not allow a new run."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "test": {
+                    **script_config,
+                    "sequence": [{"wait_template": "{{ false }}"}],
+                }
+            }
+        },
+    )
+
+    for _ in range(runs):
+        await hass.services.async_call(
+            DOMAIN,
+            ScriptService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ScriptEntityStateAttribute.CURRENT]
+        == runs
+    )
+
+    async with asyncio.timeout(1):
+        await hass.services.async_call(
+            DOMAIN,
+            ScriptService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    assert warning_msg in caplog.text
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ScriptEntityStateAttribute.CURRENT]
+        == runs
+    )
+
+    await hass.services.async_call(
+        DOMAIN, ScriptService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
 async def test_turning_no_scripts_off(hass: HomeAssistant) -> None:
     """Test it is possible to turn two scripts off."""
     assert await async_setup_component(hass, DOMAIN, {})
