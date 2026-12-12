@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import ACTION_DELETE
-from .view import EditKeyBasedConfigView
+from .view import DATA_EDIT_CONFIG_VIEWS, EditKeyBasedConfigView
 
 
 @callback
@@ -19,7 +19,9 @@ def async_setup(hass: HomeAssistant) -> bool:
     async def hook(action: str, config_key: str) -> None:
         """post_write_hook for Config View that reloads scripts."""
         if action != ACTION_DELETE:
-            await hass.services.async_call(SCRIPT_DOMAIN, ScriptService.RELOAD)
+            await hass.services.async_call(
+                SCRIPT_DOMAIN, ScriptService.RELOAD, blocking=True
+            )
             return
 
         ent_reg = er.async_get(hass)
@@ -33,16 +35,16 @@ def async_setup(hass: HomeAssistant) -> bool:
 
         ent_reg.async_remove(entity_id)
 
-    hass.http.register_view(
-        EditScriptConfigView(
-            SCRIPT_DOMAIN,
-            "config",
-            SCRIPT_CONFIG_PATH,
-            cv.slug,
-            post_write_hook=hook,
-            data_validator=async_validate_config_item,
-        )
+    view = EditScriptConfigView(
+        SCRIPT_DOMAIN,
+        "config",
+        SCRIPT_CONFIG_PATH,
+        cv.slug,
+        post_write_hook=hook,
+        data_validator=async_validate_config_item,
     )
+    hass.http.register_view(view)
+    hass.data.setdefault(DATA_EDIT_CONFIG_VIEWS, {})[SCRIPT_DOMAIN] = view
     return True
 
 

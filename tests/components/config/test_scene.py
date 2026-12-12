@@ -5,6 +5,7 @@ import json
 from typing import Any
 from unittest.mock import ANY, patch
 
+import probatio
 import pytest
 from pytest_homeassistant.typing import ClientSessionGenerator
 
@@ -410,3 +411,38 @@ async def test_api_calls_require_admin(
     # Delete
     resp = await client.delete("/api/config/scene/config/light_on")
     assert resp.status == HTTPStatus.UNAUTHORIZED
+
+
+@pytest.mark.parametrize("scene_config", [{}])
+@pytest.mark.usefixtures("setup_scene")
+async def test_edit_config_view(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test another integration can edit the stored scenes."""
+    assert config.async_get_edit_config_view(hass, "scene") is None
+    with patch.object(config, "SECTIONS", [scene]):
+        await async_setup_component(hass, DOMAIN, {})
+    view = config.async_get_edit_config_view(hass, "scene")
+    assert view is not None
+
+    light_on = {"id": "light_on", "name": "Lights on", "entities": {}}
+    light_off = {"name": "Lights off", "entities": {"light.bedroom": "off"}}
+    hass_config_store["scenes.yaml"] = [light_on]
+    assert await view.async_get_config(hass, "light_off") is None
+
+    with pytest.raises(probatio.Invalid):
+        await view.async_save_config(hass, "light_off", {"name": "Lights off"})
+    assert hass_config_store["scenes.yaml"] == [light_on]
+
+    await view.async_save_config(hass, "light_off", light_off)
+    await hass.async_block_till_done()
+    assert hass.states.get("scene.lights_off") is not None
+    stored = {"id": "light_off", **light_off}
+    assert await view.async_get_config(hass, "light_off") == stored
+
+    assert await view.async_delete_config(hass, "light_off") == stored
+    assert entity_registry.async_get("scene.lights_off") is None
+    assert hass_config_store["scenes.yaml"] == [light_on]
+    assert await view.async_delete_config(hass, "light_off") is None

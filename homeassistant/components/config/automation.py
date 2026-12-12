@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import ACTION_DELETE
-from .view import EditIdBasedConfigView
+from .view import DATA_EDIT_CONFIG_VIEWS, EditIdBasedConfigView
 
 
 @callback
@@ -25,7 +25,10 @@ def async_setup(hass: HomeAssistant) -> bool:
         """post_write_hook for Config View that reloads automations."""
         if action != ACTION_DELETE:
             await hass.services.async_call(
-                AUTOMATION_DOMAIN, AutomationService.RELOAD, {CONF_ID: config_key}
+                AUTOMATION_DOMAIN,
+                AutomationService.RELOAD,
+                {CONF_ID: config_key},
+                blocking=True,
             )
             return
 
@@ -40,16 +43,16 @@ def async_setup(hass: HomeAssistant) -> bool:
 
         ent_reg.async_remove(entity_id)
 
-    hass.http.register_view(
-        EditAutomationConfigView(
-            AUTOMATION_DOMAIN,
-            "config",
-            AUTOMATION_CONFIG_PATH,
-            cv.string,
-            post_write_hook=hook,
-            data_validator=async_validate_config_item,
-        )
+    view = EditAutomationConfigView(
+        AUTOMATION_DOMAIN,
+        "config",
+        AUTOMATION_CONFIG_PATH,
+        cv.string,
+        post_write_hook=hook,
+        data_validator=async_validate_config_item,
     )
+    hass.http.register_view(view)
+    hass.data.setdefault(DATA_EDIT_CONFIG_VIEWS, {})[AUTOMATION_DOMAIN] = view
     return True
 
 
