@@ -1,4 +1,4 @@
-"""Support for Velbus devices."""
+"""Base entity for Duotecno."""
 
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
@@ -18,18 +18,20 @@ class DuotecnoEntity(Entity):
 
     _attr_should_poll = False
 
-    def __init__(self, unit: BaseUnit) -> None:
+    def __init__(self, unit: BaseUnit, id_prefix: str) -> None:
         """Initialize a Duotecno entity."""
         self._unit = unit
         self._attr_name = unit.get_name()
         self._attr_device_info = DeviceInfo(
             identifiers={
-                (DOMAIN, str(unit.get_node_address())),
+                (DOMAIN, f"{id_prefix}-{unit.get_node_address()}"),
             },
             manufacturer="Duotecno",
             name=unit.get_node_name(),
         )
-        self._attr_unique_id = f"{unit.get_node_address()}-{unit.get_number()}"
+        self._attr_unique_id = (
+            f"{id_prefix}-{unit.get_node_address()}-{unit.get_number()}"
+        )
 
     @override
     async def async_added_to_hass(self) -> None:

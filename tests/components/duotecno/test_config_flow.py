@@ -8,43 +8,39 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.duotecno.const import DOMAIN
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .conftest import GATEWAY_ID, USER_INPUT
+
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
 
-async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
-    """Test we get the form."""
+async def test_form(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_controller: dict[str, AsyncMock],
+) -> None:
+    """Test we get the form and create an entry keyed on the gateway."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {}
 
-    with patch(
-        "duotecno.controller.PyDuotecno.connect",
-        return_value=None,
-    ):
-        result2 = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                "host": "1.1.1.1",
-                "port": 1234,
-                "password": "test-password",
-            },
-        )
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    await hass.async_block_till_done()
 
-    assert result2["type"] is FlowResultType.CREATE_ENTRY
-    assert result2["title"] == "1.1.1.1"
-    assert result2["data"] == {
-        "host": "1.1.1.1",
-        "port": 1234,
-        "password": "test-password",
-    }
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "1.1.1.1"
+    assert result["data"] == USER_INPUT
+    assert result["result"].unique_id == GATEWAY_ID
     assert len(mock_setup_entry.mock_calls) == 1
+    mock_controller["disconnect"].assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -58,59 +54,91 @@ async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
     ],
 )
 async def test_invalid(
-    hass: HomeAssistant, test_side_effect: Exception, test_error: str
+    hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
+    test_side_effect: type[Exception],
+    test_error: str,
 ) -> None:
     """Test all side_effects on the controller.connect via parameters."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
-    with patch("duotecno.controller.PyDuotecno.connect", side_effect=test_side_effect):
-        result2 = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                "host": "1.1.1.1",
-                "port": 1234,
-                "password": "test-password",
-            },
-        )
+    mock_controller["connect"].side_effect = test_side_effect
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
 
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": test_error}
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": test_error}
+    mock_controller["disconnect"].assert_awaited_once()
 
-    with patch("duotecno.controller.PyDuotecno.connect"):
-        result2 = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                "host": "1.1.1.1",
-                "port": 1234,
-                "password": "test-password2",
-            },
-        )
-    assert result2["type"] is FlowResultType.CREATE_ENTRY
-    assert result2["title"] == "1.1.1.1"
-    assert result2["data"] == {
-        "host": "1.1.1.1",
-        "port": 1234,
-        "password": "test-password2",
-    }
+    mock_controller["connect"].side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**USER_INPUT, CONF_PASSWORD: "test-password2"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "1.1.1.1"
+    assert result["data"] == {**USER_INPUT, CONF_PASSWORD: "test-password2"}
 
 
-async def test_already_setup(hass: HomeAssistant) -> None:
-    """Test duoteco flow - already setup."""
+@pytest.mark.usefixtures("mock_controller")
+async def test_second_gateway(hass: HomeAssistant) -> None:
+    """Test a second, different gateway can be added."""
+    MockConfigEntry(
+        domain=DOMAIN, unique_id="185649", data={**USER_INPUT, CONF_HOST: "2.2.2.2"}
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == GATEWAY_ID
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+
+
+@pytest.mark.usefixtures("mock_controller")
+async def test_same_gateway_new_address(hass: HomeAssistant) -> None:
+    """Test the same gateway is not added twice and gets its new address."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        unique_id="duotecno_1234",
-        data={},
+        unique_id=GATEWAY_ID,
+        data={**USER_INPUT, CONF_HOST: "9.9.9.9", CONF_PORT: 5001},
     )
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "single_instance_allowed"
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == "1.1.1.1"
+    assert entry.data[CONF_PORT] == 1234
+
+
+@pytest.mark.parametrize("gateway_id", [None])
+@pytest.mark.usefixtures("mock_controller")
+async def test_gateway_without_id(hass: HomeAssistant) -> None:
+    """Test a gateway without a hardware address is matched on its address."""
+    MockConfigEntry(domain=DOMAIN, data=USER_INPUT).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 async def test_uses_shared_session(hass: HomeAssistant) -> None:
@@ -122,9 +150,9 @@ async def test_uses_shared_session(hass: HomeAssistant) -> None:
     with patch(
         "homeassistant.components.duotecno.config_flow.PyDuotecno", autospec=True
     ) as mock_controller:
+        mock_controller.return_value.gateway_id = GATEWAY_ID
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {"host": "1.1.1.1", "port": 1234, "password": "test-password"},
+            result["flow_id"], USER_INPUT
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY

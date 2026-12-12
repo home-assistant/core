@@ -8,7 +8,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import DuotecnoConfigEntry
+from . import DuotecnoConfigEntry, id_prefix
 from .entity import DuotecnoEntity, api_call
 
 
@@ -19,7 +19,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Velbus switch based on config_entry."""
     async_add_entities(
-        DuotecnoSwitch(channel)
+        DuotecnoSwitch(channel, id_prefix(entry))
         for channel in entry.runtime_data.get_units("SwitchUnit")
     )
 

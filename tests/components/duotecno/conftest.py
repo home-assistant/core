@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -10,6 +10,9 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.duotecno.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
 from homeassistant.core import HomeAssistant
+
+GATEWAY_ID = "1b1021"
+USER_INPUT = {CONF_HOST: "1.1.1.1", CONF_PORT: 1234, CONF_PASSWORD: "test-password"}
 
 
 @pytest.fixture
@@ -22,26 +25,45 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_get_units() -> Generator[MagicMock]:
-    """Mock a connected gateway; set its units with units_by_type()."""
+def gateway_id() -> str | None:
+    """Hardware address the mocked gateway reports."""
+    return GATEWAY_ID
+
+
+@pytest.fixture
+def mock_controller(gateway_id: str | None) -> Generator[dict[str, AsyncMock]]:
+    """Mock the gateway connection of pyDuotecno."""
     with (
-        patch("duotecno.controller.PyDuotecno.connect"),
-        patch("duotecno.controller.PyDuotecno.disconnect"),
+        patch("duotecno.controller.PyDuotecno.connect") as connect,
+        patch("duotecno.controller.PyDuotecno.disconnect") as disconnect,
         patch(
-            "duotecno.controller.PyDuotecno.get_units", return_value=[]
-        ) as mock_get_units,
+            "duotecno.controller.PyDuotecno.fetch_gateway_info"
+        ) as fetch_gateway_info,
+        patch(
+            "duotecno.controller.PyDuotecno.gateway_id",
+            new_callable=PropertyMock,
+            return_value=gateway_id,
+        ),
+        patch("duotecno.controller.PyDuotecno.get_units", return_value=[]) as get_units,
     ):
-        yield mock_get_units
+        yield {
+            "connect": connect,
+            "disconnect": disconnect,
+            "fetch_gateway_info": fetch_gateway_info,
+            "get_units": get_units,
+        }
 
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
-    """Return a config entry."""
-    return MockConfigEntry(
-        domain=DOMAIN,
-        title="1.1.1.1",
-        data={CONF_HOST: "1.1.1.1", CONF_PORT: 1234, CONF_PASSWORD: "test-password"},
-    )
+    """A config entry from before multiple gateways were supported."""
+    return MockConfigEntry(domain=DOMAIN, title="1.1.1.1", data=USER_INPUT)
+
+
+@pytest.fixture
+def mock_get_units(mock_controller: dict[str, AsyncMock]) -> MagicMock:
+    """Mock a connected gateway; set its units with units_by_type()."""
+    return mock_controller["get_units"]
 
 
 def mock_unit(unit_class: type, number: int, name: str, **attributes: Any) -> MagicMock:
