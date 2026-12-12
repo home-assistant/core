@@ -80,6 +80,30 @@ async def test_is_valid_call(
     assert protocol.is_valid_call(call_info)
 
 
+async def test_reload_waits_for_registration_save(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    voip_devices: VoIPDevices,
+) -> None:
+    """Reload restores a registration even when its first save is still pending."""
+    store = voip_devices.device_store
+    save = store.async_update_device
+    account = SipEndpoint("<sip:phone@home-assistant>")
+    registration = RegistrationInfo(account, None, {}, ("192.168.1.210", 5060), 3600)
+    unloading = asyncio.Event()
+    config_entry.async_on_unload(unloading.set)
+
+    async def save_during_unload(voip_id: str, contact: str | None) -> None:
+        await unloading.wait()
+        await save(voip_id, contact)
+
+    with patch.object(store, "async_update_device", side_effect=save_during_unload):
+        voip_devices.async_get_or_create(registration)
+        await hass.config_entries.async_reload(config_entry.entry_id)
+    restored = config_entry.runtime_data.domain_data.devices.devices[account.uri]
+    assert restored.needs_call_contact
+
+
 async def test_registered_phone_outbound_contact(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,

@@ -250,12 +250,15 @@ async def test_device_registry_migration(
     )
 
 
+@pytest.mark.parametrize("direct_call_first", [True, False])
 async def test_host_only_registration_through_proxy(
     hass: HomeAssistant,
     legacy_dev_reg_entry: dr.DeviceEntry,
     voip_devices: VoIPDevices,
     call_info: CallInfo,
     entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+    direct_call_first: bool,
 ) -> None:
     """A proxied registration and the direct legacy phone have separate switches."""
     host = call_info.caller_endpoint.host
@@ -269,14 +272,22 @@ async def test_host_only_registration_through_proxy(
         "switch", "turn_on", {"entity_id": switch}, blocking=True
     )
 
+    if direct_call_first:
+        assert protocol.is_valid_call(replace(call_info, peer_address=direct))
+        await hass.async_block_till_done()
+        await hass.config_entries.async_reload(config_entry.entry_id)
+        voip_devices = config_entry.runtime_data.domain_data.devices
+        protocol = HassVoipDatagramProtocol(hass, voip_devices)
     assert not protocol.is_valid_registration(registration)
     await hass.async_block_till_done()
-    assert voip_devices.devices[uri].device_id != legacy_dev_reg_entry.id
+    proxied = voip_devices.async_get_or_create(registration)
+    assert proxied.caller_id == uri
+    assert proxied.device_id != legacy_dev_reg_entry.id
     assert protocol.is_valid_registration(replace(registration, peer_address=direct))
     assert protocol.is_valid_call(replace(call_info, peer_address=direct))
     assert not protocol.is_valid_call(replace(call_info, peer_address=proxy))
     proxy_switch = entity_registry.async_get_entity_id(
-        "switch", DOMAIN, f"{uri}-allow_call"
+        "switch", DOMAIN, f"{proxied.voip_id}-allow_call"
     )
     assert proxy_switch and proxy_switch != switch
     await hass.services.async_call(

@@ -33,6 +33,13 @@ class VoIPDevice:
     contact: SipEndpoint | None = None
     needs_call_contact: bool = False
 
+    @property
+    def caller_id(self) -> str:
+        """Return the SIP identity without the proxy used to identify the device."""
+        if self.voip_id.startswith("via/"):
+            return self.voip_id.split("/", 2)[2]
+        return self.voip_id
+
     @callback
     def set_is_active(self, active: bool) -> None:
         """Set active state."""
@@ -163,16 +170,16 @@ class VoIPDevices:
             raise RuntimeError("Could not identify VOIP caller")
         voip_id = call_info.caller_endpoint.uri
         host = call_info.caller_endpoint.host
-        if (
-            call_info.caller_endpoint.username is None
-            and call_info.peer_address
-            and call_info.peer_address[0] == host
-            and host in self.devices
-            and (isinstance(call_info, RegistrationInfo) or voip_id in self.devices)
-        ):
-            # A direct phone keeps its host-based approval when a proxied
-            # account already owns the full URI. Only a call can migrate it.
-            voip_id = host
+        if call_info.caller_endpoint.username is None and call_info.peer_address:
+            peer_host = call_info.peer_address[0]
+            if peer_host != host:
+                # A proxied registration needs its own approval, even after
+                # the direct phone migrates from its host to the same SIP URI.
+                proxy_id = f"via/{peer_host}/{voip_id}"
+                if isinstance(call_info, RegistrationInfo) or proxy_id in self.devices:
+                    voip_id = proxy_id
+            elif isinstance(call_info, RegistrationInfo) and host in self.devices:
+                voip_id = host
         voip_device = self.devices.get(voip_id)
         first_request_for_uri = voip_device is None
 
@@ -236,8 +243,10 @@ class VoIPDevices:
                 # Update VOIP device with contact information from call info
                 voip_device.contact = contact
                 voip_device.needs_call_contact = False
-                self.hass.async_create_task(
-                    self.device_store.async_update_device(voip_id, contact.sip_header)
+                self.config_entry.async_create_task(
+                    self.hass,
+                    self.device_store.async_update_device(voip_id, contact.sip_header),
+                    "save VoIP call contact",
                 )
             return voip_device
 
@@ -248,10 +257,12 @@ class VoIPDevices:
             needs_call_contact=isinstance(call_info, RegistrationInfo),
         )
         if contact is not None or voip_device.needs_call_contact:
-            self.hass.async_create_task(
+            self.config_entry.async_create_task(
+                self.hass,
                 self.device_store.async_update_device(
                     voip_id, contact.sip_header if contact else None
-                )
+                ),
+                "save VoIP device contact",
             )
 
         for listener in self._new_device_listeners:

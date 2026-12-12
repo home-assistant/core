@@ -267,11 +267,11 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
 
         try:
             # VoIP ID is SIP header - This represents what is set as the To header
-            destination_endpoint = SipEndpoint(self.voip_device.voip_id)
+            destination_endpoint = SipEndpoint(self.voip_device.caller_id)
         except ValueError:
             # VoIP ID is IP address
             destination_endpoint = get_sip_endpoint(
-                host=self.voip_device.voip_id, port=SIP_PORT
+                host=self.voip_device.caller_id, port=SIP_PORT
             )
 
         # Reset state so we can time out if needed
