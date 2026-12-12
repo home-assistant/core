@@ -24,6 +24,7 @@ class LockData:
 
     lock: Lock
     logs: list[LockLog]
+    logs_fetched: bool = True
 
 
 type SchlageConfigEntry = ConfigEntry[SchlageDataUpdateCoordinator]
@@ -82,6 +83,7 @@ class SchlageDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LockData]]):
             # Default to the previous data, in case a refresh fails.
             # It's not critical if we don't have the freshest data.
             logs = previous_lock_data.logs
+        logs_fetched = True
         try:
             logs = lock.logs()
         except NotAuthorizedError as ex:
@@ -89,9 +91,10 @@ class SchlageDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LockData]]):
                 translation_domain=DOMAIN, translation_key="schlage_auth_failed"
             ) from ex
         except SchlageError as ex:
+            logs_fetched = False
             LOGGER.debug('Failed to read logs for lock "%s": %s', lock.name, ex)
 
-        return LockData(lock=lock, logs=logs)
+        return LockData(lock=lock, logs=logs, logs_fetched=logs_fetched)
 
     @callback
     def _add_remove_locks(self) -> None:
