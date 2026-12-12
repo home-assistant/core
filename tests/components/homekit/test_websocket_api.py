@@ -717,6 +717,91 @@ async def test_merging_keeps_other_bridges_as_exceptions(
     assert bridged_entities(hass, main) == SHARED_BY_DEFAULT
 
 
+async def test_merging_keeps_asking_about_what_a_bridge_dropped(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test merging leaves what a bridge's rules dropped to its repair."""
+    kitchen = area_registry.async_create("Kitchen")
+    garden = area_registry.async_create("Garden")
+    lamp = entity_registry.async_get_or_create(
+        "light", "demo", "1", suggested_object_id="lamp"
+    )
+    entity_registry.async_update_entity(lamp.entity_id, area_id=kitchen.id)
+    hass.states.async_set(lamp.entity_id, "on")
+    main = await async_set_up_apple_home(hass, "empty")
+    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
+        "entry_id"
+    ]
+    await ws_client.command(
+        type="homekit/rules/update",
+        entry_id=second,
+        rules=Rules(areas=frozenset({kitchen.id})).as_dict(),
+    )
+    entity_registry.async_update_entity(lamp.entity_id, area_id=garden.id)
+    await async_reconcile(hass, freezer)
+    assert bridged_entities(hass, second) == {"light.lamp"}
+
+    preview = await ws_client.command(
+        type="homekit/management/preview", management="auto"
+    )
+    assert preview["exceptions"] == []
+    await ws_client.command(
+        type="homekit/management/set", management="auto", preview=preview["token"]
+    )
+    await async_reconcile(hass, freezer)
+
+    assert (await ws_client.overview())["rules"]["always"] == []
+    assert bridged_entities(hass, main) == {"light.lamp"}
+    assert issue_registry.async_get_issue(DOMAIN, f"no_longer_matches_{main}")
+
+
+@pytest.mark.parametrize("bridge_size", [3], indirect=True)
+@pytest.mark.usefixtures("bridge_size")
+async def test_managing_yourself_keeps_asking_about_what_the_rules_dropped(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test switching to managing yourself leaves what the rules dropped to the repair."""
+    kitchen = area_registry.async_create("Kitchen")
+    garden = area_registry.async_create("Garden")
+    for index in range(3):
+        lamp = entity_registry.async_get_or_create(
+            "light", "demo", str(index), suggested_object_id=f"lamp_{index}"
+        )
+        entity_registry.async_update_entity(lamp.entity_id, area_id=kitchen.id)
+        hass.states.async_set(lamp.entity_id, "on")
+    main = await async_set_up_apple_home(hass, "recommended")
+    await ws_client.command(
+        type="homekit/rules/update",
+        rules=Rules(areas=frozenset({kitchen.id})).as_dict(),
+    )
+    overview = await ws_client.overview()
+    (other,) = (
+        bridge["entry_id"]
+        for bridge in overview["bridges"]
+        if bridge["entry_id"] != main
+    )
+    (moved,) = bridged_entities(hass, other)
+    entity_registry.async_update_entity(moved, area_id=garden.id)
+    await async_reconcile(hass, freezer)
+
+    await ws_client.command(type="homekit/management/set", management="manual")
+    await async_reconcile(hass, freezer)
+
+    assert hass.data[DATA_MANAGER].bridge_rules(other).always == ()
+    assert bridged_entities(hass, other) == {moved}
+    assert issue_registry.async_get_issue(DOMAIN, f"no_longer_matches_{other}")
+
+
 @pytest.mark.parametrize("bridge_size", [4], indirect=True)
 @pytest.mark.usefixtures("bridge_size")
 async def test_switch_to_ha_keeps_the_fullest_bridges(
