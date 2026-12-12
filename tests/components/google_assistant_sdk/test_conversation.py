@@ -402,17 +402,19 @@ async def test_multi_turn_conversation_state_and_follow_on(
     mock_assistant: MagicMock,
     mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
-    """Test conversation_state propagation, reset, isolation, and DIALOG_FOLLOW_ON."""
+    """Test conversation_state propagation, preservation, isolation, and DIALOG_FOLLOW_ON."""
     await setup_integration()
 
     mock_assistant.steps.extend(
         [
             [
+                EndOfUtteranceEvent(),
+                TranscriptEvent(text="add to my shopping list", is_final=True),
                 DialogStateEvent(
                     text="What do you want to add?",
                     conversation_state=b"state-1",
                     microphone_mode=MicrophoneMode.DIALOG_FOLLOW_ON,
-                )
+                ),
             ],
             [
                 DialogStateEvent(
@@ -430,7 +432,7 @@ async def test_multi_turn_conversation_state_and_follow_on(
             ],
             [
                 DialogStateEvent(
-                    text="Fresh turn.",
+                    text="Still in conversation.",
                     conversation_state=b"state-4",
                     microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
                 )
@@ -445,11 +447,20 @@ async def test_multi_turn_conversation_state_and_follow_on(
         ]
     )
 
+    audio_input = MockAudioInput()
     result1 = await conversation.async_converse(
-        hass, "add to my shopping list", None, Context(), "en-US", AGENT_ID
+        hass,
+        "",
+        None,
+        Context(),
+        "en-US",
+        AGENT_ID,
+        audio=audio_input.as_input(),
     )
     assert result1.continue_conversation is True
     assert result1.conversation_id is not None
+    # Direct voice turns through real ChatLog must invoke async_end_input only once
+    audio_input.async_end_input.assert_called_once()
 
     result2 = await conversation.async_converse(
         hass, "milk", result1.conversation_id, Context(), "en-US", AGENT_ID
@@ -470,7 +481,7 @@ async def test_multi_turn_conversation_state_and_follow_on(
         None,
         b"state-1",
         b"state-2",
-        None,
+        b"state-2",
         None,
     ]
 
@@ -559,7 +570,7 @@ async def test_voice_no_speech_recognized(
     mock_assistant: MagicMock,
     events: list[AssistEvent],
 ) -> None:
-    """Test silent audio returns an empty response with no chat log entries."""
+    """Test silent audio returns an empty response without adding a user transcript."""
     await setup_integration()
 
     mock_assistant.steps.append(events)
@@ -586,7 +597,7 @@ async def test_voice_no_speech_recognized(
 
 
 @pytest.mark.parametrize(
-    ("silent_events", "expected_next_state"),
+    ("silent_events", "expected_next_state", "expected_silent_messages"),
     [
         pytest.param(
             [
@@ -598,12 +609,21 @@ async def test_voice_no_speech_recognized(
                 ),
             ],
             b"reset-state",
+            [
+                ("user", "add to list"),
+                ("assistant", "What do you want to add?"),
+                ("assistant", ""),
+            ],
             id="updated_state",
         ),
         pytest.param(
             [EndOfUtteranceEvent()],
-            None,
-            id="cleared_state",
+            b"state-1",
+            [
+                ("user", "add to list"),
+                ("assistant", "What do you want to add?"),
+            ],
+            id="preserved_state",
         ),
     ],
 )
@@ -615,8 +635,9 @@ async def test_voice_no_speech_in_follow_up(
     mock_assistant_clients: list[MockAssistantClient],
     silent_events: list[AssistEvent],
     expected_next_state: bytes | None,
+    expected_silent_messages: list[tuple[str, str | None]],
 ) -> None:
-    """Test silent follow-up does not repeat prior speech and persists state updates."""
+    """Test silent follow-up preserves prior state or persists empty-string state update."""
     await setup_integration()
 
     mock_assistant.steps.extend(
@@ -656,6 +677,7 @@ async def test_voice_no_speech_in_follow_up(
 
     assert silent_result.response.response_type is intent.IntentResponseType.ACTION_DONE
     assert not silent_result.response.speech
+    assert _chat_messages(mock_chat_log) == expected_silent_messages
 
     await conversation.async_converse(
         hass, "hello", CONVERSATION_ID, Context(), "en-US", AGENT_ID
@@ -736,7 +758,6 @@ async def test_empty_display_text(
     assert result.response.speech["plain"]["speech"] == expected_speech
 
 
-@pytest.mark.usefixtures("mock_chat_log")
 @pytest.mark.parametrize(
     "pcm_format",
     [
@@ -813,7 +834,6 @@ async def test_rpc_error_text(
     )
 
 
-@pytest.mark.usefixtures("mock_chat_log")
 async def test_rpc_error_voice_mid_stream(
     hass: HomeAssistant,
     setup_integration: ComponentSetup,
@@ -857,7 +877,6 @@ async def test_rpc_error_voice_mid_stream(
     assert exc_info.value.translation_key == "assist_error"
 
 
-@pytest.mark.usefixtures("mock_chat_log")
 async def test_cancel_inflight_voice_turn(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
