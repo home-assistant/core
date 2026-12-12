@@ -3,8 +3,11 @@
 from unittest.mock import create_autospec
 
 import pytest
+from pytest_homeassistant.common import async_get_device_automations
+from pytest_homeassistant.typing import WebSocketGenerator
 import pywemo
 
+from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
     HomeAssistantService,
@@ -16,11 +19,14 @@ from homeassistant.components.light import (
     LightEntityStateAttribute,
     LightService,
 )
+from homeassistant.components.wemo.const import DOMAIN
 from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import entity_test_helpers
+from .conftest import async_create_wemo_entity
 
 
 @pytest.fixture
@@ -142,3 +148,33 @@ async def test_light_update_entity(
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF
+
+
+async def test_bridge_light_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    pywemo_device: pywemo.WeMoDevice,
+) -> None:
+    """A light the bridge reports can't be removed and has no WeMo triggers."""
+    light = create_autospec(pywemo.ouimeaux_device.bridge.Light, instance=True)
+    light.uniqueID = "light_unique_id"
+    light.name = "Light"
+    light.bridge = pywemo_device
+    light.state = {"onoff": 0, "available": True}
+    light.capabilities = ["onoff"]
+    pywemo_device.Lights = {light.uniqueID: light}
+    assert await async_setup_component(hass, "config", {})
+    await async_create_wemo_entity(hass, pywemo_device, "")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    light_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, light.uniqueID), entry.entry_id
+    )
+    assert light_device is not None
+    client = await hass_ws_client(hass)
+
+    assert not (await client.remove_device(light_device.id))["success"]
+    triggers = await async_get_device_automations(
+        hass, DeviceAutomationType.TRIGGER, light_device.id
+    )
+    assert [trigger for trigger in triggers if trigger["domain"] == DOMAIN] == []
