@@ -196,6 +196,7 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
                     _start_of_today = start_of_today.date()
                     _start_of_tomorrow = start_of_tomorrow.date()
                 else:
+                    start_dt = _prefer_iana_timezone(start_dt)
                     _start_of_today = start_of_today
                     _start_of_tomorrow = start_of_tomorrow
                 if _start_of_today <= start_dt < _start_of_tomorrow:

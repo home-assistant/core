@@ -1723,3 +1723,44 @@ END:VCALENDAR
     assert result == dt.datetime(
         2026, 12, 11, 9, 0, tzinfo=zoneinfo.ZoneInfo("Europe/London")
     )
+
+
+@pytest.mark.parametrize("tz", [UTC])
+@pytest.mark.freeze_time(_local_datetime(0, 30))
+async def test_recurring_event_day_window_uses_iana_timezone(
+    hass: HomeAssistant,
+    setup_platform_cb: Callable[[], Awaitable[None]],
+    calendars: list[Mock],
+) -> None:
+    """Test recurrences are matched to today using the IANA timezone."""
+    ics = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+BEGIN:VTIMEZONE
+TZID:Europe/London
+BEGIN:STANDARD
+TZOFFSETFROM:+0500
+TZOFFSETTO:+0500
+TZNAME:BOGUS
+DTSTART:19700101T000000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:1
+DTSTAMP:20171120T000000Z
+DTSTART;TZID=Europe/London:20171120T010000
+DTEND;TZID=Europe/London:20171120T020000
+RRULE:FREQ=DAILY
+SUMMARY:Daily event
+END:VEVENT
+END:VCALENDAR
+"""
+    calendars[0].search = MagicMock(
+        return_value=[Event(None, "0.ics", ics, calendars[0], "0")]
+    )
+    await setup_platform_cb()
+
+    state = hass.states.get(TEST_ENTITY)
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes["start_time"] == "2017-11-27 01:00:00"
