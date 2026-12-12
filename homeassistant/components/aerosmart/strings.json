@@ -56,6 +56,9 @@
       "aggregate_fault_stoerung_summenstoerung2": {
         "name": "Aggregate fault 2"
       },
+      "carbon_dioxide_co2_measurement": {
+        "name": "CO₂ measurement active"
+      },
       "carbon_dioxide_co2_sensor_available": {
         "name": "CO2 sensor installed"
       },
@@ -101,8 +104,17 @@
       "general_relaykontakt_ext_lu": {
         "name": "External ventilation relay contact"
       },
+      "general_revisionstuer": {
+        "name": "Service door"
+      },
+      "heat_pump_wp_hochdruck": {
+        "name": "Heat pump high pressure input"
+      },
       "heat_pump_wp_kontakt_evu": {
         "name": "Utility contact"
+      },
+      "heat_pump_wp_niederdruck": {
+        "name": "Heat pump low pressure input"
       },
       "heat_pump_wp_relaiskontakt_ext": {
         "name": "External heat pump relay contact"
@@ -217,6 +229,9 @@
       }
     },
     "sensor": {
+      "active_fan_level": {
+        "name": "Active fan level"
+      },
       "air_condenser_solenoid_valve_operating_hours": {
         "name": "Air condenser solenoid valve operating hours"
       },

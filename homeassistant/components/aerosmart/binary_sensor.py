@@ -51,6 +51,27 @@ def _description(
 
 BINARY_SENSOR_DESCRIPTIONS: tuple[AerosmartBinarySensorEntityDescription, ...] = (
     _description(
+        component="heat_pump",
+        attribute="wp_niederdruck",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    _description(
+        component="heat_pump",
+        attribute="wp_hochdruck",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    _description(
+        component="carbon_dioxide",
+        attribute="co2_measurement",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    _description(
+        component="general",
+        attribute="revisionstuer",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=BinarySensorDeviceClass.DOOR,
+    ),
+    _description(
         component="general",
         attribute="relaykontakt_ext_lu",
     ),
