@@ -1,10 +1,13 @@
 """Class to hold all light accessories."""
 
+import asyncio
 from datetime import datetime
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from pyhap.const import CATEGORY_LIGHTBULB
+from pyhap.delegates import ServiceDelegate
+from pyhap.util import callback as pyhap_callback
 
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
@@ -17,38 +20,92 @@ from homeassistant.components.light import (
     color_supported,
     color_temp_supported,
 )
-from homeassistant.const import STATE_ON, TargetKey
-from homeassistant.core import CALLBACK_TYPE, State, callback
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    State,
+    callback,
+)
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
     color_temperature_mired_to_kelvin,
     color_temperature_to_hs,
+    color_temperature_to_rgb,
     color_temperature_to_rgbww,
 )
 
 from .accessories import TYPES, HomeAccessory
+from .adaptive_lighting import (
+    ADAPTIVE_LIGHTING_CHARS,
+    STATE_KEY,
+    AdaptiveLightingController,
+)
 from .const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
     CHAR_HUE,
     CHAR_ON,
     CHAR_SATURATION,
+    CONF_ADAPTIVE_LIGHTING,
+    CONF_FLOOR_RGB_COLOR,
+    CONF_MAX_COLOR_TEMP_KELVIN,
+    CONF_MIN_COLOR_TEMP_KELVIN,
+    CONF_RGB_BELOW_KELVIN,
+    CONF_WARM_RGB_COLOR,
     PROP_MAX_VALUE,
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
 from .util import get_min_max
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Mapping
+
+    from pyhap.characteristic import Characteristic
+    from pyhap.context import ServiceWriteContext
+
 _LOGGER = logging.getLogger(__name__)
 
 
 CHANGE_COALESCE_TIME_WINDOW = 0.01
 
+# Characteristics that only describe colour, never on/off intent.
+COLOR_ONLY_CHARS = {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
+
 DEFAULT_MIN_COLOR_TEMP = 2000  # 500 mireds
 DEFAULT_MAX_COLOR_TEMP = 6500  # 153 mireds
 
 COLOR_MODES_WITH_WHITES = {ColorMode.RGBW, ColorMode.RGBWW, ColorMode.WHITE}
+
+
+class _LightServiceDelegate(ServiceDelegate):  # type: ignore[misc]
+    """Run the light's grouped writes through the service delegate API.
+
+    Chains the delegate the service already has — the adaptive lighting
+    colour-write gate when the controller is wired, the default legacy
+    wrapper otherwise — so a manual colour write still disarms adaptive
+    lighting, then forwards the values by characteristic name to
+    ``_set_chars`` like the legacy setter did.
+    """
+
+    def __init__(
+        self,
+        set_chars: Callable[[dict[str, Any]], None],
+        inner: ServiceDelegate,
+    ) -> None:
+        """Wrap ``inner``, the delegate the light service came with."""
+        self._set_chars = set_chars
+        self._inner = inner
+
+    async def on_set(
+        self, values: Mapping[Characteristic, Any], context: ServiceWriteContext
+    ) -> None:
+        """Run the wrapped delegate, then the grouped-write handling."""
+        await self._inner.on_set(values, context)
+        self._set_chars({char.display_name: value for char, value in values.items()})
 
 
 @TYPES.register("Light")
@@ -71,6 +128,15 @@ class Light(HomeAccessory):
         self.chars = []
         self._event_timer: CALLBACK_TYPE | None = None
         self._pending_events: dict[str, Any] = {}
+        self._pending_turn_on = False
+        self._pending_turn_on_token = 0
+        self._pending_turn_off = False
+        self._pending_turn_off_token = 0
+        # Writes computed from the transition curve, which must not outlive
+        # the accessory: a reload creates a replacement that writes its own.
+        self._curve_temperature_pending = False
+        # In the order they were sent, oldest first.
+        self._adaptive_writes: dict[asyncio.Task[bool], None] = {}
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -97,6 +163,14 @@ class Light(HomeAccessory):
         ):
             self.chars.append(CHAR_COLOR_TEMPERATURE)
 
+        # Adaptive lighting transitions both brightness and colour temperature,
+        # so it is only offered when the light can really change its colour
+        # temperature. WHITE and RGBW lights also get the characteristic, but
+        # with a single value, so there is no curve to follow.
+        self._adaptive_lighting_enabled = self._supports_adaptive_lighting(color_modes)
+        if self._adaptive_lighting_enabled:
+            self.chars.extend(ADAPTIVE_LIGHTING_CHARS)
+
         serv_light = self.add_preload_service(SERV_LIGHTBULB, self.chars)
         self.char_on = serv_light.configure_char(CHAR_ON, value=0)
 
@@ -108,20 +182,61 @@ class Light(HomeAccessory):
             self.char_brightness = serv_light.configure_char(CHAR_BRIGHTNESS, value=100)
 
         if CHAR_COLOR_TEMPERATURE in self.chars:
-            min_mireds = color_temperature_kelvin_to_mired(
+            # Some bulbs report a wider range than the hardware accepts and go
+            # dark instead of clamping, so the range can be overridden per entity.
+            entity_min_mireds: float = color_temperature_kelvin_to_mired(
                 attributes.get(
                     LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
                     DEFAULT_MAX_COLOR_TEMP,
                 )
             )
-            max_mireds = color_temperature_kelvin_to_mired(
+            entity_max_mireds: float = color_temperature_kelvin_to_mired(
                 attributes.get(
                     LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN,
                     DEFAULT_MIN_COLOR_TEMP,
                 )
             )
-            # Ensure min is less than max
-            self.min_mireds, self.max_mireds = get_min_max(min_mireds, max_mireds)
+            # The override only changes what HomeKit advertises. Mixing the
+            # white channels still has to use the range the entity reports.
+            self._entity_min_mireds, self._entity_max_mireds = get_min_max(
+                entity_min_mireds, entity_max_mireds
+            )
+            entity_min_mireds, entity_max_mireds = (
+                self._entity_min_mireds,
+                self._entity_max_mireds,
+            )
+
+            # Mireds run opposite to kelvin: the cold end is the smaller
+            # value. Each override is kept only while it leaves a valid
+            # interval; an inverted one is ignored so HomeKit never sees
+            # a min above the max.
+            max_mireds = entity_max_mireds
+            if min_kelvin := self.config.get(CONF_MIN_COLOR_TEMP_KELVIN):
+                candidate = color_temperature_kelvin_to_mired(min_kelvin)
+                if candidate >= entity_min_mireds:
+                    max_mireds = candidate
+                else:
+                    _LOGGER.warning(
+                        "%s: ignoring min_color_temp_kelvin=%s, it would "
+                        "invert the colour temperature range",
+                        self.entity_id,
+                        min_kelvin,
+                    )
+            min_mireds = entity_min_mireds
+            if max_kelvin := self.config.get(CONF_MAX_COLOR_TEMP_KELVIN):
+                # The configured maximum is a ceiling: ceil keeps the mired
+                # bound from converting back above it.
+                candidate = -(-1_000_000 // max_kelvin)
+                if candidate <= max_mireds:
+                    min_mireds = candidate
+                else:
+                    _LOGGER.warning(
+                        "%s: ignoring max_color_temp_kelvin=%s, it would "
+                        "invert the colour temperature range",
+                        self.entity_id,
+                        max_kelvin,
+                    )
+            self.min_mireds, self.max_mireds = min_mireds, max_mireds
             if not self.color_temp_supported and not self.rgbww_supported:
                 self.max_mireds = self.min_mireds
             self.char_color_temp = serv_light.configure_char(
@@ -137,11 +252,178 @@ class Light(HomeAccessory):
             self.char_hue = serv_light.configure_char(CHAR_HUE, value=0)
             self.char_saturation = serv_light.configure_char(CHAR_SATURATION, value=75)
 
+        self.adaptive_lighting: AdaptiveLightingController | None = None
+        if self._adaptive_lighting_enabled:
+            self.adaptive_lighting = AdaptiveLightingController(
+                self, serv_light, self.entity_id
+            )
         self.async_update_state(state)
-        serv_light.setter_callback = self._set_chars
+        serv_light.delegate = _LightServiceDelegate(
+            self._set_chars, serv_light.delegate
+        )
+
+    def _supports_adaptive_lighting(self, color_modes: Collection[str]) -> bool:
+        """Return whether the option is on and the colour modes can follow a curve."""
+        return bool(
+            self.config.get(CONF_ADAPTIVE_LIGHTING)
+            and brightness_supported(color_modes)
+            and (color_temp_supported(color_modes) or ColorMode.RGBWW in color_modes)
+        )
+
+    @override
+    @callback
+    def async_update_event_state_callback(
+        self, event: Event[EventStateChangedData]
+    ) -> None:
+        """Rebuild the accessory when an opted-in light reports its colour modes."""
+        # A light that was unavailable at startup has no colour modes, so the
+        # controller was never created, and the base class skips reloads when
+        # the old state is unavailable. Recreate it once the modes appear.
+        new_state = event.data["new_state"]
+        if (
+            not self._adaptive_lighting_enabled
+            and new_state
+            and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+            and self._supports_adaptive_lighting(
+                new_state.attributes.get(
+                    LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+                )
+                or []
+            )
+        ):
+            self.async_reload()
+            return
+        super().async_update_event_state_callback(event)
+
+    @override
+    @callback
+    @pyhap_callback  # type: ignore[untyped-decorator]
+    def run(self) -> None:
+        """Start the accessory and resume a saved adaptive lighting schedule."""
+        super().run()
+        if self.adaptive_lighting:
+            self.adaptive_lighting.start()
+            self.adaptive_lighting.schedule_restore()
+        elif self.aid is not None and not self.config.get(CONF_ADAPTIVE_LIGHTING):
+            # Adaptive lighting is off for this entity: drop the persisted
+            # transition so re-enabling cannot resurrect an old schedule.
+            # An enabled option that lost its capability check (e.g. the
+            # entity reports no colour modes yet) keeps the schedule.
+            accessory_state = self.driver.accessory_state(self.aid)
+            if STATE_KEY in accessory_state:
+                del accessory_state[STATE_KEY]
+                self.driver.async_persist()
+
+    @override
+    @callback
+    def async_stop(self) -> None:
+        """Cancel subscriptions and the writes that come from the curve."""
+        if self._curve_temperature_pending:
+            # The replacement accessory writes its own point, and this one may
+            # lie outside its range, so the curve's temperature goes. What a
+            # person asked for in the same batch stays scheduled and still
+            # reaches the light.
+            self._pending_events.pop(CHAR_COLOR_TEMPERATURE, None)
+            self._curve_temperature_pending = False
+            if not self._pending_events and self._event_timer:
+                self._event_timer()
+                self._event_timer = None
+        self._async_cancel_adaptive_writes()
+        super().async_stop()
+        if self.adaptive_lighting:
+            self.adaptive_lighting.stop()
+
+    @override
+    @callback
+    def reset_accessory_state(self) -> None:
+        """Forget the previous home's adaptive lighting schedule once unpaired."""
+        super().reset_accessory_state()
+        if self.adaptive_lighting:
+            self.adaptive_lighting.disable("unpaired")
+        if self.aid is None:
+            return
+        accessory_state = self.driver.accessory_state(self.aid)
+        if STATE_KEY in accessory_state:
+            del accessory_state[STATE_KEY]
+            self.driver.async_persist()
+
+    @callback
+    def _async_cancel_adaptive_writes(self) -> None:
+        """Cancel the writes from the curve that are still waiting for the light."""
+        cancelled = [write.cancel() for write in tuple(self._adaptive_writes)]
+        if any(cancelled) and self.adaptive_lighting:
+            # The controller recorded the point when it sent it, but the light
+            # never received it, so the same point has to be sendable again.
+            self.adaptive_lighting.discard_applied()
+
+    @callback
+    def _async_supersede_adaptive_writes(
+        self, char_values: dict[str, Any], adaptive_write: bool
+    ) -> None:
+        """Drop older curve writes that a person's colour or brightness makes stale."""
+        if not adaptive_write and char_values.keys() & (
+            COLOR_ONLY_CHARS | {CHAR_BRIGHTNESS}
+        ):
+            self._async_cancel_adaptive_writes()
+
+    @callback
+    def _async_adaptive_write_done(self, write: asyncio.Task[bool]) -> None:
+        """Forget a curve write, and drop the older ones once it has reached the light.
+
+        An older write that finishes after a newer one would restore a point
+        that is no longer current. Cancelling it only when the newer one is
+        done, and not when the newer one is sent, keeps the curve moving on a
+        light that answers more slowly than the points come.
+        """
+        if write not in self._adaptive_writes:
+            return
+        older: list[asyncio.Task[bool]] = []
+        for pending in self._adaptive_writes:
+            if pending is write:
+                break
+            older.append(pending)
+        del self._adaptive_writes[write]
+        # A newer write that failed left the light with the older point, which
+        # is still the best one it can get.
+        if not write.cancelled() and write.exception() is None and write.result():
+            for pending in older:
+                pending.cancel()
+
+    @property
+    def turn_off_pending(self) -> bool:
+        """Whether a requested turn-off still waits for the entity to confirm."""
+        return self._pending_turn_off
+
+    @callback
+    def async_set_adaptive_color_temperature(self, mireds: int) -> None:
+        """Apply a colour temperature computed from the transition curve."""
+        # Bulbs on the RGBWW/RGB paths do not report color_temp_kelvin, so the
+        # state update would leave the advertised characteristic stale.
+        self.char_color_temp.set_value(mireds)
+        self._set_chars({CHAR_COLOR_TEMPERATURE: mireds})
+        self._curve_temperature_pending = True
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         _LOGGER.debug("Light _set_chars: %s", char_values)
+        # The adaptive lighting characteristics share the light service, so a
+        # schedule written by the Home app arrives here too. The controller has
+        # already handled it through its own setter and it says nothing about
+        # brightness or colour; left in, it falls through to the SERVICE_TURN_ON
+        # default below and switches the light on by itself.
+        char_values = {
+            char: value
+            for char, value in char_values.items()
+            if char not in ADAPTIVE_LIGHTING_CHARS
+        }
+        if not char_values:
+            return
+        if self.adaptive_lighting and (
+            char_values.keys() & {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
+        ):
+            # A colour from the Home app replaces the curve's one in the batch.
+            self._curve_temperature_pending = False
+            # HomeKit expects adaptive lighting to stop on a manual colour change.
+            self.adaptive_lighting.notify_manual_change()
         # Newest change always wins
         if CHAR_COLOR_TEMPERATURE in self._pending_events and (
             CHAR_SATURATION in char_values or CHAR_HUE in char_values
@@ -164,15 +446,58 @@ class Light(HomeAccessory):
         _LOGGER.debug("Coalesced _set_chars: %s", self._pending_events)
         char_values = self._pending_events
         self._pending_events = {}
+        # The batch is the curve's alone when its temperature is all it holds.
+        adaptive_write = self._curve_temperature_pending and char_values.keys() == {
+            CHAR_COLOR_TEMPERATURE
+        }
+        self._curve_temperature_pending = False
         events = []
         service = LightService.TURN_ON
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
         has_on = CHAR_ON in char_values
+        state = self.hass.states.get(self.entity_id)
+        entity_on = state is not None and state.state == STATE_ON
 
+        # Adaptive lighting writes colour to accessories that are off, and a
+        # write without CHAR_ON would fall through to the SERVICE_TURN_ON
+        # default below and switch the light on by itself. A colour only write
+        # is never a request to turn a light on, unless we just asked for On
+        # and the state has not caught up yet.
+        if (
+            self.adaptive_lighting
+            and not has_on
+            and char_values
+            and not char_values.keys() - COLOR_ONLY_CHARS
+        ):
+            if self._pending_turn_off or (not entity_on and not self._pending_turn_on):
+                _LOGGER.debug(
+                    "%s: ignoring colour only write %s, the light is off",
+                    self.entity_id,
+                    char_values,
+                )
+                self.adaptive_lighting.discard_applied()
+                return
+
+        turn_on_token = None
+        wants_turn_on = False
         if has_on:
-            if not char_values[CHAR_ON]:
+            wants_turn_on = bool(char_values[CHAR_ON])
+            if not wants_turn_on:
                 service = LightService.TURN_OFF
             events.append(f"Set state to {char_values[CHAR_ON]}")
+        elif char_values.get(CHAR_BRIGHTNESS):
+            # Brightness alone turns a light on too.
+            wants_turn_on = True
+        if has_on or wants_turn_on:
+            # A light that is already on sends no state event to confirm the
+            # request, so a flag armed for it would never be cleared.
+            self._pending_turn_on = wants_turn_on and not entity_on
+        if wants_turn_on:
+            # A newer turn-on supersedes an off that was still waiting for the
+            # entity: an on state never clears it.
+            self._pending_turn_off = False
+            self._pending_turn_on_token += 1
+            turn_on_token = self._pending_turn_on_token
 
         brightness_pct = None
         if CHAR_BRIGHTNESS in char_values:
@@ -187,14 +512,32 @@ class Light(HomeAccessory):
             events.append(f"brightness at {char_values[CHAR_BRIGHTNESS]}%")
 
         if service == LightService.TURN_OFF:
-            self.async_call_service(
-                LIGHT_DOMAIN,
-                service,
-                {TargetKey.ENTITY_ID: self.entity_id},
-                ", ".join(events),
+            self._pending_turn_on = False
+            # Suppress adaptive colour writes until the entity confirms the
+            # off: a slow entity still reports on and the next curve update
+            # would call light.turn_on and undo the request. Only track an
+            # off that is actually in flight — writing Off to a light that
+            # is already off would leave the flag with no state event to
+            # clear it.
+            self._pending_turn_off = state is None or state.state == STATE_ON
+            self._pending_turn_off_token += 1
+            # A colour write still in flight would switch the light back on.
+            self._async_cancel_adaptive_writes()
+            self.hass.async_create_task(
+                self._async_call_light_service(
+                    service,
+                    {TargetKey.ENTITY_ID: self.entity_id},
+                    ", ".join(events),
+                    CHAR_COLOR_TEMPERATURE in char_values,
+                    turn_off_token=self._pending_turn_off_token,
+                ),
+                eager_start=True,
             )
             return
 
+        # The white channel tuples below already carry the brightness.
+        brightness_in_colour = False
+        warm_colour_tuple = False
         # Handle white channels
         if CHAR_COLOR_TEMPERATURE in char_values:
             temp = char_values[CHAR_COLOR_TEMPERATURE]
@@ -202,7 +545,22 @@ class Light(HomeAccessory):
             bright_val = round(
                 ((brightness_pct or self.char_brightness.value) * 255) / 100
             )
-            if self.color_temp_supported:
+            if (rgb := self._warm_rgb_color(temp)) is not None:
+                # The light helper converts rgb_color to RGBW/RGBWW by moving
+                # the common part into the white channels, which would light
+                # the white LEDs. Send the calibrated colour on the colour
+                # channels only, when the light has no RGB mode of its own.
+                if ColorMode.RGB in self.color_modes:
+                    params[LightServiceArgument.RGB_COLOR] = rgb
+                elif self.rgbww_supported:
+                    params[LightServiceArgument.RGBWW_COLOR] = (*rgb, 0, 0)
+                    warm_colour_tuple = True
+                elif self.rgbw_supported:
+                    params[LightServiceArgument.RGBW_COLOR] = (*rgb, 0)
+                    warm_colour_tuple = True
+                else:
+                    params[LightServiceArgument.RGB_COLOR] = rgb
+            elif self.color_temp_supported:
                 params[LightServiceArgument.COLOR_TEMP_KELVIN] = (
                     color_temperature_mired_to_kelvin(temp)
                 )
@@ -210,11 +568,13 @@ class Light(HomeAccessory):
                 params[LightServiceArgument.RGBWW_COLOR] = color_temperature_to_rgbww(
                     color_temperature_mired_to_kelvin(temp),
                     bright_val,
-                    color_temperature_mired_to_kelvin(self.max_mireds),
-                    color_temperature_mired_to_kelvin(self.min_mireds),
+                    color_temperature_mired_to_kelvin(self._entity_max_mireds),
+                    color_temperature_mired_to_kelvin(self._entity_min_mireds),
                 )
+                brightness_in_colour = True
             elif self.rgbw_supported:
                 params[LightServiceArgument.RGBW_COLOR] = (*(0,) * 3, bright_val)
+                brightness_in_colour = True
             elif self.white_supported:
                 params[LightServiceArgument.WHITE] = bright_val
 
@@ -227,17 +587,84 @@ class Light(HomeAccessory):
             events.append(f"set color at {hue_sat}")
             params[LightServiceArgument.HS_COLOR] = hue_sat
 
-        if (
-            brightness_pct
-            and LightServiceArgument.RGBWW_COLOR not in params
-            and LightServiceArgument.RGBW_COLOR not in params
-        ):
+        if warm_colour_tuple and not brightness_pct:
+            # The tuple is full scale. Without a brightness some integrations
+            # apply it as is and raise a dimmed bulb to full output.
+            brightness_pct = self.char_brightness.value
+        if brightness_pct and not brightness_in_colour:
             params[LightServiceArgument.BRIGHTNESS_PCT] = brightness_pct
 
         _LOGGER.debug(
             "Calling light service with params: %s -> %s", char_values, params
         )
-        self.async_call_service(LIGHT_DOMAIN, service, params, ", ".join(events))
+        self._async_supersede_adaptive_writes(char_values, adaptive_write)
+        write = self.hass.async_create_task(
+            self._async_call_light_service(
+                service,
+                params,
+                ", ".join(events),
+                CHAR_COLOR_TEMPERATURE in char_values,
+                turn_on_token,
+            ),
+            eager_start=True,
+        )
+        if adaptive_write:
+            self._adaptive_writes[write] = None
+            write.add_done_callback(self._async_adaptive_write_done)
+
+    async def _async_call_light_service(
+        self,
+        service: str,
+        params: dict[str, Any],
+        value: str,
+        sets_colour: bool,
+        turn_on_token: int | None = None,
+        turn_off_token: int | None = None,
+    ) -> bool:
+        """Call the light service and let adaptive lighting know if it failed."""
+        succeeded = await self.async_call_service_and_wait(
+            LIGHT_DOMAIN, service, params, value
+        )
+        if not succeeded:
+            # Only the request that set the pending turn-on may clear it: a
+            # newer On=1 written while this call was in flight bumps the
+            # token and must survive the stale failure.
+            if (
+                turn_on_token is not None
+                and self._pending_turn_on_token == turn_on_token
+            ):
+                self._pending_turn_on = False
+            # Same for the pending turn-off: an older Off that fails after a
+            # newer one was accepted must not unblock the curve.
+            if (
+                turn_off_token is not None
+                and self._pending_turn_off_token == turn_off_token
+            ):
+                self._pending_turn_off = False
+            if sets_colour and self.adaptive_lighting:
+                self.adaptive_lighting.discard_applied()
+        return succeeded
+
+    def _warm_rgb_color(self, mireds: int) -> tuple[int, ...] | None:
+        """Return the colour for a temperature below the white channel's floor.
+
+        Some bulbs clamp or go dark below a colour temperature they still
+        advertise, but can show a warmer tone in colour mode. Below the
+        configured floor the temperature is blended towards that colour. The
+        blend starts from a colour that matches the white floor on that bulb,
+        since a bulb's colour LEDs rarely reproduce its white ones.
+        """
+        floor = self.config.get(CONF_RGB_BELOW_KELVIN)
+        kelvin = color_temperature_mired_to_kelvin(mireds)
+        if not floor or not self.color_supported or kelvin >= floor:
+            return None
+        warmest = color_temperature_mired_to_kelvin(self.max_mireds)
+        ratio = min(1, (floor - kelvin) / max(1, floor - warmest))
+        white = self.config.get(CONF_FLOOR_RGB_COLOR) or color_temperature_to_rgb(floor)
+        return tuple(
+            round(start + (end - start) * ratio)
+            for start, end in zip(white, self.config[CONF_WARM_RGB_COLOR], strict=True)
+        )
 
     @callback
     @override
@@ -246,6 +673,12 @@ class Light(HomeAccessory):
         # Handle State
         state = new_state.state
         attributes = new_state.attributes
+        if state == STATE_ON:
+            self._pending_turn_on = False
+        else:
+            self._pending_turn_off = False
+            # The light is off: a colour write still in flight would switch it on.
+            self._async_cancel_adaptive_writes()
         color_mode = attributes.get(LightEntityStateAttribute.COLOR_MODE)
         self.char_on.set_value(int(state == STATE_ON))
         color_mode_changed = self._previous_color_mode != color_mode

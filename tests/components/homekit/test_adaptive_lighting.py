@@ -1,0 +1,1716 @@
+"""Test the adaptive lighting transition protocol of the HomeKit bridge."""
+
+import asyncio
+import base64
+from datetime import timedelta
+import time
+from typing import Any
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+from freezegun.api import FrozenDateTimeFactory
+from pyhap.adaptive_lighting import (
+    STATE_KEY,
+    TAG_CFG_CURVE,
+    TAG_CFG_IID,
+    TAG_CFG_NOTIFY_THRESHOLD,
+    TAG_CFG_PARAMETERS,
+    TAG_CFG_UPDATE_INTERVAL,
+    TAG_CHARACTERISTIC_IID,
+    TAG_READ_CURRENT_TRANSITION,
+    TAG_RESPONSE_STATUS,
+    TAG_STATUS_TIME_SINCE_START,
+    TAG_UPDATE_TRANSITION,
+    ActiveTransition,
+    decode_variable_uint as read_variable_uint_le,
+    encode_tlv as tlv_encode,
+    encode_variable_uint as write_variable_uint_le,
+    parse_transition_control,
+)
+from pyhap.const import (
+    HAP_REPR_AID,
+    HAP_REPR_CHARS,
+    HAP_REPR_IID,
+    HAP_REPR_VALUE,
+    HAP_REPR_WRITE_RESPONSE,
+)
+from pyhap.tlv import decode_ordered as tlv_decode
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
+
+from homeassistant.components.homekit import STATUS_RUNNING, STATUS_STOPPED
+from homeassistant.components.homekit.accessories import HomeDriver
+from homeassistant.components.homekit.adaptive_lighting import CHAR_TRANSITION_CONTROL
+from homeassistant.components.homekit.const import (
+    CHAR_COLOR_TEMPERATURE,
+    CONF_ADAPTIVE_LIGHTING,
+    CONF_RGB_BELOW_KELVIN,
+    CONF_WARM_RGB_COLOR,
+    DOMAIN,
+    HOMEKIT_MODE_BRIDGE,
+    SIGNAL_RELOAD_ENTITIES,
+)
+from homeassistant.components.homekit.services import HomeKitService
+from homeassistant.components.homekit.type_lights import (
+    CHANGE_COALESCE_TIME_WINDOW,
+    Light,
+)
+from homeassistant.components.light import (
+    DOMAIN as LIGHT_DOMAIN,
+    ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightServiceArgument,
+)
+from homeassistant.const import (
+    CONF_NAME,
+    CONF_PORT,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    CommonServiceArgument,
+)
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.util import dt as dt_util
+
+from .test_homekit import _mock_homekit
+from .util import PATH_HOMEKIT, async_init_entry
+
+# A real schedule written by the Home app to a colour temperature light. The
+# curve covers 24 hours in 42 points and asks for an update every 60 seconds.
+TRANSITION_CONTROL_WRITE = (
+    "Av8B/wEBDQImARDE8z2pY8lMD4uJbDajPu+eAgiCLNrVvAAAAAMI7Ig7PwjVT4kDAQEF/wEP"
+    "AQQXbEG/AgQcx/1DAwEAAAABEgEEMzMzvwIEAID9QwMEwLAHAAAAARIBBGzBFr8CBMdx+0MD"
+    "BEB3GwAAAAESAQT1SR+/AgRyHP1DAwRAdxsAAAABGAEEbMEWvwIEx/H5QwMEQHcbAAQEgMuk"
+    "AAAAARIBBLZgC78CBOS49UMDBEB3GwAAAAESAQTv7u6+AgRVVe9DAwRAdxsAAAABEgEEchzH"
+    "vgIEx3HoQwMEQHcbAAAAARIBBJqZmb4CBACA4UMDBEB3GwAAAAESAQQC/83MAf9MvgIEAADa"
+    "QwMEQHcbAAAAARIBBM3MzL0CBAAA00MDBEB3GwAAAAESAQSJiAi9AgQF/6sqzEMDBEB3GwAA"
+    "AAESAQRhCza9AgTkOMZDAwRAdxsAAAABEgEE9UkfvgIEHMfAQwMEQHcbAAAAARIBBGELtr4C"
+    "BBzHu0MDBEB3GwAAAAESAQTkOA6/AgQcR7dDAwRAdxsAAAABEgEE6ZM+vwIE5LizQwMEQHcb"
+    "AAAAARIBBFuwhb8CBOQ4sUMDBEB3GwAAAAESAQQ5jqO/AgSO469DAwRAdxsAAAABEgEEjuO4"
+    "vwIE5DivQwMEQHcbAAAAARIBBKVPur8CBBxHrgL/QwMEQAH/dxsAAAABEgEEpU+6vwIEHMet"
+    "QwMEQHcbAAAAARIBBLy7u78CBFXVrUMDBEB3GwAAAAEF/xIBBKVPur8CBBzHrUMDBEB3GwAA"
+    "AAEYAQS8u7u/AgRV1a1DAwRAdxsABASA7jYAAAABEgEEpU+6vwIEHMetQwMEQHcbAAAAARIB"
+    "BHd3t78CBKsqrkMDBEB3GwAAAAESAQQGW7C/AgSO465DAwRAdxsAAAABEgEEZmamvwIEAICw"
+    "QwMEQHcbAAAAARIBBJqZmb8CBAAAskMDBEB3GwAAAAESAQTNzIy/AgQAALVDAwRAdxsAAAAB"
+    "EgEE0id9vwIEx3G4QwMEAv9AdxsAAAAB9wESAQSUPmm/AgQ5jr1DAwRAdxsAAAABEgEEMzMz"
+    "vwIEAADEQwMEQHcbAAAAARIBBFuwBb8FtwIEchzMQwMEQHcbAAAAARIBBAZbML8CBMfx10MD"
+    "BEB3GwAAAAESAQRyHEe/AgSOY+NDAwRAdxsAAAABEgEEsAVbvwIEHMfuQwMEQHcbAAAAARIB"
+    "BLAFW78CBBxH+EMDBEB3GwAAAAESAQTv7m6/AgSrqv5DAwRAdxsAAAABEgEE3t1dvwIEVVX+"
+    "QwMEQHcbAAAAARIBBBdsQb8CBBzH/UMDBIDGEwACAQoDDAEECgAAAAIEZAAAAAYCYOoIBMAn"
+    "CQA="
+)
+
+
+def _transition_as_dict(transition: ActiveTransition) -> dict[str, Any]:
+    """Serialise a transition the way the library persists it."""
+    return transition.to_dict()
+
+
+async def _setup_light(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    state: str = STATE_ON,
+    schedule: dict[str, Any] | None = None,
+) -> Light:
+    """Create a light accessory with adaptive lighting enabled."""
+    entity_id = "light.demo"
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = Light(hass, hk_driver, "Light", entity_id, 1, {CONF_ADAPTIVE_LIGHTING: True})
+    hk_driver.add_accessory(acc)
+    if schedule is not None:
+        hk_driver.accessory_state(1)[STATE_KEY] = schedule
+    acc.run()
+    await hass.async_block_till_done()
+    return acc
+
+
+async def _write_control(hass: HomeAssistant, acc: Light, value: str) -> str | None:
+    """Write the transition control characteristic as the Home app would.
+
+    Goes through the driver's write path so the characteristic's delegate
+    runs, like a controller's request. Returns the write response the
+    characteristic answers, if any.
+    """
+    assert acc.adaptive_lighting is not None
+    char_control = acc.adaptive_lighting._lib.char_control
+    response = await acc.driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_control.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: value,
+                    HAP_REPR_WRITE_RESPONSE: True,
+                }
+            ]
+        },
+        "mock_addr",
+    )
+    await hass.async_block_till_done()
+    if response is None:
+        return None
+    return next(
+        (
+            result[HAP_REPR_VALUE]
+            for result in response[HAP_REPR_CHARS]
+            if HAP_REPR_VALUE in result
+        ),
+        None,
+    )
+
+
+def _fire_light_coalesce(hass: HomeAssistant) -> None:
+    """Fire the timer that coalesces light characteristic writes into a call."""
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=CHANGE_COALESCE_TIME_WINDOW)
+    )
+
+
+async def _wait_for_light_coalesce(hass: HomeAssistant) -> None:
+    """Wait for the light characteristic writes to be coalesced into a call."""
+    _fire_light_coalesce(hass)
+    await hass.async_block_till_done()
+
+
+def _control_elapsed(value: str) -> int:
+    """Extract the elapsed-time field from a control characteristic read."""
+    response = tlv_decode(base64.b64decode(value))
+    status = dict(tlv_decode(response[0][1]))
+    return read_variable_uint_le(status[TAG_STATUS_TIME_SINCE_START])
+
+
+async def test_the_accessory_advertises_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light configured for adaptive lighting exposes the three characteristics."""
+    acc = await _setup_light(hass, hk_driver)
+
+    assert acc.adaptive_lighting is not None
+    controller = acc.adaptive_lighting
+    assert controller._lib.char_active_count.value == 0
+    assert controller._lib.char_supported.value
+    assert base64.b64decode(controller._lib.char_supported.value)
+
+
+async def test_adaptive_lighting_is_off_without_the_option(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Without the option the light behaves exactly as before."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP]},
+    )
+    await hass.async_block_till_done()
+    acc = Light(hass, hk_driver, "Light", "light.demo", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    assert acc.adaptive_lighting is None
+
+
+@pytest.mark.parametrize(
+    ("color_mode", "adaptive_offered"),
+    [
+        (ColorMode.COLOR_TEMP, True),
+        (ColorMode.RGBWW, True),
+        (ColorMode.RGBW, False),
+        (ColorMode.WHITE, False),
+    ],
+)
+async def test_adaptive_lighting_needs_an_adjustable_colour_temperature(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    color_mode: ColorMode,
+    adaptive_offered: bool,
+) -> None:
+    """WHITE and RGBW lights only select the white channel, so there is no curve."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [color_mode],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+
+    assert (acc.adaptive_lighting is not None) is adaptive_offered
+
+
+async def test_a_failed_write_is_sent_again_at_the_same_point(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A colour the light never received is not remembered as applied."""
+    acc = await _setup_light(hass, hk_driver)
+    assert acc.adaptive_lighting is not None
+    calls = []
+
+    async def failing_turn_on(call: ServiceCall) -> None:
+        calls.append(call)
+        raise HomeAssistantError("The bulb is unreachable")
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", failing_turn_on)
+
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    assert len(calls) == 1
+    assert acc.adaptive_lighting._lib._last_applied is None
+
+
+async def test_a_schedule_applies_a_colour_temperature(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A schedule from the Home app drives the light on the next update."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting._lib.char_active_count.value == 1
+    assert acc.adaptive_lighting.transition is not None
+    assert len(call_turn_on) == 1
+    assert LightServiceArgument.COLOR_TEMP_KELVIN in call_turn_on[0].data
+    # The schedule is stored in the driver state so it survives a restart.
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+
+async def test_a_control_read_reports_the_running_transition(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Reading the control characteristic answers with the transition status."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+
+    assert acc.adaptive_lighting is not None
+    response = tlv_decode(
+        base64.b64decode(acc.adaptive_lighting._lib.char_control.value)
+    )
+    assert response and response[0][0] == 0x01
+
+
+async def test_a_manual_colour_change_stops_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """HomeKit expects a manual colour change to disarm adaptive lighting."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting.transition is not None
+
+    acc._set_chars({CHAR_COLOR_TEMPERATURE: 300})
+    await hass.async_block_till_done()
+
+    assert acc.adaptive_lighting.transition is None
+    assert acc.adaptive_lighting._lib.char_active_count.value == 0
+    assert acc.adaptive_lighting._lib.char_control.value == ""
+
+
+async def test_clearing_the_control_stops_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The Home app disables adaptive lighting with an empty write."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+
+    await _write_control(hass, acc, "")
+
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting.transition is None
+
+
+async def test_a_write_without_a_configuration_stops_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An update carrying only the characteristic IID disables adaptive lighting."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+
+    iid = acc.adaptive_lighting._lib.char_color_temp.to_HAP()["iid"]
+    disable_write = base64.b64encode(
+        tlv_encode(
+            TAG_UPDATE_TRANSITION,
+            tlv_encode(0x01, tlv_encode(TAG_CFG_IID, write_variable_uint_le(iid))),
+        )
+    ).decode()
+    await _write_control(hass, acc, disable_write)
+
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting.transition is None
+
+
+async def test_a_read_request_answers_without_disarming(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Tag 0x01 asks for the running transition's status, it is not a disable."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    assert acc.adaptive_lighting.transition is not None
+
+    iid = acc.adaptive_lighting._lib.char_color_temp.to_HAP()["iid"]
+    read_write = base64.b64encode(
+        tlv_encode(
+            TAG_READ_CURRENT_TRANSITION,
+            tlv_encode(TAG_CHARACTERISTIC_IID, write_variable_uint_le(iid)),
+        )
+    ).decode()
+
+    controller = acc.adaptive_lighting
+    response = await _write_control(hass, acc, read_write)
+
+    # The schedule keeps running and the stored copy is untouched.
+    assert controller.transition is not None
+    assert controller._lib.char_active_count.value == 1
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+    # The response echoes the configuration back under the read tag.
+    assert response is not None
+    answer = tlv_decode(base64.b64decode(response))
+    assert [tag for tag, _ in answer] == [TAG_READ_CURRENT_TRANSITION]
+    configuration = tlv_decode(answer[0][1])
+    config_tags = {tag for tag, _ in configuration}
+    assert {
+        TAG_CFG_IID,
+        TAG_CFG_PARAMETERS,
+        TAG_CFG_CURVE,
+        TAG_CFG_UPDATE_INTERVAL,
+        TAG_CFG_NOTIFY_THRESHOLD,
+    } <= config_tags
+
+
+async def test_a_read_request_for_an_unknown_iid_is_ignored(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A read for a different characteristic does not disturb the schedule."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+
+    read_write = base64.b64encode(
+        tlv_encode(
+            TAG_READ_CURRENT_TRANSITION,
+            tlv_encode(TAG_CHARACTERISTIC_IID, write_variable_uint_le(0x7FFF)),
+        )
+    ).decode()
+
+    controller = acc.adaptive_lighting
+    response = await _write_control(hass, acc, read_write)
+
+    assert controller.transition is not None
+    assert response is None
+
+
+async def test_an_update_write_is_acknowledged(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A schedule write answers with the running transition's status."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    controller = acc.adaptive_lighting
+    assert controller is not None
+    response = await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+
+    assert response is not None
+    answer = tlv_decode(base64.b64decode(response))
+    assert [tag for tag, _ in answer] == [TAG_UPDATE_TRANSITION]
+    status = tlv_decode(answer[0][1])
+    assert [tag for tag, _ in status] == [TAG_RESPONSE_STATUS]
+
+
+async def test_a_control_read_reports_fresh_elapsed_time(
+    hass: HomeAssistant, hk_driver: HomeDriver, freezer: FrozenDateTimeFactory
+) -> None:
+    """Each read rebuilds the status instead of reporting the arm time."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+
+    controller = acc.adaptive_lighting
+    assert controller is not None
+    char_control = controller._lib.char_control
+
+    async def read_control() -> str:
+        # A different client address: the writing client would read its
+        # write response back instead of the delegate's fresh status.
+        response = await acc.driver.async_get_characteristics(
+            [f"{acc.aid}.{char_control.to_HAP()[HAP_REPR_IID]}"], "other_addr"
+        )
+        return next(
+            char[HAP_REPR_VALUE]
+            for char in response[HAP_REPR_CHARS]
+            if HAP_REPR_VALUE in char
+        )
+
+    first = _control_elapsed(await read_control())
+    freezer.tick(timedelta(seconds=30))
+    second = _control_elapsed(await read_control())
+
+    assert second - first == 30_000
+
+
+async def test_an_unparsable_write_is_rejected(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A malformed schedule does not arm the light and answers no ack."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    truncated = tlv_encode(
+        0x02,
+        tlv_encode(
+            0x01,
+            tlv_encode(
+                0x02,
+                tlv_encode(0x01, b"\x01" * 16, 0x02, b"\x00\x00"),
+                0x03,
+                b"\x01",
+                0x05,
+                tlv_encode(0x01, b"\x00"),
+            ),
+        ),
+    )
+    controller = acc.adaptive_lighting
+    assert controller is not None
+    response = await _write_control(hass, acc, base64.b64encode(truncated).decode())
+
+    assert response is None
+    assert acc.adaptive_lighting.transition is None
+
+
+async def test_the_light_is_not_switched_on_while_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A schedule never turns a light on by itself."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    assert not call_turn_on
+
+
+async def test_a_schedule_written_to_the_service_does_not_switch_the_light_on(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The schedule reaches the light service setter as well, and means nothing there."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+
+    # HAP hands a write to the characteristic setter and to the service setter
+    # alike, so the transition control value arrives here too.
+    acc._set_chars({CHAR_TRANSITION_CONTROL: TRANSITION_CONTROL_WRITE})
+    await _wait_for_light_coalesce(hass)
+
+    assert not call_turn_on
+    assert not call_turn_off
+    assert hass.states.get("light.demo").state == STATE_OFF
+
+
+async def test_a_schedule_written_to_the_service_does_not_switch_the_light_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A schedule is not a request to switch a lit light off either."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+
+    acc._set_chars({CHAR_TRANSITION_CONTROL: TRANSITION_CONTROL_WRITE})
+    await _wait_for_light_coalesce(hass)
+
+    assert not call_turn_on
+    assert not call_turn_off
+    assert hass.states.get("light.demo").state == STATE_ON
+
+
+@pytest.mark.usefixtures("freezer")
+async def test_the_same_value_is_not_sent_twice(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only a changed colour temperature reaches the light."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 1
+
+    # A second update at the same moment computes the same value again.
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.update_now()
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+
+
+async def test_the_end_of_the_curve_stops_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver, freezer: FrozenDateTimeFactory
+) -> None:
+    """After 24 hours the schedule is spent and the Home app sends a new one."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting.transition is not None
+
+    # The library timer is a real loop.call_later; drive the evaluation
+    # directly instead of waiting for it. The frozen clock makes the
+    # curve look 25 hours old.
+    freezer.tick(timedelta(hours=25))
+    acc.adaptive_lighting.update_now()
+    await hass.async_block_till_done()
+
+    assert acc.adaptive_lighting.transition is None
+
+
+async def test_a_schedule_is_restored_after_a_restart(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The saved schedule is resumed without waiting for the Home app."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    assert acc.adaptive_lighting is not None
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+    # A restart builds a new accessory against the same driver state.
+    restarted = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(restarted)
+    restarted.run()
+    await hass.async_block_till_done()
+
+    assert restarted.adaptive_lighting is not None
+    assert restarted.adaptive_lighting.transition is not None
+    assert restarted.adaptive_lighting._lib.char_active_count.value == 1
+
+
+async def test_disabling_adaptive_lighting_drops_the_stored_schedule(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A restart without the option clears the schedule for good."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+    # A restart without the option must not keep the old schedule around.
+    disabled = Light(hass, hk_driver, "Light", "light.demo", 1, None)
+    hk_driver.add_accessory(disabled)
+    disabled.run()
+    await hass.async_block_till_done()
+
+    assert STATE_KEY not in hk_driver.accessory_state(1)
+
+    # Re-enabling finds nothing to restore.
+    re_enabled = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(re_enabled)
+    re_enabled.run()
+    await hass.async_block_till_done()
+
+    assert re_enabled.adaptive_lighting is not None
+    assert re_enabled.adaptive_lighting.transition is None
+
+
+async def test_missing_capability_at_boot_keeps_the_stored_schedule(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An enabled option without colour capability must not drop the schedule."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+    # The entity reports no colour modes yet, so the option cannot arm the
+    # controller, but the stored schedule must survive until it can.
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.BRIGHTNESS
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    await hass.async_block_till_done()
+    degraded = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(degraded)
+    degraded.run()
+    await hass.async_block_till_done()
+
+    assert degraded.adaptive_lighting is None
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+
+async def test_a_light_without_capabilities_at_boot_is_rebuilt_when_they_appear(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The option cannot arm the controller until the light reports its colour modes."""
+    hass.states.async_set("light.demo", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    reloads: list[tuple[str, ...]] = []
+    async_dispatcher_connect(
+        hass, SIGNAL_RELOAD_ENTITIES.format(hk_driver.entry_id), reloads.append
+    )
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert reloads == [("light.demo",)]
+
+
+async def test_a_light_without_the_option_is_not_rebuilt_when_capabilities_appear(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only an opted-in light has anything to recover."""
+    hass.states.async_set("light.demo", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc = Light(hass, hk_driver, "Light", "light.demo", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    reloads: list[tuple[str, ...]] = []
+    async_dispatcher_connect(
+        hass, SIGNAL_RELOAD_ENTITIES.format(hk_driver.entry_id), reloads.append
+    )
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert not reloads
+
+
+async def test_an_adaptive_point_is_published_once_to_the_subscribers(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A changed colour temperature reaches the Home app as a single event."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
+
+    with patch.object(hk_driver, "publish") as publish:
+        acc.async_set_adaptive_color_temperature(300)
+
+    published = [
+        call.args[0]
+        for call in publish.call_args_list
+        if call.args[0][HAP_REPR_IID] == color_temp_iid
+    ]
+    assert [event[HAP_REPR_VALUE] for event in published] == [300]
+
+
+async def test_a_slow_adaptive_write_does_not_land_after_the_accessory_stops(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A reload must not let the old accessory's colour temperature arrive late."""
+    acc = await _setup_light(hass, hk_driver)
+    release = asyncio.Event()
+    landed: list[ServiceCall] = []
+
+    async def slow_turn_on(call: ServiceCall) -> None:
+        await release.wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", slow_turn_on)
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    acc.async_stop()
+    release.set()
+    await hass.async_block_till_done()
+
+    assert not landed
+
+
+async def test_a_slow_write_from_the_home_app_still_lands_after_the_accessory_stops(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the adaptive writes are cancelled: a person's request is kept."""
+    acc = await _setup_light(hass, hk_driver)
+    release = asyncio.Event()
+    landed: list[ServiceCall] = []
+
+    async def slow_turn_on(call: ServiceCall) -> None:
+        await release.wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", slow_turn_on)
+    await _send_chars(hk_driver, acc, {"color_temp": 300})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    acc.async_stop()
+    release.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
+@pytest.mark.parametrize(
+    ("color_modes", "color_key", "expected_colour"),
+    [
+        pytest.param(
+            [ColorMode.RGBWW],
+            LightServiceArgument.RGBWW_COLOR,
+            (255, 124, 7, 0, 0),
+            id="rgbww",
+        ),
+        pytest.param(
+            [ColorMode.COLOR_TEMP, ColorMode.RGBW],
+            LightServiceArgument.RGBW_COLOR,
+            (255, 124, 7, 0),
+            id="rgbw",
+        ),
+    ],
+)
+async def test_a_warm_adaptive_point_keeps_the_brightness_of_the_light(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    color_modes: list[ColorMode],
+    color_key: str,
+    expected_colour: tuple[int, ...],
+) -> None:
+    """A colour tuple carries no brightness, so the current one goes with it."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: color_modes,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 6500,
+            LightEntityStateAttribute.BRIGHTNESS: 128,
+        },
+    )
+    await hass.async_block_till_done()
+    config = {
+        CONF_ADAPTIVE_LIGHTING: True,
+        CONF_RGB_BELOW_KELVIN: 2700,
+        CONF_WARM_RGB_COLOR: (255, 124, 7),
+    }
+    acc = Light(hass, hk_driver, "Light", "light.demo", 1, config)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    acc.async_set_adaptive_color_temperature(500)
+    await _wait_for_light_coalesce(hass)
+
+    assert call_turn_on[-1].data[color_key] == expected_colour
+    assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+
+
+async def test_a_manual_write_batched_with_the_curve_still_lands_after_the_accessory_stops(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A person's brightness that shares a call with the curve is not cancelled."""
+    acc = await _setup_light(hass, hk_driver)
+    release = asyncio.Event()
+    landed: list[ServiceCall] = []
+
+    async def slow_turn_on(call: ServiceCall) -> None:
+        await release.wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", slow_turn_on)
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    acc.async_stop()
+    release.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
+async def test_a_manual_request_still_waiting_to_be_sent_survives_the_accessory_stopping(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A reload inside the coalescing window must not drop the person's request."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+
+
+async def test_a_curve_write_still_waiting_to_be_sent_is_dropped_when_the_accessory_stops(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the curve's own pending write goes: the replacement writes its own."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    acc.async_set_adaptive_color_temperature(300)
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert not call_turn_on
+
+
+async def _start_a_slow_curve_write(
+    hass: HomeAssistant, acc: Light, gates: list[asyncio.Event]
+) -> list[ServiceCall]:
+    """Leave one write from the curve waiting in light.turn_on.
+
+    Each call to the service takes the next gate and finishes when it opens, so
+    the call that comes first can be held back while later ones go through.
+    """
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gates.pop(0).wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    return landed
+
+
+async def test_a_slow_curve_write_does_not_overwrite_a_newer_colour_from_the_home_app(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The colour a person picks is the last one the light receives."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    person_gate = asyncio.Event()
+    person_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, person_gate])
+
+    await _send_chars(hk_driver, acc, {"color_temp": 400})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed] == [
+        2500
+    ]
+
+
+async def test_a_slow_curve_write_does_not_turn_the_light_back_on_after_an_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An Off from the Home app is not undone by a colour write still in flight."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate])
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(call_turn_off) == 1
+    assert not landed
+
+
+async def test_a_slow_curve_write_does_not_turn_the_light_back_on_after_it_goes_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light that reports off is not switched on by a colour write in flight."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate])
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_OFF,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert not landed
+
+
+async def test_stopping_keeps_the_brightness_but_not_the_curve_it_was_batched_with(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The person's brightness is sent without the colour of the old accessory."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+    acc.async_set_adaptive_color_temperature(300)
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in call_turn_on[0].data
+
+
+async def test_stopping_keeps_the_brightness_when_the_curve_was_written_first(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The order in which the curve and the person write does not matter."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    acc.async_set_adaptive_color_temperature(300)
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in call_turn_on[0].data
+
+
+async def test_stopping_keeps_a_colour_temperature_the_person_chose_after_the_curve(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the curve's temperature is dropped: the person's own one is kept."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    acc.async_set_adaptive_color_temperature(300)
+    await _send_chars(hk_driver, acc, {"color_temp": 400})
+
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 2500
+
+
+async def test_a_slow_curve_write_does_not_restore_an_older_temperature(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The light keeps the newer point even if the older write finishes last."""
+    acc = await _setup_light(hass, hk_driver)
+    older_gate = asyncio.Event()
+    newer_gate = asyncio.Event()
+    newer_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [older_gate, newer_gate])
+
+    acc.async_set_adaptive_color_temperature(250)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    older_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed] == [
+        4000
+    ]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [HomeAssistantError("The bulb is unreachable"), RuntimeError("Unexpected")],
+)
+async def test_a_failed_newer_curve_write_keeps_the_older_one(
+    hass: HomeAssistant, hk_driver: HomeDriver, error: Exception
+) -> None:
+    """An older point is not dropped for a newer one the light never received."""
+    acc = await _setup_light(hass, hk_driver)
+    older_gate = asyncio.Event()
+    calls: list[ServiceCall] = []
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        calls.append(call)
+        if len(calls) == 1:
+            await older_gate.wait()
+            landed.append(call)
+            return
+        raise error
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    acc.async_set_adaptive_color_temperature(250)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    older_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed] == [
+        3333
+    ]
+
+
+async def test_a_slow_curve_write_does_not_restore_an_older_brightness(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A brightness the person asked for is not overwritten by an older write."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    person_gate = asyncio.Event()
+    person_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, person_gate])
+
+    await _send_chars(hk_driver, acc, {"brightness": 40})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+    assert landed[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 40
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[0].data
+
+
+async def test_curve_points_still_land_when_the_light_answers_slower_than_they_come(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A newer point only replaces an older one once it has reached the light."""
+    acc = await _setup_light(hass, hk_driver)
+    first_gate = asyncio.Event()
+    second_gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, acc, [first_gate, second_gate])
+
+    acc.async_set_adaptive_color_temperature(250)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    first_gate.set()
+    await asyncio.sleep(0)
+    second_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data[LightServiceArgument.COLOR_TEMP_KELVIN] for call in landed] == [
+        3333,
+        4000,
+    ]
+
+
+async def test_a_curve_write_cancelled_by_an_off_is_sent_again_at_the_same_point(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A point the light never received is not remembered as applied."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    assert acc.adaptive_lighting is not None
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    # From here on the light takes its time over the curve, but not over the
+    # requests of the person.
+    curve_gate = asyncio.Event()
+    person_gate = asyncio.Event()
+    person_gate.set()
+    resent_gate = asyncio.Event()
+    resent_gate.set()
+    gates = [curve_gate, person_gate, resent_gate]
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gates.pop(0).wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    # The Off cancels the write that is still on its way, and the On comes back
+    # before the entity has reported off or the curve has ticked.
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    await _send_chars(hk_driver, acc, {"on": 1})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    acc.adaptive_lighting.update_now()
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert (
+        sum(LightServiceArgument.COLOR_TEMP_KELVIN in call.data for call in landed) == 1
+    )
+
+
+async def test_an_older_curve_write_cancelled_by_a_newer_one_keeps_the_newer_point(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The point that reached the light stays remembered as applied."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    assert acc.adaptive_lighting is not None
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    older_gate = asyncio.Event()
+    newer_gate = asyncio.Event()
+    newer_gate.set()
+    gates = [older_gate, newer_gate, newer_gate]
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gates.pop(0).wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    # A dimmer light moves the curve to another point, which reaches the light
+    # first and makes the older write obsolete.
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 128,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await asyncio.sleep(0)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    acc.adaptive_lighting.update_now()
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    older_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
+async def test_stopping_the_accessory_cancels_the_updates(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A bridge reload tears the accessory down; the old controller goes quiet."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 1
+
+    acc.async_stop()
+    assert acc.adaptive_lighting is not None
+    # A stopped controller ignores evaluations, like the cancelled timer.
+    acc.adaptive_lighting.update_now()
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    # The schedule is kept for the accessory that replaces this one.
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+
+async def test_an_expired_schedule_is_dropped_on_restart(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A schedule that no longer covers the current time is not resumed."""
+    transition = parse_transition_control(TRANSITION_CONTROL_WRITE)
+    assert transition is not None
+    expired = _transition_as_dict(transition)
+    expired["time_millis_offset"] = int(time.time() * 1000)
+
+    acc = await _setup_light(hass, hk_driver, schedule=expired)
+
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting.transition is None
+    # The library drops the expired schedule from the driver state.
+    assert STATE_KEY not in hk_driver.accessory_state(1)
+
+
+async def test_an_unreadable_stored_schedule_is_dropped(
+    hass: HomeAssistant, hk_driver: HomeDriver, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A stored schedule from an older version does not break the accessory."""
+    acc = await _setup_light(
+        hass, hk_driver, schedule={"transition_id": "not a schedule"}
+    )
+
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting.transition is None
+    assert "transition is unreadable" in caplog.text
+    assert STATE_KEY not in hk_driver.accessory_state(1)
+
+
+async def test_switching_the_light_on_applies_the_curve_at_once(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light coming on gets its colour now, not at the next update."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert LightServiceArgument.COLOR_TEMP_KELVIN in call_turn_on[0].data
+
+
+async def test_a_brightness_change_applies_the_curve_at_once(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Apple shifts the colour with brightness, so a new level is a new colour."""
+    acc = await _setup_light(hass, hk_driver)
+    assert acc.adaptive_lighting is not None
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 1
+    at_full = call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN]
+
+    # Dimming lands on another point of the curve, with no update in between.
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 26,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 2
+    assert call_turn_on[1].data[LightServiceArgument.COLOR_TEMP_KELVIN] != at_full
+
+
+async def test_a_new_schedule_replaces_the_running_one(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The Home app renews the schedule roughly daily."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    assert acc.adaptive_lighting is not None
+    first = acc.adaptive_lighting.transition
+
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+
+    assert acc.adaptive_lighting.transition is not first
+    assert acc.adaptive_lighting._lib.char_active_count.value == 1
+
+
+async def test_the_controller_does_nothing_while_disarmed(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Without a schedule there is nothing to answer, apply or stop."""
+    acc = await _setup_light(hass, hk_driver)
+    controller = acc.adaptive_lighting
+    assert controller is not None
+
+    assert controller._lib._build_control_response() == ""
+    controller.update_now()
+    controller.notify_manual_change()
+
+    assert controller.transition is None
+    assert controller._lib.char_active_count.value == 0
+
+
+async def _send_chars(
+    hk_driver: HomeDriver, acc: Light, writes: dict[str, int]
+) -> None:
+    """Send light characteristic writes as the Home app would, without waiting."""
+    chars = {
+        "on": acc.char_on,
+        "brightness": acc.char_brightness,
+        "color_temp": acc.char_color_temp,
+    }
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: chars[name].to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: value,
+                }
+                for name, value in writes.items()
+            ]
+        },
+        "mock_addr",
+    )
+
+
+async def _write_chars(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    acc: Light,
+    writes: dict[str, int],
+) -> None:
+    """Write light characteristics as the Home app would."""
+    await _send_chars(hk_driver, acc, writes)
+    await _wait_for_light_coalesce(hass)
+
+
+async def test_on_with_zero_brightness_does_not_arm_the_turn_on_guard(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """On=1 coalesced with brightness 0 resolves to TURN_OFF, not a pending on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+
+    await _write_chars(hass, hk_driver, acc, {"on": 1, "brightness": 0})
+
+    assert len(call_turn_off) == 1
+    assert not call_turn_on
+    assert acc._pending_turn_on is False
+
+    # A colour-only write while the light is off must not turn it on.
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert not call_turn_on
+
+
+async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A turn_on that fails leaves no pending intent for colour writes."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    calls = []
+
+    async def failing_turn_on(call: ServiceCall) -> None:
+        calls.append(call)
+        raise HomeAssistantError("The bulb is unreachable")
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", failing_turn_on)
+
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+
+    assert len(calls) == 1
+    assert acc._pending_turn_on is False
+
+    # The failed On=1 must not let a colour-only write turn the light on.
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(calls) == 1
+
+
+async def test_a_pending_turn_off_is_not_undone_by_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """While the entity still reports on after Off, the curve must not switch it back on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 1
+
+    # The mocked turn_off leaves the state on, like a slow entity that has
+    # not caught up with the request yet.
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_off) == 1
+
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+
+
+async def test_a_turn_on_after_a_turn_off_unblocks_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An On that follows an Off before the entity reports off must not block the curve."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    # The mocked services leave the state on, like an entity that has not
+    # caught up with either request.
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    turn_ons_before = len(call_turn_on)
+
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == turn_ons_before + 1
+
+
+async def test_an_older_failing_turn_off_does_not_clear_a_newer_one(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The curve stays blocked while the newest Off waits, whichever Off fails."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 1
+
+    # Two Off requests run at once; the first one fails later, after the
+    # second has been accepted. The entity keeps reporting on throughout.
+    older_off = hass.loop.create_future()
+    newer_off = hass.loop.create_future()
+    newer_off.set_result(None)
+    turn_off_outcomes = [older_off, newer_off]
+
+    async def turn_off(call: ServiceCall) -> None:
+        await turn_off_outcomes.pop(0)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    await _send_chars(hk_driver, acc, {"brightness": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    older_off.set_exception(HomeAssistantError("The bulb is unreachable"))
+    await hass.async_block_till_done()
+
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+
+
+async def test_a_redundant_on_write_does_not_leave_a_pending_turn_on(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """On=1 for a light that is already on must not let a later colour write turn it on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    assert len(call_turn_on) == 1
+
+    # The light goes off on its own, so no state event ever confirmed the On=1.
+    hass.states.async_set(
+        "light.demo",
+        STATE_OFF,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(call_turn_on) == 1
+
+
+async def test_a_brightness_turn_on_keeps_the_colour_write_that_follows(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A turn-on written as brightness alone is a pending on, like On=1."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_chars(hass, hk_driver, acc, {"brightness": 50})
+    assert len(call_turn_on) == 1
+
+    # The mocked turn_on leaves the state off, like an entity that has not
+    # caught up with the request yet.
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(call_turn_on) == 2
+
+
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_unpairing_disarms_adaptive_lighting(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """The unpair service drops the schedule like the controller unpair."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
+    )
+    entity_id = "light.demo"
+    hass.states.async_set(
+        entity_id,
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE)
+
+    with (
+        patch(f"{PATH_HOMEKIT}.HomeKit", return_value=homekit),
+        patch("pyhap.accessory_driver.AccessoryDriver.async_start"),
+        patch("pyhap.accessory_driver.AccessoryDriver.persist"),
+        patch("pyhap.util.get_local_address", return_value="10.10.10.10"),
+    ):
+        await async_init_entry(hass, entry)
+
+        aid = homekit.aid_storage.get_or_allocate_aid_for_entity_id(entity_id)
+        acc = Light(
+            hass,
+            homekit.driver,
+            "Light",
+            entity_id,
+            aid,
+            {CONF_ADAPTIVE_LIGHTING: True},
+        )
+        homekit.bridge.accessories = {aid: acc}
+        acc.run()
+        await hass.async_block_till_done()
+
+        assert acc.adaptive_lighting is not None
+        async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+        await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+        await _wait_for_light_coalesce(hass)
+        assert acc.adaptive_lighting.transition is not None
+        assert STATE_KEY in homekit.driver.accessory_state(aid)
+
+        state = homekit.driver.state
+        state.add_paired_client(str(uuid4()).encode(), "any", b"1")
+        homekit.status = STATUS_RUNNING
+        homekit.driver.aio_stop_event = MagicMock()
+
+        formatted_mac = dr.format_mac(state.mac)
+        hk_bridge_dev = device_registry.async_get_device_by_connection(
+            (dr.CONNECTION_NETWORK_MAC, formatted_mac), entry.entry_id
+        )
+
+        await hass.services.async_call(
+            DOMAIN,
+            HomeKitService.UNPAIR,
+            {CommonServiceArgument.DEVICE_ID: hk_bridge_dev.id},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+        assert state.paired_clients == {}
+        assert acc.adaptive_lighting.transition is None
+        assert STATE_KEY not in homekit.driver.accessory_state(aid)
+        homekit.status = STATUS_STOPPED
+
+
+async def test_driver_unpair_disarms_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Removing the last client through the driver also disarms."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting.transition is not None
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+    client_uuid = uuid4()
+    hk_driver.state.add_paired_client(str(client_uuid).encode(), b"public", b"1")
+    hk_driver.advertise = False
+    with patch("homeassistant.components.homekit.accessories.async_show_setup_message"):
+        hk_driver.unpair(client_uuid)
+
+    assert hk_driver.state.paired_clients == {}
+    assert acc.adaptive_lighting.transition is None
+    assert STATE_KEY not in hk_driver.accessory_state(1)
