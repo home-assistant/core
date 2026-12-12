@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import aclosing, asynccontextmanager
+from contextlib import aclosing, asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
@@ -34,6 +34,7 @@ PARALLEL_UPDATES = 0
 OUTPUT_AUDIO_FORMAT = tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1)
 MIN_INPUT_SAMPLE_RATE = 16000
 MAX_INPUT_SAMPLE_RATE = 24000
+UNLOAD_CLOSE_TIMEOUT = 5
 EMPTY_RESPONSE_TEXT = "<empty response>"
 
 
@@ -96,9 +97,11 @@ class _AssistantClientHolder:
             await self._close_now()
 
     async def wait_and_close(self) -> None:
-        """Wait for in-flight RPCs to complete, then close the client."""
+        """Wait briefly for in-flight RPCs to complete, then close the client."""
         self._closing = True
-        await self._idle.wait()
+        with suppress(TimeoutError):
+            async with asyncio.timeout(UNLOAD_CLOSE_TIMEOUT):
+                await self._idle.wait()
         await self._close_now()
 
     async def _close_now(self) -> None:
@@ -116,8 +119,7 @@ class _ResponseAudio:
     def __init__(self, audio_output: conversation.ConversationAudioOutput) -> None:
         """Initialize the response audio."""
         self._audio_output = audio_output
-        self._chunks: asyncio.Queue[bytes | None] | None = None
-        self._finished = False
+        self._chunks: asyncio.Queue[bytes | Exception | None] | None = None
 
     @property
     def has_audio(self) -> bool:
@@ -127,7 +129,7 @@ class _ResponseAudio:
     @callback
     def async_add(self, chunk: bytes) -> None:
         """Add a chunk of raw PCM audio."""
-        if self._finished or not chunk:
+        if not chunk:
             return
         if self._chunks is None:
             self._chunks = asyncio.Queue()
@@ -137,11 +139,14 @@ class _ResponseAudio:
         self._chunks.put_nowait(chunk)
 
     @callback
+    def async_fail(self, error: Exception) -> None:
+        """Abort the spoken response stream with an error."""
+        if self._chunks is not None:
+            self._chunks.put_nowait(error)
+
+    @callback
     def async_finish(self) -> None:
         """End the spoken response stream."""
-        if self._finished:
-            return
-        self._finished = True
         if self._chunks is not None:
             self._chunks.put_nowait(None)
 
@@ -149,8 +154,10 @@ class _ResponseAudio:
         """Yield the spoken response."""
         if TYPE_CHECKING:
             assert self._chunks is not None
-        while (chunk := await self._chunks.get()) is not None:
-            yield chunk
+        while (item := await self._chunks.get()) is not None:
+            if isinstance(item, Exception):
+                raise item
+            yield item
 
 
 async def async_setup_entry(
@@ -331,6 +338,7 @@ class GoogleAssistantConversationEntity(
                     conversation.UserContent(content=transcript)
                 )
 
+        stream_error: HomeAssistantError | None = None
         try:
             async with (
                 self._async_client() as client,
@@ -375,17 +383,28 @@ class GoogleAssistantConversationEntity(
                         if event.microphone_mode is not MicrophoneMode.UNSPECIFIED:
                             microphone_mode = event.microphone_mode
         except RpcError as err:
-            raise HomeAssistantError(
+            stream_error = HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="assist_error",
-            ) from err
+            )
+            raise stream_error from err
         finally:
             if response_audio is not None:
-                response_audio.async_finish()
+                if stream_error is not None:
+                    response_audio.async_fail(stream_error)
+                else:
+                    response_audio.async_finish()
             end_input()
 
         add_transcript()
         if audio_in is not None and not transcript_added:
+            if new_conversation_state != prior_state:
+                chat_log.async_add_assistant_content_without_tools(
+                    conversation.AssistantContent(
+                        agent_id=user_input.agent_id,
+                        native=_ConversationState(new_conversation_state),
+                    )
+                )
             # No speech recognized; returning empty lets the pipeline report stt-no-text-recognized.
             return conversation.ConversationResult(
                 response=intent.IntentResponse(language=language),

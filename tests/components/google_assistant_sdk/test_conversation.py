@@ -6,7 +6,7 @@ import http
 import struct
 import time
 from typing import Any
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 from freezegun import freeze_time
 from gassist_text import (
@@ -39,8 +39,6 @@ from homeassistant.components.google_assistant_sdk.const import SUPPORTED_LANGUA
 from homeassistant.components.google_assistant_sdk.conversation import (
     EMPTY_RESPONSE_TEXT,
     OUTPUT_AUDIO_FORMAT,
-    _ConversationState,
-    _ResponseAudio,
 )
 from homeassistant.components.tts import PcmFormat
 from homeassistant.core import Context, HomeAssistant
@@ -183,6 +181,10 @@ async def test_voice_to_voice_turn(
     assert call_kwargs["conversation_state"] is None
     assert call_kwargs["audio_out_encoding"] is AudioOutEncoding.LINEAR16
     assert call_kwargs["audio_out_sample_rate"] == 16000
+    assert mock_assistant_clients[0].received_audio == [
+        [bytes([1]) * 320, bytes([2]) * 320, bytes([3]) * 320]
+    ]
+    assert mock_assistant_clients[0].audio_ended_cleanly == [True]
 
     assert mock_chat_log.content[1:] == snapshot
 
@@ -483,13 +485,27 @@ async def test_mixed_agent_chat_log_preserves_conversation_state(
     """Test foreign native data from another agent in the same chat log is ignored."""
     await setup_integration()
 
-    mock_chat_log.async_add_user_content(UserContent(content="add to list"))
-    mock_chat_log.async_add_assistant_content_without_tools(
-        AssistantContent(
-            agent_id=AGENT_ID,
-            content="What would you like to add?",
-            native=_ConversationState(b"google-state-1"),
-        )
+    mock_assistant.steps.extend(
+        [
+            [
+                DialogStateEvent(
+                    text="What would you like to add?",
+                    conversation_state=b"google-state-1",
+                    microphone_mode=MicrophoneMode.DIALOG_FOLLOW_ON,
+                )
+            ],
+            [
+                DialogStateEvent(
+                    text="Added milk.",
+                    conversation_state=b"google-state-2",
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                )
+            ],
+        ]
+    )
+
+    await conversation.async_converse(
+        hass, "add to list", CONVERSATION_ID, Context(), "en-US", AGENT_ID
     )
     mock_chat_log.async_add_user_content(UserContent(content="turn on lamp"))
     mock_chat_log.async_add_assistant_content_without_tools(
@@ -500,22 +516,12 @@ async def test_mixed_agent_chat_log_preserves_conversation_state(
         )
     )
 
-    mock_assistant.steps.append(
-        [
-            DialogStateEvent(
-                text="Added milk.",
-                conversation_state=b"google-state-2",
-                microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
-            )
-        ]
-    )
-
     result = await conversation.async_converse(
         hass, "milk", CONVERSATION_ID, Context(), "en-US", AGENT_ID
     )
 
     assert result.response.speech["plain"]["speech"] == "Added milk."
-    assert mock_assistant_clients[0].calls[0]["conversation_state"] == b"google-state-1"
+    assert mock_assistant_clients[0].calls[1]["conversation_state"] == b"google-state-1"
 
 
 @pytest.mark.parametrize(
@@ -579,26 +585,65 @@ async def test_voice_no_speech_recognized(
     assert not any(c.role == "user" for c in mock_chat_log.content)
 
 
+@pytest.mark.parametrize(
+    ("silent_events", "expected_next_state"),
+    [
+        pytest.param(
+            [
+                EndOfUtteranceEvent(),
+                DialogStateEvent(
+                    text="",
+                    conversation_state=b"reset-state",
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                ),
+            ],
+            b"reset-state",
+            id="updated_state",
+        ),
+        pytest.param(
+            [EndOfUtteranceEvent()],
+            None,
+            id="cleared_state",
+        ),
+    ],
+)
 async def test_voice_no_speech_in_follow_up(
     hass: HomeAssistant,
     setup_integration: ComponentSetup,
     mock_chat_log: MockChatLog,  # noqa: F811
     mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
+    silent_events: list[AssistEvent],
+    expected_next_state: bytes | None,
 ) -> None:
-    """Test silent follow-up does not repeat the previous assistant reply."""
+    """Test silent follow-up does not repeat prior speech and persists state updates."""
     await setup_integration()
 
-    mock_chat_log.async_add_user_content(UserContent(content="What time is it?"))
-    mock_chat_log.async_add_assistant_content_without_tools(
-        AssistantContent(
-            agent_id=AGENT_ID,
-            content="4:24 PM",
-            native=_ConversationState(b"state-1"),
-        )
+    mock_assistant.steps.extend(
+        [
+            [
+                DialogStateEvent(
+                    text="What do you want to add?",
+                    conversation_state=b"state-1",
+                    microphone_mode=MicrophoneMode.DIALOG_FOLLOW_ON,
+                )
+            ],
+            silent_events,
+            [
+                DialogStateEvent(
+                    text="Fresh reply.",
+                    conversation_state=b"state-3",
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                )
+            ],
+        ]
     )
-    mock_assistant.steps.append([EndOfUtteranceEvent()])
 
-    result = await conversation.async_converse(
+    await conversation.async_converse(
+        hass, "add to list", CONVERSATION_ID, Context(), "en-US", AGENT_ID
+    )
+
+    silent_result = await conversation.async_converse(
         hass,
         "",
         CONVERSATION_ID,
@@ -609,9 +654,17 @@ async def test_voice_no_speech_in_follow_up(
         audio_output=Mock(),
     )
 
-    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
-    assert not result.response.speech
-    assert len(mock_chat_log.content) == 3
+    assert silent_result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert not silent_result.response.speech
+
+    await conversation.async_converse(
+        hass, "hello", CONVERSATION_ID, Context(), "en-US", AGENT_ID
+    )
+    assert [c["conversation_state"] for c in mock_assistant_clients[0].calls] == [
+        None,
+        b"state-1",
+        expected_next_state,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -734,19 +787,6 @@ async def test_invalid_audio_format(
     mock_assistant.assert_not_called()
 
 
-async def test_response_audio_idempotent() -> None:
-    """Test _ResponseAudio ignores duplicate finishes and late audio chunks."""
-    audio_output = Mock()
-    response_audio = _ResponseAudio(audio_output)
-    response_audio.async_add(b"chunk-1")
-    response_audio.async_finish()
-    response_audio.async_finish()
-    response_audio.async_add(b"late-chunk")
-
-    audio_output.async_set_response_audio_stream.assert_called_once()
-    assert await _async_read_response_audio(audio_output) == [b"chunk-1"]
-
-
 async def test_rpc_error_text(
     hass: HomeAssistant,
     setup_integration: ComponentSetup,
@@ -809,7 +849,72 @@ async def test_rpc_error_voice_mid_stream(
         == "Failed to communicate with Google Assistant"
     )
     audio_input.async_end_input.assert_called_once()
+    pcm_format, stream = audio_output.async_set_response_audio_stream.call_args.args
+    assert pcm_format == OUTPUT_AUDIO_FORMAT
+    assert await anext(stream) == b"partial"
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await anext(stream)
+    assert exc_info.value.translation_key == "assist_error"
+
+
+@pytest.mark.usefixtures("mock_chat_log")
+async def test_cancel_inflight_voice_turn(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    setup_integration: ComponentSetup,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
+) -> None:
+    """Test cancelling an in-flight voice turn cleans up stream, mic, audio, and client."""
+    await setup_integration()
+
+    audio_yielded = asyncio.Event()
+    stream_closed = False
+
+    async def blocking_stream(**kwargs: Any) -> AsyncGenerator[AssistEvent]:
+        nonlocal stream_closed
+        try:
+            yield AudioOutEvent(audio=b"partial")
+            audio_yielded.set()
+            await asyncio.Event().wait()
+        finally:
+            stream_closed = True
+
+    def create_client(credentials: Credentials) -> MockAssistantClient:
+        client = MockAssistantClient(credentials)
+        client.stream_handler = blocking_stream
+        mock_assistant_clients.append(client)
+        return client
+
+    mock_assistant.side_effect = create_client
+    audio_input = MockAudioInput()
+    audio_output = Mock()
+
+    turn_task = hass.async_create_task(
+        conversation.async_converse(
+            hass,
+            "",
+            CONVERSATION_ID,
+            Context(),
+            language="en-US",
+            agent_id=AGENT_ID,
+            audio=audio_input.as_input(),
+            audio_output=audio_output,
+        )
+    )
+    await asyncio.wait_for(audio_yielded.wait(), timeout=2)
+
+    turn_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn_task
+
+    assert stream_closed is True
+    audio_input.async_end_input.assert_called_once()
     assert await _async_read_response_audio(audio_output) == [b"partial"]
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_assistant_clients[0].close.assert_awaited_once()
 
 
 async def test_reauth_error_on_token_refresh(
@@ -1009,6 +1114,50 @@ async def test_unload_waits_for_inflight_rpc(
     mock_assistant_clients[0].close.assert_awaited_once()
 
 
+async def test_unload_closes_channel_after_grace_timeout(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    setup_integration: ComponentSetup,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
+) -> None:
+    """Test unload bounds the wait for stuck RPCs and still closes the channel."""
+    await setup_integration()
+
+    started = asyncio.Event()
+    channel_closed = asyncio.Event()
+
+    async def stuck_stream(**kwargs: Any) -> AsyncGenerator[AssistEvent]:
+        started.set()
+        await channel_closed.wait()
+        raise RpcError
+        yield  # pragma: no cover
+
+    def create_client(credentials: Credentials) -> MockAssistantClient:
+        client = MockAssistantClient(credentials)
+        client.stream_handler = stuck_stream
+        client.close.side_effect = channel_closed.set
+        mock_assistant_clients.append(client)
+        return client
+
+    mock_assistant.side_effect = create_client
+
+    rpc_task = hass.async_create_task(
+        conversation.async_converse(hass, "hello", None, Context(), "en-US", AGENT_ID)
+    )
+    await asyncio.wait_for(started.wait(), timeout=2)
+
+    with patch(
+        "homeassistant.components.google_assistant_sdk.conversation.UNLOAD_CLOSE_TIMEOUT",
+        0,
+    ):
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    mock_assistant_clients[0].close.assert_awaited_once()
+    result = await rpc_task
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+
+
 async def test_request_after_unload_started_fails_without_leaking_client(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -1063,6 +1212,7 @@ async def test_assist_pipeline_voice_to_voice(
     hass: HomeAssistant,
     setup_integration: ComponentSetup,
     mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
     """Test end-to-end voice-to-voice Assist pipeline with zero-ffmpeg WAV stream."""
     assert await async_setup_component(hass, "assist_pipeline", {})
@@ -1088,10 +1238,11 @@ async def test_assist_pipeline_voice_to_voice(
 
     events: list[PipelineEvent] = []
 
+    mic_chunks = [bytes([value]) * 320 for value in range(1, 6)]
+
     async def mic_stream() -> AsyncGenerator[bytes]:
-        for _ in range(5):
-            yield bytes(320)
-            await asyncio.sleep(0)
+        for chunk in mic_chunks:
+            yield chunk
         await asyncio.Event().wait()
 
     await assist_pipeline.async_pipeline_from_audio_stream(
@@ -1147,6 +1298,8 @@ async def test_assist_pipeline_voice_to_voice(
     )
     assert (fmt_tag, channels, sample_rate, bits_per_sample) == (1, 1, 16000, 16)
     assert wav_bytes[44:] == pcm1 + pcm2
+    assert mock_assistant_clients[0].received_audio == [mic_chunks]
+    assert mock_assistant_clients[0].audio_ended_cleanly == [True]
 
 
 async def test_assist_pipeline_voice_no_speech(
