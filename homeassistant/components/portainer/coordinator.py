@@ -594,13 +594,10 @@ class PortainerCoordinator(
             for endpoint in mapped_endpoints.values()
             for container_name in endpoint.containers
         }
-        # Prune departed containers so a recreated container is detected as new
-        # and its entity is rebuilt with the fresh (ephemeral) Docker container ID.
-        self.known_containers = {
-            container
-            for container in self.known_containers
-            if container in current_containers or container[0] in timed_out_endpoints
-        }
+        # Departed containers stay known. Their entities aren't removed and look
+        # up their data by container name, so they pick up a container that is
+        # started again or recreated under the same name. Adding them again
+        # would only be rejected for their duplicate unique IDs.
         new_containers = current_containers - self.known_containers
         if new_containers:
             _LOGGER.debug("New containers found: %s", new_containers)
