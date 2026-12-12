@@ -10,7 +10,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.unifi.const import CONF_SITE_ID, DOMAIN
 from homeassistant.components.unifi.services import UnifiService
-from homeassistant.const import ATTR_DEVICE_ID, CONF_HOST
+from homeassistant.const import ATTR_DEVICE_ID, CONF_HOST, CONF_PORT
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -548,3 +548,53 @@ async def test_create_backup_continues_after_failure(hass: HomeAssistant) -> Non
         )
 
     working.runtime_data.api.request.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_create_backup_console_once_for_all_sites(hass: HomeAssistant) -> None:
+    """Verify a console backup is only created once for entries on one console."""
+
+    def entry(host: str) -> MagicMock:
+        config_entry = MagicMock()
+        config_entry.data = {CONF_HOST: host, CONF_PORT: 443}
+        config_entry.runtime_data.available = True
+        config_entry.runtime_data.api.connectivity.is_unifi_os = True
+        config_entry.runtime_data.api.request = AsyncMock()
+        return config_entry
+
+    site_1, site_2, other_console = entry("1.2.3.4"), entry("1.2.3.4"), entry("5.6.7.8")
+
+    with patch.object(
+        hass.config_entries,
+        "async_loaded_entries",
+        return_value=[site_1, site_2, other_console],
+    ):
+        await hass.services.async_call(
+            DOMAIN, UnifiService.CREATE_BACKUP, blocking=True
+        )
+
+    site_1.runtime_data.api.request.assert_awaited_once()
+    site_2.runtime_data.api.request.assert_not_awaited()
+    other_console.runtime_data.api.request.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_create_backup_timeout(hass: HomeAssistant) -> None:
+    """Verify a timeout falls back to a Network backup and then raises."""
+    config_entry = MagicMock()
+    config_entry.data = {CONF_HOST: "1.2.3.4", CONF_PORT: 443}
+    config_entry.runtime_data.available = True
+    config_entry.runtime_data.api.connectivity.is_unifi_os = True
+    config_entry.runtime_data.api.request = AsyncMock(side_effect=TimeoutError)
+
+    with (
+        patch.object(
+            hass.config_entries, "async_loaded_entries", return_value=[config_entry]
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            DOMAIN, UnifiService.CREATE_BACKUP, blocking=True
+        )
+
+    assert config_entry.runtime_data.api.request.await_count == 2

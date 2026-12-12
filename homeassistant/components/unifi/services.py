@@ -10,7 +10,7 @@ from aiounifi.models.api import ApiRequest
 from aiounifi.models.client import ClientReconnectRequest, ClientRemoveRequest
 import probatio
 
-from homeassistant.const import CommonServiceArgument
+from homeassistant.const import CONF_HOST, CONF_PORT, CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -184,12 +184,17 @@ async def async_create_backup(hass: HomeAssistant, data: Mapping[str, Any]) -> N
     is not possible, or the controller is a stand-alone UniFi Network
     application, a UniFi Network backup is created instead.
     """
-    failures: list[aiounifi.AiounifiException] = []
+    failures: list[aiounifi.AiounifiException | TimeoutError] = []
+    backed_up_consoles: set[tuple[str, int]] = set()
     for config_entry in hass.config_entries.async_loaded_entries(DOMAIN):
         if not (hub := config_entry.runtime_data).available:
             continue
 
         if hub.api.connectivity.is_unifi_os:
+            # The console backup is console wide, while entries are per site
+            console = (config_entry.data[CONF_HOST], config_entry.data[CONF_PORT])
+            if console in backed_up_consoles:
+                continue
             try:
                 await hub.api.request(ConsoleBackupRequest.create())
             except aiounifi.Forbidden:
@@ -205,7 +210,7 @@ async def async_create_backup(hass: HomeAssistant, data: Mapping[str, Any]) -> N
                     "creating a UniFi Network backup instead",
                     config_entry.title,
                 )
-            except aiounifi.AiounifiException as err:
+            except (aiounifi.AiounifiException, TimeoutError) as err:
                 LOGGER.warning(
                     "UniFi OS console backup on %s failed (%s); creating a "
                     "UniFi Network backup instead",
@@ -213,11 +218,12 @@ async def async_create_backup(hass: HomeAssistant, data: Mapping[str, Any]) -> N
                     err,
                 )
             else:
+                backed_up_consoles.add(console)
                 continue
 
         try:
             await hub.api.request(NetworkBackupRequest.create())
-        except aiounifi.AiounifiException as err:
+        except (aiounifi.AiounifiException, TimeoutError) as err:
             failures.append(err)
 
     if failures:
