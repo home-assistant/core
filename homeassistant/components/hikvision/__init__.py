@@ -22,6 +22,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
 
@@ -38,6 +39,10 @@ class HikvisionData:
     device_id: str
     device_name: str
     device_type: str
+    model: str
+    serial_number: str | None
+    mac_address: str | None
+    firmware_version: str | None
     host: str
     username: str
     password: str
@@ -74,6 +79,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     device_name = camera.get_name or host
     device_type = camera.get_type or "Camera"
 
+    try:
+        device_info = await hass.async_add_executor_job(camera.get_device_info)
+    except ParseError as err:
+        _LOGGER.debug("Unable to parse device info from %s: %s", host, err)
+        device_info = {}
+    if device_info is None:
+        _LOGGER.debug("Unable to fetch additional device info from %s", host)
+        device_info = {}
+
+    model = (
+        device_info.get("model") or getattr(camera, "device_model", "") or device_type
+    )
+    serial_number = device_info.get("serialNumber")
+    mac_address = device_info.get("macAddress")
+    firmware_version = device_info.get("firmwareVersion") or getattr(
+        camera, "firmware_version", ""
+    )
+
     # For NVRs, fetch video channel information
     channels: dict[int, VideoChannel] = {}
     if device_type == "NVR":
@@ -88,6 +111,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         device_id=device_id,
         device_name=device_name,
         device_type=device_type,
+        model=model,
+        serial_number=serial_number,
+        mac_address=mac_address,
+        firmware_version=firmware_version or None,
         host=host,
         username=username,
         password=password,
@@ -163,12 +190,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     # Register the main device before platforms that use via_device
     device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
+    device_info_for_registry = DeviceInfo(
         identifiers={(DOMAIN, device_id)},
+        connections=(
+            {(dr.CONNECTION_NETWORK_MAC, mac_address)} if mac_address else set()
+        ),
         name=device_name,
         manufacturer="Hikvision",
-        model=device_type,
+        model=model,
+        sw_version=firmware_version or None,
+    )
+    if serial_number is not None:
+        device_info_for_registry.serial_number = serial_number
+    device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=device_info_for_registry
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

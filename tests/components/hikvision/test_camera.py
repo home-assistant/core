@@ -14,7 +14,15 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
-from .conftest import TEST_DEVICE_ID, TEST_DEVICE_NAME, TEST_HOST
+from .conftest import (
+    TEST_DEVICE_FIRMWARE_VERSION,
+    TEST_DEVICE_ID,
+    TEST_DEVICE_MAC_ADDRESS,
+    TEST_DEVICE_MODEL,
+    TEST_DEVICE_NAME,
+    TEST_DEVICE_SERIAL_NUMBER,
+    TEST_HOST,
+)
 
 
 @pytest.fixture
@@ -99,7 +107,37 @@ async def test_camera_device_info(
     assert device_entry is not None
     assert device_entry.name == TEST_DEVICE_NAME
     assert device_entry.manufacturer == "Hikvision"
-    assert device_entry.model == "Camera"
+    assert device_entry.model == TEST_DEVICE_MODEL
+    assert device_entry.serial_number == TEST_DEVICE_SERIAL_NUMBER
+    assert device_entry.sw_version == TEST_DEVICE_FIRMWARE_VERSION
+    assert device_entry.connections == {
+        (dr.CONNECTION_NETWORK_MAC, TEST_DEVICE_MAC_ADDRESS.lower())
+    }
+
+
+async def test_camera_device_info_preserves_serial_when_omitted(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a partial device info response preserves the existing serial."""
+    mock_hikcamera.return_value.get_device_info.return_value.pop("serialNumber")
+    mock_config_entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+        serial_number=TEST_DEVICE_SERIAL_NUMBER,
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, TEST_DEVICE_ID), mock_config_entry.entry_id
+    )
+    assert device_entry is not None
+    assert device_entry.serial_number == TEST_DEVICE_SERIAL_NUMBER
 
 
 async def test_camera_no_channels_creates_single_camera(
