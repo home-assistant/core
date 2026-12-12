@@ -691,7 +691,6 @@ async def test_this_variable(hass: HomeAssistant, before: str, after: str) -> No
     assert hass.states.get(TEST_SENSOR.entity_id).state == after
 
 
-
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
@@ -735,6 +734,7 @@ async def test_restore_state_whole_attributes_icon_and_picture(
             "entity_picture": "local/restored.png",
         },
     )
+
 
 @pytest.mark.parametrize(("count", "domain"), [(1, "template")])
 @pytest.mark.parametrize(
