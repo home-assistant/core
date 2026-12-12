@@ -1355,6 +1355,9 @@ async def _setup_with_room_in_home_mode(
             home["therm_mode"] = home_mode.current
         for room in body.get("home", {}).get("rooms", []):
             room["therm_setpoint_mode"] = "home"
+            room["therm_setpoint_temperature"] = (
+                12 if home_mode.current in ("away", "hg") else 19
+            )
 
     async def fake_post(*args: Any, **kwargs: Any):
         """Keep the home mode set through setthermmode, return modified data."""
@@ -1544,12 +1547,14 @@ async def test_thermostat_webhook_schedule_ends_away_immediately(
     )
 
 
+@pytest.mark.parametrize("preset_mode", [PRESET_AWAY, PRESET_FROST_GUARD])
 async def test_thermostat_timed_preset_refreshes_after_end(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    preset_mode: str,
 ) -> None:
-    """Test the preset returns to schedule when a timed away ends, without webhook."""
+    """Test the preset returns to schedule when a timed mode ends, without webhook."""
     await _setup_with_room_in_home_mode(hass, config_entry, "schedule")
 
     await hass.services.async_call(
@@ -1557,7 +1562,7 @@ async def test_thermostat_timed_preset_refreshes_after_end(
         NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
         {
             TargetKey.ENTITY_ID: CLIMATE_ENTITY_LIVINGROOM,
-            NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
+            NetatmoServiceArgument.PRESET_MODE: preset_mode,
             NetatmoServiceArgument.END_DATETIME: (
                 dt_util.utcnow() + timedelta(minutes=10)
             ).isoformat(),
@@ -1569,7 +1574,7 @@ async def test_thermostat_timed_preset_refreshes_after_end(
         hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
             ClimateEntityStateAttribute.PRESET_MODE
         ]
-        == PRESET_AWAY
+        == preset_mode
     )
 
     # Well before the next scheduled topology refresh.
@@ -1578,6 +1583,34 @@ async def test_thermostat_timed_preset_refreshes_after_end(
     await hass.async_block_till_done(wait_background_tasks=True)
     await _poll(hass, freezer)
 
+    assert (
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
+        == PRESET_SCHEDULE
+    )
+
+
+async def test_thermostat_timed_preset_refreshes_after_end_following_setup(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a timed away that started before a reload or restart still ends."""
+    home_mode = await _setup_with_room_in_home_mode(hass, config_entry, "away")
+    home_mode.end_time = int((dt_util.utcnow() + timedelta(minutes=10)).timestamp())
+
+    await _poll(hass, freezer)
+    assert (
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
+        == PRESET_AWAY
+    )
+
+    # Well before the next scheduled topology refresh.
+    for _ in range(3):
+        await _poll(hass, freezer)
     assert (
         hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
             ClimateEntityStateAttribute.PRESET_MODE

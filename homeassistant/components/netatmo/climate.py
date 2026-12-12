@@ -1,6 +1,5 @@
 """Support for Netatmo Smart thermostats."""
 
-from datetime import datetime
 import logging
 from typing import Any, cast, override
 
@@ -19,10 +18,9 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import PRECISION_HALVES, STATE_OFF, UnitOfTemperature
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -136,8 +134,8 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_translation_key = "thermostat"
     _attr_name = None
+    _attr_preset_mode: str | None = None
     _away: bool | None = None
-    _unsub_therm_mode_end: CALLBACK_TYPE | None = None
     _connected: bool | None = None
 
     _away_temperature: float | None = None
@@ -188,7 +186,6 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
                     self.handle_event,
                 )
             )
-        self.async_on_remove(self._async_cancel_therm_mode_end)
 
     @callback
     def handle_event(self, event: dict) -> None:
@@ -344,30 +341,8 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
         self, mode: str, end_time: int | None = None
     ) -> None:
         """Set the home mode and refresh it from Netatmo."""
-        if not await self.home.async_set_thermmode(mode, end_time=end_time):
-            return
-        self._async_refresh_home_therm_mode()
-        self._async_cancel_therm_mode_end()
-        if end_time is not None and mode in (STATE_NETATMO_AWAY, STATE_NETATMO_HG):
-            # Netatmo returns to the schedule on its own when a timed mode ends.
-            self._unsub_therm_mode_end = async_track_point_in_utc_time(
-                self.hass,
-                self._async_handle_therm_mode_end,
-                dt_util.utc_from_timestamp(end_time),
-            )
-
-    @callback
-    def _async_cancel_therm_mode_end(self) -> None:
-        """Cancel the refresh scheduled for the end of a timed mode."""
-        if self._unsub_therm_mode_end is not None:
-            self._unsub_therm_mode_end()
-            self._unsub_therm_mode_end = None
-
-    @callback
-    def _async_handle_therm_mode_end(self, _now: datetime) -> None:
-        """Refresh the home mode once a timed mode has ended."""
-        self._unsub_therm_mode_end = None
-        self._async_refresh_home_therm_mode()
+        if await self.home.async_set_thermmode(mode, end_time=end_time):
+            self._async_refresh_home_therm_mode()
 
     @callback
     def _async_refresh_home_therm_mode(self) -> None:
@@ -424,6 +399,8 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
         self._away_temperature = self.home.get_away_temp()
         self._hg_temperature = self.home.get_hg_temp()
         self._attr_native_current_temperature = self.device.therm_measured_temperature
+        previous_preset = self._attr_preset_mode
+        previous_temperature = self._attr_native_target_temperature
         # Homes in cooling mode report cooling_setpoint_* instead of therm_setpoint_*
         self._attr_native_target_temperature = self.device.setpoint_temperature
 
@@ -445,6 +422,14 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
             setpoint_mode = home_therm_mode or home_mode or STATE_NETATMO_SCHEDULE
 
         self._attr_preset_mode = NETATMO_MAP_PRESET.get(setpoint_mode, PRESET_SCHEDULE)
+        # Netatmo doesn't report when a timed mode ends, but the room setpoint
+        # changes when it does, so the cached home mode may have expired.
+        if (
+            self._attr_preset_mode in (PRESET_AWAY, PRESET_FROST_GUARD)
+            and self._attr_preset_mode == previous_preset
+            and previous_temperature not in (None, self._attr_native_target_temperature)
+        ):
+            self._async_refresh_home_therm_mode()
         self._attr_hvac_mode = HVAC_MAP_NETATMO[self._attr_preset_mode]
         self._away = self._attr_hvac_mode == HVAC_MAP_NETATMO[STATE_NETATMO_AWAY]
 
