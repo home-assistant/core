@@ -986,7 +986,7 @@ class ValveKnxConfig:
         GroupAddressConfig | None,
         ga(state=False, valid_dpt="1", dpa_write=[dpa.FB800.MOVE_UP_DOWN]),
     ] = None
-    invert_updown: Annotated[bool, selector.BooleanSelector()] = False
+    invert_open_close: Annotated[bool, selector.BooleanSelector()] = False
     ga_stop: Annotated[
         GroupAddressConfig | None,
         ga(state=False, valid_dpt="1", dpa_write=[dpa.FB800.DEDICATED_STOP]),

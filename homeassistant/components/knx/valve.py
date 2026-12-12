@@ -226,7 +226,7 @@ def _create_ui_valve(xknx: XKNX, conf: ValveKnxConfig, name: str | None) -> Xknx
         group_address_position_state=state_and_passive(conf.ga_position_state),
         travel_time_down=conf.travelling_time_close,
         travel_time_up=conf.travelling_time_open,
-        invert_updown=conf.invert_updown,
+        invert_updown=conf.invert_open_close,
         invert_position=conf.invert_position,
         sync_state=conf.sync_state,
     )

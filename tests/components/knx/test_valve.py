@@ -344,9 +344,7 @@ async def test_valve_assumed_state_not_recorded(
             ValveEntityFeature.CLOSE
             | ValveEntityFeature.OPEN
             | ValveEntityFeature.SET_POSITION
-            | ValveEntityFeature.SET_TILT_POSITION
-            | ValveEntityFeature.STOP
-            | ValveEntityFeature.STOP_TILT,
+            | ValveEntityFeature.STOP,
             None,
         ),
     ],
