@@ -1,6 +1,6 @@
 """Coordinator for the Tado integration."""
 
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 import logging
 from typing import Any, override
 from zoneinfo import ZoneInfo
@@ -32,6 +32,27 @@ MIN_TIME_BETWEEN_UPDATES = timedelta(minutes=4)
 SCAN_INTERVAL = timedelta(minutes=5)
 
 type TadoConfigEntry = ConfigEntry[TadoDataUpdateCoordinator]
+
+
+def rate_limit_retry_after(reset_time: datetime, min_interval: float) -> float:
+    """Return the delay before retrying an exhausted rate limit."""
+    reset_time = reset_time.astimezone(ZoneInfo("Europe/Berlin"))
+    today_reset = datetime.combine(
+        reset_time.date(),
+        time(hour=12, minute=0),
+        tzinfo=ZoneInfo("Europe/Berlin"),
+    )
+    if today_reset <= reset_time < today_reset + timedelta(hours=1):
+        return min_interval
+
+    next_reset = today_reset
+    if reset_time >= today_reset:
+        next_reset = today_reset + timedelta(days=1)
+
+    return max(
+        min_interval,
+        (next_reset.astimezone(UTC) - reset_time.astimezone(UTC)).total_seconds(),
+    )
 
 
 class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -109,8 +130,25 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Checking rate limit")
             ratelimit = self.get_rate_limit()
             if ratelimit.get("remaining") == "0":
-                raise UpdateFailed(f"Tado API rate limit reached: {err}") from err
+                self.data["rate_limit"] = ratelimit
+                self._calculate_update_interval()
+                raise UpdateFailed(
+                    f"Tado API rate limit reached: {err}",
+                    retry_after=self._current_interval,
+                ) from err
             raise UpdateFailed(f"Error during Tado setup: {err}") from err
+
+        if "homes" not in tado_home_call or not tado_home_call["homes"]:
+            # PyTado turns an empty response body into an empty dict. Tado sends
+            # one once the daily API call limit is reached, so refresh the rate
+            # limit and the update interval before giving up on this cycle.
+            self.data["rate_limit"] = self.get_rate_limit()
+            self._calculate_update_interval()
+            raise UpdateFailed(
+                "Tado returned no home information, the daily API call limit has "
+                "most likely been reached",
+                retry_after=self._current_interval,
+            )
 
         tado_home = tado_home_call["homes"][0]
         # /me usually has no generation, but Tado X homes return rooms
@@ -175,7 +213,9 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if reset_time >= today_reset:
             next_reset = today_reset + timedelta(days=1)
 
-        self._time_until_reset = (next_reset - reset_time).total_seconds()
+        self._time_until_reset = (
+            next_reset.astimezone(UTC) - reset_time.astimezone(UTC)
+        ).total_seconds()
 
         # When any zone is actively heating, we use a shorter minimum
         # To prevent overshooting in temperature,
@@ -183,8 +223,8 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Accept five minutes to "overshoot", else reset back to 30 minutes
         min_interval = 300 if self._is_any_zone_active else 1800
 
-        remaining_calls = int(self.data.get("rate_limit", {}).get("remaining", 0))
-        if remaining_calls is None or remaining_calls <= 0:
+        remaining = self.data.get("rate_limit", {}).get("remaining")
+        if remaining is None:
             # If rate limit info is unavailable, fall back to the static interval.
             self._current_interval = SCAN_INTERVAL.total_seconds()
             self.update_interval = SCAN_INTERVAL
@@ -192,6 +232,21 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug(
                 "Rate limit info unavailable;"
                 " using default update interval: %s seconds",
+                self._current_interval,
+            )
+            return
+
+        remaining_calls = int(remaining)
+        if remaining_calls <= 0:
+            # There is nothing left to spend until the limit resets. Falling back
+            # to the default interval keeps polling every five minutes, which
+            # spends the next budget as soon as it is handed out, so wait for the
+            # reset instead.
+            self._current_interval = rate_limit_retry_after(reset_time, min_interval)
+            self.update_interval = timedelta(seconds=self._current_interval)
+            self._next_update = reset_time + timedelta(seconds=self._current_interval)
+            _LOGGER.debug(
+                "Rate limit reached; waiting %s seconds for it to reset",
                 self._current_interval,
             )
             return
