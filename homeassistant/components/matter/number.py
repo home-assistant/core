@@ -830,4 +830,34 @@ DISCOVERY_SCHEMAS = [
         ),
         vendor_id=(4447,),
     ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraAmbientSensingInstallHeight",
+            translation_key="mounting_height",
+            device_class=NumberDeviceClass.DISTANCE,
+            native_unit_of_measurement=UnitOfLength.MILLIMETERS,
+            native_min_value=1500,
+            native_max_value=4000,
+            native_step=10,
+            mode=NumberMode.BOX,
+            entity_category=EntityCategory.CONFIG,
+            min_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MinInstallHeight
+            ),
+            max_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight
+            ),
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallHeightSetting,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MinInstallHeight,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight,
+        ),
+        vendor_id=(4447,),
+    ),
 ]
