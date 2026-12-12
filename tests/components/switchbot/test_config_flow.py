@@ -2675,7 +2675,9 @@ async def test_oauth_no_devices(
     assert result["reason"] == "no_devices_found"
 
 
-@pytest.mark.parametrize("sensor_type", ["lock_pro_wifi", "lock_ultra_max"])
+@pytest.mark.parametrize(
+    "sensor_type", ["lock_pro_wifi", "lock_ultra_max", "lock_nano"]
+)
 async def test_options_flow_lock_with_night_latch(
     hass: HomeAssistant, sensor_type: str
 ) -> None:
