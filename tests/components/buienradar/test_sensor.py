@@ -1,16 +1,20 @@
 """The tests for the Buienradar sensor platform."""
 
 from datetime import timedelta
+import json
 from unittest.mock import patch
 
 from buienradar.constants import MESSAGE, SUCCESS
+from buienradar.urls import JSON_FEED_URL, json_precipitation_forecast_url
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    load_fixture,
     snapshot_platform,
 )
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.buienradar.const import DOMAIN
@@ -61,6 +65,77 @@ async def test_sensors(
         entry = await setup_integration(hass)
 
     await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors_not_created_for_unmeasured_quantities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test sensors are not created for quantities the station never measures."""
+    feed = json.loads(load_fixture("feed.json", DOMAIN))
+    for station in feed["actual"]["stationmeasurements"]:
+        if station["stationid"] == 6370:
+            station.pop("airpressure", None)
+            station.pop("visibility", None)
+    aioclient_mock.get(JSON_FEED_URL, text=json.dumps(feed))
+    aioclient_mock.get(
+        json_precipitation_forecast_url(TEST_LATITUDE, TEST_LONGITUDE),
+        text=load_fixture("rain.txt", DOMAIN),
+    )
+
+    # Simulate an existing install: the skipped sensors are already in the
+    # entity registry from before the fix.
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="TEST_ID", data=TEST_CFG_DATA)
+    entry.add_to_hass(hass)
+    for key in (
+        "pressure",
+        "visibility",
+        "barometerfc",
+        "barometerfcname",
+        "barometerfcnamenl",
+    ):
+        entity_registry.async_get_or_create(
+            SENSOR_DOMAIN,
+            DOMAIN,
+            f"{TEST_LATITUDE:2.6f}{TEST_LONGITUDE:2.6f}{key}",
+            config_entry=entry,
+        )
+
+    with patch("homeassistant.components.buienradar.PLATFORMS", [Platform.SENSOR]):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    def entity_id(key: str) -> str | None:
+        """Return the entity id for a sensor key, or None if not created."""
+        return entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN,
+            DOMAIN,
+            f"{TEST_LATITUDE:2.6f}{TEST_LONGITUDE:2.6f}{key}",
+        )
+
+    # Quantities the selected station never measures are not created.
+    for key in (
+        "pressure",
+        "visibility",
+        "barometerfc",
+        "barometerfcname",
+        "barometerfcnamenl",
+    ):
+        assert entity_id(key) is None
+
+    # Measured quantities and derived/forecast sensors are still created.
+    temperature_entity_id = entity_id("temperature")
+    assert temperature_entity_id is not None
+    temperature_state = hass.states.get(temperature_entity_id)
+    assert temperature_state is not None
+    assert temperature_state.state == "8.2"
+    assert entity_id("humidity") is not None
+    assert entity_id("condition") is not None
+    assert entity_id("symbol") is not None
+    assert entity_id("temperature_1d") is not None
+    assert entity_id("precipitation_forecast_average") is not None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_buienradar_feeds")
