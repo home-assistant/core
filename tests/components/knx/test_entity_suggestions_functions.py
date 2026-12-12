@@ -2,6 +2,8 @@
 
 from typing import Any
 
+import pytest
+
 from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
 from homeassistant.components.knx.storage.entity_suggestions.functions import (
     FUNCTION_ENTITIES,
@@ -139,15 +141,21 @@ TEST_PROJECT: dict[str, Any] = {
 
 
 def _com_object(
-    address: str, write: bool, communication: bool = True, read: bool | None = None
+    address: str,
+    write: bool,
+    communication: bool = True,
+    read: bool | None = None,
+    device: str = "1.1.1",
+    transmit: bool | None = None,
 ) -> dict[str, Any]:
     return {
+        "device_address": device,
         "group_address_links": [address],
         "flags": {
             "read": not write if read is None else read,
             "write": write,
             "communication": communication,
-            "transmit": not write,
+            "transmit": not write if transmit is None else transmit,
             "update": False,
             "read_on_init": False,
         },
@@ -240,22 +248,607 @@ def test_status_address_of_a_push_button_feedback() -> None:
         **TEST_PROJECT,
         "communication_objects": {
             # the actuator switches on 1/0/1 and sends its status on 1/0/2
-            "O-1": _com_object("1/0/1", write=True),
-            "O-2": _com_object("1/0/2", write=False),
+            "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object("1/0/2", write=False, device="1.1.1"),
             # the feedback object of a push button receives the status
-            "O-3": _com_object("1/0/2", write=True),
+            "O-3": _com_object("1/0/2", write=True, device="1.1.2"),
         },
     }
+    # the push button is no actuator: its feedback doesn't make a command
     function = _function("Light", "FT-1", "P-2", ("1/0/2", ""), ("1/0/1", ""))
-    assert _function_roles(project, function).addresses == {}
-    assert _build_platform_suggestion(project, function) is None
-    # with the switching address stored, the status address is the free point
+    roles = _function_roles(project, function)
+    assert roles.addresses == {"SwitchOnOff": "1/0/1", "InfoOnOff": "1/0/2"}
+    assert roles.inferred == {"SwitchOnOff", "InfoOnOff"}
+    # on the actuator itself, receiving and sending the status contradict
+    project["communication_objects"]["O-3"] = _com_object(
+        "1/0/2", write=True, device="1.1.1"
+    )
+    assert _function_roles(project, function).addresses == {"SwitchOnOff": "1/0/1"}
+
+
+def test_user_defined_roles() -> None:
+    """Test a user-defined role (a GUID) is treated like a missing one."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object("1/0/2", write=False, device="1.1.1"),
+        },
+    }
     function = _function(
-        "Light", "FT-1", "P-2", ("1/0/2", ""), ("1/0/1", "SwitchOnOff")
+        "Light",
+        "FT-1",
+        "P-2",
+        ("1/0/1", "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"),
+        ("1/0/2", "CA2C729C-811A-42D7-B0B7-3E9D34155F77"),
     )
     roles = _function_roles(project, function)
     assert roles.addresses == {"SwitchOnOff": "1/0/1", "InfoOnOff": "1/0/2"}
-    assert roles.inferred == {"InfoOnOff"}
+    assert roles.inferred == {"SwitchOnOff", "InfoOnOff"}
+    # a named role of another function type was given another purpose
+    function = _function(
+        "Light", "FT-1", "P-2", ("1/0/1", ""), ("1/0/2", "InfoDimmingValue")
+    )
+    assert _function_roles(project, function).addresses == {"SwitchOnOff": "1/0/1"}
+
+
+def test_roles_from_the_linked_objects() -> None:
+    """Test the linked objects decide between a command and a state point."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # a dimming actuator: switching and brightness in, their states out
+            "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object("1/0/2", write=False, device="1.1.1"),
+            "O-3": _com_object("1/0/3", write=True, device="1.1.1"),
+            "O-4": _com_object("1/0/4", write=False, device="1.1.1"),
+            # a push button switching the light, a logic only sending the status
+            "O-5": _com_object("1/0/1", write=False, read=False, device="1.1.2"),
+            "O-6": _com_object("1/0/2", write=False, device="1.1.3"),
+        },
+    }
+    function = _function(
+        "Light",
+        "FT-6",
+        "P-2",
+        ("1/0/1", ""),
+        ("1/0/2", ""),
+        ("1/0/3", ""),
+        ("1/0/4", ""),
+    )
+    assert _function_roles(project, function).addresses == {
+        "SwitchOnOff": "1/0/1",
+        "InfoOnOff": "1/0/2",
+        "DimmingValue": "1/0/3",
+        "InfoDimmingValue": "1/0/4",
+    }
+    # objects that both receive and send it tell nothing: no guess
+    project["communication_objects"]["O-1"] = _com_object(
+        "1/0/1", write=True, device="1.1.1", transmit=True
+    )
+    project["communication_objects"]["O-5"] = _com_object(
+        "1/0/1", write=True, device="1.1.2", transmit=True
+    )
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+    # a status of DPT 1.011 fits the status point
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            "O-1": _com_object("4/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object("4/0/2", write=False, device="1.1.1"),
+        },
+    }
+    function = _function("Socket", "FT-10", "P-2", ("4/0/1", ""), ("4/0/2", ""))
+    assert _function_roles(project, function).addresses == {
+        "SwitchOnOff": "4/0/1",
+        "InfoOnOff": "4/0/2",
+    }
+
+
+def test_sensor_value_rivals_a_state() -> None:
+    """Test a value only a sensor sends keeps a state point from being guessed."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the controller takes the setpoint and sends the current setpoint
+            "O-1": _com_object("3/0/2", write=True, device="1.1.1"),
+            "O-2": _com_object("3/0/6", write=False, device="1.1.1"),
+            # a separate sensor sends the room temperature
+            "O-3": _com_object("3/0/1", write=False, device="1.1.9"),
+        },
+    }
+    function = _function(
+        "Radiator", "FT-9", "P-3", ("3/0/1", ""), ("3/0/2", ""), ("3/0/6", "")
+    )
+    # the current setpoint is not taken for the room temperature
+    assert _function_roles(project, function).addresses == {"TempRoomSetpoint": "3/0/2"}
+
+
+def test_status_feedback_of_a_push_button_is_no_command() -> None:
+    """Test a status a push button's LED receives doesn't become a command."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the actuator sends its status without answering reads
+            "O-1": _com_object("1/0/2", write=False, read=False, device="1.1.1"),
+            # the LED of a push button receives it
+            "O-2": _com_object("1/0/2", write=True, device="1.1.2"),
+        },
+    }
+    function = _function(
+        "Light", "FT-1", "P-2", ("1/0/2", "f30cc4cb-90f1-4ab7-97c3-c05e02f06137")
+    )
+    assert _function_roles(project, function).addresses == {}
+    assert _build_platform_suggestion(project, function) is None
+    # an object sending the status and receiving it as well
+    project["communication_objects"]["O-1"] = _com_object(
+        "1/0/2", write=True, transmit=True, read=False, device="1.1.1"
+    )
+    assert _function_roles(project, function).addresses == {}
+    assert _build_platform_suggestion(project, function) is None
+
+
+def test_status_feedbacks_of_a_panel_are_no_commands() -> None:
+    """Test a panel showing two states of a dimmer doesn't make them commands."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the dimmer sends its states without answering reads
+            "O-1": _com_object("1/0/2", write=False, read=False, device="1.1.1"),
+            "O-2": _com_object("1/0/4", write=False, read=False, device="1.1.1"),
+            # a panel shows both
+            "O-3": _com_object("1/0/2", write=True, device="1.1.2"),
+            "O-4": _com_object("1/0/4", write=True, device="1.1.2"),
+        },
+    }
+    guid = "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"
+    function = _function("Light", "FT-6", "P-2", ("1/0/2", guid), ("1/0/4", guid))
+    assert not {"SwitchOnOff", "DimmingValue"} & set(
+        _function_roles(project, function).addresses
+    )
+    assert _build_platform_suggestion(project, function) is None
+
+
+@pytest.mark.parametrize(
+    "switch_role", ["SwitchOnOff", "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"]
+)
+def test_actuator_with_generic_objects(switch_role: str) -> None:
+    """Test an actuator whose objects have all flags set, as behind a gateway."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "1/0/9": _group_address("1/0/9", {"main": 1, "sub": 11}),
+        },
+        "communication_objects": {
+            # switching and status object: both all flags set
+            "O-1": _com_object("1/0/1", write=True, read=True, transmit=True),
+            "O-2": _com_object("1/0/9", write=True, read=True, transmit=True),
+            # a visualisation shows and switches both
+            "O-3": _com_object("1/0/1", write=True, device="1.1.2"),
+            "O-4": _com_object("1/0/9", write=True, device="1.1.2"),
+        },
+    }
+    for com_object in ("O-1", "O-2"):
+        project["communication_objects"][com_object]["device_address"] = "1.1.1"
+    guid = "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"
+    function = _function(
+        "Light", "FT-1", "P-2", ("1/0/1", switch_role), ("1/0/9", guid)
+    )
+    assert _function_roles(project, function).addresses == {
+        "SwitchOnOff": "1/0/1",
+        "InfoOnOff": "1/0/9",
+    }
+    # a brightness the gateway shows: the switching status tells no command of it
+    project["communication_objects"]["O-5"] = _com_object(
+        "1/0/4", write=True, read=True, transmit=True, device="1.1.1"
+    )
+    project["communication_objects"]["O-6"] = _com_object(
+        "1/0/4", write=True, device="1.1.2"
+    )
+    function = _function(
+        "Light",
+        "FT-6",
+        "P-2",
+        ("1/0/1", switch_role),
+        ("1/0/9", guid),
+        ("1/0/4", guid),
+    )
+    roles = _function_roles(project, function).addresses
+    assert roles["SwitchOnOff"] == "1/0/1"
+    assert "DimmingValue" not in roles
+    # the gateway only shows the brightness a separate dimmer sends
+    project["communication_objects"]["O-5"] = _com_object(
+        "1/0/4", write=True, device="1.1.1"
+    )
+    project["communication_objects"]["O-7"] = _com_object(
+        "1/0/4", write=False, read=False, transmit=True, device="1.1.3"
+    )
+    roles = _function_roles(project, function).addresses
+    assert roles["SwitchOnOff"] == "1/0/1"
+    assert roles["InfoOnOff"] == "1/0/9"
+    assert "DimmingValue" not in roles
+    # relative dimming the gateway receives, nothing sends: it tells nothing of
+    # the brightness
+    project["group_addresses"]["1/0/8"] = _group_address("1/0/8", {"main": 3, "sub": 7})
+    project["communication_objects"]["O-8"] = _com_object(
+        "1/0/8", write=True, device="1.1.1"
+    )
+    function = _function(
+        "Light",
+        "FT-6",
+        "P-2",
+        ("1/0/1", switch_role),
+        ("1/0/9", guid),
+        ("1/0/4", guid),
+        ("1/0/8", guid),
+    )
+    roles = _function_roles(project, function).addresses
+    assert roles["SwitchOnOff"] == "1/0/1"
+    assert "DimmingValue" not in roles
+
+
+def test_gateway_showing_a_switching_state_is_no_command() -> None:
+    """Test a switching state a gateway only receives is no command."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "1/0/9": _group_address("1/0/9", {"main": 1, "sub": 11}),
+        },
+        "communication_objects": {
+            # the gateway's status: all flags set
+            "O-1": _com_object(
+                "1/0/9", write=True, read=True, transmit=True, device="1.1.1"
+            ),
+            # it shows a switching state another device sends
+            "O-2": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-3": _com_object(
+                "1/0/1", write=False, read=False, transmit=True, device="1.1.3"
+            ),
+        },
+    }
+    guid = "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"
+    function = _function("Light", "FT-1", "P-2", ("1/0/1", guid), ("1/0/9", guid))
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+    assert _build_platform_suggestion(project, function) is None
+    # relative dimming the gateway receives, nothing sends: no actuator of the
+    # switching state it shows
+    project["group_addresses"]["1/0/8"] = _group_address("1/0/8", {"main": 3, "sub": 7})
+    project["communication_objects"]["O-4"] = _com_object(
+        "1/0/8", write=True, device="1.1.1"
+    )
+    function = _function(
+        "Light", "FT-6", "P-2", ("1/0/1", guid), ("1/0/9", guid), ("1/0/8", guid)
+    )
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+    assert _build_platform_suggestion(project, function) is None
+
+
+@pytest.mark.parametrize("brightness_state", [False, True])
+@pytest.mark.parametrize("switching_state", [None, False, True])
+def test_gateway_beside_a_dimmer(
+    brightness_state: bool, switching_state: bool | None
+) -> None:
+    """Test a gateway switching beside a separate dimmer."""
+    guid = "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "1/0/8": _group_address("1/0/8", {"main": 3, "sub": 7}),
+            "1/0/9": _group_address("1/0/9", {"main": 1, "sub": 11}),
+        },
+        "communication_objects": {
+            # the gateway's switching and status objects: all flags set
+            "O-1": _com_object(
+                "1/0/1", write=True, read=True, transmit=True, device="1.1.1"
+            ),
+            "O-2": _com_object(
+                "1/0/9", write=True, read=True, transmit=True, device="1.1.1"
+            ),
+            # a dimmer receives a push button's brightness and relative dimming
+            # nothing sends
+            "O-3": _com_object("1/0/3", write=True, device="1.1.4"),
+            "O-4": _com_object("1/0/8", write=True, device="1.1.4"),
+            "O-5": _com_object("1/0/3", write=False, transmit=True, device="1.1.5"),
+        },
+    }
+    references = [("1/0/1", guid), ("1/0/9", guid), ("1/0/3", guid), ("1/0/8", guid)]
+    expected = {
+        "SwitchOnOff": "1/0/1",
+        "InfoOnOff": "1/0/9",
+        "DimmingValue": "1/0/3",
+    }
+    if brightness_state:
+        # the dimmer answers reads on its brightness: a known actuator
+        project["communication_objects"]["O-6"] = _com_object(
+            "1/0/4", write=False, read=True, transmit=True, device="1.1.4"
+        )
+        references.append(("1/0/4", guid))
+        expected["InfoDimmingValue"] = "1/0/4"
+    if switching_state is not None:
+        # the dimmer sends its switching state on the gateway's command: no
+        # telling the command
+        project["communication_objects"]["O-7"] = _com_object(
+            "1/0/1", write=False, read=switching_state, transmit=True, device="1.1.4"
+        )
+        del expected["SwitchOnOff"]
+    function = _function("Light", "FT-6", "P-2", *references)
+    roles = _function_roles(project, function).addresses
+    assert roles.get("SwitchOnOff") == expected.get("SwitchOnOff")
+    if switching_state is None:
+        assert roles == expected
+        assert _build_platform_suggestion(project, function) is not None
+    else:
+        assert _build_platform_suggestion(project, function) is None
+
+
+def test_status_answering_reads_only_is_no_command() -> None:
+    """Test a status an object answers reads of without transmitting it."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the actuator's status object answers reads only
+            "O-1": _com_object(
+                "1/0/2", write=False, read=True, transmit=False, device="1.1.1"
+            ),
+            # the LED of a push button receives it
+            "O-2": _com_object("1/0/2", write=True, device="1.1.2"),
+        },
+    }
+    function = _function("Light", "FT-1", "P-2", ("1/0/2", ""))
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+    assert _build_platform_suggestion(project, function) is None
+
+
+def test_readable_dimming_command_tells_no_actuator() -> None:
+    """Test a push button answering reads of a dimming command is no actuator."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "1/0/8": _group_address("1/0/8", {"main": 3, "sub": 7}),
+        },
+        "communication_objects": {
+            # the push button sends relative dimming, answering reads, and shows
+            # the switching status
+            "O-1": _com_object(
+                "1/0/8", write=False, read=True, transmit=True, device="1.1.2"
+            ),
+            "O-2": _com_object("1/0/2", write=True, device="1.1.2"),
+            # the dimmer receives relative dimming and sends its status
+            "O-3": _com_object("1/0/8", write=True, device="1.1.1"),
+            "O-4": _com_object(
+                "1/0/2", write=False, read=False, transmit=True, device="1.1.1"
+            ),
+        },
+    }
+    function = _function("Light", "FT-6", "P-2", ("1/0/8", ""), ("1/0/2", ""))
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+
+
+def test_feedback_of_a_known_actuator_without_reads() -> None:
+    """Test the status of a known actuator not answering reads is a state."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the dimmer receives switching and brightness, answers reads of its
+            # brightness and sends its switching status without answering reads
+            "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object("1/0/3", write=True, device="1.1.1"),
+            "O-3": _com_object("1/0/4", write=False, device="1.1.1"),
+            "O-4": _com_object(
+                "1/0/2", write=False, read=False, transmit=True, device="1.1.1"
+            ),
+            # the LED of a push button shows the switching status
+            "O-5": _com_object("1/0/2", write=True, device="1.1.2"),
+        },
+    }
+    function = _function(
+        "Light",
+        "FT-6",
+        "P-2",
+        ("1/0/1", ""),
+        ("1/0/2", ""),
+        ("1/0/3", ""),
+        ("1/0/4", ""),
+    )
+    assert _function_roles(project, function).addresses == {
+        "SwitchOnOff": "1/0/1",
+        "InfoOnOff": "1/0/2",
+        "DimmingValue": "1/0/3",
+        "InfoDimmingValue": "1/0/4",
+    }
+
+
+def test_generic_command_another_device_sends() -> None:
+    """Test a gateway's command another device sends without receiving it."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "1/0/9": _group_address("1/0/9", {"main": 1, "sub": 11}),
+        },
+        "communication_objects": {
+            # a visualisation with generic objects
+            "O-1": _com_object(
+                "1/0/1", write=True, read=True, transmit=True, device="1.1.1"
+            ),
+            "O-2": _com_object(
+                "1/0/9", write=True, read=True, transmit=True, device="1.1.1"
+            ),
+            # an actuator not known by its links sends 1/0/1 as its status
+            "O-3": _com_object(
+                "1/0/1", write=False, read=False, transmit=True, device="1.1.3"
+            ),
+        },
+    }
+    guid = "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"
+    function = _function("Light", "FT-1", "P-2", ("1/0/1", guid), ("1/0/9", guid))
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+    assert _build_platform_suggestion(project, function) is None
+
+
+def test_push_buttons_command_a_group() -> None:
+    """Test a push button sending and receiving a command of a group."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # one push button toggles: it sends the command and receives it
+            "O-1": _com_object("1/0/1", write=True, transmit=True, device="1.1.2"),
+            # another one only sends it
+            "O-4": _com_object("1/0/1", write=False, transmit=True, device="1.1.3"),
+            # the actuator receives the command and an absolute value nothing sends
+            "O-2": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-3": _com_object("1/0/3", write=True, device="1.1.1"),
+        },
+    }
+    function = _function("Light", "FT-6", "P-2", ("1/0/1", ""), ("1/0/3", ""))
+    assert _function_roles(project, function).addresses == {
+        "SwitchOnOff": "1/0/1",
+        "DimmingValue": "1/0/3",
+    }
+
+
+def test_an_object_sends_on_its_first_link_only() -> None:
+    """Test a further group address of a status object is no state of it."""
+    status = _com_object("4/0/2", write=False, device="1.1.1")
+    # the status object sends on 4/0/2 and only listens to 1/0/2
+    status["group_address_links"] = ["4/0/2", "1/0/2"]
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-2": status,
+        },
+    }
+    function = _function(
+        "Light", "FT-1", "P-2", ("1/0/1", "SwitchOnOff"), ("1/0/2", "")
+    )
+    assert _function_roles(project, function).addresses == {"SwitchOnOff": "1/0/1"}
+
+
+@pytest.mark.parametrize(
+    "setpoint_role", ["TempRoomSetpoint", "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"]
+)
+@pytest.mark.parametrize("sensor_answers_reads", [True, False])
+@pytest.mark.parametrize(
+    ("current_setpoint", "sensor_shows_setpoint"),
+    [(False, False), (True, False), (True, True)],
+)
+def test_room_temperature_from_a_sensor(
+    sensor_answers_reads: bool,
+    current_setpoint: bool,
+    sensor_shows_setpoint: bool,
+    setpoint_role: str,
+) -> None:
+    """Test a room temperature the controller receives from a sensor."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the controller receives the setpoint and the room temperature
+            "O-1": _com_object("3/0/2", write=True, device="1.1.1"),
+            "O-2": _com_object("3/0/1", write=True, device="1.1.1"),
+            # a separate sensor sends the room temperature, cyclically or readable
+            "O-3": _com_object(
+                "3/0/1", write=False, read=sensor_answers_reads, device="1.1.9"
+            ),
+        },
+    }
+    references = [("3/0/2", setpoint_role), ("3/0/1", "")]
+    if current_setpoint:
+        # the controller's current setpoint, 9.001 as well
+        project["communication_objects"]["O-4"] = _com_object(
+            "3/0/6", write=False, device="1.1.1"
+        )
+        references.append(("3/0/6", ""))
+    if sensor_shows_setpoint:
+        # a room operating device: it shows the current setpoint as well
+        project["communication_objects"]["O-5"] = _com_object(
+            "3/0/6", write=True, device="1.1.9"
+        )
+    function = _function("Radiator", "FT-9", "P-3", *references)
+    assert _function_roles(project, function).addresses == {
+        "TempRoomSetpoint": "3/0/2",
+        "TempRoom": "3/0/1",
+    }
+    platform, suggestion, _roles = _build_platform_suggestion(project, function)
+    assert platform is Platform.CLIMATE
+    assert suggestion["knx"]["ga_temperature_current"]["state"] == "3/0/1"
+
+
+def test_room_temperature_beside_a_generic_setpoint_object() -> None:
+    """Test a stored setpoint on an object with all flags set tells the controller."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the controller's setpoint object sends and answers reads as well
+            "O-1": _com_object(
+                "3/0/2", write=True, read=True, transmit=True, device="1.1.1"
+            ),
+            "O-2": _com_object("3/0/1", write=True, device="1.1.1"),
+            # a separate sensor sends the room temperature
+            "O-3": _com_object("3/0/1", write=False, device="1.1.9"),
+        },
+    }
+    function = _function(
+        "Radiator", "FT-9", "P-3", ("3/0/2", "TempRoomSetpoint"), ("3/0/1", "")
+    )
+    assert _function_roles(project, function).addresses == {
+        "TempRoomSetpoint": "3/0/2",
+        "TempRoom": "3/0/1",
+    }
+
+
+@pytest.mark.parametrize(
+    "setpoint_role", ["TempRoomSetpoint", "f30cc4cb-90f1-4ab7-97c3-c05e02f06137"]
+)
+def test_central_setpoint_is_no_room_temperature(setpoint_role: str) -> None:
+    """Test a further setpoint of the setpoint object is no measurement."""
+    setpoint = _com_object("3/0/2", write=True, device="1.1.1")
+    # the setpoint object also receives a central setpoint
+    setpoint["group_address_links"] = ["3/0/2", "3/7/0"]
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "3/7/0": _group_address("3/7/0", DPT_TEMPERATURE),
+        },
+        "communication_objects": {
+            "O-1": setpoint,
+            # the controller measures the room temperature itself
+            "O-2": _com_object("3/0/1", write=False, device="1.1.1"),
+            # an operating device sends the central setpoint
+            "O-3": _com_object("3/7/0", write=False, device="1.1.5"),
+        },
+    }
+    function = _function(
+        "Radiator",
+        "FT-9",
+        "P-3",
+        ("3/0/2", setpoint_role),
+        ("3/0/1", ""),
+        ("3/7/0", ""),
+    )
+    assert _function_roles(project, function).addresses == {
+        "TempRoomSetpoint": "3/0/2",
+        "TempRoom": "3/0/1",
+    }
+
+
+def test_command_address_takes_no_state_point() -> None:
+    """Test an address only actuators receive takes no state point by its DPT."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            "O-1": _com_object("2/0/1", write=True, device="1.1.1"),
+            # the absolute position command: 5.001 like the slat position state
+            "O-2": _com_object("1/0/3", write=True, device="1.1.1"),
+        },
+    }
+    function = _function("Blind", "FT-7", "P-3", ("2/0/1", "MoveUpDown"), ("1/0/3", ""))
+    assert _function_roles(project, function).addresses == {"MoveUpDown": "2/0/1"}
 
 
 def test_second_address_of_a_stored_role() -> None:
