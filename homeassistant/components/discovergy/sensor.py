@@ -25,7 +25,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, MANUFACTURER
+from .const import DOMAIN, ELECTRICITY_ENERGY_SCALE, GAS_VOLUME_SCALE, MANUFACTURER
 from .coordinator import DiscovergyConfigEntry, DiscovergyUpdateCoordinator
 
 PARALLEL_UPDATES = 0
@@ -57,6 +57,7 @@ GAS_SENSORS: tuple[DiscovergySensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         device_class=SensorDeviceClass.GAS,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        scale=GAS_VOLUME_SCALE,
     ),
 )
 
@@ -139,7 +140,7 @@ ELECTRICITY_SENSORS: tuple[DiscovergySensorEntityDescription, ...] = (
         suggested_display_precision=4,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        scale=10000000000,
+        scale=ELECTRICITY_ENERGY_SCALE,
     ),
     DiscovergySensorEntityDescription(
         key="energyOut",
@@ -148,7 +149,7 @@ ELECTRICITY_SENSORS: tuple[DiscovergySensorEntityDescription, ...] = (
         suggested_display_precision=4,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        scale=10000000000,
+        scale=ELECTRICITY_ENERGY_SCALE,
     ),
 )
 
