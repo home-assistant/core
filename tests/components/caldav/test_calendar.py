@@ -18,9 +18,11 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
+from vobject import readOne
 
 from homeassistant.components.caldav.api import async_get_calendars
 from homeassistant.components.caldav.const import DOMAIN
+from homeassistant.components.caldav.coordinator import CalDavUpdateCoordinator
 from homeassistant.components.calendar import (
     DOMAIN as CALENDAR_DOMAIN,
     CalendarEntityFeature,
@@ -1689,3 +1691,35 @@ async def test_add_vevent(
     calendars[0].add_event.assert_called_once()
     assert calendars[0].add_event.call_args
     assert calendars[0].add_event.call_args[1] == expected_ics_fields
+
+
+def test_to_local_prefers_iana_over_embedded_vtimezone() -> None:
+    """Test the TZID is resolved with IANA rules, not an outdated VTIMEZONE."""
+    ics = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+BEGIN:VTIMEZONE
+TZID:Europe/London
+BEGIN:STANDARD
+TZOFFSETFROM:+0500
+TZOFFSETTO:+0500
+TZNAME:BOGUS
+DTSTART:19700101T000000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:1
+DTSTAMP:20261211T000000Z
+DTSTART;TZID=Europe/London:20261211T090000
+DTEND;TZID=Europe/London:20261211T100000
+SUMMARY:Test event
+END:VEVENT
+END:VCALENDAR
+"""
+    vevent = readOne(ics).vevent
+
+    result = CalDavUpdateCoordinator.to_local(vevent.dtstart.value)
+
+    assert result == dt.datetime(
+        2026, 12, 11, 9, 0, tzinfo=zoneinfo.ZoneInfo("Europe/London")
+    )

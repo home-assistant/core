@@ -55,6 +55,22 @@ def _is_cancelled(vevent: CalendarObjectResource) -> bool:
     return value is not None and value.lower() == "cancelled"
 
 
+def _prefer_iana_timezone(value: datetime) -> datetime:
+    """Use the IANA rules for a TZID instead of the embedded VTIMEZONE.
+
+    Calendar clients embed a VTIMEZONE block in the ICS. It can carry outdated
+    rules, for example after a region changes its time zone permanently, while
+    the TZID still names an IANA zone that Home Assistant knows correctly.
+    """
+    if (
+        value.tzinfo is not None
+        and (tzid := getattr(value.tzinfo, "_tzid", None))
+        and (zone := dt_util.get_time_zone(tzid))
+    ):
+        return value.replace(tzinfo=zone)
+    return value
+
+
 class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
     """Class to utilize the calendar dav client object to get next event."""
 
@@ -291,7 +307,7 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
         used by the caldav client and dateutil so the datetime can be copied.
         """
         if isinstance(obj, datetime):
-            return dt_util.as_local(obj)
+            return dt_util.as_local(_prefer_iana_timezone(obj))
         return obj
 
     @staticmethod
