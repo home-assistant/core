@@ -1001,6 +1001,7 @@ class DPCode(StrEnum):
     TEMP_CORRECTION = "temp_correction"
     TEMP_CURRENT = "temp_current"  # Current temperature in °C
     TEMP_CURRENT_2 = "temp_current_2"
+    TEMP_CURRENT_BEER = "temp_current_beer"
     TEMP_CURRENT_EXTERNAL = (
         "temp_current_external"  # Current external temperature in Celsius
     )
@@ -1020,6 +1021,7 @@ class DPCode(StrEnum):
     TEMP_EFFLUENT = "temp_effluent"  # Current flow temperature
     TEMP_INDOOR = "temp_indoor"  # Indoor temperature in °C
     TEMP_SET = "temp_set"  # Set the temperature in °C
+    TEMP_SET_BEER = "temp_set_beer"
     TEMP_SET_F = "temp_set_f"  # Set the temperature in °F
     TEMP_SETTING_QUICK_C = "temp_setting_quick_c"
     TEMP_UNIT_CONVERT = "temp_unit_convert"  # Temperature unit switching

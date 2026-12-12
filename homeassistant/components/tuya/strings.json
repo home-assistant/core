@@ -829,6 +829,12 @@
       "battery_state": {
         "name": "Battery state"
       },
+      "beer_zone_target_temperature": {
+        "name": "Beer zone target temperature"
+      },
+      "beer_zone_temperature": {
+        "name": "Beer zone temperature"
+      },
       "carbon_dioxide": {
         "name": "[%key:component::sensor::entity_component::carbon_dioxide::name%]"
       },
