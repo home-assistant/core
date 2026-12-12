@@ -113,6 +113,21 @@ async def _migrate_to_new_unique_id(
             Platform.SWITCH, DOMAIN, old_unique_id
         )
 
+        # A faulty earlier migration may have assigned the new unique id already
+        if entity_id is not None and (
+            conflict_entity_id := entity_registry.async_get_entity_id(
+                Platform.SWITCH, DOMAIN, new_unique_id
+            )
+        ):
+            LOGGER.warning(
+                "Skip migration of Wi-Fi switch %s to unique id %s, as it is already "
+                "used by %s; consider removing the stale entity",
+                entity_id,
+                new_unique_id,
+                conflict_entity_id,
+            )
+            continue
+
         if entity_id is not None:
             entity_registry.async_update_entity(
                 entity_id,

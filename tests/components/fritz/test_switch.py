@@ -1119,6 +1119,55 @@ async def test_migrate_to_identical_unique_id(
     assert state.state == STATE_ON
 
 
+@pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
+async def test_migrate_to_already_used_unique_id(
+    hass: HomeAssistant,
+    fc_class_mock: MagicMock,
+    entity_registry: EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test switch setup does not fail when the new unique ID is already in use."""
+    fc_class_mock.return_value.override_services(
+        wifi_services_with_ssids("Main WiFi", "Guest WiFi")
+    )
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    old_unique_id = f"{MOCK_SERIAL_NUMBER}-wi_fi_guest_wifi"
+    new_unique_id = f"{MOCK_SERIAL_NUMBER}-wi_fi_guest"
+    old_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=old_unique_id,
+        config_entry=entry,
+        disabled_by=None,
+    )
+    # Entity which already got the new unique ID by a faulty earlier migration
+    conflicting_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=new_unique_id,
+        config_entry=entry,
+        disabled_by=None,
+    )
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (old_entry := entity_registry.async_get(old_entity.entity_id))
+    assert old_entry.unique_id == old_unique_id
+    assert (
+        conflicting_entry := entity_registry.async_get(conflicting_entity.entity_id)
+    )
+    assert conflicting_entry.unique_id == new_unique_id
+    assert (state := hass.states.get(conflicting_entity.entity_id))
+    assert state.state == STATE_ON
+    assert (state := hass.states.get("switch.mock_title_wi_fi_main_2_4ghz"))
+    assert state.state == STATE_ON
+    assert f"is already used by {conflicting_entity.entity_id}" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("wifi_index", "wifi_count", "expected_name"),
     [
