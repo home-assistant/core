@@ -7,8 +7,8 @@ from homeassistant.components.knx.const import (
     CONF_STATE_ADDRESS,
     KNX_ADDRESS,
 )
-from homeassistant.components.lock import LockState
 from homeassistant.components.knx.schema import LockSchema
+from homeassistant.components.lock import LockState
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, State
 
@@ -61,7 +61,7 @@ async def test_lock_state(hass: HomeAssistant, knx: KNXTestKit) -> None:
 
     await knx.setup_integration(
         {
-            LockSchema.PLATFORM_NAME: {
+            LockSchema.PLATFORM: {
                 CONF_NAME: "test",
                 KNX_ADDRESS: _ADDRESS,
                 CONF_STATE_ADDRESS: _STATE_ADDRESS,
@@ -113,7 +113,7 @@ async def test_lock_state(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await knx.assert_telegram_count(0)
 
 
-async def test_lock_restore_and_respond(hass, knx) -> None:
+async def test_lock_restore_and_respond(hass: HomeAssistant, knx: KNXTestKit) -> None:
     """Test restoring KNX lock state and respond to read."""
     _ADDRESS = "1/1/1"
     fake_state = State("lock.test", LockState.LOCKED)
@@ -124,7 +124,7 @@ async def test_lock_restore_and_respond(hass, knx) -> None:
     ):
         await knx.setup_integration(
             {
-                LockSchema.PLATFORM_NAME: {
+                LockSchema.PLATFORM: {
                     CONF_NAME: "test",
                     KNX_ADDRESS: _ADDRESS,
                     CONF_RESPOND_TO_READ: True,
