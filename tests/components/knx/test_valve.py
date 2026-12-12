@@ -326,7 +326,7 @@ async def test_valve_assumed_state_not_recorded(
             | ValveEntityFeature.CLOSE
             | ValveEntityFeature.SET_POSITION,
             None,
-        )
+        ),
     ],
 )
 async def test_valve_ui_create(
