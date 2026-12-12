@@ -393,10 +393,13 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 if (
                     last_cost_start is not None
                     # Bill costs come from the bill reads, so they don't lag
-                    and not any(
-                        len(rows) >= 2
-                        and rows[0]["start"] - rows[1]["start"] > BILL_SPACING
-                        for rows in stored_cost_rows
+                    and not (
+                        account.read_resolution is not ReadResolution.BILLING
+                        and any(
+                            len(rows) >= 2
+                            and rows[0]["start"] - rows[1]["start"] > BILL_SPACING
+                            for rows in stored_cost_rows
+                        )
                     )
                     and (dt_util.utcnow() - MAX_COST_LAG).timestamp()
                     <= last_cost_start

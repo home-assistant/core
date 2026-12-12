@@ -922,6 +922,13 @@ async def test_coordinator_unpriced_reads_get_their_cost_later(
             30,
             id="bill_costs",
         ),
+        # Bills are the reads on billing accounts, so their cost can lag
+        pytest.param(
+            ReadResolution.BILLING,
+            [(70, 1.0), (40, 1.0), (0, None)],
+            40 + 30,
+            id="billing_cost_lags",
+        ),
     ],
 )
 async def test_coordinator_reaches_back_for_lagging_cost(
@@ -961,13 +968,9 @@ async def test_coordinator_reaches_back_for_lagging_cost(
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
-    # Usage without cost also fetches bills, in case only they have cost
-    [interval_call] = [
-        call
-        for call in mock_opower_api.async_get_cost_reads.await_args_list
-        if call.args[1] is not AggregateType.BILL
-    ]
-    assert interval_call.args[2] == last_day - timedelta(days=expected_days_back)
+    # The account's own reads come first; bills for bill costs follow them
+    read_call = mock_opower_api.async_get_cost_reads.await_args_list[0]
+    assert read_call.args[2] == last_day - timedelta(days=expected_days_back)
 
 
 @pytest.mark.usefixtures("recorder_mock")
