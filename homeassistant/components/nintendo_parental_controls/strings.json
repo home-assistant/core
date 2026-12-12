@@ -92,6 +92,9 @@
     "bedtime_out_of_range": {
       "message": "The specified bedtime start or end time is outside of the allowed range. Please ensure bedtime start is between {bedtime_alarm_min} and {bedtime_alarm_max}, or {bedtime_alarm_disable}, and bedtime end is between {bedtime_end_time_min} and {bedtime_end_time_max}."
     },
+    "cancel_bonus_time_failed": {
+      "message": "Nintendo did not cancel the bonus time."
+    },
     "config_entry_not_found": {
       "message": "Config entry not found."
     },
@@ -150,6 +153,16 @@
         }
       },
       "name": "Add bonus time"
+    },
+    "cancel_bonus_time": {
+      "description": "Cancels today's bonus screen time on the selected Nintendo Switch.",
+      "fields": {
+        "device_id": {
+          "description": "The ID of the device to cancel bonus time on.",
+          "name": "Device"
+        }
+      },
+      "name": "Cancel bonus time"
     },
     "device_usage_report": {
       "description": "Retrieves today's application usage details for a device.",
