@@ -1,7 +1,7 @@
 """Tests for the LibreSync media player."""
 
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from aiolibresync import (
     ConfirmationTimeout,
@@ -23,7 +23,7 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -38,8 +38,9 @@ ENTITY_ID = "media_player.stereo"
 async def setup(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
 ) -> None:
-    """Set up the integration."""
-    await setup_integration(hass, mock_config_entry)
+    """Set up the integration with the media player alone."""
+    with patch("homeassistant.components.libresync.PLATFORMS", [Platform.MEDIA_PLAYER]):
+        await setup_integration(hass, mock_config_entry)
 
 
 async def test_entities(
@@ -364,3 +365,256 @@ async def test_position_time_restamped_on_resume(
     assert attributes[
         MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
     ] - paused_at >= timedelta(minutes=5)
+
+
+@pytest.fixture
+def hub_volume(mock_client: MagicMock) -> None:
+    """Make the hub report each volume it is set to before the set returns."""
+
+    async def set_volume(level: int) -> None:
+        push(mock_client, mock_client.state.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
+
+
+async def mute(hass: HomeAssistant, muted: bool) -> None:
+    """Call the mute action."""
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: muted,
+        },
+        blocking=True,
+    )
+
+
+def muted_shown(hass: HomeAssistant) -> bool:
+    """Return whether the media player shows the hub muted."""
+    attributes = hass.states.get(ENTITY_ID).attributes
+    return attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED]
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_simulated(hass: HomeAssistant, mock_client: MagicMock) -> None:
+    """Test mute sets the volume to zero and unmute restores it."""
+    await mute(hass, True)
+    mock_client.async_set_volume.assert_awaited_once_with(0)
+    assert muted_shown(hass) is True
+
+    # Muting again keeps the volume saved the first time.
+    await mute(hass, True)
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
+    assert muted_shown(hass) is False
+
+
+@pytest.mark.usefixtures("hub_volume")
+@pytest.mark.parametrize("volume", [15, STATE.volume])
+async def test_mute_cancelled_by_volume_change(
+    hass: HomeAssistant, mock_client: MagicMock, volume: int
+) -> None:
+    """Test a volume set elsewhere while muted is not overwritten on unmute."""
+    await mute(hass, True)
+    push(mock_client, STATE.evolve(volume=volume))
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is False
+
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+async def test_mute_at_zero_shown(hass: HomeAssistant, mock_client: MagicMock) -> None:
+    """Test mute and unmute are shown when the volume is already zero."""
+    push(mock_client, STATE.evolve(volume=0))
+    await hass.async_block_till_done()
+    for muted in (True, False):
+        await mute(hass, muted)
+        assert muted_shown(hass) is muted
+
+
+async def test_mute_kept_through_push_before_zero(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test a push with the old volume, before the hub reports zero, keeps mute."""
+
+    async def set_volume(level: int) -> None:
+        push(mock_client, STATE.evolve(room_correction=not STATE.room_correction))
+        push(mock_client, STATE.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await mute(hass, True)
+    assert muted_shown(hass) is True
+
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_failure_changes_nothing(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test a failed mute or unmute leaves the mute as it was, and can be retried."""
+    set_volume = mock_client.async_set_volume.side_effect
+    mock_client.async_set_volume.side_effect = NotConnectedError("down")
+    with pytest.raises(HomeAssistantError):
+        await mute(hass, True)
+    assert muted_shown(hass) is False
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await mute(hass, True)
+    mock_client.async_set_volume.side_effect = NotConnectedError("down")
+    with pytest.raises(HomeAssistantError):
+        await mute(hass, False)
+    assert muted_shown(hass) is True
+
+    mock_client.async_set_volume.side_effect = set_volume
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
+    assert muted_shown(hass) is False
+
+
+async def test_unmute_when_muted_by_device(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test unmuting a hub muted by its remote is reported."""
+    push(mock_client, STATE.evolve(muted=True))
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError) as err:
+        await mute(hass, False)
+    assert err.value.translation_key == "muted_by_device"
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+async def test_mute_refused_while_volume_unknown(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test mute is refused before the hub has reported its volume."""
+    push(mock_client, STATE.evolve(volume=None))
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError) as err:
+        await mute(hass, True)
+    assert err.value.translation_key == "volume_unknown"
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+async def test_mute_not_recorded_after_a_volume_change(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test a volume set elsewhere right after zero is confirmed cancels the mute."""
+
+    async def set_volume(level: int) -> None:
+        push(mock_client, STATE.evolve(volume=level))
+        push(mock_client, STATE.evolve(volume=15))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await mute(hass, True)
+    assert muted_shown(hass) is False
+
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_unmute_refused_when_also_muted_by_device(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test a hub also muted by its remote keeps the saved volume for later."""
+    await mute(hass, True)
+    push(mock_client, mock_client.state.evolve(muted=True))
+    await hass.async_block_till_done()
+    mock_client.async_set_volume.reset_mock()
+    with pytest.raises(ServiceValidationError) as err:
+        await mute(hass, False)
+    assert err.value.translation_key == "muted_by_device"
+    mock_client.async_set_volume.assert_not_awaited()
+
+    push(mock_client, mock_client.state.evolve(muted=False))
+    await hass.async_block_till_done()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_kept_across_reload(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test a simulated mute survives a reload while the hub stays at zero."""
+    await mute(hass, True)
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is True
+
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_dropped_across_reload_after_a_volume_change(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test a saved volume is not taken back if the hub is no longer at zero."""
+    await mute(hass, True)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_client.state = STATE.evolve(volume=15)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is False
+
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("reported", "muted"), [(0, True), (15, False)])
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_decided_on_first_volume_report_after_reload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    reported: int,
+    muted: bool,
+) -> None:
+    """Test the hub's first volume report decides whether a saved mute is kept.
+
+    The hub is available a few milliseconds before it reports its volume.
+    """
+    await mute(hass, True)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_client.state = STATE.evolve(volume=None)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is False
+
+    push(mock_client, STATE.evolve(volume=reported))
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is muted
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_unmute_refused_until_restored_mute_is_decided(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test unmute waits for the hub's first volume report after a reload."""
+    await mute(hass, True)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_client.state = STATE.evolve(volume=None)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_client.async_set_volume.reset_mock()
+    with pytest.raises(ServiceValidationError) as err:
+        await mute(hass, False)
+    assert err.value.translation_key == "volume_unknown"
+    mock_client.async_set_volume.assert_not_awaited()
+
+    push(mock_client, STATE.evolve(volume=0))
+    await hass.async_block_till_done()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)

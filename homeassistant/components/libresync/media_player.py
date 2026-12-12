@@ -1,8 +1,8 @@
 """Media player for the LibreSync integration."""
 
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
-from typing import override
+from typing import Any, override
 
 from aiolibresync import DeviceState, LibreSyncClient, NowPlaying, PlayState
 
@@ -16,6 +16,7 @@ from homeassistant.components.media_player import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import LibreSyncConfigEntry
@@ -71,13 +72,27 @@ def _source_key(name: str) -> str:
     return SOURCE_KEYS.get(name, name)
 
 
-class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity):
+@dataclass
+class _MuteStoredData(ExtraStoredData):
+    """The volume a simulated mute restores."""
+
+    muted_volume: int | None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return the stored data."""
+        return asdict(self)
+
+
+class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
     """A LibreSync hub.
 
     There is no turn on or off: the hub's power command is a stop that ends
     the session, and when playback starts on a hub that is off, power on is
-    reported last, as a consequence rather than a cause. Mute is not offered
-    because the device has no writable mute.
+    reported last, as a consequence rather than a cause.
+
+    Mute is simulated: the volume is set to zero and restored on unmute. The
+    saved volume survives a restart if the hub is still at zero.
     """
 
     _attr_name = None
@@ -87,6 +102,7 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity):
     _attr_supported_features = (
         MediaPlayerEntityFeature.VOLUME_SET
         | MediaPlayerEntityFeature.VOLUME_STEP
+        | MediaPlayerEntityFeature.VOLUME_MUTE
         | MediaPlayerEntityFeature.SELECT_SOURCE
         | MediaPlayerEntityFeature.PLAY
         | MediaPlayerEntityFeature.PAUSE
@@ -99,18 +115,55 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity):
         """Initialize the media player."""
         super().__init__(client, unique_id, name)
         self._attr_unique_id = unique_id
+        # The volume to restore on unmute, None while not muted by us.
+        self._muted_volume: int | None = None
+        # A saved volume from before a restart, until the hub reports its own.
+        self._restored_muted_volume: int | None = None
         self._written = client.state
         self._received_position_ms = client.state.position_ms
         self._take_position(client.state)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe, and take back a simulated mute the hub still holds."""
+        await super().async_added_to_hass()
+        if (stored := await self.async_get_last_extra_data()) is not None and (
+            isinstance(volume := stored.as_dict().get("muted_volume"), int)
+        ):
+            self._restored_muted_volume = volume
+            self._take_back_mute(self.snapshot.volume)
+
+    def _take_back_mute(self, volume: int | None) -> None:
+        """Take back a restored mute if the hub reports it is still at zero.
+
+        The hub reports its volume just after it connects, so this waits for it.
+        """
+        if self._restored_muted_volume is None or volume is None:
+            return
+        if volume == 0:
+            self._muted_volume = self._restored_muted_volume
+        self._restored_muted_volume = None
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> _MuteStoredData:
+        """Return the volume a simulated mute restores."""
+        if self._muted_volume is None:
+            return _MuteStoredData(self._restored_muted_volume)
+        return _MuteStoredData(self._muted_volume)
 
     @callback
     @override
     def _handle_state(self, state: DeviceState) -> None:
         """Write the new state, unless only the position moved, as expected."""
+        self._take_back_mute(state.volume)
         received = self._received_position_ms
         self._received_position_ms = state.position_ms
         if self._position_on_course(state):
             return
+        # A volume set elsewhere while muted cancels the mute.
+        if self._muted_volume is not None and state.volume not in (0, None):
+            self._muted_volume = None
         # A write for another reason keeps the time the position was read,
         # unless the position changed since the last push, or playback started
         # or stopped: the frontend extrapolates from that time only while
@@ -121,7 +174,8 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity):
         if state.position_ms != received or playing != was_playing:
             self._take_position(state)
         self._written = state
-        super()._handle_state(state)
+        # A seek back to the written position still needs the new time.
+        self.async_write_ha_state()
 
     def _take_position(self, state: DeviceState) -> None:
         """Publish the position together with the time it was read.
@@ -199,7 +253,9 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity):
     @property
     @override
     def is_volume_muted(self) -> bool | None:
-        """Return whether the hub is muted by its remote or the vendor's app."""
+        """Return whether the hub is muted, by us or by its remote or app."""
+        if self._muted_volume is not None:
+            return True
         return self.snapshot.muted
 
     @property
@@ -258,6 +314,37 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         """Set the volume."""
         await self._client.async_set_volume(round(volume * 100))
+
+    @handle_errors
+    @override
+    async def async_mute_volume(self, mute: bool) -> None:
+        """Mute by setting the volume to zero, or restore the saved volume."""
+        if mute:
+            if (volume := self.snapshot.volume) is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="volume_unknown"
+                )
+            await self._client.async_set_volume(0)
+            # Not recorded if the volume changed again in the meantime.
+            if self._muted_volume is None and self.snapshot.volume == 0:
+                self._muted_volume = volume
+            # Written here: a hub already at zero pushes nothing.
+            self.async_write_ha_state()
+            return
+        if self._restored_muted_volume is not None:
+            # A restored mute waits for the hub's first volume report.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="volume_unknown"
+            )
+        if self.snapshot.muted:
+            # Muted by the remote or the vendor's app: no command clears it.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="muted_by_device"
+            )
+        if (restore := self._muted_volume) is not None:
+            await self._client.async_set_volume(restore)
+            self._muted_volume = None
+            self.async_write_ha_state()
 
     @handle_errors
     @override

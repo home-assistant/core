@@ -3,6 +3,7 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unique_id_mismatch": "The hub at this address is not the one this entry was set up with. To add it, set it up as a new hub.",
       "unsupported_hub": "This hub is built on Libre's newer {module} module, like the Stereo Hub HT and the Surround Hub, which this integration does not support yet."
     },
     "error": {
@@ -12,6 +13,14 @@
     "step": {
       "discovery_confirm": {
         "description": "Do you want to set up {name}?"
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "[%key:component::libresync::config::step::user::data_description::host%]"
+        }
       },
       "user": {
         "data": {
@@ -45,6 +54,16 @@
           }
         }
       }
+    },
+    "select": {
+      "eq_preset": {
+        "name": "EQ preset",
+        "state": {
+          "1": "Preset 1",
+          "2": "Preset 2",
+          "3": "Preset 3"
+        }
+      }
     }
   },
   "exceptions": {
@@ -54,6 +73,9 @@
     "invalid_source": {
       "message": "The hub has no source named {source}."
     },
+    "muted_by_device": {
+      "message": "The hub is muted by its remote or the vendor's app, and cannot be unmuted from Home Assistant."
+    },
     "not_confirmed": {
       "message": "The hub did not confirm the command in time, so it may not have taken effect."
     },
@@ -62,6 +84,9 @@
     },
     "unsupported_hub": {
       "message": "The hub at {host} is built on Libre's newer {module} module, which this integration does not support yet."
+    },
+    "volume_unknown": {
+      "message": "The hub has not reported its volume yet. Try again in a moment."
     }
   }
 }
