@@ -402,7 +402,7 @@ def test_functional_block_platforms() -> None:
         "345": [Platform.BINARY_SENSOR],
         "372": [Platform.FAN],
         # light is the default for FB 417
-        "417": [Platform.LIGHT, Platform.SWITCH],
+        "417": [Platform.LIGHT, Platform.LOCK, Platform.SWITCH],
         "418": [Platform.LIGHT],
         "422": [Platform.LIGHT],
         "423": [Platform.LIGHT],
@@ -414,7 +414,7 @@ def test_functional_block_platforms() -> None:
         "1002": [Platform.BINARY_SENSOR],
         "1014": [Platform.BINARY_SENSOR],
         "1021": [Platform.BINARY_SENSOR],
-        "1018": [Platform.SWITCH],
+        "1018": [Platform.LOCK, Platform.SWITCH],
         "180": [Platform.SENSOR],
         "187": [Platform.SENSOR],
         "320": [Platform.SENSOR],
