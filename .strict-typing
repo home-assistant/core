@@ -702,6 +702,7 @@ homeassistant.components.velbus.*
 homeassistant.components.velux.*
 homeassistant.components.vesync.*
 homeassistant.components.victron_gx.*
+homeassistant.components.victron_modbus.*
 homeassistant.components.vistapool.*
 homeassistant.components.vitesy.*
 homeassistant.components.vivotek.*
