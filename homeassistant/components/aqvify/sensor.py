@@ -175,3 +175,9 @@ class AqvifyAggrSensor(AqvifyAggrEntity, SensorEntity):
     def native_value(self) -> StateType | datetime | None:
         """Return the state of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data[self.device_key])
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the sensor is available."""
+        return super().available and bool(self.coordinator.data[self.device_key])

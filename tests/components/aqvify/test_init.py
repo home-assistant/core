@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock
 
 from aiohttp import ClientResponseError
 from freezegun.api import FrozenDateTimeFactory
-from pyaqvify import AqvifyAuthException, AqvifyDevices
+from pyaqvify import AqvifyAuthException, AqvifyDevices, AqvifyHourAggregatedValueList
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -301,3 +301,26 @@ async def test_coordinator_async_get_hour_aggregation(
     await hass.async_block_till_done()
 
     assert hass.states.get(IN_FLOW_SENSOR).state == expected_state
+
+
+async def test_setup_error_async_get_hour_aggregation(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_aqvify_client: MagicMock,
+) -> None:
+    """Tests that entity state is 'unavailable' when no data is returned."""
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(IN_FLOW_SENSOR).state == EXPECTED_IN_FLOW
+
+    mock_aqvify_client.async_get_hour_aggregation.return_value = (
+        AqvifyHourAggregatedValueList([])
+    )
+
+    freezer.tick(delta=timedelta(minutes=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(IN_FLOW_SENSOR).state == STATE_UNAVAILABLE
