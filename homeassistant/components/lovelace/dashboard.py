@@ -1,6 +1,7 @@
 """Lovelace dashboard support."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 import logging
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import time
 from typing import TYPE_CHECKING, Any, override
 
 import probatio
+import yaml
 
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import async_panel_exists
@@ -16,7 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import collection, storage
 from homeassistant.helpers.json import cached_json_fragment, json_fragment
-from homeassistant.util.yaml import Secrets, load_yaml_dict
+from homeassistant.util.yaml import SECRET_YAML, Secrets, load_yaml_dict
 
 from .const import (
     CONF_ALLOW_SINGLE_WORD,
@@ -196,7 +198,9 @@ class LovelaceYAML(LovelaceConfig):
         self.path = hass.config.path(
             config[CONF_FILENAME] if config else LOVELACE_CONFIG_FILE
         )
-        self._cache: tuple[dict[str, Any], float, json_fragment] | None = None
+        self._cache: (
+            tuple[dict[str, Any], float, json_fragment, frozenset[str]] | None
+        ) = None
 
     @property
     @override
@@ -244,12 +248,16 @@ class LovelaceYAML(LovelaceConfig):
         """Load the actual config."""
         # Check for a cached version of the config
         if not force and self._cache is not None:
-            config, last_update, json = self._cache
-            modtime = os.path.getmtime(self.path)
-            if config and last_update > modtime:
+            config, last_update, json, referenced_files = self._cache
+            if config and not _any_file_modified_since(referenced_files, last_update):
                 return False, config, json
 
         is_updated = self._cache is not None
+
+        # Taken before anything is read: an edit made while loading must not be
+        # masked by a timestamp captured afterwards. Erring this way costs at
+        # most one extra reload.
+        last_update = time.time()
 
         try:
             config = load_yaml_dict(
@@ -259,8 +267,167 @@ class LovelaceYAML(LovelaceConfig):
             raise ConfigNotFound from None
 
         json = cached_json_fragment(config)
-        self._cache = (config, time.time(), json)
+        self._cache = (config, last_update, json, _referenced_files(self.path))
         return is_updated, config, json
+
+
+_INCLUDE_FILE_TAGS = frozenset({"!include"})
+_INCLUDE_DIR_TAGS = frozenset(
+    {
+        "!include_dir_list",
+        "!include_dir_merge_list",
+        "!include_dir_merge_named",
+        "!include_dir_named",
+    }
+)
+
+
+def _nearest_existing_dir(path: str) -> str:
+    """Return the closest ancestor of a path that exists."""
+    while not os.path.isdir(path):
+        parent = os.path.dirname(path)
+        if parent == path:
+            break
+        path = parent
+    return path
+
+
+def _walk_include_dir(directory: str) -> Iterator[tuple[str, list[str]]]:
+    """Yield each directory an ``!include_dir_*`` tag walks and its YAML files."""
+    for root, dirs, filenames in os.walk(directory, topdown=True):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        yield (
+            root,
+            [
+                os.path.join(root, basename)
+                for basename in sorted(filenames)
+                if not basename.startswith(".")
+                and basename.endswith(".yaml")
+                and basename != SECRET_YAML
+            ],
+        )
+
+
+def _track(path: str, files: set[str]) -> None:
+    """Track a path the way the loader reaches it.
+
+    The resolved name catches edits to what is actually read. Every symlink on
+    the way is tracked as well, under its own canonical name, because deleting
+    a link or pointing it at another, older file leaves the old target's mtime
+    untouched; only the link's own mtime (or its absence) reveals it.
+    """
+    files.add(os.path.realpath(path))
+    prefix = ""
+    for part in path.split(os.sep):
+        prefix = os.path.join(prefix, part) if prefix else part or os.sep
+        if os.path.islink(prefix):
+            files.add(
+                os.path.join(
+                    os.path.realpath(os.path.dirname(prefix)),
+                    os.path.basename(prefix),
+                )
+            )
+
+
+def _scan_includes(
+    node: yaml.nodes.Node,
+    directory: str,
+    files: set[str],
+    visited: set[tuple[str, str]],
+    seen: set[int],
+) -> None:
+    """Walk a composed YAML node tree, following ``!include`` style tags.
+
+    Paths are joined exactly as the loader joins them and left to the
+    filesystem to resolve, so ``link/../x.yaml`` follows a symlinked ``link``
+    the way the loader does.
+    """
+    if isinstance(node, yaml.nodes.ScalarNode):
+        if node.tag in _INCLUDE_FILE_TAGS:
+            _collect_include_graph(os.path.join(directory, node.value), files, visited)
+        elif node.tag in _INCLUDE_DIR_TAGS:
+            location = os.path.join(directory, node.value)
+            # Track the directory itself: adding or removing a file changes its
+            # mtime, which the remaining files cannot reveal. A directory that
+            # does not exist yet is loaded as empty, so track the nearest
+            # existing ancestor instead: creating it changes that ancestor.
+            _track(_nearest_existing_dir(location), files)
+            for root, filenames in _walk_include_dir(location):
+                _track(root, files)
+                for filename in filenames:
+                    _collect_include_graph(filename, files, visited)
+        return
+
+    # Anchors and aliases make the composed tree a graph: a merge key such as
+    # ``view: &v {<<: *v}`` refers back to its own node. Visit each node once.
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+
+    if isinstance(node, yaml.nodes.SequenceNode):
+        for child in node.value:
+            _scan_includes(child, directory, files, visited, seen)
+    elif isinstance(node, yaml.nodes.MappingNode):
+        for key, value in node.value:
+            _scan_includes(key, directory, files, visited, seen)
+            _scan_includes(value, directory, files, visited, seen)
+
+
+def _collect_include_graph(
+    path: str, files: set[str], visited: set[tuple[str, str]]
+) -> None:
+    """Add a file and, recursively, everything it includes.
+
+    The file is composed rather than loaded, so no constructor runs and no
+    secret is resolved; only the tags are inspected. This does not rely on the
+    loaded values carrying ``__config_file__``, which scalars cannot do.
+    """
+    directory = os.path.dirname(path)
+    # A file's includes resolve against the directory it was reached through,
+    # so one file reached through two symlinked directories is scanned once
+    # for each. Resolving both halves still ends include cycles, and makes
+    # ``a/../b.yaml`` and ``b.yaml`` the same visit.
+    identity = (os.path.realpath(path), os.path.realpath(directory))
+    if identity in visited:
+        return
+    visited.add(identity)
+    _track(path, files)
+
+    try:
+        with open(path, encoding="utf-8") as config_file:
+            node = yaml.compose(config_file, Loader=yaml.SafeLoader)
+    except OSError, yaml.YAMLError:
+        # Unreadable or invalid: loading will raise separately, and the file is
+        # already tracked so a later fix to it still invalidates the cache.
+        return
+
+    if node is not None:
+        _scan_includes(node, directory, files, visited, set())
+
+
+def _referenced_files(path: str) -> frozenset[str]:
+    """Return the paths a dashboard is built from, including the root file."""
+    files: set[str] = set()
+    _collect_include_graph(path, files, set())
+    return frozenset(files)
+
+
+def _any_file_modified_since(files: frozenset[str], last_update: float) -> bool:
+    """Return if any of the paths changed since the config was cached.
+
+    A symlink is checked as well as its target: re-pointing a link changes
+    only the link's own mtime.
+    """
+    for file in files:
+        try:
+            if os.path.getmtime(file) >= last_update or (
+                os.path.islink(file) and os.lstat(file).st_mtime >= last_update
+            ):
+                return True
+        except OSError:
+            # The path vanished or became unreadable; reload to surface it.
+            return True
+    return False
 
 
 def _config_info(mode: str, config: dict[str, Any]) -> dict[str, Any]:
