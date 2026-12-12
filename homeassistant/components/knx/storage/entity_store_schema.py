@@ -1002,7 +1002,7 @@ class ValveKnxConfig:
         GroupAddressConfig | None,
         ga(
             state=False,
-            valid_dpt="5.001",
+            valid_dpt=["5.001", "1"],
             dpa_write=[dpa.FB800.SET_ABS_POS_BLINDS_PERCENT],
         ),
     ] = None
@@ -1010,7 +1010,7 @@ class ValveKnxConfig:
         GroupAddressConfig | None,
         ga(
             write=False,
-            valid_dpt="5.001",
+            valid_dpt=["5.001", "1"],
             dpa_state=[dpa.FB800.CURRENT_ABS_POS_BLINDS_PERCENT],
         ),
     ] = None
@@ -1024,10 +1024,12 @@ class ValveKnxConfig:
     ] = 25
     sync_state: SyncState = True
 
+
 VALVE_KNX_SCHEMA = AllSerializeFirst(
     probatio.DataclassSchema(ValveKnxConfig, extra=probatio.REMOVE_EXTRA),
     _cover_control_sub_validator,
 )
+
 
 @unique
 class ConfSetpointShiftMode(StrEnum):
