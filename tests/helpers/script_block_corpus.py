@@ -350,6 +350,24 @@ _WRAPPERS: dict[tuple[BlockKind, BlockKind], tuple[_Wrapper, ...]] = {
             ("sequence",),
             block_key="sequence",
         ),
+        _Wrapper(
+            lambda b: {
+                "wait_for_trigger": [OK_TRIGGER],
+                "timeout": 5,
+                "on_complete": b,
+            },
+            ("on_complete",),
+            block_key="on_complete",
+        ),
+        _Wrapper(
+            lambda b: {
+                "wait_for_trigger": [OK_TRIGGER],
+                "timeout": 5,
+                "on_timeout": b,
+            },
+            ("on_timeout",),
+            block_key="on_timeout",
+        ),
         # A parallel branch which is a sequence action, in a list or single
         _Wrapper(
             lambda b: {"parallel": [OK_ACTION, {"sequence": b}]},
