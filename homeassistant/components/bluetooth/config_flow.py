@@ -46,7 +46,7 @@ from .const import (
     CONF_SOURCE_MODEL,
     DOMAIN,
 )
-from .util import adapter_title, resolve_scanning_mode
+from .util import adapter_title, async_resolve_source_device_id, resolve_scanning_mode
 
 _MODE_SELECTOR = SelectSelector(
     SelectSelectorConfig(
@@ -232,6 +232,7 @@ class BluetoothConfigFlow(ConfigFlow, domain=DOMAIN):
             if (
                 entry.data.get(CONF_SOURCE_CONFIG_ENTRY_ID) == source_config_entry_id
                 and entry.unique_id != source
+                and self._async_is_same_source_device(entry, data)
             ):
                 self.hass.config_entries.async_update_entry(
                     entry, unique_id=source, data={**entry.data, **data}
@@ -241,6 +242,25 @@ class BluetoothConfigFlow(ConfigFlow, domain=DOMAIN):
         scanner = get_manager().async_scanner_by_source(source)
         assert scanner is not None
         return self.async_create_entry(title=scanner.name, data=data)
+
+    @callback
+    def _async_is_same_source_device(
+        self, entry: ConfigEntry, data: dict[str, Any]
+    ) -> bool:
+        """Return if an entry's scanner and a new scanner are on the same device.
+
+        A scanner without a source device is taken as being on the same device.
+        """
+        entry_device_id = entry.data.get(CONF_SOURCE_DEVICE_ID)
+        device_id: str | None = data[CONF_SOURCE_DEVICE_ID]
+        if not entry_device_id or not device_id:
+            return True
+        source_config_entry_id = data[CONF_SOURCE_CONFIG_ENTRY_ID]
+        return async_resolve_source_device_id(
+            self.hass, entry_device_id, source_config_entry_id
+        ) == async_resolve_source_device_id(
+            self.hass, device_id, source_config_entry_id
+        )
 
     @override
     async def async_step_user(
