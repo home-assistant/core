@@ -1,6 +1,8 @@
 """Tests for the Alexa Devices timer list platform."""
 
 from copy import deepcopy
+from datetime import timedelta
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from aioamazondevices.const.schedules import TIMER_STATUS_PAUSED, TIMER_STATUS_RUNNING
@@ -11,8 +13,13 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import Platform
+from homeassistant.components.timer_list import (
+    DOMAIN as TIMER_LIST_DOMAIN,
+    TimerListService,
+)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
@@ -24,6 +31,8 @@ from .const import (
 )
 
 ENTITY_ID = "timer_list.echo_test_timers"
+ATTR_TIMER_ID = "timer_id"
+ATTR_DURATION = "duration"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -157,3 +166,156 @@ async def test_timer_list_not_created_without_notifications(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get(ENTITY_ID) is None
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "method", "expected_args"),
+    [
+        pytest.param(
+            TimerListService.PAUSE_TIMER,
+            {ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
+            "pause_timer",
+            (TEST_TIMER_RUNNING_ID,),
+            id="pause",
+        ),
+        pytest.param(
+            TimerListService.UNPAUSE_TIMER,
+            {ATTR_TIMER_ID: TEST_TIMER_PAUSED_ID},
+            "resume_timer",
+            (TEST_TIMER_PAUSED_ID,),
+            id="unpause",
+        ),
+        pytest.param(
+            TimerListService.ADD_TIME,
+            {ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID, ATTR_DURATION: {"seconds": 30}},
+            "change_timer",
+            (TEST_TIMER_RUNNING_ID, timedelta(seconds=30)),
+            id="add_time",
+        ),
+        pytest.param(
+            TimerListService.SUBTRACT_TIME,
+            {ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID, ATTR_DURATION: {"seconds": 15}},
+            "change_timer",
+            (TEST_TIMER_RUNNING_ID, timedelta(seconds=-15)),
+            id="subtract_time",
+        ),
+    ],
+)
+async def test_timer_controls(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: TimerListService,
+    data: dict[str, Any],
+    method: str,
+    expected_args: tuple[Any, ...],
+) -> None:
+    """Test timer control actions are forwarded to the library and refreshed."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_amazon_devices_client.sync_timers.reset_mock()
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **data},
+        blocking=True,
+    )
+
+    getattr(mock_amazon_devices_client, method).assert_awaited_once_with(*expected_args)
+    # The mirror is pulled back from Amazon after the change
+    mock_amazon_devices_client.sync_timers.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("service", "timer_id", "method"),
+    [
+        pytest.param(
+            TimerListService.PAUSE_TIMER,
+            TEST_TIMER_PAUSED_ID,
+            "pause_timer",
+            id="pause",
+        ),
+        pytest.param(
+            TimerListService.UNPAUSE_TIMER,
+            TEST_TIMER_RUNNING_ID,
+            "resume_timer",
+            id="unpause",
+        ),
+    ],
+)
+async def test_timer_control_noop_on_wrong_status(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: TimerListService,
+    timer_id: str,
+    method: str,
+) -> None:
+    """Test pausing a paused timer (or resuming a running one) does nothing."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: timer_id},
+        blocking=True,
+    )
+
+    getattr(mock_amazon_devices_client, method).assert_not_awaited()
+
+
+async def test_timer_control_unknown_timer(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test controlling an unknown timer raises and never calls the library."""
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            TIMER_LIST_DOMAIN,
+            TimerListService.PAUSE_TIMER,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: "does_not_exist"},
+            blocking=True,
+        )
+
+    mock_amazon_devices_client.pause_timer.assert_not_awaited()
+
+
+async def test_timer_cancel(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test cancelling deletes the timer and reports it as cancelled."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.CANCEL_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
+        blocking=True,
+    )
+
+    mock_amazon_devices_client.delete_timer.assert_awaited_once_with(
+        TEST_TIMER_RUNNING_ID
+    )
+
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "cancelled"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+    assert msg["event"]["timer"]["ended_at"] is not None
+
+    # The running timer is gone, leaving no active timers
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"

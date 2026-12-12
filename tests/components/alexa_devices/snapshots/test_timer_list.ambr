@@ -30,7 +30,7 @@
     'platform': 'alexa_devices',
     'previous_unique_id': None,
     'suggested_object_id': None,
-    'supported_features': 0,
+    'supported_features': <TimerListEntityFeature: 14>,
     'translation_key': 'timers',
     'unique_id': 'echo_test_serial_number-timers',
     'unit_of_measurement': None,
@@ -40,7 +40,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Echo Test Timers',
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <TimerListEntityFeature: 0>,
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <TimerListEntityFeature: 14>,
     }),
     'context': <ANY>,
     'entity_id': 'timer_list.echo_test_timers',

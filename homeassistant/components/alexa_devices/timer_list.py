@@ -1,12 +1,15 @@
 """Support for Alexa Devices timers."""
 
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from functools import partial
 from typing import override
 
 from aioamazondevices.const.schedules import TIMER_STATUS_RUNNING
 from aioamazondevices.structures import AmazonTimer
 
 from homeassistant.components.timer_list import (
+    DOMAIN as TIMER_LIST_DOMAIN,
     TimerItem,
     TimerListEntity,
     TimerListEntityFeature,
@@ -14,11 +17,12 @@ from homeassistant.components.timer_list import (
     TimerStatus,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .coordinator import AmazonConfigEntry, AmazonDevicesCoordinator
+from .coordinator import AmazonConfigEntry, AmazonDevicesCoordinator, alexa_api_call
 from .entity import AmazonEntity
 
 # Coordinator is used to centralize the data updates
@@ -81,11 +85,18 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
     """Running and paused timers of an Alexa device.
 
     Amazon owns the timers and pushes the full set of running and paused ones;
-    this entity mirrors them read-only. Finished and cancelled timers are
-    dropped by Amazon, so they are reported as removed rather than archived.
+    this entity mirrors them and forwards changes back through the library.
+    Cancelling deletes the timer on the device. Timers that disappear on their
+    own (they finished, or were cancelled elsewhere) are reported as removed,
+    since Amazon does not say which, and are not archived. Amazon has no create
+    or finish endpoint, so those features are not advertised.
     """
 
-    _attr_supported_features = TimerListEntityFeature(0)
+    _attr_supported_features = (
+        TimerListEntityFeature.PAUSE_TIMER
+        | TimerListEntityFeature.ADD_TIME
+        | TimerListEntityFeature.CANCEL_TIMER
+    )
 
     def __init__(self, coordinator: AmazonDevicesCoordinator, serial_num: str) -> None:
         """Initialize the timer list entity."""
@@ -112,6 +123,73 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
     def timers(self) -> list[TimerItem]:
         """Return the timers in the list."""
         return list(self._timers.values())
+
+    def _get_timer(self, timer_id: str) -> TimerItem:
+        """Return a mirrored timer by id or raise if it is unknown."""
+        if (timer := self._timers.get(timer_id)) is None:
+            raise ServiceValidationError(
+                translation_domain=TIMER_LIST_DOMAIN,
+                translation_key="timer_not_found",
+                translation_placeholders={"timer_id": timer_id},
+            )
+        return timer
+
+    async def _mutate(self, func: Callable[[], Awaitable[None]]) -> None:
+        """Run a timer change and pull the resulting state back from Amazon.
+
+        The library commands only send the request, so the mirror is refreshed
+        explicitly; the reconcile on the refresh emits the change event.
+        """
+        async with alexa_api_call(self.coordinator):
+            await func()
+            await self.coordinator.api.sync_timers()
+
+    @override
+    async def async_pause_timer(self, timer_id: str) -> None:
+        """Pause a running timer."""
+        if self._get_timer(timer_id).status != TimerStatus.ACTIVE:
+            return
+        await self._mutate(partial(self.coordinator.api.pause_timer, timer_id))
+
+    @override
+    async def async_unpause_timer(self, timer_id: str) -> None:
+        """Resume a paused timer."""
+        if self._get_timer(timer_id).status != TimerStatus.PAUSED:
+            return
+        await self._mutate(partial(self.coordinator.api.resume_timer, timer_id))
+
+    @override
+    async def async_add_time(self, timer_id: str, duration: timedelta) -> None:
+        """Add (or, with a negative duration, subtract) time on a timer.
+
+        Amazon re-arms the timer to apply the change, so a paused timer resumes.
+        """
+        if not duration:
+            return
+        self._get_timer(timer_id)
+        await self._mutate(
+            partial(self.coordinator.api.change_timer, timer_id, duration)
+        )
+
+    @override
+    async def async_cancel_timer(self, timer_id: str) -> None:
+        """Cancel a timer, deleting it from the device.
+
+        Amazon drops the timer instead of keeping it as cancelled, so the
+        cancellation is emitted here rather than waiting for the reconcile,
+        which would otherwise only see it disappear and report it as removed.
+        """
+        timer = self._get_timer(timer_id)
+        if timer.status not in (TimerStatus.ACTIVE, TimerStatus.PAUSED):
+            return
+        async with alexa_api_call(self.coordinator):
+            await self.coordinator.api.delete_timer(timer_id)
+        cancelled = self._timers.pop(timer_id)
+        cancelled.status = TimerStatus.CANCELLED
+        cancelled.finishes_at = None
+        cancelled.paused_remaining = None
+        cancelled.ended_at = dt_util.utcnow()
+        self._notify(TimerListEventType.CANCELLED, cancelled)
 
     @callback
     @override
