@@ -34,6 +34,8 @@ SCAN_INTERVAL = timedelta(hours=12)
 POLL_AFTER_INSTALL = 10
 
 ATTR_SOFTWARE_UPDATE = "software_update"
+ATTR_RELEASE_URL = "release_url"
+ATTR_RELEASE_URL_VERSION = "release_url_version"
 
 RELEASE_NOTES_MESSAGE_UPDATE_DURATION = UpdateReleaseNotesMessage(
     translation_domain=DOMAIN,
@@ -46,6 +48,8 @@ class MatterUpdateExtraStoredData(ExtraStoredData):
     """Extra stored data for Matter node firmware update entity."""
 
     software_update: MatterSoftwareVersion | None = None
+    release_url: str | None = None
+    release_url_version: int | None = None
 
     @override
     def as_dict(self) -> dict[str, Any]:
@@ -54,14 +58,32 @@ class MatterUpdateExtraStoredData(ExtraStoredData):
             ATTR_SOFTWARE_UPDATE: self.software_update.as_dict()
             if self.software_update is not None
             else None,
+            ATTR_RELEASE_URL: self.release_url,
+            ATTR_RELEASE_URL_VERSION: self.release_url_version,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> MatterUpdateExtraStoredData:
         """Initialize the extra data from a dict."""
-        if data[ATTR_SOFTWARE_UPDATE] is None:
+        software_update = None
+        if data[ATTR_SOFTWARE_UPDATE] is not None:
+            software_update = MatterSoftwareVersion.from_dict(
+                data[ATTR_SOFTWARE_UPDATE]
+            )
+        if ATTR_RELEASE_URL in data:
+            return cls(
+                software_update,
+                data[ATTR_RELEASE_URL],
+                data.get(ATTR_RELEASE_URL_VERSION),
+            )
+        # Data stored before the release URL was kept
+        if software_update is None:
             return cls()
-        return cls(MatterSoftwareVersion.from_dict(data[ATTR_SOFTWARE_UPDATE]))
+        return cls(
+            software_update,
+            software_update.release_notes_url,
+            software_update.software_version,
+        )
 
 
 async def async_setup_entry(
@@ -88,6 +110,7 @@ class MatterUpdate(MatterEntity, UpdateEntity):
     _attr_should_poll = True
     _software_update: MatterSoftwareVersion | None = None
     _installed_software_version: int | None = None
+    _release_url_version: int | None = None
     _cancel_update: CALLBACK_TYPE | None = None
     _attr_supported_features = (
         UpdateEntityFeature.INSTALL
@@ -107,6 +130,12 @@ class MatterUpdate(MatterEntity, UpdateEntity):
         self._attr_installed_version = self.get_matter_attribute_value(
             clusters.BasicInformation.Attributes.SoftwareVersionString
         )
+        if (
+            self._software_update is None
+            and self._release_url_version != self._installed_software_version
+        ):
+            self._attr_release_url = None
+            self._release_url_version = None
         update_state: clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum = (
             self.get_matter_attribute_value(
                 clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateState
@@ -158,14 +187,18 @@ class MatterUpdate(MatterEntity, UpdateEntity):
                 node_id=self._endpoint.node.node_id
             )
             if not update_information:
+                if self._release_url_version != self._installed_software_version:
+                    # Only keep the release URL of the installed version
+                    self._attr_release_url = None
+                    self._release_url_version = None
                 self._software_update = None
                 self._attr_latest_version = self._attr_installed_version
-                self._attr_release_url = None
                 return
 
             self._software_update = update_information
             self._attr_latest_version = self._format_latest_version(update_information)
             self._attr_release_url = update_information.release_notes_url
+            self._release_url_version = update_information.software_version
 
         except UpdateCheckError as err:
             raise HomeAssistantError(f"Error finding applicable update: {err}") from err
@@ -220,6 +253,13 @@ class MatterUpdate(MatterEntity, UpdateEntity):
                 extra_data.as_dict()
             )
             self._software_update = matter_extra_data.software_update
+            self._attr_release_url = matter_extra_data.release_url
+            self._release_url_version = matter_extra_data.release_url_version
+            if (
+                self._software_update is None
+                and self._release_url_version != self._installed_software_version
+            ):
+                self._attr_release_url = None
         else:
             # Check for updates when added the first time.
             await self.async_update()
@@ -228,7 +268,9 @@ class MatterUpdate(MatterEntity, UpdateEntity):
     @override
     def extra_restore_state_data(self) -> MatterUpdateExtraStoredData:
         """Return Matter specific state data to be restored."""
-        return MatterUpdateExtraStoredData(self._software_update)
+        return MatterUpdateExtraStoredData(
+            self._software_update, self._attr_release_url, self._release_url_version
+        )
 
     @property
     @override
