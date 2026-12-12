@@ -852,6 +852,39 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
         entity_class=DynamicCurrentTempClimate,
     ),
+    # Namron 16A Touch Thermostat (4512744 white, 4512745 black)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x0438},
+        product_id={0xD013, 0xD025},
+        product_type={0x0200},
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                "Room sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=1,
+                ),
+                "Floor sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # Regulates on the room sensor, the floor sensor only limits
+                "Room and floor sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=1,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=10, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
     # thermostats supporting mode (and optional setpoint)
     NewZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
