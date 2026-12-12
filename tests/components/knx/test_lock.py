@@ -25,7 +25,7 @@ async def test_lock_simple(hass: HomeAssistant, knx: KNXTestKit) -> None:
             }
         }
     )
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(LockSchema.PLATFORM)) == 1
 
     # lock device
     await hass.services.async_call(
@@ -68,7 +68,7 @@ async def test_lock_state(hass: HomeAssistant, knx: KNXTestKit) -> None:
             },
         }
     )
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(LockSchema.PLATFORM)) == 1
 
     # StateUpdater initialize state
     await knx.assert_read(_STATE_ADDRESS)
