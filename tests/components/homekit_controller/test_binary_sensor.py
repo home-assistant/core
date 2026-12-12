@@ -194,6 +194,19 @@ def create_valve_with_status_characteristics(accessory: Accessory) -> Service:
     return service
 
 
+def create_ecobee_thermostat_with_accessory_active(accessory: Accessory) -> None:
+    """Define a thermostat with the ecobee accessory active characteristic."""
+    service = accessory.add_service(ServicesTypes.THERMOSTAT, name="TestDevice")
+
+    current_temperature = service.add_char(CharacteristicsTypes.TEMPERATURE_CURRENT)
+    current_temperature.value = 21
+
+    accessory_active = service.add_char(
+        CharacteristicsTypes.VENDOR_ECOBEE_AUX_HEAT_ACTIVE
+    )
+    accessory_active.value = False
+
+
 def create_sensor_with_duplicate_low_battery_characteristics(
     accessory: Accessory,
 ) -> None:
@@ -348,6 +361,34 @@ async def test_valve_status_binary_sensors(
     state = await fault.async_update(
         ServicesTypes.VALVE,
         {CharacteristicsTypes.STATUS_FAULT: 1},
+    )
+    assert state.state == "on"
+
+
+async def test_ecobee_accessory_active_binary_sensor(
+    hass: HomeAssistant,
+    get_next_aid: Callable[[], int],
+) -> None:
+    """Test the ecobee accessory active characteristic is a binary sensor."""
+    helper = await setup_test_component(
+        hass, get_next_aid(), create_ecobee_thermostat_with_accessory_active
+    )
+
+    accessory_active = Helper(
+        hass,
+        "binary_sensor.testdevice_accessory",
+        helper.pairing,
+        helper.accessory,
+        helper.config_entry,
+    )
+
+    state = await accessory_active.poll_and_get_state()
+    assert state.state == "off"
+    assert state.attributes["device_class"] == BinarySensorDeviceClass.RUNNING
+
+    state = await accessory_active.async_update(
+        ServicesTypes.THERMOSTAT,
+        {CharacteristicsTypes.VENDOR_ECOBEE_AUX_HEAT_ACTIVE: True},
     )
     assert state.state == "on"
 

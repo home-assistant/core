@@ -182,6 +182,16 @@ CHARACTERISTIC_BINARY_SENSORS: dict[str, HomeKitBinarySensorEntityDescription] =
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
+    # aiohomekit names this characteristic "aux heat active", but ecobee
+    # thermostats set it while they call the accessory output (for example
+    # a humidifier), independent of heat and cool calls.
+    CharacteristicsTypes.VENDOR_ECOBEE_AUX_HEAT_ACTIVE: (
+        HomeKitBinarySensorEntityDescription(
+            key=CharacteristicsTypes.VENDOR_ECOBEE_AUX_HEAT_ACTIVE,
+            translation_key="ecobee_accessory_active",
+            device_class=BinarySensorDeviceClass.RUNNING,
+        )
+    ),
 }
 
 
