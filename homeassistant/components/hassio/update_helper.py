@@ -19,7 +19,6 @@ from .handler import get_supervisor_client
 
 _LOGGER = logging.getLogger(__name__)
 
-# How long a queued Core update waits for Supervisor to start
 QUEUED_CORE_UPDATE_TIMEOUT = timedelta(minutes=5)
 
 
@@ -73,12 +72,18 @@ async def update_core(hass: HomeAssistant, version: str | None, backup: bool) ->
 
     if await _async_supervisor_busy(hass):
         _LOGGER.info("Supervisor is busy, the Home Assistant Core update is queued")
-        hass.data[DATA_QUEUED_CORE_UPDATE] = (
-            dt_util.utcnow() + QUEUED_CORE_UPDATE_TIMEOUT,
-            version,
-            backup,
+        now = dt_util.utcnow()
+        queued = hass.data.get(DATA_QUEUED_CORE_UPDATE)
+        # An update that is queued again keeps its first expiry time
+        expires = (
+            queued[0]
+            if queued and now < queued[0]
+            else now + QUEUED_CORE_UPDATE_TIMEOUT
         )
+        hass.data[DATA_QUEUED_CORE_UPDATE] = (expires, version, backup)
         return
+
+    hass.data.pop(DATA_QUEUED_CORE_UPDATE, None)
 
     if backup:
         from .backup import backup_core_before_update  # noqa: PLC0415

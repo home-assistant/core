@@ -37,7 +37,10 @@ from homeassistant.components.hassio.update import (
     SupervisorCoreUpdateEntity,
     SupervisorSupervisorUpdateEntity,
 )
-from homeassistant.components.hassio.update_helper import QUEUED_CORE_UPDATE_TIMEOUT
+from homeassistant.components.hassio.update_helper import (
+    QUEUED_CORE_UPDATE_TIMEOUT,
+    update_core,
+)
 from homeassistant.const import __version__ as HAVERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -1801,6 +1804,51 @@ async def test_update_core_queue_expires(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).attributes["in_progress"] is False
+
+
+async def test_update_core_queued_again_keeps_expiry(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    supervisor_client: AsyncMock,
+    jobs_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a core update that is queued again expires at the first expiry time."""
+    await _setup_hassio(hass)
+
+    jobs_info.side_effect = SupervisorConnectionError
+    await update_core(hass, None, False)
+
+    freezer.tick(QUEUED_CORE_UPDATE_TIMEOUT - timedelta(seconds=1))
+    await update_core(hass, "2099.1.0", False)
+
+    freezer.tick(1)
+    jobs_info.side_effect = None
+    await _supervisor_started(hass, hass_supervisor_ws_client)
+    supervisor_client.homeassistant.update.assert_not_called()
+
+
+async def test_update_core_replaces_queued_update(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    supervisor_client: AsyncMock,
+    jobs_info: AsyncMock,
+) -> None:
+    """Test a core update that starts at once removes the queued update."""
+    supervisor_client.homeassistant.update.return_value = None
+    await _setup_hassio(hass)
+
+    jobs_info.side_effect = SupervisorConnectionError
+    await update_core(hass, None, False)
+
+    jobs_info.side_effect = None
+    await update_core(hass, "2099.1.0", False)
+    supervisor_client.homeassistant.update.assert_called_once_with(
+        HomeAssistantUpdateOptions(version="2099.1.0", backup=False)
+    )
+
+    await _supervisor_started(hass, hass_supervisor_ws_client)
+    supervisor_client.homeassistant.update.assert_called_once()
 
 
 @pytest.mark.no_fail_on_log_exception

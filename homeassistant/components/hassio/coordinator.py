@@ -1684,7 +1684,7 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
 
         self.config_entry.async_create_task(self.hass, self.async_request_refresh())
         if (
-            queued := self.hass.data.pop(DATA_QUEUED_CORE_UPDATE, None)
+            queued := self.hass.data.get(DATA_QUEUED_CORE_UPDATE)
         ) and dt_util.utcnow() < queued[0]:
             self.hass.async_create_background_task(
                 async_create_catching_coro(update_core(self.hass, *queued[1:])),
