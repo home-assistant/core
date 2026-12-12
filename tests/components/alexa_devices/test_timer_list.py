@@ -319,3 +319,97 @@ async def test_timer_cancel(
     # The running timer is gone, leaving no active timers
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == "0"
+
+
+async def _get_timers(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Return the entity's timers via the get_timers service."""
+    result = await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.GET_TIMERS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+        return_response=True,
+    )
+    return result[ENTITY_ID]["timers"]
+
+
+@pytest.mark.freeze_time("2023-10-01 07:05:00+00:00")
+async def test_timer_total_duration_tracks_extension(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the progress total grows when a timer is extended past its duration."""
+    await setup_integration(hass, mock_config_entry)
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # Extend the 10 minute timer so it now finishes 20 minutes from now
+    timers = deepcopy(TEST_TIMERS)
+    timers[TEST_DEVICE_1_SN][0].finishes_at = timers[TEST_DEVICE_1_SN][
+        0
+    ].finishes_at.replace(minute=25)
+    await event_handler(timers)
+
+    running = next(
+        timer
+        for timer in await _get_timers(hass)
+        if timer["timer_id"] == TEST_TIMER_RUNNING_ID
+    )
+    assert running["remaining"] == 1200
+    # Original duration was only 600 seconds; the total must cover the extension
+    assert running["total_duration"] == 1200
+
+
+async def test_timer_rename_updates_cache(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a push that only renames a timer is reflected in the cached items."""
+    await setup_integration(hass, mock_config_entry)
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    timers = deepcopy(TEST_TIMERS)
+    timers[TEST_DEVICE_1_SN][0].label = "Risotto"
+    await event_handler(timers)
+
+    running = next(
+        timer
+        for timer in await _get_timers(hass)
+        if timer["timer_id"] == TEST_TIMER_RUNNING_ID
+    )
+    assert running["name"] == "Risotto"
+
+
+@pytest.mark.freeze_time("2023-10-01 07:12:00+00:00")
+async def test_timer_time_delta_past_deadline(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test extending a timer whose deadline already passed reports the full delta."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # The old deadline (07:10) is already in the past; extend it to 07:20
+    timers = deepcopy(TEST_TIMERS)
+    timers[TEST_DEVICE_1_SN][0].finishes_at = timers[TEST_DEVICE_1_SN][
+        0
+    ].finishes_at.replace(minute=20)
+    await event_handler(timers)
+
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "time_changed"
+    # Full 10 minutes, not clamped by the elapsed deadline
+    assert msg["event"]["delta"] == 600.0

@@ -1,7 +1,7 @@
 """Support for Alexa Devices timers."""
 
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import override
 
@@ -29,12 +29,16 @@ from .entity import AmazonEntity
 PARALLEL_UPDATES = 0
 
 
-def _as_timer_item(timer: AmazonTimer) -> TimerItem:
+def _as_timer_item(timer: AmazonTimer, now: datetime) -> TimerItem:
     """Convert a library timer into a timer list item."""
+    created_duration = timedelta(seconds=timer.original_duration)
     if timer.status == TIMER_STATUS_RUNNING:
         status = TimerStatus.ACTIVE
         finishes_at = dt_util.as_utc(timer.finishes_at) if timer.finishes_at else None
         paused_remaining = None
+        remaining = (
+            max(timedelta(0), finishes_at - now) if finishes_at else timedelta(0)
+        )
     else:
         status = TimerStatus.PAUSED
         finishes_at = None
@@ -43,13 +47,17 @@ def _as_timer_item(timer: AmazonTimer) -> TimerItem:
             if timer.remaining_duration is not None
             else None
         )
+        remaining = paused_remaining or timedelta(0)
 
     return TimerItem(
         timer_id=timer.id,
         name=timer.label,
         status=status,
-        created_duration=timedelta(seconds=timer.original_duration),
+        created_duration=created_duration,
         created_at=dt_util.as_utc(timer.created_at),
+        # A timer extended past its original duration needs a bigger total so
+        # progress never exceeds it
+        total_duration=max(created_duration, remaining),
         finishes_at=finishes_at,
         paused_remaining=paused_remaining,
     )
@@ -108,13 +116,13 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         )
         TimerListEntity.__init__(self)
         self._timers: dict[str, TimerItem] = {
-            item.timer_id: item for item in self._current_items()
+            item.timer_id: item for item in self._current_items(dt_util.utcnow())
         }
 
-    def _current_items(self) -> list[TimerItem]:
+    def _current_items(self, now: datetime) -> list[TimerItem]:
         """Return the device's timers as timer list items."""
         return [
-            _as_timer_item(timer)
+            _as_timer_item(timer, now)
             for timer in self.coordinator.timers.get(self._serial_num, [])
         ]
 
@@ -195,17 +203,25 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
     @override
     def _handle_coordinator_update(self) -> None:
         """Reconcile the local timers with the pushed state, emitting events."""
-        current = {item.timer_id: item for item in self._current_items()}
+        current = {
+            item.timer_id: item for item in self._current_items(dt_util.utcnow())
+        }
 
         for timer_id in self._timers.keys() - current.keys():
             self._notify(TimerListEventType.REMOVED, self._timers.pop(timer_id))
 
         for timer_id, item in current.items():
-            if (previous := self._timers.get(timer_id)) is None:
-                self._timers[timer_id] = item
+            previous = self._timers.get(timer_id)
+            if previous is not None:
+                # The progress total only ever grows
+                item.total_duration = max(item.total_duration, previous.total_duration)
+            # Always store the latest item so changes without an event, such as
+            # a renamed timer, are not left stale
+            self._timers[timer_id] = item
+
+            if previous is None:
                 self._notify(TimerListEventType.CREATED, item)
             elif previous.status != item.status:
-                self._timers[timer_id] = item
                 event_type = (
                     TimerListEventType.UNPAUSED
                     if item.status == TimerStatus.ACTIVE
@@ -213,7 +229,6 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
                 )
                 self._notify(event_type, item)
             elif (delta := self._time_delta(previous, item)) is not None:
-                self._timers[timer_id] = item
                 self._notify(TimerListEventType.TIME_CHANGED, item, delta=delta)
 
         # Written unconditionally so an availability change is reflected even
@@ -222,7 +237,18 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
 
     @callback
     def _time_delta(self, previous: TimerItem, current: TimerItem) -> timedelta | None:
-        """Return how much time was added since the previous state, if any."""
-        now = dt_util.utcnow()
-        delta = current.remaining_at(now) - previous.remaining_at(now)
+        """Return how much time was added since the previous state, if any.
+
+        Compared on the raw deadline or paused remaining, never on the live
+        remaining, which clamps at zero and would hide a change past the old
+        deadline. The caller only reaches here with an unchanged status.
+        """
+        if current.status == TimerStatus.ACTIVE:
+            if previous.finishes_at is None or current.finishes_at is None:
+                return None
+            delta = current.finishes_at - previous.finishes_at
+        else:
+            if previous.paused_remaining is None or current.paused_remaining is None:
+                return None
+            delta = current.paused_remaining - previous.paused_remaining
         return delta or None
