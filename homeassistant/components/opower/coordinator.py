@@ -116,12 +116,11 @@ def _has_bill_spacing(rows: list[Any], usage_start: float | None) -> bool:
 def _has_interval_costs(rows: list[Any]) -> bool | None:
     """Whether stored cost rows (newest first) end with nonzero interval costs.
 
-    None if the last two can't tell: interval rows whose latest cost $0 after
-    earlier ones that didn't.
+    None if the last two can't tell: $0 interval rows after earlier nonzero ones.
     """
     if len(rows) < 2 or rows[0]["start"] - rows[1]["start"] > INTERVAL_COST_SPACING:
         return False
-    if (rows[0].get("sum") or 0.0) != (rows[1].get("sum") or 0.0):
+    if rows[0].get("state") or rows[1].get("state"):
         return True
     # Sums only grow, so a $0 sum means every cost so far was $0
     return None if rows[0].get("sum") else False
@@ -589,11 +588,11 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 {statistic_id},
                 "hour",
                 None,
-                {"sum"},
+                {"state"},
             ).get(statistic_id, [])
             if any(
                 later["start"] - earlier["start"] <= INTERVAL_COST_SPACING
-                and (later.get("sum") or 0.0) != (earlier.get("sum") or 0.0)
+                and bool(earlier.get("state") or later.get("state"))
                 for earlier, later in pairwise(records)
             ):
                 return True
@@ -606,7 +605,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         """
         return {
             statistic_id: get_last_statistics(
-                self.hass, 2, statistic_id, True, {"sum"}
+                self.hass, 2, statistic_id, True, {"state", "sum"}
             ).get(statistic_id, [])
             for statistic_id in statistic_ids
         }

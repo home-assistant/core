@@ -2139,18 +2139,29 @@ async def test_coordinator_bill_costs_after_zero_interval_costs(
         ),
     ],
 )
+@pytest.mark.parametrize(
+    "costs",
+    [
+        pytest.param([0.5, 0.5, 0.5], id="all_priced"),
+        pytest.param([0.5, 0.0, 0.0], id="only_first_priced"),
+    ],
+)
 async def test_coordinator_cost_outage_keeps_interval_costs(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
     idle_reads: list[CostRead],
+    costs: list[float],
 ) -> None:
     """Test usage without cost, as when /cost fails, doesn't switch priced interval costs to bills."""
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
     usage = [_la(4, 15, hour) for hour in range(3)]
     _seed_usage(hass, usage)
-    cost = [(start, 0.5, 0.5 * (index + 1)) for index, start in enumerate(usage)]
+    cost = [
+        (start, state, sum(costs[: index + 1]))
+        for index, (start, state) in enumerate(zip(usage, costs, strict=True))
+    ]
     _seed(hass, COST_ID, cost)
     _seed(hass, COMPENSATION_ID, [(start, 0.0, 0.0) for start in usage])
     await async_wait_recording_done(hass)
