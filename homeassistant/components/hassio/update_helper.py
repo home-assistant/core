@@ -15,7 +15,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .const import JOBS_COORDINATOR
 from .handler import get_supervisor_client
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,25 +56,14 @@ async def update_addon(
 
 async def _async_supervisor_busy(hass: HomeAssistant) -> bool:
     """Return if Supervisor updates itself or restarts."""
-    if (jobs_coordinator := hass.data.get(JOBS_COORDINATOR)) and any(
-        job.name == "supervisor_update" and job.done is False
-        for job in jobs_coordinator.current_jobs
-    ):
-        return True
     try:
-        await get_supervisor_client(hass).supervisor.ping()
+        jobs = (await get_supervisor_client(hass).jobs.info()).jobs
     except SupervisorConnectionError:
         return True
-    return False
+    return any(job.name == "supervisor_update" and job.done is False for job in jobs)
 
 
-async def update_core(
-    hass: HomeAssistant,
-    version: str | None,
-    backup: bool,
-    *,
-    queue_if_busy: bool = True,
-) -> None:
+async def update_core(hass: HomeAssistant, version: str | None, backup: bool) -> None:
     """Update core.
 
     Supervisor cannot update Core while it updates itself or restarts. The
@@ -85,7 +73,7 @@ async def update_core(
     """
     client = get_supervisor_client(hass)
 
-    if queue_if_busy and await _async_supervisor_busy(hass):
+    if await _async_supervisor_busy(hass):
         _LOGGER.info("Supervisor is busy, the Home Assistant Core update is queued")
         hass.data[DATA_QUEUED_CORE_UPDATE] = (
             dt_util.utcnow() + QUEUED_CORE_UPDATE_TIMEOUT,

@@ -1685,11 +1685,8 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         if (
             queued := self.hass.data.pop(DATA_QUEUED_CORE_UPDATE, None)
         ) and dt_util.utcnow() < queued[0]:
-            # The jobs data can still show the Supervisor update as running
             self.hass.async_create_background_task(
-                async_create_catching_coro(
-                    update_core(self.hass, *queued[1:], queue_if_busy=False)
-                ),
+                async_create_catching_coro(update_core(self.hass, *queued[1:])),
                 "hassio_update_queued_core",
             )
 
