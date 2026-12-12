@@ -10,6 +10,7 @@ from homeassistant.components.lastfm.const import (
     CONF_API_SECRET,
     CONF_MAIN_USER,
     CONF_SESSION_KEY,
+    CONF_USER_SESSION_KEYS,
     CONF_USERS,
     DOMAIN as DOMAIN,
 )
@@ -20,6 +21,7 @@ API_KEY = "asdasdasdasdasd"
 API_SECRET = "testapisecret"
 SESSION_KEY = "testsessionkey"
 NEW_SESSION_KEY = "newtestsessionkey"
+USER_SESSION_KEY = "usertestsessionkey"
 AUTH_TOKEN = "testauthtoken"
 AUTH_URL = f"https://www.last.fm/api/auth/?api_key={API_KEY}&token={AUTH_TOKEN}"
 USERNAME_1 = "testaccount1"
@@ -43,6 +45,10 @@ CONF_USER_DATA_WITH_SECRET = {
     CONF_API_KEY: API_KEY,
     CONF_API_SECRET: API_SECRET,
     CONF_MAIN_USER: USERNAME_1,
+}
+CONF_DATA_WITH_USER_SESSION_KEYS = {
+    **CONF_DATA_WITH_SESSION_KEY,
+    CONF_USER_SESSION_KEYS: {USERNAME_2: USER_SESSION_KEY},
 }
 CONF_FRIENDS_DATA = {CONF_USERS: [USERNAME_2]}
 COVER_IMAGE = "https://lastfm.freetls.fastly.net/i/u/300x300/cover.png"
