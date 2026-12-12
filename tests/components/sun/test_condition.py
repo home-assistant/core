@@ -7,13 +7,15 @@ from typing import Any
 from freezegun import freeze_time
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import automation
+from homeassistant.components.sun import DOMAIN
 from homeassistant.components.sun.const import SunEntityStateAttribute
 from homeassistant.const import SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import trace
+from homeassistant.helpers import entity_registry as er, trace
 from homeassistant.helpers.condition import async_validate_condition_config
 from homeassistant.helpers.sun import get_astral_event_next
 from homeassistant.setup import async_setup_component
@@ -27,6 +29,20 @@ _KOTZEBUE = (66.8983, -162.5966, "America/Anchorage")
 _SVALBARD = (78.22, 15.65, "Europe/Oslo")
 
 _TWILIGHT_TYPES = ("any", "civil", "nautical", "astronomical")
+
+
+@pytest.fixture
+def sun_entity_id(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> str:
+    """Register the sun entity under an entity ID other than its default."""
+    config_entry = MockConfigEntry(domain=DOMAIN)
+    config_entry.add_to_hass(hass)
+    return entity_registry.async_get_or_create(
+        DOMAIN,
+        DOMAIN,
+        config_entry.entry_id,
+        config_entry=config_entry,
+        suggested_object_id="renamed_sun",
+    ).entity_id
 
 
 @pytest.fixture(autouse=True)
@@ -1580,10 +1596,11 @@ async def test_elevation_condition(
     threshold: dict[str, object],
     elevation: float,
     expected: bool,
+    sun_entity_id: str,
 ) -> None:
     """Test the elevation condition compares the sun's elevation to a threshold."""
     hass.states.async_set(
-        "sun.sun", "above_horizon", {SunEntityStateAttribute.ELEVATION: elevation}
+        sun_entity_id, "above_horizon", {SunEntityStateAttribute.ELEVATION: elevation}
     )
     await async_setup_component(
         hass,
@@ -1604,6 +1621,35 @@ async def test_elevation_condition(
     await hass.async_block_till_done()
 
     assert bool(service_calls) is expected
+
+
+async def test_elevation_condition_without_sun_entity(
+    hass: HomeAssistant,
+    service_calls: list[ServiceCall],
+) -> None:
+    """Test the elevation condition ignores a sun state not registered by sun."""
+    hass.states.async_set(
+        "sun.sun", "above_horizon", {SunEntityStateAttribute.ELEVATION: 15.0}
+    )
+    await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "trigger": {"platform": "event", "event_type": "test_event"},
+                "condition": {
+                    "condition": "sun.elevation",
+                    "options": {"threshold": {"type": "above", "value": {"number": 0}}},
+                },
+                "action": {"service": "test.automation"},
+            }
+        },
+    )
+
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+
+    assert not service_calls
 
 
 @pytest.mark.parametrize(
