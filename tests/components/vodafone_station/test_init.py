@@ -2,7 +2,8 @@
 
 from unittest.mock import AsyncMock
 
-from pytest_homeassistant.common import MockConfigEntry
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 
 from homeassistant.components.device_tracker import CONF_CONSIDER_HOME
 from homeassistant.components.vodafone_station.const import (
@@ -15,9 +16,17 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
-from .const import TEST_HOST, TEST_PASSWORD, TEST_TYPE, TEST_URL, TEST_USERNAME
+from .const import (
+    ROUTER_LAN_MAC,
+    TEST_HOST,
+    TEST_PASSWORD,
+    TEST_TYPE,
+    TEST_URL,
+    TEST_USERNAME,
+)
 
 
 async def test_reload_config_entry_with_options(
@@ -108,3 +117,38 @@ async def test_migrate_future_version_returns_false(
     await setup_integration(hass, config_entry)
 
     assert config_entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
+@pytest.mark.parametrize(
+    ("lan_mac_address", "connections"),
+    [
+        pytest.param(
+            ROUTER_LAN_MAC,
+            {(dr.CONNECTION_NETWORK_MAC, ROUTER_LAN_MAC)},
+            id="mac_reported",
+        ),
+        pytest.param(None, set(), id="mac_missing"),
+    ],
+)
+async def test_router_device_lan_mac(
+    hass: HomeAssistant,
+    mock_vodafone_station_router: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    lan_mac_address: str | None,
+    connections: set[tuple[str, str]],
+) -> None:
+    """Test the router device gets its LAN MAC address as a connection."""
+    sensor_data = await async_load_json_object_fixture(
+        hass, "get_sensor_data.json", DOMAIN
+    )
+    sensor_data["lan_mac_address"] = lan_mac_address
+    mock_vodafone_station_router.get_sensor_data.return_value = sensor_data
+
+    await setup_integration(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, sensor_data["sys_serial_number"]), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.connections == connections
