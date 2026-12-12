@@ -79,8 +79,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> Non
 
     entry.runtime_data = controller
 
-    # The first refresh sweeps stale client trackers before platforms create
-    # entities, so replaced clients do not push new trackers onto suffixed IDs.
     await controller.initialize_first_refresh()
 
     _remove_old_devices(

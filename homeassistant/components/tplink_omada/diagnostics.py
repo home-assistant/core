@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
 
 from . import OmadaConfigEntry
+from .const import CONF_SHOW_ONLY_ADOPTED_DEVICES
 
 ENTRY_TO_REDACT = {
     CONF_HOST,
@@ -84,7 +85,11 @@ async def async_get_config_entry_diagnostics(
     controller = entry.runtime_data
 
     devices = controller.devices_coordinator.data
-    clients = controller.clients_coordinator.data
+    clients = (
+        {}
+        if entry.options.get(CONF_SHOW_ONLY_ADOPTED_DEVICES, False)
+        else controller.clients_coordinator.data or {}
+    )
 
     gateway_data: dict[str, Any] | None = None
     if (
