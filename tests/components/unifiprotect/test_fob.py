@@ -27,7 +27,7 @@ from uiprotect.data.types import EventButtonType
 from uiprotect.websocket import WebsocketState
 
 from homeassistant.components.unifiprotect.const import ATTR_EVENT_ID
-from homeassistant.const import ATTR_ATTRIBUTION, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import Event as HAEvent, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
@@ -168,7 +168,7 @@ async def test_fob_entities_created(
     state = hass.states.get(BATTERY_SENSOR)
     assert state is not None
     assert state.state == "80"
-    assert state.attributes[ATTR_ATTRIBUTION]
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION]
 
     # Signal strength is a diagnostic sensor, disabled by default.
     assert hass.states.get(SIGNAL_SENSOR) is None

@@ -1,6 +1,8 @@
 """The tests for the Number component."""
 
 from collections.abc import Generator
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +13,7 @@ from pytest_homeassistant.common import (
     MockModule,
     MockPlatform,
     async_mock_restore_state_shutdown_restart,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -18,6 +21,7 @@ from pytest_homeassistant.common import (
     setup_test_component_platform,
 )
 
+from homeassistant.components import number as number_module
 from homeassistant.components.number import (
     AMBIGUOUS_UNITS,
     DOMAIN,
@@ -1179,3 +1183,39 @@ async def test_valid_unit_for_device_class(
     await hass.async_block_till_done()
 
     assert "is not a valid unit for the device class" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(number_module, id="number"),
+        pytest.param(number_module.const, id="number.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(NumberEntityCapabilityAttribute.MAX, "ATTR_", id="ATTR_MAX"),
+        pytest.param(NumberEntityCapabilityAttribute.MIN, "ATTR_", id="ATTR_MIN"),
+        pytest.param(NumberEntityCapabilityAttribute.STEP, "ATTR_", id="ATTR_STEP"),
+        pytest.param(NumberServiceArgument.VALUE, "ATTR_", id="ATTR_VALUE"),
+        pytest.param(NumberService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(caplog: pytest.LogCaptureFixture) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, number_module, NumberEntityCapabilityAttribute.MODE, "ATTR_", "2028.2.0"
+    )

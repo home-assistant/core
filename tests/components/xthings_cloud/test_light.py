@@ -7,22 +7,13 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -48,8 +39,8 @@ async def test_lights(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_TURN_ON, "async_brite_on"),
-        (SERVICE_TURN_OFF, "async_brite_off"),
+        (LightService.TURN_ON, "async_brite_on"),
+        (LightService.TURN_OFF, "async_brite_off"),
     ],
 )
 async def test_light_turn_on_off(
@@ -65,7 +56,7 @@ async def test_light_turn_on_off(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.bedroom_light"},
+        {TargetKey.ENTITY_ID: "light.bedroom_light"},
         blocking=True,
     )
     getattr(mock_api_client, method).assert_called_once_with("dev_light_001")
@@ -74,8 +65,8 @@ async def test_light_turn_on_off(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_TURN_ON, "async_switch_on"),
-        (SERVICE_TURN_OFF, "async_switch_off"),
+        (LightService.TURN_ON, "async_switch_on"),
+        (LightService.TURN_OFF, "async_switch_off"),
     ],
 )
 async def test_light_switch_turn_on_off(
@@ -99,7 +90,7 @@ async def test_light_switch_turn_on_off(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.bedroom_light"},
+        {TargetKey.ENTITY_ID: "light.bedroom_light"},
         blocking=True,
     )
     getattr(mock_api_client, method).assert_called_once_with("dev_light_001")
@@ -293,8 +284,10 @@ async def test_light_color_mode_color_temp(
 
     state = hass.states.get("light.bedroom_light")
     assert state is not None
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
 
 
 async def test_updating_state(
@@ -308,7 +301,7 @@ async def test_updating_state(
 
     state = hass.states.get("light.bedroom_light")
     assert state is not None
-    assert state.attributes[ATTR_BRIGHTNESS] == 191
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 191
 
     mock_websocket.call_args[1]["on_device_status"](
         "dev_light_001",
@@ -325,4 +318,4 @@ async def test_updating_state(
 
     state = hass.states.get("light.bedroom_light")
     assert state is not None
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255

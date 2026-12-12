@@ -18,12 +18,8 @@ from roborock.device_features import RoborockDockFeatures
 from roborock.roborock_message import RoborockDataProtocol, RoborockZeoProtocol
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_ON, STATE_UNKNOWN, Platform
+from homeassistant.components.switch import SwitchService
+from homeassistant.const import STATE_ON, STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -109,37 +105,37 @@ DOCK_SWITCH_ENTITY_IDS = {
     [
         (
             "switch.roborock_s7_maxv_dock_dust_emptying",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             RoborockCommand.APP_START_COLLECT_DUST,
             None,
         ),
         (
             "switch.roborock_s7_maxv_dock_dust_emptying",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             RoborockCommand.APP_STOP_COLLECT_DUST,
             None,
         ),
         (
             "switch.roborock_s7_maxv_dock_mop_washing",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             RoborockCommand.APP_START_WASH,
             None,
         ),
         (
             "switch.roborock_s7_maxv_dock_mop_washing",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             RoborockCommand.APP_STOP_WASH,
             None,
         ),
         (
             "switch.roborock_s7_maxv_dock_mop_drying",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             RoborockCommand.APP_SET_DRYER_STATUS,
             {"status": 1},
         ),
         (
             "switch.roborock_s7_maxv_dock_mop_drying",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             RoborockCommand.APP_SET_DRYER_STATUS,
             {"status": 0},
         ),
@@ -257,22 +253,22 @@ async def test_mop_washing_ignores_going_to_wash_state(
     [
         (
             "switch.roborock_s7_maxv_dock_mop_washing",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "APP_START_WASH",
         ),
         (
             "switch.roborock_s7_maxv_dock_mop_washing",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "APP_STOP_WASH",
         ),
         (
             "switch.roborock_s7_maxv_dock_mop_drying",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "APP_SET_DRYER_STATUS",
         ),
         (
             "switch.roborock_s7_maxv_dock_mop_drying",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "APP_SET_DRYER_STATUS",
         ),
     ],
@@ -357,12 +353,12 @@ async def test_dock_switches_match_dock_capabilities(
     [
         (
             "switch.roborock_s7_maxv_dock_status_indicator_light",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda trait: trait.flow_led_status.enable,
         ),
         (
             "switch.roborock_s7_maxv_dock_status_indicator_light",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda trait: trait.flow_led_status.disable,
         ),
     ],
@@ -450,8 +446,8 @@ async def test_a01_switch_success(
 @pytest.mark.parametrize(
     ("entity_id", "service"),
     [
-        ("switch.zeo_one_sound_setting", SERVICE_TURN_ON),
-        ("switch.zeo_one_sound_setting", SERVICE_TURN_OFF),
+        ("switch.zeo_one_sound_setting", SwitchService.TURN_ON),
+        ("switch.zeo_one_sound_setting", SwitchService.TURN_OFF),
     ],
 )
 async def test_a01_switch_failure(
@@ -613,7 +609,7 @@ async def test_q10_button_light_switch(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     await hass.services.async_call(
         "switch",

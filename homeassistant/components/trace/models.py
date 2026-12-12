@@ -4,7 +4,7 @@ import abc
 from collections.abc import Iterator
 from dataclasses import dataclass
 import datetime as dt
-from typing import Any, override
+from typing import Any, Literal, override
 
 from homeassistant.core import Context
 from homeassistant.helpers.trace import (
@@ -18,6 +18,44 @@ from homeassistant.util import dt as dt_util, uuid as uuid_util
 from homeassistant.util.limited_size_dict import LimitedSizeDict
 
 type TraceData = dict[str, TraceBuckets]
+
+type TraceBucketKey = Literal[
+    "running",
+    "not_triggered",
+    "finished",
+    "aborted",
+    "not_run",
+    "error",
+    "other",
+]
+
+TRACE_BUCKET_KEYS: tuple[TraceBucketKey, ...] = (
+    "running",
+    "not_triggered",
+    "finished",
+    "aborted",
+    "not_run",
+    "error",
+    "other",
+)
+
+_SCRIPT_EXECUTION_BUCKETS: dict[str, TraceBucketKey] = {
+    "finished": "finished",
+    "aborted": "aborted",
+    "failed_conditions": "not_run",
+    "failed_single": "not_run",
+    "failed_max_runs": "not_run",
+    "error": "error",
+}
+
+
+def _final_bucket_key(script_execution: str | None, has_error: bool) -> TraceBucketKey:
+    """Return the outcome bucket for a stopped trace."""
+    if has_error:
+        return "error"
+    if script_execution is None:
+        return "other"
+    return _SCRIPT_EXECUTION_BUCKETS.get(script_execution, "other")
 
 
 class BaseTrace(abc.ABC):
@@ -45,26 +83,52 @@ class BaseTrace(abc.ABC):
     def as_short_dict(self) -> dict[str, Any]:
         """Return a brief dictionary version of this ActionTrace."""
 
+    @abc.abstractmethod
+    def bucket_key(self) -> TraceBucketKey:
+        """Return the storage bucket for this trace."""
+
+    @property
+    @abc.abstractmethod
+    def timestamp_start(self) -> dt.datetime:
+        """Return when the trace began."""
+
 
 @dataclass(slots=True)
 class TraceBuckets:
-    """The run and not-triggered traces for a single script or automation.
+    """Independently retained trace buckets for one automation/script."""
 
-    Not-triggered traces (a trigger evaluated a change but did not fire) are
-    counted and size-limited separately so they never evict actual run traces.
-    """
+    buckets: dict[TraceBucketKey, LimitedSizeDict[str, BaseTrace]]
 
-    runs: LimitedSizeDict[str, BaseTrace]
-    not_triggered: LimitedSizeDict[str, BaseTrace]
-
-    def bucket(self, not_triggered: bool) -> LimitedSizeDict[str, BaseTrace]:
-        """Return the bucket holding traces of the requested kind."""
-        return self.not_triggered if not_triggered else self.runs
+    def set_size_limit(self, size_limit: int) -> None:
+        """Apply the configured retention limit to every bucket."""
+        for bucket in self.buckets.values():
+            if bucket.size_limit != size_limit:
+                bucket.size_limit = size_limit
+                while len(bucket) > size_limit:
+                    bucket.popitem(last=False)
 
     def all_traces(self) -> Iterator[BaseTrace]:
-        """Yield all traces, runs first then not-triggered."""
-        yield from self.runs.values()
-        yield from self.not_triggered.values()
+        """Yield runs by start time, then not-triggered traces."""
+        runs = (
+            trace
+            for bucket_key, bucket in self.buckets.items()
+            if bucket_key != "not_triggered"
+            for trace in bucket.values()
+        )
+
+        yield from sorted(
+            runs,
+            key=lambda trace: trace.timestamp_start,
+        )
+
+        yield from self.buckets["not_triggered"].values()
+
+    def get(self, run_id: str) -> BaseTrace | None:
+        """Return a trace by run ID from any bucket."""
+        for bucket in self.buckets.values():
+            if trace := bucket.get(run_id):
+                return trace
+        return None
 
 
 class ActionTrace(BaseTrace):
@@ -115,6 +179,23 @@ class ActionTrace(BaseTrace):
             for elements in self._trace.values():
                 for element in elements:
                     element.finish()
+
+    @property
+    @override
+    def timestamp_start(self) -> dt.datetime:
+        """Return when this trace began."""
+        return self._timestamp_start
+
+    @override
+    def bucket_key(self) -> TraceBucketKey:
+        """Return the trace's current storage bucket."""
+        if self.not_triggered:
+            return "not_triggered"
+
+        if self._state != "stopped":
+            return "running"
+
+        return _final_bucket_key(self._script_execution, self._error is not None)
 
     @override
     def as_extended_dict(self) -> dict[str, Any]:
@@ -194,6 +275,11 @@ class RestoredTrace(BaseTrace):
         self.key = f"{extended_dict['domain']}.{extended_dict['item_id']}"
         self.run_id = extended_dict["run_id"]
         self.not_triggered = short_dict.get("not_triggered", False)
+
+        self._timestamp_start = dt_util.parse_datetime(
+            short_dict["timestamp"]["start"], raise_on_error=True
+        )
+
         self._dict = extended_dict
         self._short_dict = short_dict
 
@@ -206,3 +292,19 @@ class RestoredTrace(BaseTrace):
     def as_short_dict(self) -> dict[str, Any]:
         """Return a brief dictionary version of this RestoredTrace."""
         return self._short_dict  # type: ignore[no-any-return]
+
+    @override
+    def bucket_key(self) -> TraceBucketKey:
+        """Return the storage bucket for this restored trace."""
+        if self.not_triggered:
+            return "not_triggered"
+
+        return _final_bucket_key(
+            self._short_dict.get("script_execution"), "error" in self._short_dict
+        )
+
+    @property
+    @override
+    def timestamp_start(self) -> dt.datetime:
+        """Return when this restored trace began."""
+        return self._timestamp_start

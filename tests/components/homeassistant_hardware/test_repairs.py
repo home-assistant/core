@@ -1,7 +1,5 @@
 """Tests for the homeassistant_hardware repairs helpers."""
 
-from __future__ import annotations
-
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 

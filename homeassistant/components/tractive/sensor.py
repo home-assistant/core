@@ -11,25 +11,11 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    PERCENTAGE,
-    EntityCategory,
-    UnitOfMass,
-    UnitOfTime,
-)
-from homeassistant.core import HomeAssistant
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfMass, UnitOfTime
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .const import (
-    ATTR_DAILY_GOAL,
-    ATTR_MINUTES_ACTIVE,
-    ATTR_MINUTES_DAY_SLEEP,
-    ATTR_MINUTES_NIGHT_SLEEP,
-    ATTR_MINUTES_REST,
-    ATTR_TRACKER_STATE,
-)
 from .coordinator import TractiveConfigEntry, TractiveCoordinator
 from .entity import TractiveEntity
 
@@ -83,14 +69,14 @@ class TractiveSensor(TractiveEntity, SensorEntity):
 
 SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
     TractiveSensorEntityDescription(
-        key=ATTR_BATTERY_LEVEL,
+        key="battery_level",
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
         hardware_sensor=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_TRACKER_STATE,
+        key="tracker_state",
         translation_key="tracker_state",
         hardware_sensor=True,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -104,7 +90,7 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         ],
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_ACTIVE,
+        key="minutes_active",
         translation_key="activity_time",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -112,7 +98,7 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_REST,
+        key="minutes_rest",
         translation_key="rest_time",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -120,14 +106,14 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_DAILY_GOAL,
+        key="daily_goal",
         translation_key="daily_goal",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
         device_class=SensorDeviceClass.DURATION,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_DAY_SLEEP,
+        key="minutes_day_sleep",
         translation_key="minutes_day_sleep",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -135,7 +121,7 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_NIGHT_SLEEP,
+        key="minutes_night_sleep",
         translation_key="minutes_night_sleep",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -174,6 +160,18 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
 )
 
 
+def _is_supported(
+    coordinator: TractiveCoordinator,
+    trackable: Trackable,
+    description: TractiveSensorEntityDescription,
+) -> bool:
+    """Return if the sensor is supported, health sensors once health data arrives."""
+    if not description.health_sensor or trackable.health_available:
+        return True
+    pet_status = coordinator.data.pets.get(trackable.pet_id)
+    return getattr(pet_status, description.key, None) is not None
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: TractiveConfigEntry,
@@ -182,9 +180,27 @@ async def async_setup_entry(
     """Set up Tractive sensors."""
     coordinator = entry.runtime_data
 
-    async_add_entities(
-        TractiveSensor(coordinator, trackable, description)
-        for description in SENSOR_TYPES
-        for trackable in coordinator.trackables
-        if not description.health_sensor or trackable.health_available
-    )
+    known_sensors: set[tuple[str, str]] = set()
+
+    @callback
+    def _async_add_new_sensors() -> None:
+        new_sensors = [
+            (trackable, description)
+            for trackable in coordinator.trackables
+            for description in SENSOR_TYPES
+            if (trackable.pet_id, description.key) not in known_sensors
+            and _is_supported(coordinator, trackable, description)
+        ]
+        if not new_sensors:
+            return
+        known_sensors.update(
+            (trackable.pet_id, description.key)
+            for trackable, description in new_sensors
+        )
+        async_add_entities(
+            TractiveSensor(coordinator, trackable, description)
+            for trackable, description in new_sensors
+        )
+
+    _async_add_new_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_sensors))

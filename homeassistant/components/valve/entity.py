@@ -12,9 +12,6 @@ from .const import (
     ValveState,
 )
 
-ATTR_CURRENT_POSITION = "current_position"
-ATTR_IS_CLOSED = "is_closed"
-
 
 @dataclass(frozen=True, kw_only=True)
 class ValveEntityDescription(EntityDescription):

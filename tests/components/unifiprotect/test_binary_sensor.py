@@ -39,12 +39,11 @@ from homeassistant.components.unifiprotect.binary_sensor import (
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION, DOMAIN
 from homeassistant.components.unifiprotect.number import CAMERA_NUMBERS
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_DEVICE_CLASS,
     EVENT_STATE_CHANGED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -164,7 +163,7 @@ async def test_binary_sensor_setup_light(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == STATE_OFF
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_setup_camera_all(
@@ -193,7 +192,7 @@ async def test_binary_sensor_setup_camera_all(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Is Dark
     description = CAMERA_SENSORS[0]
@@ -208,7 +207,7 @@ async def test_binary_sensor_setup_camera_all(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Motion (migrated to the public path, available via setup_public_camera)
     description = next(d for d in CAMERA_SENSORS if d.key == "motion")
@@ -223,7 +222,7 @@ async def test_binary_sensor_setup_camera_all(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_setup_camera_none(
@@ -251,7 +250,7 @@ async def test_binary_sensor_setup_camera_none(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_setup_sensor(
@@ -284,7 +283,7 @@ async def test_binary_sensor_setup_sensor(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_setup_sensor_leak(
@@ -324,7 +323,7 @@ async def test_binary_sensor_setup_sensor_leak(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_binary_sensor_battery_low_public_ws_update(
@@ -479,14 +478,20 @@ async def test_binary_sensor_sense_door_device_class_follows_public_mount(
         hass, Platform.BINARY_SENSOR, sensor_all, SENSE_DOOR
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR.value
+    )
 
     public = make_public_sensor(sensor_all, mount_type=MountType.WINDOW)
     ufp.devices_ws_subscription(public_device_ws_message(public))
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.WINDOW.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.WINDOW.value
+    )
 
 
 async def test_binary_sensor_sense_leak_public_value(
@@ -730,7 +735,7 @@ async def test_binary_sensor_update_motion(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     ufp.devices_ws_subscription(
         public_device_ws_message(make_public_camera(doorbell, is_motion_detected=True))
@@ -833,7 +838,10 @@ async def test_binary_sensor_update_mount_type_window(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR.value
+    )
 
     new_sensor = sensor_all.model_copy()
     new_sensor.mount_type = MountType.WINDOW
@@ -848,7 +856,10 @@ async def test_binary_sensor_update_mount_type_window(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.WINDOW.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.WINDOW.value
+    )
 
 
 async def test_binary_sensor_update_mount_type_garage(
@@ -865,7 +876,10 @@ async def test_binary_sensor_update_mount_type_garage(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR.value
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR.value
+    )
 
     new_sensor = sensor_all.model_copy()
     new_sensor.mount_type = MountType.GARAGE
@@ -881,7 +895,8 @@ async def test_binary_sensor_update_mount_type_garage(
     state = hass.states.get(entity_id)
     assert state
     assert (
-        state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.GARAGE_DOOR.value
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.GARAGE_DOOR.value
     )
 
 

@@ -1,7 +1,5 @@
 """Tests for Hue scene select entities."""
 
-from __future__ import annotations
-
 import asyncio
 from copy import deepcopy
 from unittest.mock import Mock, patch

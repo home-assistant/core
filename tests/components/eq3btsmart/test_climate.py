@@ -10,6 +10,7 @@ from pytest_homeassistant.components.bluetooth import generate_ble_device
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -18,7 +19,7 @@ from homeassistant.components.eq3btsmart.const import (
     DOMAIN,
     SIGNAL_THERMOSTAT_CONNECTED,
 )
-from homeassistant.const import ATTR_TEMPERATURE, CONF_MAC, Platform, TargetKey
+from homeassistant.const import CONF_MAC, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import format_mac
@@ -76,7 +77,12 @@ async def test_set_temperature_failed(
 
     assert exc_info.value.translation_key == "set_temperature_failed"
     mock_thermostat.async_set_temperature.assert_awaited_once_with(22.0)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 20.0
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 20.0
+    )
 
 
 async def test_set_hvac_mode_failed(

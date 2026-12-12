@@ -15,25 +15,13 @@ from yarl import URL
 from homeassistant.components.devialet.media_player import SUPPORT_DEVIALET
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MP_DOMAIN,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -41,21 +29,9 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -69,19 +45,19 @@ ENTITY_ID = f"{MP_DOMAIN}.{NAME.lower()}"
 STREAM_URL = "http://stream.example.com/radio.mp3"
 
 SERVICE_TO_URL = {
-    SERVICE_MEDIA_SEEK: [UrlSuffix.SEEK],
-    SERVICE_MEDIA_PLAY: [UrlSuffix.PLAY],
-    SERVICE_MEDIA_PAUSE: [UrlSuffix.PAUSE],
-    SERVICE_MEDIA_STOP: [UrlSuffix.PAUSE],
-    SERVICE_MEDIA_PREVIOUS_TRACK: [UrlSuffix.PREVIOUS_TRACK],
-    SERVICE_MEDIA_NEXT_TRACK: [UrlSuffix.NEXT_TRACK],
-    SERVICE_TURN_OFF: [UrlSuffix.TURN_OFF],
-    SERVICE_VOLUME_UP: [UrlSuffix.VOLUME_UP],
-    SERVICE_VOLUME_DOWN: [UrlSuffix.VOLUME_DOWN],
-    SERVICE_VOLUME_SET: [UrlSuffix.VOLUME_SET],
-    SERVICE_VOLUME_MUTE: [UrlSuffix.MUTE, UrlSuffix.UNMUTE],
-    SERVICE_SELECT_SOUND_MODE: [UrlSuffix.EQUALIZER, UrlSuffix.NIGHT_MODE],
-    SERVICE_SELECT_SOURCE: [
+    MediaPlayerService.MEDIA_SEEK: [UrlSuffix.SEEK],
+    MediaPlayerService.MEDIA_PLAY: [UrlSuffix.PLAY],
+    MediaPlayerService.MEDIA_PAUSE: [UrlSuffix.PAUSE],
+    MediaPlayerService.MEDIA_STOP: [UrlSuffix.PAUSE],
+    MediaPlayerService.MEDIA_PREVIOUS_TRACK: [UrlSuffix.PREVIOUS_TRACK],
+    MediaPlayerService.MEDIA_NEXT_TRACK: [UrlSuffix.NEXT_TRACK],
+    MediaPlayerService.TURN_OFF: [UrlSuffix.TURN_OFF],
+    MediaPlayerService.VOLUME_UP: [UrlSuffix.VOLUME_UP],
+    MediaPlayerService.VOLUME_DOWN: [UrlSuffix.VOLUME_DOWN],
+    MediaPlayerService.VOLUME_SET: [UrlSuffix.VOLUME_SET],
+    MediaPlayerService.VOLUME_MUTE: [UrlSuffix.MUTE, UrlSuffix.UNMUTE],
+    MediaPlayerService.SELECT_SOUND_MODE: [UrlSuffix.EQUALIZER, UrlSuffix.NIGHT_MODE],
+    MediaPlayerService.SELECT_SOURCE: [
         str(UrlSuffix.SELECT_SOURCE).replace(
             "%SOURCE_ID%", "82834351-8255-4e2e-9ce2-b7d4da0aa3b0"
         ),
@@ -92,27 +68,27 @@ SERVICE_TO_URL = {
 }
 
 SERVICE_TO_DATA = {
-    SERVICE_MEDIA_SEEK: [{"seek_position": 321}],
-    SERVICE_MEDIA_PLAY: [{}],
-    SERVICE_MEDIA_PAUSE: [{}],
-    SERVICE_MEDIA_STOP: [{}],
-    SERVICE_MEDIA_PREVIOUS_TRACK: [{}],
-    SERVICE_MEDIA_NEXT_TRACK: [{}],
-    SERVICE_TURN_OFF: [{}],
-    SERVICE_VOLUME_UP: [{}],
-    SERVICE_VOLUME_DOWN: [{}],
-    SERVICE_VOLUME_SET: [{ATTR_MEDIA_VOLUME_LEVEL: 0.5}],
-    SERVICE_VOLUME_MUTE: [
-        {ATTR_MEDIA_VOLUME_MUTED: True},
-        {ATTR_MEDIA_VOLUME_MUTED: False},
+    MediaPlayerService.MEDIA_SEEK: [{"seek_position": 321}],
+    MediaPlayerService.MEDIA_PLAY: [{}],
+    MediaPlayerService.MEDIA_PAUSE: [{}],
+    MediaPlayerService.MEDIA_STOP: [{}],
+    MediaPlayerService.MEDIA_PREVIOUS_TRACK: [{}],
+    MediaPlayerService.MEDIA_NEXT_TRACK: [{}],
+    MediaPlayerService.TURN_OFF: [{}],
+    MediaPlayerService.VOLUME_UP: [{}],
+    MediaPlayerService.VOLUME_DOWN: [{}],
+    MediaPlayerService.VOLUME_SET: [{MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5}],
+    MediaPlayerService.VOLUME_MUTE: [
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
     ],
-    SERVICE_SELECT_SOUND_MODE: [
-        {ATTR_SOUND_MODE: "Night mode"},
-        {ATTR_SOUND_MODE: "Flat"},
+    MediaPlayerService.SELECT_SOUND_MODE: [
+        {MediaPlayerServiceArgument.SOUND_MODE: "Night mode"},
+        {MediaPlayerServiceArgument.SOUND_MODE: "Flat"},
     ],
-    SERVICE_SELECT_SOURCE: [
-        {ATTR_INPUT_SOURCE: "Optical left"},
-        {ATTR_INPUT_SOURCE: "UPnP"},
+    MediaPlayerService.SELECT_SOURCE: [
+        {MediaPlayerServiceArgument.SOURCE: "Optical left"},
+        {MediaPlayerServiceArgument.SOURCE: "UPnP"},
     ],
 }
 
@@ -128,28 +104,45 @@ async def test_media_player_playing(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [f"{MP_DOMAIN}.{NAME.lower()}"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [f"{MP_DOMAIN}.{NAME.lower()}"]},
         blocking=True,
     )
 
     state = hass.states.get(f"{MP_DOMAIN}.{NAME.lower()}")
     assert state.state == MediaPlayerState.PLAYING
     assert state.name == NAME
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] is not None
-    assert state.attributes[ATTR_SOUND_MODE_LIST] is not None
-    assert state.attributes[ATTR_MEDIA_ARTIST] == "The Beatles"
-    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "1 (Remastered)"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Hey Jude - Remastered 2015"
-    assert state.attributes[ATTR_ENTITY_PICTURE] is not None
-    assert state.attributes[ATTR_MEDIA_DURATION] == 425.653
-    assert state.attributes[ATTR_MEDIA_POSITION] == 123.102
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] is not None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] is not None
-    assert state.attributes[ATTR_SOUND_MODE] is not None
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.2
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
+    assert (
+        state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        is not None
+    )
+    assert (
+        state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST]
+        is not None
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST] == "The Beatles"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == "1 (Remastered)"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Hey Jude - Remastered 2015"
+    )
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE] is not None
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 425.653
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 123.102
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        is not None
+    )
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] is not None
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] is not None
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] is not None
 
     with patch(
         "homeassistant.components.devialet.DevialetApi.playing_state",
@@ -186,7 +179,7 @@ async def test_media_player_playing(
             await hass.async_block_till_done()
             assert (
                 hass.states.get(f"{MP_DOMAIN}.{NAME.lower()}").attributes[
-                    ATTR_SOUND_MODE
+                    MediaPlayerEntityStateAttribute.SOUND_MODE
                 ]
                 == "Night mode"
             )
@@ -200,7 +193,7 @@ async def test_media_player_playing(
             await hass.config_entries.async_reload(entry.entry_id)
             await hass.async_block_till_done()
             assert (
-                ATTR_SOUND_MODE
+                MediaPlayerEntityStateAttribute.SOUND_MODE
                 not in hass.states.get(f"{MP_DOMAIN}.{NAME.lower()}").attributes
             )
 
@@ -213,7 +206,7 @@ async def test_media_player_playing(
             await hass.config_entries.async_reload(entry.entry_id)
             await hass.async_block_till_done()
             assert (
-                ATTR_SOUND_MODE
+                MediaPlayerEntityStateAttribute.SOUND_MODE
                 not in hass.states.get(f"{MP_DOMAIN}.{NAME.lower()}").attributes
             )
 
@@ -225,7 +218,7 @@ async def test_media_player_playing(
         await hass.async_block_till_done()
         assert (
             hass.states.get(f"{MP_DOMAIN}.{NAME.lower()}").attributes[
-                ATTR_SUPPORTED_FEATURES
+                EntityStateAttribute.SUPPORTED_FEATURES
             ]
             == SUPPORT_DEVIALET
         )
@@ -235,7 +228,7 @@ async def test_media_player_playing(
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         assert (
-            ATTR_INPUT_SOURCE
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
             not in hass.states.get(f"{MP_DOMAIN}.{NAME.lower()}").attributes
         )
 
@@ -338,7 +331,9 @@ async def test_media_features_without_upnp(
     """Test media playback is not offered before UPnP is discovered."""
     await setup_integration(hass, aioclient_mock)
 
-    features = hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(ENTITY_ID).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert not features & MediaPlayerEntityFeature.PLAY_MEDIA
     assert not features & MediaPlayerEntityFeature.BROWSE_MEDIA
 
@@ -352,7 +347,9 @@ async def test_play_media_url(
     """Test playing a URL."""
     await setup_integration(hass, aioclient_mock)
 
-    features = hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(ENTITY_ID).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.PLAY_MEDIA
     assert features & MediaPlayerEntityFeature.BROWSE_MEDIA
 
@@ -472,7 +469,12 @@ async def test_push_update(
     ):
         on_update()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.5
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
+        == 0.5
+    )
     assert aioclient_mock.call_count == calls
 
 

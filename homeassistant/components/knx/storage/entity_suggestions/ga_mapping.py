@@ -58,8 +58,10 @@ class ChannelMapping:
     target: ChannelRef
     device_name: str
     channel_name: str
-    # reference -> addresses of the target channel; references that are absent
-    # are device global (eg. a central switchover object) and stay as they are
+    # reference -> addresses of the target channel; references absent here and
+    # in `unmatched` are device global (eg. a central switchover object, not
+    # linked to the source channel) or linked by the target as well - they
+    # stay as they are
     addresses: dict[str, MappedAddress] = field(default_factory=dict)
     # references that should have a counterpart but could not be resolved
     unmatched: list[str] = field(default_factory=list)
@@ -424,9 +426,22 @@ def derive_channel_mappings(
             if application
             else [source_ref.device]
         )
-        source_folders = _folder_paths(
-            index, _channels_of(index, source_ref.device)[source_ref.channel]
-        )
+        source_channel = _channels_of(index, source_ref.device)[source_ref.channel]
+        source_folders = _folder_paths(index, source_channel)
+        # an address linked to the source channel is not device global, even
+        # if no object of it can serve its role - eg. a state address linked
+        # to a write-only position object by mistake. Kept for targets linking
+        # the very same address - their ETS configuration is the same.
+        channel_links = {
+            link
+            for com_object in source_channel
+            for link in com_object["group_address_links"]
+        }
+        unserved = {
+            reference: address
+            for reference, address in source_addresses.items()
+            if address in channel_links and reference not in source_objects
+        }
         for device in devices:
             for channel, candidates in _channels_of(index, device).items():
                 target = ChannelRef(device, channel)
@@ -439,6 +454,16 @@ def derive_channel_mappings(
                     source_objects,
                     same_channel_identity=channel == source_ref.channel,
                     source_folders=source_folders,
+                )
+                target_links = {
+                    link
+                    for com_object in candidates
+                    for link in com_object["group_address_links"]
+                }
+                mapping.unmatched.extend(
+                    reference
+                    for reference, address in unserved.items()
+                    if address not in target_links
                 )
                 if any(
                     mapped.address != source_addresses[reference]

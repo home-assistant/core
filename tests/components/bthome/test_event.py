@@ -27,11 +27,11 @@ from homeassistant.components.bthome.const import (
 )
 from homeassistant.components.event import EventEntityStateAttribute
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 
@@ -51,12 +51,12 @@ from . import BTHOME_UUID, make_bthome_v2_adv
             [
                 {
                     "entity": "event.test_device_18b2_button_2",
-                    ATTR_FRIENDLY_NAME: "Test Device 18B2 Button 2",
+                    EntityStateAttribute.FRIENDLY_NAME: "Test Device 18B2 Button 2",
                     EventEntityStateAttribute.EVENT_TYPE: "press",
                 },
                 {
                     "entity": "event.test_device_18b2_button_3",
-                    ATTR_FRIENDLY_NAME: "Test Device 18B2 Button 3",
+                    EntityStateAttribute.FRIENDLY_NAME: "Test Device 18B2 Button 3",
                     EventEntityStateAttribute.EVENT_TYPE: "triple_press",
                 },
             ],
@@ -71,7 +71,7 @@ from . import BTHOME_UUID, make_bthome_v2_adv
             [
                 {
                     "entity": "event.test_device_18b2_button",
-                    ATTR_FRIENDLY_NAME: "Test Device 18B2 Button",
+                    EntityStateAttribute.FRIENDLY_NAME: "Test Device 18B2 Button",
                     EventEntityStateAttribute.EVENT_TYPE: "long_press",
                 }
             ],
@@ -86,7 +86,7 @@ from . import BTHOME_UUID, make_bthome_v2_adv
             [
                 {
                     "entity": "event.test_device_18b2_button",
-                    ATTR_FRIENDLY_NAME: "Test Device 18B2 Button",
+                    EntityStateAttribute.FRIENDLY_NAME: "Test Device 18B2 Button",
                     EventEntityStateAttribute.EVENT_TYPE: "hold_release",
                 }
             ],
@@ -101,12 +101,12 @@ from . import BTHOME_UUID, make_bthome_v2_adv
             [
                 {
                     "entity": "event.test_device_18b2_command_1",
-                    ATTR_FRIENDLY_NAME: "Test Device 18B2 Command 1",
+                    EntityStateAttribute.FRIENDLY_NAME: "Test Device 18B2 Command 1",
                     EventEntityStateAttribute.EVENT_TYPE: "on",
                 },
                 {
                     "entity": "event.test_device_18b2_command_2",
-                    ATTR_FRIENDLY_NAME: "Test Device 18B2 Command 2",
+                    EntityStateAttribute.FRIENDLY_NAME: "Test Device 18B2 Command 2",
                     EventEntityStateAttribute.EVENT_TYPE: "toggle",
                 },
             ],
@@ -143,7 +143,10 @@ async def test_v2_events(
     for meas in result:
         state = hass.states.get(meas["entity"])
         attributes = state.attributes
-        assert attributes[ATTR_FRIENDLY_NAME] == meas[ATTR_FRIENDLY_NAME]
+        assert (
+            attributes[EntityStateAttribute.FRIENDLY_NAME]
+            == meas[EntityStateAttribute.FRIENDLY_NAME]
+        )
         assert (
             attributes[EventEntityStateAttribute.EVENT_TYPE]
             == meas[EventEntityStateAttribute.EVENT_TYPE]
@@ -170,7 +173,10 @@ async def test_v2_events(
     for meas in result:
         state = hass.states.get(meas["entity"])
         attributes = state.attributes
-        assert attributes[ATTR_FRIENDLY_NAME] == meas[ATTR_FRIENDLY_NAME]
+        assert (
+            attributes[EntityStateAttribute.FRIENDLY_NAME]
+            == meas[EntityStateAttribute.FRIENDLY_NAME]
+        )
         assert (
             attributes[EventEntityStateAttribute.EVENT_TYPE]
             == meas[EventEntityStateAttribute.EVENT_TYPE]

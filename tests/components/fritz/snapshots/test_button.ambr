@@ -112,7 +112,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry connections=[('mac', 'aa:bb:cc:00:11:22')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'button',
     'entity_category': None,
     'entity_id': 'button.printer_wake_on_lan',

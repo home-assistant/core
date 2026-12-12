@@ -28,3 +28,29 @@
     }),
   ])
 # ---
+# name: test_invalid_schema_raises_issue[config0-Invalid template configuration found, trigger option is missing matching domain]
+  dict({
+    'config': '''
+      trigger:
+        trigger: event
+        event_type: my_event
+  
+    ''',
+  })
+# ---
+# name: test_invalid_schema_raises_issue[config1-Invalid template configuration found, action option requires a trigger]
+  dict({
+    'config': '''
+      action:
+        service: test.automation
+        data_template:
+          caller: '{{ this.entity_id }}'
+      sensor:
+        state: '{{ states(''sensor.test'') }}'
+        unique_id: test
+        name: test
+        icon: mdi:test
+  
+    ''',
+  })
+# ---

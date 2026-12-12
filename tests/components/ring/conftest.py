@@ -79,6 +79,9 @@ def mock_ring_devices():
             + devices["doorbots"]
             + devices["authorized_doorbots"]
         )
+        live_view_devices = video_devices + [
+            device for device in devices["other"] if device.has_capability("video")
+        ]
         stickup_cams = devices["stickup_cams"]
         other = devices["other"]
         chimes = devices["chimes"]
@@ -90,6 +93,9 @@ def mock_ring_devices():
             return filter_devices(
                 id, {"stickup_cams", "doorbots", "authorized_doorbots"}
             )
+
+        def get_live_view_device(self, id):
+            return next(device for device in self.live_view_devices if device.id == id)
 
         def get_stickup_cam(self, id):
             return filter_devices(id, {"stickup_cams"})

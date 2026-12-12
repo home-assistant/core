@@ -89,6 +89,7 @@ OSI_APPROVED_LICENSES_SPDX = {
     "MPL-2.0",
     "PSF-2.0",
     "Python-2.0",
+    "Python-2.0.1",
     "Unlicense",
     "UPL-1.0",
     "Zlib",

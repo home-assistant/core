@@ -1,15 +1,19 @@
 """Config validation helper for the automation integration."""
 
 from collections.abc import Collection, Mapping
-from contextlib import suppress
 from enum import StrEnum
+import os
 from typing import Any, Literal
 
 import probatio
 
 from homeassistant.components import blueprint
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
-from homeassistant.config import config_per_platform, config_without_domain
+from homeassistant.config import (
+    config_per_platform,
+    config_without_domain,
+    find_annotation,
+)
 from homeassistant.const import (
     CONF_ACTION,
     CONF_ACTIONS,
@@ -30,9 +34,11 @@ from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
+    unexpected_validation_error,
 )
 from homeassistant.util.yaml.input import UndefinedSubstitution
 
@@ -116,17 +122,38 @@ async def _async_validate_config_item(  # noqa: C901
     warn_on_errors: bool,
 ) -> AutomationConfig:
     """Validate config item."""
-    raw_config = None
+    # The schema reports a config which is not a mapping
+    raw_config = dict(config) if isinstance(config, Mapping) else None
     raw_blueprint_inputs = None
     uses_blueprint = False
-    with suppress(ValueError):
-        raw_config = dict(config)
 
     def _humanize(err: probatio.Invalid | HomeAssistantError) -> str:
         """Return the errors in err, with the values they are about as written."""
-        return humanize_validation_errors(
-            config if raw_config is None else raw_config, err
-        )
+        data: Any = config if raw_config is None else raw_config
+
+        def _locate(path: tuple[Any, ...]) -> ValidationErrorLocation | None:
+            """Return the file and the line the item at path is written at."""
+            annotation = None
+            if (
+                uses_blueprint
+                and (instance_path := blueprint_inputs.async_instance_path(path))
+                is not None
+            ):
+                # The value of an input is written in the blueprint instance
+                annotation = find_annotation(
+                    blueprint_inputs.config_with_inputs, list(instance_path)
+                )
+            if annotation is None:
+                # The raw config is a copy, which lacks the line of the config itself
+                annotation = find_annotation(config, list(path))
+            if annotation is None:
+                return None
+            return ValidationErrorLocation(
+                os.path.relpath(annotation[0], hass.config.config_dir),
+                annotation[1],
+            )
+
+        return humanize_validation_errors(data, err, locate=_locate)
 
     def _log_invalid_automation(
         err: probatio.Invalid | HomeAssistantError,
@@ -208,12 +235,20 @@ async def _async_validate_config_item(  # noqa: C901
         return automation_config
 
     if blueprint.is_blueprint_instance_config(config):
+        try:
+            renamed_config = _backward_compat_schema(config)
+        except probatio.Invalid as err:
+            if raise_on_errors:
+                raise
+            error = _humanize(err)
+            if warn_on_errors:
+                LOGGER.error("Failed to generate automation from blueprint: %s", error)
+            return _minimal_config(ValidationStatus.FAILED_BLUEPRINT, error)
+
         uses_blueprint = True
         blueprints = async_get_blueprints(hass)
         try:
-            blueprint_inputs = await blueprints.async_inputs_from_config(
-                _backward_compat_schema(config)
-            )
+            blueprint_inputs = await blueprints.async_inputs_from_config(renamed_config)
         except blueprint.BlueprintException as err:
             if warn_on_errors:
                 LOGGER.error(
@@ -294,6 +329,12 @@ async def _async_validate_config_item(  # noqa: C901
                 _log_invalid_automation(err, automation_name, problem)
                 raise
             fail_fast_error = err
+        except Exception as err:
+            # A bug in the validator of an integration, logged when the errors
+            # are collected
+            fail_fast_error = unexpected_validation_error(err)
+            if raise_on_errors:
+                raise fail_fast_error from err
         if fail_fast_error is not None:
             return await _async_invalid(
                 validation_status, problem, fail_fast_error, automation_config
@@ -340,7 +381,8 @@ async def _async_collect_errors(
 
     The errors of the schema come first. They are followed by the errors of
     the triggers, conditions and actions which are not among them, also when
-    the schema failed.
+    the schema failed. config must not have both a key and the key it is
+    renamed to.
     """
     try:
         PLATFORM_SCHEMA(config)
@@ -352,6 +394,8 @@ async def _async_collect_errors(
     if not isinstance(config, dict):
         return errors
 
+    # The schema validated a renamed copy, the blocks are read by the new keys
+    config = _backward_compat_schema(config)
     reported = {(info.path, info.message) for info in errors}
     key: Literal["triggers", "conditions", "actions"]
     for key in (CONF_TRIGGERS, CONF_CONDITIONS, CONF_ACTIONS):
@@ -377,8 +421,9 @@ async def _async_collect_located_errors(
     """Return all errors of a config item which failed validation.
 
     The path of each error is its path in config as it was written. The schema
-    renames keys of config in place, submitted_keys are the keys it had before
-    it was validated. fail_fast_errors are the errors validation stopped at.
+    locates errors at the keys it renames to, submitted_keys are the keys of
+    the config as it was written. fail_fast_errors are the errors validation
+    stopped at.
     """
     # Keep the error if validating again does not give any
     errors = await _async_collect_errors(hass, config) or fail_fast_errors
@@ -408,7 +453,6 @@ async def async_validate_config_item(
     and the key it is renamed to, such as trigger and triggers, the schema
     stops there, and only that error is raised.
     """
-    # The schema renames keys of config in place
     submitted_keys = set(config) if isinstance(config, dict) else set()
     try:
         return await _async_validate_config_item(hass, config, True, False)
@@ -424,7 +468,7 @@ async def async_validate_config_item(
         try:
             blueprint_inputs = await async_get_blueprints(
                 hass
-            ).async_inputs_from_config(config)
+            ).async_inputs_from_config(_backward_compat_schema(config))
             config = blueprint_inputs.async_substitute()
         except blueprint.BlueprintException, UndefinedSubstitution:
             # No config was generated, the error says why

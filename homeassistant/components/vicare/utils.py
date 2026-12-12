@@ -204,6 +204,17 @@ def get_inverters(device: PyViCareDevice) -> list[PyViCareHeatingDeviceComponent
     return []
 
 
+def get_photovoltaic_strings(device: PyViCareDevice) -> list[int]:
+    """Return the indexes of the enabled photovoltaic strings."""
+    try:
+        return device.getPhotovoltaicStrings()
+    except PyViCareNotSupportedFeatureError:
+        _LOGGER.debug("No photovoltaic strings found")
+    except AttributeError as error:
+        _LOGGER.debug("No photovoltaic strings found: %s", error)
+    return []
+
+
 def filter_state(state: str) -> str | None:
     """Return the state if not 'nothing' or 'unknown'."""
     return None if state in ("nothing", "unknown") else state

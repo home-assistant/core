@@ -754,7 +754,7 @@ async def async_start(  # noqa: C901
                     component,
                     discovery_id,
                 )
-                return
+                continue
 
             async_process_discovery_payload(component, discovery_id, discovery_payload)
 

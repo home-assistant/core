@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import UTC, datetime, time
 from http import HTTPStatus
 import json
 import logging
@@ -37,6 +38,8 @@ from homeassistant.components.mcp_server.http import (
     SSE_API,
     STREAMABLE_API,
 )
+from homeassistant.components.media_player import BrowseMedia
+from homeassistant.components.media_source import BrowseMediaSource
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_LLM_HASS_API,
@@ -1427,7 +1430,91 @@ async def test_mcp_tool_call_error_flag(
             result = await session.call_tool(name="AnyTool", arguments={})
 
     assert result.is_error == expected_is_error
-    assert result.content[0].text == json.dumps(tool_result.data)
+    assert json.loads(result.content[0].text) == tool_result.data
+
+
+@pytest.mark.parametrize("llm_hass_api", [llm.LLM_API_ASSIST])
+@pytest.mark.parametrize(
+    ("media", "content_id", "children"),
+    [
+        pytest.param(
+            BrowseMedia(
+                media_class="music",
+                media_content_id="track",
+                media_content_type="music",
+                title="Track",
+                can_play=True,
+                can_expand=False,
+            ),
+            "track",
+            [],
+            id="browse-media",
+        ),
+        pytest.param(
+            BrowseMediaSource(
+                domain="dlna_dms",
+                identifier="album",
+                media_class="directory",
+                media_content_type="music",
+                title="Album",
+                can_play=False,
+                can_expand=True,
+                children=[
+                    BrowseMedia(
+                        media_class="music",
+                        media_content_id="track",
+                        media_content_type="music",
+                        title="Track",
+                        can_play=True,
+                        can_expand=False,
+                    )
+                ],
+            ),
+            "media-source://dlna_dms/album",
+            ["track"],
+            id="browse-media-source",
+        ),
+    ],
+)
+async def test_mcp_tool_call_serializes_action_response(
+    hass: HomeAssistant,
+    setup_integration: None,
+    mcp_url: str,
+    mcp_client: Any,
+    hass_supervisor_access_token: str,
+    media: BrowseMedia,
+    content_id: str,
+    children: list[str],
+) -> None:
+    """Test media browse objects and time values in tool responses."""
+    mock_api = AsyncMock()
+    mock_api.api.name = "Assist"
+    mock_api.tools = []
+    mock_api.custom_serializer = None
+    mock_api.async_call_tool.return_value = llm.ToolResult(
+        data={
+            "response": media,
+            "timestamp": datetime(2026, 12, 5, 12, 30, tzinfo=UTC),
+            "time": time(12, 30),
+        }
+    )
+
+    with patch(
+        "homeassistant.helpers.llm.async_get_api", new_callable=AsyncMock
+    ) as mock_get_api:
+        mock_get_api.return_value = mock_api
+        async with mcp_client(hass, mcp_url, hass_supervisor_access_token) as session:
+            result = await session.call_tool(name="AnyTool", arguments={})
+
+    assert not result.is_error
+    payload = json.loads(result.content[0].text)
+    assert payload["response"]["media_content_id"] == content_id
+    assert payload["response"]["title"] == media.title
+    assert payload["timestamp"] == "2026-12-05T12:30:00+00:00"
+    assert payload["time"] == "12:30:00"
+    assert [
+        child["media_content_id"] for child in payload["response"]["children"]
+    ] == children
 
 
 async def test_streamable_api_id_exposes_registered_api(

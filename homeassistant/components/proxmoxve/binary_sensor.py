@@ -53,6 +53,7 @@ class ProxmoxNodeBinarySensorEntityDescription(BinarySensorEntityDescription):
     state_fn: Callable[[ProxmoxNodeData], bool | None]
     permission: ProxmoxPermission = ProxmoxPermission.SYSAUDIT
     permission_target: str = "nodes"
+    uses_node_resources: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -81,6 +82,7 @@ NODE_SENSORS: tuple[ProxmoxNodeBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        uses_node_resources=True,
     ),
 )
 
@@ -229,6 +231,15 @@ class ProxmoxNodeBinarySensor(ProxmoxNodeEntity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self.entity_description.state_fn(self.coordinator.data[self.device_name])
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the binary sensor is available."""
+        return super().available and not (
+            self.entity_description.uses_node_resources
+            and self.device_name in self.coordinator.failed_nodes
+        )
 
 
 class ProxmoxVMBinarySensor(ProxmoxVMEntity, BinarySensorEntity):

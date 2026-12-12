@@ -8,12 +8,12 @@ from pytest_homeassistant.common import MockConfigEntry
 from serialx import SerialException
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.monoprice.const import (
     CONF_NOT_FIRST_RUN,
@@ -21,15 +21,7 @@ from homeassistant.components.monoprice.const import (
     DOMAIN,
 )
 from homeassistant.components.monoprice.services import MonopriceService
-from homeassistant.const import (
-    CONF_PORT,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
-)
+from homeassistant.const import CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
@@ -164,10 +156,14 @@ async def test_service_calls_with_entity_id(hass: HomeAssistant) -> None:
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "one"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "one"},
     )
 
     # Saving existing values
@@ -177,10 +173,14 @@ async def test_service_calls_with_entity_id(hass: HomeAssistant) -> None:
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 1.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 1.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "three"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "three"},
     )
 
     # Restoring other media player to its previous state
@@ -193,8 +193,8 @@ async def test_service_calls_with_entity_id(hass: HomeAssistant) -> None:
     # Checking that values were not (!) restored
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
     # Restoring media player to its previous state
     await _call_monoprice_service(
@@ -204,8 +204,8 @@ async def test_service_calls_with_entity_id(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "one"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "one"
 
 
 async def test_service_calls_with_all_entities(hass: HomeAssistant) -> None:
@@ -214,10 +214,14 @@ async def test_service_calls_with_all_entities(hass: HomeAssistant) -> None:
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "one"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "one"},
     )
 
     # Saving existing values
@@ -225,10 +229,14 @@ async def test_service_calls_with_all_entities(hass: HomeAssistant) -> None:
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 1.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 1.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "three"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "three"},
     )
 
     # Restoring media player to its previous state
@@ -237,8 +245,8 @@ async def test_service_calls_with_all_entities(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "one"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "one"
 
 
 async def test_service_calls_without_relevant_entities(hass: HomeAssistant) -> None:
@@ -247,10 +255,14 @@ async def test_service_calls_without_relevant_entities(hass: HomeAssistant) -> N
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "one"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "one"},
     )
 
     # Saving existing values
@@ -258,10 +270,14 @@ async def test_service_calls_without_relevant_entities(hass: HomeAssistant) -> N
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 1.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 1.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "three"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "three"},
     )
 
     # Restoring media player to its previous state
@@ -272,8 +288,8 @@ async def test_service_calls_without_relevant_entities(hass: HomeAssistant) -> N
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
 
 async def test_restore_without_snapshort(hass: HomeAssistant) -> None:
@@ -296,10 +312,14 @@ async def test_update(hass: HomeAssistant) -> None:
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "one"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "one"},
     )
 
     monoprice.set_source(11, 3)
@@ -310,8 +330,8 @@ async def test_update(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
 
 async def test_failed_update(hass: HomeAssistant) -> None:
@@ -321,10 +341,14 @@ async def test_failed_update(hass: HomeAssistant) -> None:
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "one"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "one"},
     )
 
     monoprice.set_source(11, 3)
@@ -336,8 +360,8 @@ async def test_failed_update(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "one"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "one"
 
 
 async def test_empty_update(hass: HomeAssistant) -> None:
@@ -347,10 +371,14 @@ async def test_empty_update(hass: HomeAssistant) -> None:
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "one"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "one"},
     )
 
     monoprice.set_source(11, 3)
@@ -362,8 +390,8 @@ async def test_empty_update(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "one"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "one"
 
 
 async def test_supported_features(hass: HomeAssistant) -> None:
@@ -388,7 +416,10 @@ async def test_source_list(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
     # Note, the list is sorted!
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["one", "three"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "one",
+        "three",
+    ]
 
 
 async def test_source_list_with_options(hass: HomeAssistant) -> None:
@@ -397,7 +428,10 @@ async def test_source_list_with_options(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
     # Note, the list is sorted!
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["two", "four"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "two",
+        "four",
+    ]
 
 
 async def test_select_source(hass: HomeAssistant) -> None:
@@ -407,16 +441,16 @@ async def test_select_source(hass: HomeAssistant) -> None:
 
     await _call_media_player_service(
         hass,
-        SERVICE_SELECT_SOURCE,
-        {"entity_id": ZONE_1_ID, ATTR_INPUT_SOURCE: "three"},
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, MediaPlayerServiceArgument.SOURCE: "three"},
     )
     assert monoprice.zones[11].source == 3
 
     # Trying to set unknown source
     await _call_media_player_service(
         hass,
-        SERVICE_SELECT_SOURCE,
-        {"entity_id": ZONE_1_ID, ATTR_INPUT_SOURCE: "no name"},
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, MediaPlayerServiceArgument.SOURCE: "no name"},
     )
     assert monoprice.zones[11].source == 3
 
@@ -433,7 +467,7 @@ async def test_unknown_source(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
 
 
 async def test_turn_on_off(hass: HomeAssistant) -> None:
@@ -441,10 +475,14 @@ async def test_turn_on_off(hass: HomeAssistant) -> None:
     monoprice = MockMonoprice()
     await _setup_monoprice(hass, monoprice)
 
-    await _call_media_player_service(hass, SERVICE_TURN_OFF, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.TURN_OFF, {"entity_id": ZONE_1_ID}
+    )
     assert not monoprice.zones[11].power
 
-    await _call_media_player_service(hass, SERVICE_TURN_ON, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.TURN_ON, {"entity_id": ZONE_1_ID}
+    )
     assert monoprice.zones[11].power
 
 
@@ -454,15 +492,21 @@ async def test_mute_volume(hass: HomeAssistant) -> None:
     await _setup_monoprice(hass, monoprice)
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.5}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.5},
     )
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_MUTE, {"entity_id": ZONE_1_ID, "is_volume_muted": False}
+        hass,
+        MediaPlayerService.VOLUME_MUTE,
+        {"entity_id": ZONE_1_ID, "is_volume_muted": False},
     )
     assert not monoprice.zones[11].mute
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_MUTE, {"entity_id": ZONE_1_ID, "is_volume_muted": True}
+        hass,
+        MediaPlayerService.VOLUME_MUTE,
+        {"entity_id": ZONE_1_ID, "is_volume_muted": True},
     )
     assert monoprice.zones[11].mute
 
@@ -473,30 +517,38 @@ async def test_volume_up_down(hass: HomeAssistant) -> None:
     await _setup_monoprice(hass, monoprice)
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     assert monoprice.zones[11].volume == 0
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_DOWN, {"entity_id": ZONE_1_ID}
+        hass, MediaPlayerService.VOLUME_DOWN, {"entity_id": ZONE_1_ID}
     )
     # should not go below zero
     assert monoprice.zones[11].volume == 0
 
-    await _call_media_player_service(hass, SERVICE_VOLUME_UP, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.VOLUME_UP, {"entity_id": ZONE_1_ID}
+    )
     assert monoprice.zones[11].volume == 1
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 1.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 1.0},
     )
     assert monoprice.zones[11].volume == 38
 
-    await _call_media_player_service(hass, SERVICE_VOLUME_UP, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.VOLUME_UP, {"entity_id": ZONE_1_ID}
+    )
     # should not go above 38
     assert monoprice.zones[11].volume == 38
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_DOWN, {"entity_id": ZONE_1_ID}
+        hass, MediaPlayerService.VOLUME_DOWN, {"entity_id": ZONE_1_ID}
     )
     assert monoprice.zones[11].volume == 37
 

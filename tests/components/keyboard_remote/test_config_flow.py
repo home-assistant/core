@@ -105,6 +105,28 @@ async def test_user_step_creates_entry(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_step_offers_read_only_device(
+    hass: HomeAssistant, fake_input: FakeInput
+) -> None:
+    """Test the user step offers a device that can only be read."""
+    fake_input.add(
+        FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH, read_only=True
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert _offered(result) == [
+        {
+            "value": FAKE_DEVICE_PATH,
+            "label": f"{FAKE_DEVICE_NAME} ({FAKE_BY_ID_BASENAME})",
+        }
+    ]
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_step_cannot_connect(
     hass: HomeAssistant, fake_input: FakeInput
 ) -> None:

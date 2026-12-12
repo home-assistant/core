@@ -7,9 +7,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.lifx import DOMAIN
-from homeassistant.components.lifx.const import CONF_SERIAL, LIFXService
+from homeassistant.components.lifx.const import (
+    CONF_SERIAL,
+    LIFXService,
+    LIFXServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, CONF_HOST, TargetKey
+from homeassistant.const import CONF_HOST, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -18,6 +22,7 @@ from . import IP_ADDRESS, SERIAL
 from .helpers import create_mock_hev_light
 
 SERVICES = (
+    LIFXService.EFFECT_CLOUDS,
     LIFXService.EFFECT_COLORLOOP,
     LIFXService.EFFECT_FLAME,
     LIFXService.EFFECT_MORPH,
@@ -25,6 +30,8 @@ SERVICES = (
     LIFXService.EFFECT_PULSE,
     LIFXService.EFFECT_SKY,
     LIFXService.EFFECT_STOP,
+    LIFXService.EFFECT_SUNRISE,
+    LIFXService.EFFECT_SUNSET,
     LIFXService.PAINT_THEME,
     LIFXService.SET_MOOD,
 )
@@ -39,8 +46,8 @@ async def test_services_registered_without_entry(hass: HomeAssistant) -> None:
     for service in (
         *SERVICES,
         LIFXService.SET_MOOD,
-        "set_state",
-        "set_hev_cycle_state",
+        LIFXService.SET_STATE,
+        LIFXService.SET_HEV_CYCLE_STATE,
     ):
         assert hass.services.has_service(DOMAIN, service)
 
@@ -65,7 +72,9 @@ async def test_service_without_loaded_entry_raises(hass: HomeAssistant) -> None:
     assert "LIFX is not loaded" in str(err.value)
 
 
-@pytest.mark.parametrize("service", ["set_state", "set_hev_cycle_state"])
+@pytest.mark.parametrize(
+    "service", [LIFXService.SET_STATE, LIFXService.SET_HEV_CYCLE_STATE]
+)
 @pytest.mark.usefixtures("mock_discovery")
 async def test_entity_action_does_not_control_device_after_failed_setup(
     hass: HomeAssistant, service: str
@@ -90,7 +99,10 @@ async def test_entity_action_does_not_control_device_after_failed_setup(
     await hass.services.async_call(
         DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.my_group_my_bulb", "power": True},
+        {
+            TargetKey.ENTITY_ID: "light.my_group_my_bulb",
+            LIFXServiceArgument.POWER: True,
+        },
         blocking=True,
     )
 

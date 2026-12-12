@@ -36,8 +36,8 @@ async def async_get_config_entry_diagnostics(
     return {
         "devices": [
             {
-                "type": coordinator.device.device_type,
-                "model": coordinator.device.device_model_name,
+                "type": coordinator.device.type,
+                "model": coordinator.device.model_name,
                 "online": coordinator.dev_online,
                 "net_type": coordinator.dev_net_type,
                 "paired": coordinator.paired_device is not None,

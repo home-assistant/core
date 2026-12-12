@@ -16,8 +16,8 @@ from systembridgeconnector.models.response import Response
 from systembridgeconnector.models.system_control import PowerProfileRequest
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -204,7 +204,7 @@ async def test_select_duplicate_names(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         f"{microphone.name} ({microphone.id})",
         f"{microphone.name} (twin)",
     ]
@@ -259,7 +259,9 @@ async def test_select_name_matching_added_id(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert len(set(state.attributes[ATTR_OPTIONS])) == len(inputs)
+    assert len(set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS])) == len(
+        inputs
+    )
 
 
 @pytest.mark.usefixtures("init_integration")

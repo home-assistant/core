@@ -34,7 +34,7 @@ class E3dcEntity(CoordinatorEntity[E3dcDataUpdateCoordinator]):
             prefix = serial
             self._attr_device_info = coordinator.device_info
         else:
-            prefix = f"{serial}_{part.kind}_{part.number}"
+            prefix = part.identifier(serial)
             self._attr_device_info = _part_device_info(coordinator, part, prefix)
         self._attr_unique_id = f"{prefix}_{entity_description.key}"
 
@@ -70,6 +70,7 @@ def async_add_part_entities[_DescriptionT: EntityDescription](
     """Add a platform's entities for each part the first time the power station reports it."""
     coordinator = entry.runtime_data
     added: set[E3dcPart] = set()
+    coordinator.added_parts.append(added)
 
     @callback
     def _async_add_new() -> None:

@@ -25,13 +25,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.habitica.const import DOMAIN
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
-    TodoServices,
+    TodoService,
+    TodoServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
@@ -94,7 +90,7 @@ async def test_todo_items(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
@@ -131,8 +127,8 @@ async def test_complete_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: uid, ATTR_STATUS: "completed"},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: uid, TodoServiceArgument.STATUS: "completed"},
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -171,8 +167,8 @@ async def test_uncomplete_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: uid, ATTR_STATUS: "needs_action"},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: uid, TodoServiceArgument.STATUS: "needs_action"},
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -229,8 +225,8 @@ async def test_complete_todo_item_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: uid, ATTR_STATUS: status},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: uid, TodoServiceArgument.STATUS: status},
             target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
             blocking=True,
         )
@@ -242,10 +238,10 @@ async def test_complete_todo_item_exception(
         (
             "todo.test_user_to_do_s",
             {
-                ATTR_ITEM: "88de7cd9-af2b-49ce-9afd-bf941d87336b",
-                ATTR_RENAME: "test-summary",
-                ATTR_DESCRIPTION: "test-description",
-                ATTR_DUE_DATE: date(2024, 7, 30),
+                TodoServiceArgument.ITEM: "88de7cd9-af2b-49ce-9afd-bf941d87336b",
+                TodoServiceArgument.RENAME: "test-summary",
+                TodoServiceArgument.DESCRIPTION: "test-description",
+                TodoServiceArgument.DUE_DATE: date(2024, 7, 30),
             },
             (
                 UUID("88de7cd9-af2b-49ce-9afd-bf941d87336b"),
@@ -259,10 +255,10 @@ async def test_complete_todo_item_exception(
         (
             "todo.test_user_to_do_s",
             {
-                ATTR_ITEM: "88de7cd9-af2b-49ce-9afd-bf941d87336b",
-                ATTR_RENAME: "test-summary",
-                ATTR_DESCRIPTION: "test-description",
-                ATTR_DUE_DATE: None,
+                TodoServiceArgument.ITEM: "88de7cd9-af2b-49ce-9afd-bf941d87336b",
+                TodoServiceArgument.RENAME: "test-summary",
+                TodoServiceArgument.DESCRIPTION: "test-description",
+                TodoServiceArgument.DUE_DATE: None,
             },
             (
                 UUID("88de7cd9-af2b-49ce-9afd-bf941d87336b"),
@@ -276,10 +272,10 @@ async def test_complete_todo_item_exception(
         (
             "todo.test_user_to_do_s",
             {
-                ATTR_ITEM: "88de7cd9-af2b-49ce-9afd-bf941d87336b",
-                ATTR_RENAME: "test-summary",
-                ATTR_DESCRIPTION: None,
-                ATTR_DUE_DATE: date(2024, 7, 30),
+                TodoServiceArgument.ITEM: "88de7cd9-af2b-49ce-9afd-bf941d87336b",
+                TodoServiceArgument.RENAME: "test-summary",
+                TodoServiceArgument.DESCRIPTION: None,
+                TodoServiceArgument.DUE_DATE: date(2024, 7, 30),
             },
             (
                 UUID("88de7cd9-af2b-49ce-9afd-bf941d87336b"),
@@ -293,9 +289,9 @@ async def test_complete_todo_item_exception(
         (
             "todo.test_user_dailies",
             {
-                ATTR_ITEM: "f2c85972-1a19-4426-bc6d-ce3337b9d99f",
-                ATTR_RENAME: "test-summary",
-                ATTR_DESCRIPTION: "test-description",
+                TodoServiceArgument.ITEM: "f2c85972-1a19-4426-bc6d-ce3337b9d99f",
+                TodoServiceArgument.RENAME: "test-summary",
+                TodoServiceArgument.DESCRIPTION: "test-description",
             },
             (
                 UUID("f2c85972-1a19-4426-bc6d-ce3337b9d99f"),
@@ -326,7 +322,7 @@ async def test_update_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         service_data,
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
@@ -370,12 +366,12 @@ async def test_update_todo_item_exception(
     with pytest.raises(expected_exception=expected_exception, match=exc_msg):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
-                ATTR_ITEM: uid,
-                ATTR_RENAME: "test-summary",
-                ATTR_DESCRIPTION: "test-description",
-                ATTR_DUE_DATE: "2024-07-30",
+                TodoServiceArgument.ITEM: uid,
+                TodoServiceArgument.RENAME: "test-summary",
+                TodoServiceArgument.DESCRIPTION: "test-description",
+                TodoServiceArgument.DUE_DATE: "2024-07-30",
             },
             target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
             blocking=True,
@@ -397,11 +393,11 @@ async def test_add_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
-            ATTR_ITEM: "test-summary",
-            ATTR_DESCRIPTION: "test-description",
-            ATTR_DUE_DATE: "2024-07-30",
+            TodoServiceArgument.ITEM: "test-summary",
+            TodoServiceArgument.DESCRIPTION: "test-description",
+            TodoServiceArgument.DUE_DATE: "2024-07-30",
         },
         target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
         blocking=True,
@@ -457,11 +453,11 @@ async def test_add_todo_item_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {
-                ATTR_ITEM: "test-summary",
-                ATTR_DESCRIPTION: "test-description",
-                ATTR_DUE_DATE: "2024-07-30",
+                TodoServiceArgument.ITEM: "test-summary",
+                TodoServiceArgument.DESCRIPTION: "test-description",
+                TodoServiceArgument.DUE_DATE: "2024-07-30",
             },
             target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
             blocking=True,
@@ -484,8 +480,8 @@ async def test_delete_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: uid},
+        TodoService.REMOVE_ITEM,
+        {TodoServiceArgument.ITEM: uid},
         target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
         blocking=True,
     )
@@ -533,8 +529,8 @@ async def test_delete_todo_item_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: uid},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: uid},
             target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
             blocking=True,
         )
@@ -554,7 +550,7 @@ async def test_delete_completed_todo_items(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_COMPLETED_ITEMS,
+        TodoService.REMOVE_COMPLETED_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
         blocking=True,
@@ -601,7 +597,7 @@ async def test_delete_completed_todo_items_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_COMPLETED_ITEMS,
+            TodoService.REMOVE_COMPLETED_ITEMS,
             {},
             target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
             blocking=True,
@@ -808,7 +804,7 @@ async def test_next_due_date(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: dailies_entity},
         blocking=True,

@@ -218,13 +218,14 @@ async def test_almost_expired_token_with_manual_token(
     )
 
     # verify repair was issued
+    issue_id = f"{TOKEN_REPAIR_ID}_{config_entry.entry_id}"
     assert len(events) == 1
     assert events[0].data == {
         "action": "create",
         "domain": DOMAIN,
-        "issue_id": f"{TOKEN_REPAIR_ID}_1234",
+        "issue_id": issue_id,
     }
-    issue = issue_registry.async_get_issue(DOMAIN, f"{TOKEN_REPAIR_ID}_1234")
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.config_entry_id == config_entry.entry_id
 
@@ -233,7 +234,55 @@ async def test_almost_expired_token_with_manual_token(
 
     await hass.config_entries.async_remove(config_entry.entry_id)
     await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    ("config_entry", "expected_issue"),
+    [
+        pytest.param(["manual", 25], True, id="token_expiring"),
+        pytest.param(["manual", 365], False, id="token_fresh"),
+        # The entry switched from manual to automatic token entry
+        pytest.param(["auto", 365], False, id="automatic_token"),
+    ],
+    indirect=["config_entry"],
+)
+async def test_legacy_token_repair_issue_removed(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    expected_issue: bool,
+) -> None:
+    """Test stale token repair issues are removed, including those keyed by serial."""
+    for issue_id in (
+        f"{TOKEN_REPAIR_ID}_1234",
+        f"{TOKEN_REPAIR_ID}_{config_entry.entry_id}",
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="token_expiry",
+            translation_placeholders={"token_lifetime": "25", "name": "Envoy 1234"},
+        )
+    mock_envoy.auth = EnvoyTokenAuth(
+        "127.0.0.1",
+        token=config_entry.data[CONF_TOKEN],
+        envoy_serial="1234",
+    )
+    await setup_integration(hass, config_entry)
+
     assert issue_registry.async_get_issue(DOMAIN, f"{TOKEN_REPAIR_ID}_1234") is None
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{TOKEN_REPAIR_ID}_{config_entry.entry_id}"
+        )
+        is not None
+    ) is expected_issue
 
 
 @pytest.mark.parametrize(

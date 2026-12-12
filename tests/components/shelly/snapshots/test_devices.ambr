@@ -757,6 +757,56 @@
     'state': '2025-05-26T12:31:05+00:00',
   })
 # ---
+# name: test_device[cury_gen4][sensor.test_name_wi_fi_bssid-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('shelly', '123456789ABC')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Wi-Fi BSSID',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Wi-Fi BSSID',
+    'platform': 'shelly',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'wifi_bssid',
+    'unique_id': '123456789ABC-wifi-bssid',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_device[cury_gen4][sensor.test_name_wi_fi_bssid-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test name Wi-Fi BSSID',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '22:33:44:55:66:77',
+  })
+# ---
 # name: test_device[cury_gen4][switch.test_name_away_mode-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1628,6 +1678,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '2025-05-24T02:30:09+00:00',
+  })
+# ---
+# name: test_device[duo_bulb_gen3][sensor.test_name_wi_fi_bssid-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('shelly', '123456789ABC')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Wi-Fi BSSID',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Wi-Fi BSSID',
+    'platform': 'shelly',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'wifi_bssid',
+    'unique_id': '123456789ABC-wifi-bssid',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_device[duo_bulb_gen3][sensor.test_name_wi_fi_bssid-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test name Wi-Fi BSSID',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '11:22:33:44:55:66',
   })
 # ---
 # name: test_device[duo_bulb_gen3][update.test_name_beta_firmware-entry]
@@ -2955,6 +3055,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '2025-05-26T13:37:22+00:00',
+  })
+# ---
+# name: test_device[ev_charger_gen4][sensor.test_name_wi_fi_bssid-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('shelly', '123456789ABC')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Wi-Fi BSSID',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Wi-Fi BSSID',
+    'platform': 'shelly',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'wifi_bssid',
+    'unique_id': '123456789ABC-wifi-bssid',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_device[ev_charger_gen4][sensor.test_name_wi_fi_bssid-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test name Wi-Fi BSSID',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '11:22:33:44:55:66',
   })
 # ---
 # name: test_device[ev_charger_gen4][switch.test_name_charging-entry]
@@ -6408,6 +6558,56 @@
     'state': '2025-04-02T18:10:04+00:00',
   })
 # ---
+# name: test_device[power_strip_gen4][sensor.test_name_wi_fi_bssid-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('shelly', '123456789ABC')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Wi-Fi BSSID',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Wi-Fi BSSID',
+    'platform': 'shelly',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'wifi_bssid',
+    'unique_id': '123456789ABC-wifi-bssid',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_device[power_strip_gen4][sensor.test_name_wi_fi_bssid-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test name Wi-Fi BSSID',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'aa:bb:cc:dd:dd:c9',
+  })
+# ---
 # name: test_device[power_strip_gen4][switch.test_name_output_0-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -7318,6 +7518,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '2025-05-26T15:55:14+00:00',
+  })
+# ---
+# name: test_device[presence_gen4][sensor.test_name_wi_fi_bssid-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('shelly', '123456789ABC')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Wi-Fi BSSID',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Wi-Fi BSSID',
+    'platform': 'shelly',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'wifi_bssid',
+    'unique_id': '123456789ABC-wifi-bssid',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_device[presence_gen4][sensor.test_name_wi_fi_bssid-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test name Wi-Fi BSSID',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.test_name_wi_fi_bssid',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'cc:dd:ff:eb:aa:66',
   })
 # ---
 # name: test_device[presence_gen4][update.test_name_beta_firmware-entry]

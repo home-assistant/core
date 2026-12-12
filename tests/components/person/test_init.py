@@ -1,12 +1,18 @@
 """The tests for the person component."""
 
 from datetime import timedelta
+from enum import StrEnum
 from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockUser, mock_component, mock_restore_cache
+from pytest_homeassistant.common import (
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+    mock_component,
+    mock_restore_cache,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import person
@@ -17,12 +23,11 @@ from homeassistant.components.device_tracker import (
     TrackerEntityStateAttribute,
     TrackingType,
 )
-from homeassistant.components.person import DOMAIN
+from homeassistant.components.person import DOMAIN, PersonService
 from homeassistant.components.person.const import (
     DATA_PERSON,
     PersonEntityStateAttribute,
 )
-from homeassistant.components.person.services import PersonService
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
     STATE_UNKNOWN,
@@ -1823,3 +1828,21 @@ async def test_ws_update_own_profile_system_generated_user(
     assert not resp["success"]
     assert resp["error"]["translation_key"] == "system_generated_user"
     assert system_user.name == "System"
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(PersonEntityStateAttribute.USER_ID, "ATTR_", id="ATTR_USER_ID"),
+        pytest.param(PersonService.RELOAD, "SERVICE_", id="SERVICE_RELOAD"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, person, replacement, constant_prefix, "2028.2.0"
+    )

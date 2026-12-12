@@ -31,6 +31,7 @@ from homeassistant.components.anthropic.const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_MAX_TOKENS,
     CONF_PROMPT_CACHING,
     CONF_RECOMMENDED,
@@ -2597,3 +2598,145 @@ async def test_reconfigure_model_token_limits(
     await hass.async_block_till_done()
     assert subentry.data[CONF_MAX_TOKENS] == 64000
     assert subentry.data[CONF_THINKING_BUDGET] == 63999
+
+
+FAST_MODE_SHOWN = ({CONF_FAST_MODE: False}, {CONF_FAST_MODE: True}, True)
+FAST_MODE_HIDDEN = ({}, {}, None)
+
+
+@pytest.mark.parametrize(
+    (
+        "model_id",
+        "source_model_id",
+        "expected_defaults",
+        "user_input",
+        "expected_fast_mode",
+    ),
+    [
+        pytest.param("claude-opus-5-5", None, *FAST_MODE_SHOWN, id="opus_5_5"),
+        pytest.param(
+            "claude-opus-5-5-20261101",
+            "claude-opus-5-5",
+            *FAST_MODE_SHOWN,
+            id="dated_opus_5_5",
+        ),
+        pytest.param(
+            "claude-fable-5-2", "claude-fable-5-1", *FAST_MODE_SHOWN, id="fable_5_2"
+        ),
+        pytest.param(
+            "claude-mythos-5-2", "claude-fable-5-1", *FAST_MODE_SHOWN, id="mythos_5_2"
+        ),
+        pytest.param("claude-opus-5", None, *FAST_MODE_HIDDEN, id="opus_5"),
+        pytest.param("claude-sonnet-5-5", None, *FAST_MODE_HIDDEN, id="sonnet_5_5"),
+    ],
+)
+@pytest.mark.parametrize(
+    "subentry_type",
+    [
+        pytest.param("conversation", id="conversation"),
+        pytest.param("ai_task_data", id="ai_task"),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_fast_mode_option(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_model_catalogue: list[ModelInfo],
+    model_id: str,
+    source_model_id: str | None,
+    expected_defaults: dict[str, bool],
+    user_input: dict[str, bool],
+    expected_fast_mode: bool | None,
+    subentry_type: str,
+) -> None:
+    """Offer fast mode only on models that support it."""
+    if source_model_id is not None:
+        mock_model_catalogue.append(
+            next(
+                model for model in model_list if model.id == source_model_id
+            ).model_copy(update={"id": model_id})
+        )
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, subentry_type),
+        context={"source": config_entries.SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_NAME: "Claude", CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model_id},
+    )
+    assert result["step_id"] == "model"
+    assert {
+        key.schema: key.default()
+        for key in result["data_schema"].schema
+        if key == CONF_FAST_MODE
+    } == expected_defaults
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"].get(CONF_FAST_MODE) is expected_fast_mode
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected_suggested", "user_input", "expected_fast_mode"),
+    [
+        pytest.param(
+            "claude-opus-5-5",
+            {CONF_FAST_MODE: True},
+            {CONF_FAST_MODE: True},
+            True,
+            id="supported",
+        ),
+        pytest.param("claude-sonnet-5-5", {}, {}, None, id="unsupported"),
+    ],
+)
+@pytest.mark.parametrize(
+    "subentry_type",
+    [
+        pytest.param("conversation", id="conversation"),
+        pytest.param("ai_task_data", id="ai_task"),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_reconfigure_fast_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    model_id: str,
+    expected_suggested: dict[str, bool],
+    user_input: dict[str, bool],
+    expected_fast_mode: bool | None,
+    subentry_type: str,
+) -> None:
+    """Keep fast mode on supported models and drop it when switching away."""
+    subentry = next(
+        subentry
+        for subentry in mock_config_entry.subentries.values()
+        if subentry.subentry_type == subentry_type
+    )
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={CONF_CHAT_MODEL: "claude-opus-5-5", CONF_FAST_MODE: True},
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model_id}
+    )
+    assert result["step_id"] == "model"
+    assert {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema
+        if key == CONF_FAST_MODE
+    } == expected_suggested
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert subentry.data.get(CONF_FAST_MODE) is expected_fast_mode

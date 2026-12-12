@@ -1,13 +1,14 @@
 """Fixtures for the Touchline tests."""
 
 from collections.abc import Generator
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytouchline_extended import (
     ControllerOperationMode,
     ControllerStatus,
+    DiscoveredController,
     RoomOperationMode,
     RoomStatus,
     TemperatureUnit,
@@ -65,6 +66,17 @@ ROOM_STATUS = RoomStatus(
 )
 
 
+DISCOVERED_CONTROLLER = DiscoveredController(
+    controller_id=1,
+    unique_id="51FF6E064965525706340287",
+    url=f"http://{TEST_HOST}",
+    ip_address=TEST_HOST,
+    mac_address="5C-C2-13-00-81-49",
+    name="ID10655-47951974",
+    protocol_version="R100",
+)
+
+
 def make_state(
     *rooms: RoomStatus, controller: ControllerStatus = CONTROLLER_STATUS
 ) -> TouchlineState:
@@ -73,8 +85,8 @@ def make_state(
 
 
 @pytest.fixture
-def mock_touchline_controller() -> Generator[MagicMock]:
-    """Mock TouchlineController across all integration modules."""
+def mock_touchline_controller_class() -> Generator[MagicMock]:
+    """Mock the TouchlineController class across all integration modules."""
     with (
         patch(
             "homeassistant.components.touchline.coordinator.TouchlineController",
@@ -85,13 +97,35 @@ def mock_touchline_controller() -> Generator[MagicMock]:
             new=mock_class,
         ),
     ):
-        instance = mock_class.return_value
-        instance.url = TEST_HOST
-        instance.fetch_async.return_value = make_state(ROOM_STATUS)
-        instance.set_room_target_temperature_async.return_value = True
-        instance.set_room_operation_mode_async.return_value = True
-        instance.set_room_week_program_async.return_value = True
-        yield instance
+        yield mock_class
+
+
+@pytest.fixture
+def mock_touchline_controller(mock_touchline_controller_class: MagicMock) -> MagicMock:
+    """Mock the TouchlineController instance."""
+    instance = mock_touchline_controller_class.return_value
+    instance.url = TEST_HOST
+    instance.fetch_async.return_value = make_state(ROOM_STATUS)
+    instance.set_room_target_temperature_async.return_value = True
+    instance.set_room_operation_mode_async.return_value = True
+    instance.set_room_week_program_async.return_value = True
+    return instance
+
+
+@pytest.fixture
+def mock_discover_controllers() -> Generator[AsyncMock]:
+    """Mock searching two networks, which find no controllers by default."""
+    with (
+        patch(
+            "homeassistant.components.network.async_get_ipv4_broadcast_addresses",
+            return_value={"10.255.255.255", "192.168.1.255"},
+        ),
+        patch(
+            "homeassistant.components.touchline.config_flow.discover_controllers",
+            return_value=[],
+        ) as mock_discover,
+    ):
+        yield mock_discover
 
 
 @pytest.fixture

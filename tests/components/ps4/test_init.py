@@ -6,13 +6,11 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components import ps4
-from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_TITLE,
-    MediaType,
-)
+from homeassistant.components.media_player import MediaType
 from homeassistant.components.ps4.const import (
+    ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_IMAGE_URL,
+    ATTR_MEDIA_TITLE,
     COMMANDS,
     CONFIG_ENTRY_VERSION as VERSION,
     DEFAULT_REGION,

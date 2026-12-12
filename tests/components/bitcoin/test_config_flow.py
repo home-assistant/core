@@ -9,9 +9,9 @@ from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_va
 from homeassistant.components.bitcoin.const import DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_CURRENCY,
     CONF_DISPLAY_OPTIONS,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -88,7 +88,7 @@ async def test_reconfigure_flow(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     state = hass.states.get("sensor.bitcoin_exchange_rate")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "EUR"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "EUR"
 
     result = await entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -106,7 +106,7 @@ async def test_reconfigure_flow(hass: HomeAssistant) -> None:
 
     await hass.async_block_till_done()
     state = hass.states.get("sensor.bitcoin_exchange_rate")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "USD"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "USD"
 
 
 @pytest.mark.usefixtures("mock_statistics")

@@ -39,6 +39,7 @@ from ..knx_selector import (
     knx_selector_in,
 )
 from ..util import dpt_string_to_dict
+from .areas import device_space_ids
 from .base import SuggestionProvider
 from .const import (
     PlatformSuggestion,
@@ -227,15 +228,19 @@ def _dpt_matches(ga_dpt: DPTType | None, valid_dpt: DPTMainSubDict) -> bool:
 
 def _ga_dpt_valid_for_selector(ga_dpt: DPTType | None, selector: GASelector) -> bool:
     """Check whether a group addresses DPT is accepted by a GASelector."""
+    dpt_classes = _selector_dpt_classes(selector)
     if selector.valid_dpt is not None:
-        return any(
+        valid = any(
             _dpt_matches(ga_dpt, dpt_string_to_dict(dpt)) for dpt in selector.valid_dpt
         )
+        if valid or dpt_classes is None:
+            # with DPT classes `valid_dpt` only names additional DPTs
+            return valid
     if (dpt_enum := _selector_dpt_enum(selector)) is not None:
         return any(
             _dpt_matches(ga_dpt, dpt_string_to_dict(item.value)) for item in dpt_enum
         )
-    if (dpt_classes := _selector_dpt_classes(selector)) is not None:
+    if dpt_classes is not None:
         # the `dpt` config key is set from the project DPT - optional ones may be unset
         return (
             not selector.dpt_required or _supported_dpt(ga_dpt, dpt_classes) is not None
@@ -450,6 +455,7 @@ def _build_channel_suggestion(
     device_address: str,
     channel_id: str,
     channel: ProjectChannel,
+    space_id: str | None,
 ) -> ProviderSuggestion | None:
     """Build the suggestion for one channel, if it has supported functional blocks."""
     functional_block_platforms = _functional_block_platforms()
@@ -479,6 +485,7 @@ def _build_channel_suggestion(
         suggested_name=channel["name"] or device["name"],
         group_id=device_address,
         group_name=device["name"],
+        space_id=space_id,
         secondary_info=channel["name"],
         platform_options=list(suggestions),
         suggestions=suggestions,
@@ -498,13 +505,18 @@ def _disambiguate_names(candidates: list[ProviderSuggestion]) -> None:
 
 def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
     """Build suggestions for all channels with supported functional blocks."""
+    device_spaces = device_space_ids(project.get("locations") or {})
     candidates = [
         candidate
         for device_address, device in project["devices"].items()
         for channel_id, channel in device["channels"].items()
         if (
             candidate := _build_channel_suggestion(
-                project, device_address, channel_id, channel
+                project,
+                device_address,
+                channel_id,
+                channel,
+                device_spaces.get(device_address),
             )
         )
         is not None

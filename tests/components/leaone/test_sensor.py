@@ -1,17 +1,23 @@
 """Test the Leaone sensors."""
 
-from pytest_homeassistant.common import MockConfigEntry
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.leaone.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.const import ATTR_FRIENDLY_NAME, ATTR_UNIT_OF_MEASUREMENT
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import SCALE_SERVICE_INFO, SCALE_SERVICE_INFO_2, SCALE_SERVICE_INFO_3
 
 
-async def test_sensors(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up creates the sensors."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -29,26 +35,12 @@ async def test_sensors(hass: HomeAssistant) -> None:
     inject_bluetooth_service_info(hass, SCALE_SERVICE_INFO_2)
     await hass.async_block_till_done()
 
-    assert len(hass.states.async_all("sensor")) == 2
-
-    mass_sensor = hass.states.get("sensor.tzc4_d394_mass")
-    mass_sensor_attrs = mass_sensor.attributes
-    assert mass_sensor.state == "77.11"
-    assert mass_sensor_attrs[ATTR_FRIENDLY_NAME] == "TZC4 D394 Mass"
-    assert mass_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "kg"
-    assert mass_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    mass_sensor = hass.states.get("sensor.tzc4_d394_non_stabilized_mass")
-    mass_sensor_attrs = mass_sensor.attributes
-    assert mass_sensor.state == "77.11"
-    assert mass_sensor_attrs[ATTR_FRIENDLY_NAME] == "TZC4 D394 Non Stabilized Mass"
-    assert mass_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "kg"
-    assert mass_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     inject_bluetooth_service_info(hass, SCALE_SERVICE_INFO_3)
     await hass.async_block_till_done()
 
-    assert len(hass.states.async_all("sensor")) == 2
+    assert len(hass.states.async_all("sensor")) == 4
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

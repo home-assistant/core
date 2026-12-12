@@ -3,28 +3,40 @@
 from unittest.mock import AsyncMock
 
 from duco_connectivity.exceptions import DucoConnectionError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_system_health_info
 
 from homeassistant.components.duco.const import DOMAIN
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 
 
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("remaining", "expected"),
+    [
+        pytest.param(100, 100, id="available"),
+        pytest.param(0, 0, id="exhausted"),
+        pytest.param(None, STATE_UNAVAILABLE, id="unsupported"),
+    ],
+)
 async def test_system_health_single_entry(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
     mock_duco_client: AsyncMock,
+    remaining: int | None,
+    expected: int | str,
 ) -> None:
     """Test system health for a single loaded entry."""
+    mock_duco_client.async_get_write_requests_remaining.return_value = remaining
     assert await async_setup_component(hass, "system_health", {})
     await hass.async_block_till_done()
 
     info = await get_system_health_info(hass, DOMAIN)
 
-    assert await info["write_requests_remaining"] == 100
+    assert await info["write_requests_remaining"] == expected
 
 
 async def test_system_health_single_entry_quota_error(
@@ -70,7 +82,7 @@ async def test_system_health_multiple_loaded_entries(
         unique_id="aa:bb:cc:dd:ee:00",
     )
     await setup_integration(hass, second_entry)
-    mock_duco_client.async_get_write_requests_remaining.side_effect = [100, 75]
+    mock_duco_client.async_get_write_requests_remaining.side_effect = [100, None]
 
     assert await async_setup_component(hass, "system_health", {})
     await hass.async_block_till_done()
@@ -78,5 +90,6 @@ async def test_system_health_multiple_loaded_entries(
     info = await get_system_health_info(hass, DOMAIN)
 
     assert await info["write_requests_remaining"] == (
-        "SILENT_CONNECT (aa:bb:cc:dd:ee:ff): 100; SECOND_BOX (aa:bb:cc:dd:ee:00): 75"
+        "SILENT_CONNECT (aa:bb:cc:dd:ee:ff): 100; "
+        f"SECOND_BOX (aa:bb:cc:dd:ee:00): {STATE_UNAVAILABLE}"
     )

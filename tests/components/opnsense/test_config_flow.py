@@ -19,7 +19,7 @@ from homeassistant.const import CONF_URL, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from .const import CONFIG_DATA
+from .const import CONFIG_DATA, INTERFACES
 
 # Constants for test values
 TEST_URL = "http://router.lan/api"
@@ -132,6 +132,34 @@ async def test_user_no_unique_id_aborts(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_unique_id"
+    mock_opnsense_client.validate.assert_awaited_once_with(require_device_id=False)
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_interfaces_unavailable(
+    hass: HomeAssistant, mock_opnsense_client: AsyncMock
+) -> None:
+    """Test that an unavailable interface inventory can be retried."""
+    mock_opnsense_client.get_interfaces.return_value = None
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=CONFIG_DATA
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_opnsense_client.get_interfaces.return_value = INTERFACES
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=CONFIG_DATA
+    )
+    assert result["step_id"] == "interfaces"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

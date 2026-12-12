@@ -39,8 +39,8 @@ from homeassistant.components.fan import (
 from homeassistant.components.home_connect.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -549,7 +549,9 @@ async def test_supported_features(
     state = hass.states.get(entity_id)
     assert state
 
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & expected_fan_feature
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & expected_fan_feature
+    )
 
     client.get_available_program = AsyncMock(
         return_value=ProgramDefinition(
@@ -581,7 +583,10 @@ async def test_supported_features(
 
     state = hass.states.get(entity_id)
     assert state
-    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & expected_fan_feature
+    assert (
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & expected_fan_feature
+    )
 
     client.get_available_program = AsyncMock(
         return_value=ProgramDefinition(
@@ -618,7 +623,9 @@ async def test_supported_features(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & expected_fan_feature
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & expected_fan_feature
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)

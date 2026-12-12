@@ -1188,6 +1188,108 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
     assert result == config_old_style
 
 
+def _fire_state_trigger(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Fire a state trigger."""
+    hass.states.async_set("light.test", "on")
+
+
+def _fire_event_trigger(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Fire an event trigger."""
+    hass.bus.async_fire("test_event")
+
+
+def _fire_time_pattern_trigger(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Fire a time pattern trigger."""
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+
+
+@pytest.mark.parametrize(
+    ("trigger", "fire_trigger"),
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"entity_id": "light.test"}},
+            _fire_state_trigger,
+            id="state",
+        ),
+        pytest.param(
+            {"trigger": "event", "options": {"event_type": "test_event"}},
+            _fire_event_trigger,
+            id="event",
+        ),
+        pytest.param(
+            {"trigger": "time_pattern", "options": {"minutes": "*"}},
+            _fire_time_pattern_trigger,
+            id="time_pattern",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("base_keys", "expected_data"),
+    [
+        pytest.param({}, [{"name": "not set"}], id="no_base_keys"),
+        pytest.param(
+            {"variables": {"name": "from_trigger"}},
+            [{"name": "from_trigger"}],
+            id="variables",
+        ),
+        pytest.param({"enabled": True}, [{"name": "not set"}], id="enabled"),
+        pytest.param({"enabled": False}, [], id="disabled"),
+        pytest.param(
+            {"enabled": "{{ 3 == 3 }}"}, [{"name": "not set"}], id="enabled_template"
+        ),
+        pytest.param({"enabled": "{{ 3 == 4 }}"}, [], id="disabled_template"),
+        pytest.param(
+            {
+                "alias": "Test trigger",
+                "id": "test_id",
+                "variables": {"name": "{{ trigger.id }}"},
+                "enabled": "{{ 3 == 3 }}",
+            },
+            [{"name": "test_id"}],
+            id="all_base_keys",
+        ),
+    ],
+)
+async def test_legacy_trigger_new_style_config_base_keys(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_calls: list[ServiceCall],
+    trigger: ConfigType,
+    fire_trigger: Callable[[HomeAssistant, FrozenDateTimeFactory], None],
+    base_keys: ConfigType,
+    expected_data: list[dict[str, Any]],
+) -> None:
+    """Test the base keys of old-style triggers with new-style configs."""
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "alias": "test",
+                "triggers": {**trigger, **base_keys},
+                "actions": {
+                    "action": "test.automation",
+                    "data": {"name": "{{ name | default('not set') }}"},
+                },
+            }
+        },
+    )
+    assert hass.states.get("automation.test").state == STATE_ON
+
+    fire_trigger(hass, freezer)
+    await hass.async_block_till_done()
+
+    assert [service_call.data for service_call in service_calls] == expected_data
+
+    # Detach the trigger, the time pattern trigger would leave a timer behind
+    await hass.services.async_call(
+        "automation", "turn_off", {"entity_id": "automation.test"}, blocking=True
+    )
+
+
 class _MockLegacySchemaTriggerPlatform:
     """Mock legacy trigger platform with a schema."""
 

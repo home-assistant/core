@@ -23,7 +23,7 @@ none yet and maps its roles to config keys itself).
   an object sends its responses on that one.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Final, Required, TypedDict, override
 
 from awesomeversion import AwesomeVersion
 import probatio
-from xknxproject.models import DPTType, Function, KNXProject, Space
+from xknxproject.models import DPTType, Function, KNXProject
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -41,6 +41,7 @@ from .. import dpa
 from ..const import CONF_DPT, CONF_GA_PASSIVE
 from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
 from ..knx_selector import GASelector
+from .areas import space_area_ids, space_names, space_own_names
 from .base import SuggestionProvider
 from .const import (
     PlatformSuggestion,
@@ -493,59 +494,51 @@ def _build_platform_suggestion(
     )
 
 
-def _space_paths(
-    locations: dict[str, Space], parents: tuple[str, ...] = ()
-) -> dict[str, tuple[str, ...]]:
-    """The names of each space and the spaces containing it, by its identifier."""
-    found: dict[str, tuple[str, ...]] = {}
-    for space in locations.values():
-        path = (*parents, space["name"])
-        found[space["identifier"]] = path
-        found |= _space_paths(space["spaces"], path)
-    return found
+def _disambiguate_names(
+    suggestions: list[ProviderSuggestion],
+    area_ids: dict[str, str],
+    own_names: dict[str, str],
+) -> None:
+    """Prefix names used multiple times with their space name.
 
-
-def _space_names(locations: dict[str, Space]) -> dict[str, str]:
-    """The name of each space by its identifier.
-
-    A name used by more than one space is prefixed with the names of the spaces
-    containing it, as far as needed to tell them apart - eg. "Ground floor /
-    Kitchen" and "First floor / Kitchen".
+    Names of functions with a suggested area are only compared within that
+    area - the area tells the others apart, and the entity id gets the area
+    name anyway. Of these, only functions of a space within the room, eg. a
+    segment, get a prefix - the room's name is the area name already - and it
+    is the space's own name, unless other spaces of that name in the area use
+    the name too. Names of functions without an area are compared with all
+    names.
     """
-    paths = _space_paths(locations)
-    depths = dict.fromkeys(paths, 1)
-    while True:
-        labels = {
-            identifier: path[-depths[identifier] :]
-            for identifier, path in paths.items()
-        }
-        counts = Counter(labels.values())
-        deeper = [
-            identifier
-            for identifier, label in labels.items()
-            if counts[label] > 1 and depths[identifier] < len(paths[identifier])
-        ]
-        if not deeper:
-            return {
-                identifier: " / ".join(label) for identifier, label in labels.items()
-            }
-        for identifier in deeper:
-            depths[identifier] += 1
-
-
-def _disambiguate_names(suggestions: list[ProviderSuggestion]) -> None:
-    """Prefix names used multiple times with their room name."""
+    areas = [area_ids.get(suggestion["space_id"] or "") for suggestion in suggestions]
     name_counts = Counter(suggestion["suggested_name"] for suggestion in suggestions)
-    for suggestion in suggestions:
-        if name_counts[suggestion["suggested_name"]] > 1 and suggestion["group_name"]:
-            suggestion["suggested_name"] = (
-                f"{suggestion['group_name']} {suggestion['suggested_name']}"
-            )
+    area_counts = Counter(
+        (area, suggestion["suggested_name"])
+        for area, suggestion in zip(areas, suggestions, strict=True)
+    )
+    # spaces of an area named alike, eg. "East / Window" and "West / Window"
+    spaces_by_own_name: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for area, suggestion in zip(areas, suggestions, strict=True):
+        if area is not None and (space_id := suggestion["space_id"]):
+            key = (area, suggestion["suggested_name"], own_names.get(space_id, ""))
+            spaces_by_own_name[key].add(space_id)
+    for area, suggestion in zip(areas, suggestions, strict=True):
+        name = suggestion["suggested_name"]
+        prefix = suggestion["group_name"]
+        if area is None:
+            repeated = name_counts[name] > 1
+        else:
+            repeated = area_counts[area, name] > 1 and suggestion["space_id"] != area
+            own_name = own_names.get(suggestion["space_id"] or "", "")
+            if len(spaces_by_own_name[area, name, own_name]) == 1:
+                prefix = own_name
+        if repeated and prefix:
+            suggestion["suggested_name"] = f"{prefix} {name}"
 
 
 def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
     """Build suggestions for all functions of a type with an entity."""
-    space_names = _space_names(project.get("locations") or {})
+    locations = project.get("locations") or {}
+    group_names = space_names(locations)
     linked = _linked_objects(project)
     suggestions: list[ProviderSuggestion] = []
     for function_id, function in (project.get("functions") or {}).items():
@@ -557,7 +550,8 @@ def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
                 id=function_id,
                 suggested_name=function["name"],
                 group_id=function["space_id"],
-                group_name=space_names.get(function["space_id"], ""),
+                group_name=group_names.get(function["space_id"], ""),
+                space_id=function["space_id"],
                 secondary_info=function["usage_text"],
                 platform_options=[platform.value],
                 suggestions={platform.value: platform_suggestion},
@@ -568,7 +562,9 @@ def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
                 },
             )
         )
-    _disambiguate_names(suggestions)
+    _disambiguate_names(
+        suggestions, space_area_ids(locations), space_own_names(locations)
+    )
     return suggestions
 
 

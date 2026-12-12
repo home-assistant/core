@@ -4,7 +4,7 @@ import asyncio
 from datetime import timedelta
 import logging
 import time
-from typing import override
+from typing import Any, override
 
 from pyvesync import VeSync
 from pyvesync.base_devices import VeSyncBaseDevice
@@ -58,7 +58,7 @@ async def async_add_new_devices(
     # One check at a time, so the action and the timer never add a device twice
     async with coordinator.device_list_lock:
         known_devices = list(manager.devices)
-        new_devices: list[VeSyncBaseDevice] = []
+        new_devices: list[VeSyncBaseDevice[Any]] = []
         try:
             await manager.get_devices()
             if async_reload_if_list_emptied(hass, config_entry, known_devices):

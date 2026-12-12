@@ -121,6 +121,11 @@ def async_client_is_connected_fn(hub: UnifiHub, obj_id: str) -> bool:
         if not hub.config.option_ignore_wired_bug:
             return False  # Wired bug in action
 
+    if not client.is_wired and not client.access_point_mac:
+        # Wireless client is not associated with an access point. UniFi Network
+        # can keep refreshing last_seen of such clients after they have left.
+        return False
+
     if (
         not client.is_wired
         and client.essid

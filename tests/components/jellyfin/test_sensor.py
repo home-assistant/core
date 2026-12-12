@@ -1,24 +1,31 @@
 """Tests for the Jellyfin sensor platform."""
 
+from collections.abc import Generator
 from datetime import timedelta
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from jellyfin_apiclient_python.exceptions import HTTPException
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.jellyfin.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+
+@pytest.fixture(autouse=True)
+def override_platforms() -> Generator[None]:
+    """Override PLATFORMS."""
+    with patch("homeassistant.components.jellyfin.PLATFORMS", [Platform.SENSOR]):
+        yield
 
 
 async def test_watching(
@@ -27,21 +34,13 @@ async def test_watching(
     entity_registry: er.EntityRegistry,
     init_integration: MockConfigEntry,
     mock_jellyfin: MagicMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the Jellyfin watching sensor."""
-    state = hass.states.get("sensor.jellyfin_server_active_clients")
-    assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "JELLYFIN-SERVER Active clients"
-    assert state.attributes.get(ATTR_ICON) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) is None
-    assert state.state == "5"
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
-    entry = entity_registry.async_get(state.entity_id)
+    entry = entity_registry.async_get("sensor.jellyfin_server_active_clients")
     assert entry
-    assert entry.device_id
-    assert entry.entity_category is None
-    assert entry.unique_id == "SERVER-UUID-watching"
 
     device = device_registry.async_get(entry.device_id)
     assert device

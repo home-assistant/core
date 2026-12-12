@@ -8,8 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -109,7 +109,7 @@ async def test_light_turn_on_and_off(
     entity = hass.states.get("light.terrasse_licht")
     assert entity is not None
     assert entity.state == STATE_OFF
-    assert entity.attributes.get(ATTR_BRIGHTNESS) is None
+    assert entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS) is None
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -128,7 +128,10 @@ async def test_light_turn_on_and_off(
         entity = hass.states.get("light.terrasse_licht")
         assert entity is not None
         assert entity.state == STATE_ON
-        assert entity.attributes.get(ATTR_BRIGHTNESS) == target_brightness
+        assert (
+            entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+            == target_brightness
+        )
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -149,7 +152,7 @@ async def test_light_turn_on_and_off(
         entity = hass.states.get("light.terrasse_licht")
         assert entity is not None
         assert entity.state == STATE_OFF
-        assert entity.attributes.get(ATTR_BRIGHTNESS) is None
+        assert entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS) is None
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -176,7 +179,7 @@ async def test_light_dimm_on_and_off(
     entity = hass.states.get("light.terrasse_licht")
     assert entity is not None
     assert entity.state == STATE_OFF
-    assert entity.attributes[ATTR_BRIGHTNESS] is None
+    assert entity.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -195,7 +198,7 @@ async def test_light_dimm_on_and_off(
         entity = hass.states.get("light.terrasse_licht")
         assert entity is not None
         assert entity.state == STATE_ON
-        assert entity.attributes[ATTR_BRIGHTNESS] >= 1
+        assert entity.attributes[LightEntityStateAttribute.BRIGHTNESS] >= 1
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -219,7 +222,7 @@ async def test_light_dimm_on_and_off(
         entity = hass.states.get("light.terrasse_licht")
         assert entity is not None
         assert entity.state == STATE_ON
-        assert entity.attributes[ATTR_BRIGHTNESS] == 128
+        assert entity.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -240,6 +243,6 @@ async def test_light_dimm_on_and_off(
         entity = hass.states.get("light.terrasse_licht")
         assert entity is not None
         assert entity.state == STATE_OFF
-        assert entity.attributes[ATTR_BRIGHTNESS] is None
+        assert entity.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1

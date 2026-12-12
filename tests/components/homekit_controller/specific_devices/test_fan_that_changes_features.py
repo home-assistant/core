@@ -1,7 +1,7 @@
 """Test for a Home Assistant bridge that changes fan features at runtime."""
 
 from homeassistant.components.fan import FanEntityFeature
-from homeassistant.const import ATTR_SUPPORTED_FEATURES
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -28,7 +28,7 @@ async def test_fan_add_feature_at_runtime(
 
     fan_state = hass.states.get("fan.living_room_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.DIRECTION
         | FanEntityFeature.TURN_OFF
@@ -40,7 +40,7 @@ async def test_fan_add_feature_at_runtime(
 
     fan_state = hass.states.get("fan.ceiling_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.TURN_ON
@@ -54,7 +54,7 @@ async def test_fan_add_feature_at_runtime(
 
     fan_state = hass.states.get("fan.living_room_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.DIRECTION
         | FanEntityFeature.OSCILLATE
@@ -63,7 +63,7 @@ async def test_fan_add_feature_at_runtime(
     )
     fan_state = hass.states.get("fan.ceiling_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.TURN_ON
@@ -86,7 +86,7 @@ async def test_fan_remove_feature_at_runtime(
 
     fan_state = hass.states.get("fan.living_room_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.DIRECTION
         | FanEntityFeature.OSCILLATE
@@ -99,7 +99,7 @@ async def test_fan_remove_feature_at_runtime(
 
     fan_state = hass.states.get("fan.ceiling_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.TURN_ON
@@ -113,7 +113,7 @@ async def test_fan_remove_feature_at_runtime(
 
     fan_state = hass.states.get("fan.living_room_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.DIRECTION
         | FanEntityFeature.TURN_OFF
@@ -121,7 +121,7 @@ async def test_fan_remove_feature_at_runtime(
     )
     fan_state = hass.states.get("fan.ceiling_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.TURN_ON
@@ -145,7 +145,7 @@ async def test_bridge_with_two_fans_one_removed(
 
     fan_state = hass.states.get("fan.living_room_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.DIRECTION
         | FanEntityFeature.OSCILLATE
@@ -158,7 +158,7 @@ async def test_bridge_with_two_fans_one_removed(
 
     fan_state = hass.states.get("fan.ceiling_fan")
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.TURN_ON
@@ -174,7 +174,7 @@ async def test_bridge_with_two_fans_one_removed(
     fan_state = hass.states.get("fan.living_room_fan")
     assert entity_registry.async_get("fan.living_room_fan") is not None
     assert (
-        fan_state.attributes[ATTR_SUPPORTED_FEATURES]
+        fan_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is FanEntityFeature.SET_SPEED
         | FanEntityFeature.DIRECTION
         | FanEntityFeature.OSCILLATE

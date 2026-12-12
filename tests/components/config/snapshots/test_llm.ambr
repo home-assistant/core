@@ -246,6 +246,19 @@
       ]),
       'type': 'object',
     }),
+    'config__get_entity_details': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'entity_id': dict({
+          'format': 'strip',
+          'type': 'string',
+        }),
+      }),
+      'required': list([
+        'entity_id',
+      ]),
+      'type': 'object',
+    }),
     'config__get_entity_settings': dict({
       'additionalProperties': False,
       'properties': dict({
