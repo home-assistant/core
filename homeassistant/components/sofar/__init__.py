@@ -158,7 +158,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
         device,
         device.async_update_readings,
         timedelta(seconds=SCAN_INTERVAL),
-        # Only readings drops a silent link, so none cuts a poll short.
         link=unit,
     )
     settings = SofarDataUpdateCoordinator(

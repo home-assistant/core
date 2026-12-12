@@ -67,12 +67,12 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         self._link = link
         self._silent_polls = 0
         if link is not None:
-            entry.async_on_unload(link.on_connection_lost(self._forget_silent_polls))
+            entry.async_on_unload(link.on_connection_lost(self._reset_silent_polls))
         self._failing: set[str] = set()
 
     @callback
-    def _forget_silent_polls(self) -> None:
-        """Count a new link's silent polls afresh."""
+    def _reset_silent_polls(self) -> None:
+        """Reset the silent poll count."""
         self._silent_polls = 0
 
     @property
@@ -107,7 +107,6 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
             ):
                 _LOGGER.debug("%s: reconnecting a silent link", self.name)
                 self._silent_polls = 0
-                # The link is dropped even when tearing it down fails.
                 with contextlib.suppress(ModbusConnectionError):
                     await self._link.disconnect()
             raise UpdateFailedUnreachable(
@@ -120,13 +119,11 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
                 translation_key="inverter_unreachable",
             ) from err
         except ModbusError as err:
-            # An exception response is still an answer.
             self._silent_polls = 0
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
             ) from err
-        # Any answer proves the link alive.
         self._silent_polls = 0
         if self.device.unrecognized:
             raise ConfigEntryError(

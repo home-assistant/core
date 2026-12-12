@@ -1081,7 +1081,6 @@ async def test_silent_link_is_reconnected(
         await hass.async_block_till_done(wait_background_tasks=True)
         return unit.connected
 
-    # A fresh link's first poll answers, or later connects wait to open.
     connected = [
         await poll(silent),
         await poll(ModbusError("busy")),
