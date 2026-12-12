@@ -1705,6 +1705,7 @@ async def test_a_pending_fetch_keeps_the_devices_it_did_not_list(
 
 def _setup_reauth_flows(hass: HomeAssistant) -> list:
     """Return reauth flows waiting on the user in setup tests."""
+    return _reauth_flows(hass)
 
 
 def _reauth_flows(hass: HomeAssistant) -> list:
@@ -2135,18 +2136,37 @@ async def test_a_rejected_session_is_replaced_by_a_fresh_login(
     )
     config_entry.add_to_hass(hass)
 
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    account = config_entry.runtime_data
+    (device,) = account.devices.values()
+    assert hass.states.get("sensor.iphone_battery").state == "80"
+
+    fresh_apple_device = FakeAppleDevice(_located_device_status(0.5))
+    fresh = MagicMock()
+    fresh.requires_2fa = False
+    fresh.devices = MockDevicesWithLocation(USER_INFO, [fresh_apple_device])
+    service.authenticate.side_effect = error
+
     with patch(
         "homeassistant.components.icloud.account.PyiCloudService",
-        side_effect=[
-            PyiCloudAuthRequiredException(USERNAME, Mock(spec=Response)),
-            fresh,
-        ],
-    ) as service:
-        await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+        return_value=fresh,
+    ) as login:
+        await _poll(hass, freezer)
 
-    assert service.call_count == 2
-    assert [flow["step_id"] for flow in _setup_reauth_flows(hass)] == [expected_step]
+    assert login.call_count == 1
+    assert not _reauth_flows(hass)
+    assert account.api is fresh
+    assert hass.states.get("sensor.iphone_battery").state == "50"
+    assert device.device is fresh_apple_device
+    assert account.calendar_coordinator is not None
+    assert account.calendar_coordinator._calendars is fresh.calendar
+    assert account.reminders_coordinator is not None
+    assert account.reminders_coordinator.reminders is fresh.reminders
+
+    with patch.object(fresh_apple_device, "play_sound") as play_sound:
+        device.play_sound()
+    play_sound.assert_called_once()
 
 
 async def test_setup_recovery_propagates_an_unrelated_replacement_error(
@@ -2217,37 +2237,6 @@ async def test_device_read_status_recovers_with_the_stored_session(
     assert config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get("sensor.iphone_battery").state == "50"
     assert not _setup_reauth_flows(hass)
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    account = config_entry.runtime_data
-    (device,) = account.devices.values()
-    assert hass.states.get("sensor.iphone_battery").state == "80"
-
-    fresh_apple_device = FakeAppleDevice(_located_device_status(0.5))
-    fresh = MagicMock()
-    fresh.requires_2fa = False
-    fresh.devices = MockDevicesWithLocation(USER_INFO, [fresh_apple_device])
-    service.authenticate.side_effect = error
-
-    with patch(
-        "homeassistant.components.icloud.account.PyiCloudService",
-        return_value=fresh,
-    ) as login:
-        await _poll(hass, freezer)
-
-    assert login.call_count == 1
-    assert not _reauth_flows(hass)
-    assert account.api is fresh
-    assert hass.states.get("sensor.iphone_battery").state == "50"
-    assert device.device is fresh_apple_device
-    assert account.calendar_coordinator is not None
-    assert account.calendar_coordinator._calendars is fresh.calendar
-    assert account.reminders_coordinator is not None
-    assert account.reminders_coordinator.reminders is fresh.reminders
-
-    with patch.object(fresh_apple_device, "play_sound") as play_sound:
-        device.play_sound()
-    play_sound.assert_called_once()
 
 
 async def test_a_fresh_login_is_tried_once_before_asking_the_user(
@@ -2491,3 +2480,65 @@ async def test_a_poll_that_waited_for_a_refused_login_stands_down(
     assert login.call_count == 1
     assert account.api is None
     assert "Error updating iCloud devices" not in caplog.text
+
+
+async def test_a_stale_poll_failure_does_not_discard_the_new_session(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """Test that a failure of a replaced session is ignored.
+
+    Two polls can overlap, and the session the first one failed on may already
+    have been replaced by the second. Acting on that stale failure would
+    discard the new session, possibly one held by an open verification form.
+    """
+    service, _ = polling_service
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    account = config_entry.runtime_data
+
+    fresh = MagicMock()
+    fresh.requires_2fa = True
+
+    def _fail_after_replacement() -> None:
+        account.api = fresh
+        raise PyiCloudFailedLoginException("stale rejection")
+
+    service.authenticate.side_effect = _fail_after_replacement
+    await hass.async_add_executor_job(account._poll_devices)
+
+    assert account.api is fresh
+    assert not _reauth_flows(hass)
+
+
+async def test_a_challenge_under_an_active_flow_keeps_the_session(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that a challenged poll does not discard the session the form uses."""
+    service, _ = polling_service
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    account = config_entry.runtime_data
+    account.requires_verification_code = True
+    monkeypatch.setattr(account, "_reauth_pending", lambda: True)
+    service.authenticate.side_effect = PyiCloud2FARequiredException(
+        USERNAME, Mock(spec=Response)
+    )
+
+    await hass.async_add_executor_job(account._poll_devices)
+
+    assert account.api is service
+    assert account.requires_verification_code
+    assert account.fetch_interval == account.max_interval

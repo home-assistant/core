@@ -915,7 +915,18 @@ class IcloudAccount:
             service.authenticate()
             self.update_devices()
         except Exception as err:
-            if not _is_auth_failure(err) or self._reauth_pending():
+            if self.api is not service:
+                # A poll running alongside this one already replaced the
+                # session; acting on this stale failure would discard it.
+                return
+            if not _is_auth_failure(err):
+                raise
+            if self._reauth_pending():
+                if self.requires_verification_code and _is_mfa_challenge(err):
+                    # The user is entering a code for the session held by the
+                    # flow. Keep it and let polling resume after they finish.
+                    self._fetch_interval = self._max_interval
+                    return
                 raise
             _LOGGER.debug("iCloud rejected the session, logging in again: %r", err)
             self._recover_rejected_session(service)
