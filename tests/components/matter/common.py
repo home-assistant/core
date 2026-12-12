@@ -130,6 +130,7 @@ FIXTURES = [
     "resideo_x2s_thermostat",
     "roborock_saros_10",
     "secuyou_smart_lock",
+    "shelly_pro_3em",
     "silabs_closure",
     "silabs_dishwasher",
     "silabs_evse_charging",
@@ -176,6 +177,59 @@ TAPO_STRIP_NUMBER_TAG_ATTRIBUTES = {
         for endpoint_id in range(1, 7)
     },
     **{f"{endpoint_id}/29/65532": 1 for endpoint_id in range(1, 7)},
+}
+
+
+# Three phase sensors composed under the bridged device of "mock_composed_bridge"
+# (endpoint 2): its two plain TemperatureSensor composed parts (endpoints 4 and
+# 5) become ElectricalSensor endpoints tagged ACPhase1/ACPhase2, and a new
+# endpoint 6 is added to the composition, tagged ACPhase3.
+MOCK_COMPOSED_BRIDGE_PHASE_SENSORS = {
+    "2/29/3": [3, 4, 5, 6],
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "4/29/4": [{"0": None, "1": 10, "2": 2}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "5/29/4": [{"0": None, "1": 10, "2": 3}],
+    "6/29/0": [{"0": 1296, "1": 1}],
+    "6/29/1": [1026, 29],
+    "6/29/2": [],
+    "6/29/3": [],
+    "6/29/4": [{"0": None, "1": 10, "2": 4}],
+    "6/29/65528": [],
+    "6/29/65529": [],
+    "6/29/65531": [0, 1, 2, 3, 4, 65528, 65529, 65531, 65532, 65533],
+    "6/29/65532": 0,
+    "6/29/65533": 3,
+    "6/1026/0": 3000,
+}
+
+# Same three composed ElectricalSensor endpoints, without the tags that name them.
+MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS = {
+    "2/29/3": MOCK_COMPOSED_BRIDGE_PHASE_SENSORS["2/29/3"],
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "6/29/0": [{"0": 1296, "1": 1}],
+    "6/29/1": [29],
+    "6/29/2": [],
+    "6/29/3": [],
+    "6/29/65528": [],
+    "6/29/65529": [],
+    "6/29/65531": [0, 1, 2, 3, 65528, 65529, 65531, 65532, 65533],
+    "6/29/65532": 0,
+    "6/29/65533": 3,
+}
+
+# Three On/Off Plug-in Unit outlets composed under the bridged device of
+# "mock_composed_bridge" (endpoint 2): its existing composed part (endpoint 3)
+# and its two plain TemperatureSensor composed parts (endpoints 4 and 5) all
+# become outlets, named by Common Number tags, like a bridged multi-outlet
+# power strip.
+MOCK_COMPOSED_BRIDGE_OUTLETS = {
+    "3/29/4": [{"0": None, "1": 7, "2": 1}],
+    "4/29/0": [{"0": 266, "1": 1}],
+    "4/29/4": [{"0": None, "1": 7, "2": 2}],
+    "5/29/0": [{"0": 266, "1": 1}],
+    "5/29/4": [{"0": None, "1": 7, "2": 3}],
 }
 
 

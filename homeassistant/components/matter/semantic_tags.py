@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 
 NAMESPACE_COMMON_NUMBER = clusters.Globals.Enums.namespace.kCommonNumber
 NAMESPACE_COMMON_POSITION = clusters.Globals.Enums.namespace.kCommonPosition
+NAMESPACE_ELECTRICAL_MEASUREMENT = (
+    clusters.Globals.Enums.namespace.kElectricalMeasurement
+)
 
 # Common Position namespace tags
 POSITION_LEFT = 0x00
@@ -29,6 +32,18 @@ POSITION_BOTTOM = 0x03
 POSITION_MIDDLE = 0x04
 POSITION_ROW = 0x05
 POSITION_COLUMN = 0x06
+
+# Electrical Measurement namespace tags for an AC load on one phase of a
+# polyphase power supply, e.g. the phase sensors of a multi-phase electrical
+# meter. AC_PHASE_NUMBERS omits the DC and (single-phase or collective) AC
+# tags of the namespace, as they don't number a sibling among several.
+AC_PHASE_NUMBERS: dict[int, str] = {0x02: "1", 0x03: "2", 0x04: "3"}
+
+# Electrical Measurement namespace tag for the total of a polyphase supply,
+# e.g. the Electrical Sensor a multi-phase electrical meter composes its phase
+# sensors under (Matter Device Library 14.9.6.1, figure 31). Named separately
+# from AC_PHASE_NUMBERS so it can be told apart from its phase sibling tags.
+TAG_AC = 0x01
 
 # Due to variances in labeling implementations, labels are vendor and product specific.
 # This dictionary defines which labels to use for specific vendor/product combinations.
@@ -182,6 +197,24 @@ def _row_column_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
     )
 
 
+def _phase_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
+    """Return the name from a single Electrical Measurement AC or AC phase tag."""
+    tags = [
+        tag.tag
+        for tag in _standard_tags(endpoint)
+        if tag.namespaceID == NAMESPACE_ELECTRICAL_MEASUREMENT
+        and (tag.tag == TAG_AC or tag.tag in AC_PHASE_NUMBERS)
+    ]
+    if len(tags) != 1:
+        return None
+    if tags[0] == TAG_AC:
+        return ChildDeviceName(translation_key="total")
+    return ChildDeviceName(
+        translation_key="phase",
+        translation_placeholders=(("number", AC_PHASE_NUMBERS[tags[0]]),),
+    )
+
+
 def _number_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
     """Return the name from a single Common Number tag."""
     numbers = [
@@ -297,6 +330,7 @@ NAME_SOURCES: tuple[
 ] = (
     _per_endpoint(_position_name),
     _per_endpoint(_row_column_name),
+    _per_endpoint(_phase_name),
     _vendor_label_names,
     _per_endpoint(_number_name),
     _per_endpoint(_manufacturer_tag_label_name),

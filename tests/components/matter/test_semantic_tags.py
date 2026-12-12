@@ -14,7 +14,7 @@ from homeassistant.components.matter.semantic_tags import (
     resolve_group_names,
 )
 
-from .common import create_node_from_fixture
+from .common import TAPO_STRIP_NUMBER_TAG_ATTRIBUTES, create_node_from_fixture
 
 # The Tapo Smart Wi-Fi Outlet has two On/Off Plug-in Unit endpoints (1 and 2)
 # without semantic tags, from a vendor that isn't in the vendor labeling list.
@@ -22,7 +22,9 @@ NODE_FIXTURE = "tapo_smart_wi_fi_outlet"
 
 NAMESPACE_COMMON_NUMBER = 0x07
 NAMESPACE_COMMON_POSITION = 0x08
+NAMESPACE_ELECTRICAL_MEASUREMENT = 0x0A
 LEFT, RIGHT, TOP, BOTTOM, MIDDLE, ROW, COLUMN = range(7)
+DC, AC, AC_PHASE_1, AC_PHASE_2, AC_PHASE_3 = range(5)
 
 TP_LINK_DUAL_OUTDOOR_PLUG = {"0/40/2": 4488, "0/40/4": 259}
 
@@ -44,6 +46,11 @@ def _number(*numbers: int) -> list[dict[str, Any]]:
     return [_tag(NAMESPACE_COMMON_NUMBER, number) for number in numbers]
 
 
+def _phase(*tags: int) -> list[dict[str, Any]]:
+    """Return a raw tag list of Electrical Measurement tags."""
+    return [_tag(NAMESPACE_ELECTRICAL_MEASUREMENT, tag) for tag in tags]
+
+
 def _fixed_label(label: str, value: str) -> list[dict[str, Any]]:
     """Return a raw FixedLabel list with a single label."""
     return [{"0": label, "1": value}]
@@ -61,6 +68,16 @@ def _key(translation_key: str, **translation_placeholders: str) -> ChildDeviceNa
 def _channel(number: str) -> ChildDeviceName:
     """Return a channel child device name."""
     return _key("channel", number=number)
+
+
+def _phase_name(number: str) -> ChildDeviceName:
+    """Return a phase child device name."""
+    return _key("phase", number=number)
+
+
+def _total_name() -> ChildDeviceName:
+    """Return the total child device name."""
+    return _key("total")
 
 
 @pytest.mark.parametrize(
@@ -220,6 +237,49 @@ def test_number_names(
     expected: dict[int, ChildDeviceName],
 ) -> None:
     """Test Common Number tags."""
+    node = create_node_from_fixture(NODE_FIXTURE, {"1/29/4": tags_1, "2/29/4": tags_2})
+    assert get_child_device_names(node) == expected
+
+
+@pytest.mark.parametrize(
+    ("tags_1", "tags_2", "expected"),
+    [
+        pytest.param(
+            _phase(AC_PHASE_1),
+            _phase(AC_PHASE_2),
+            {1: _phase_name("1"), 2: _phase_name("2")},
+            id="phase_1_and_2",
+        ),
+        pytest.param(
+            _phase(AC_PHASE_1),
+            _phase(AC_PHASE_3),
+            {1: _phase_name("1"), 2: _phase_name("3")},
+            id="phase_1_and_3",
+        ),
+        pytest.param(
+            _phase(AC_PHASE_1, AC_PHASE_2), _phase(AC_PHASE_3), {}, id="several_tags"
+        ),
+        pytest.param(_phase(AC_PHASE_1), _phase(AC_PHASE_1), {}, id="duplicate_phase"),
+        # The DC tag doesn't number a sibling; the (single-phase or collective)
+        # AC tag instead names it as the total of its phase siblings.
+        pytest.param(_phase(DC), _phase(AC_PHASE_1), {}, id="dc_not_numbered"),
+        pytest.param(_phase(DC), _phase(AC), {}, id="dc_and_total_not_numbered"),
+        pytest.param(
+            _phase(AC),
+            _phase(AC_PHASE_1),
+            {1: _total_name(), 2: _phase_name("1")},
+            id="total_and_phase",
+        ),
+        pytest.param(_phase(AC), _phase(AC), {}, id="duplicate_total"),
+        pytest.param(_phase(AC_PHASE_1), [], {}, id="one_endpoint_unnamed"),
+    ],
+)
+def test_phase_names(
+    tags_1: list[dict[str, Any]],
+    tags_2: list[dict[str, Any]],
+    expected: dict[int, ChildDeviceName],
+) -> None:
+    """Test Electrical Measurement AC phase tags."""
     node = create_node_from_fixture(NODE_FIXTURE, {"1/29/4": tags_1, "2/29/4": tags_2})
     assert get_child_device_names(node) == expected
 
@@ -563,6 +623,96 @@ def test_names_distinct_across_groups(
         {OnOffPlugInUnit, OnOffLight},
     ):
         assert get_child_device_names(node) == expected
+
+
+def _composed_part(
+    endpoint_id: int, device_type: int, parts: list[int], tag: int | None = None
+) -> dict[str, Any]:
+    """Return the Descriptor cluster attributes of a brand new composed part.
+
+    Unlike an existing fixture endpoint, a newly introduced one needs its full
+    set of Descriptor attributes, not only the ones a test overrides.
+    """
+    attribute_list = [0, 1, 2, 3, 65528, 65529, 65531, 65532, 65533]
+    attributes = {
+        f"{endpoint_id}/29/0": [{"0": device_type, "1": 1}],
+        f"{endpoint_id}/29/1": [29],
+        f"{endpoint_id}/29/2": [],
+        f"{endpoint_id}/29/3": parts,
+        f"{endpoint_id}/29/65528": [],
+        f"{endpoint_id}/29/65529": [],
+        f"{endpoint_id}/29/65532": 0,
+        f"{endpoint_id}/29/65533": 3,
+    }
+    if tag is not None:
+        attributes[f"{endpoint_id}/29/4"] = _phase(tag)
+        attribute_list = [0, 1, 2, 3, 4, 65528, 65529, 65531, 65532, 65533]
+    attributes[f"{endpoint_id}/29/65531"] = attribute_list
+    return attributes
+
+
+def test_names_distinct_within_scope_only() -> None:
+    """Test groups on different bridged devices can reuse the same names.
+
+    Two identical multi-phase meters behind the same bridge, e.g. added one
+    after the other, each resolve their phase sensors to the same "Phase 1" /
+    "Phase 2" names, but on their own bridged device, so they don't collide.
+    """
+    node = create_node_from_fixture(
+        "mock_composed_bridge",
+        {
+            "4/29/0": [{"0": 1296, "1": 1}],
+            "4/29/4": _phase(AC_PHASE_1),
+            "5/29/0": [{"0": 1296, "1": 1}],
+            "5/29/4": _phase(AC_PHASE_2),
+            **_composed_part(10, 19, [11, 12]),
+            **_composed_part(11, 1296, [], AC_PHASE_1),
+            **_composed_part(12, 1296, [], AC_PHASE_2),
+        },
+    )
+    assert get_child_device_names(node) == {
+        4: _phase_name("1"),
+        5: _phase_name("2"),
+        11: _phase_name("1"),
+        12: _phase_name("2"),
+    }
+
+
+def test_electrical_sensor_siblings_dont_split_on_their_own() -> None:
+    """Test ordinary Electrical Sensor siblings never split by their own tags.
+
+    An Electrical Sensor measuring one output of a multi-socket device is
+    placed on that output's child device through Power Topology (see
+    `get_child_device_owner`), never by grouping as an ordinary node-device
+    sibling, even when it carries its own distinguishing tags.
+    """
+    node = create_node_from_fixture(
+        "tapo_smart_wi_fi_power_strip",
+        {f"{endpoint_id}/29/4": _number(endpoint_id) for endpoint_id in range(7, 13)},
+    )
+    assert get_child_device_names(node) == {}
+
+
+def test_electrical_sensor_siblings_dont_compete_with_their_outlets() -> None:
+    """Test Electrical Sensor siblings tagged like their outlets don't collide.
+
+    Before, an Electrical Sensor measuring a socket was itself a splittable
+    ordinary sibling, so tagging it with the same number as its socket made
+    both groups resolve to the same names and collide, and neither split.
+    """
+    node = create_node_from_fixture(
+        "tapo_smart_wi_fi_power_strip",
+        {
+            **TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
+            **{
+                f"{endpoint_id}/29/4": _number(endpoint_id - 6)
+                for endpoint_id in range(7, 13)
+            },
+        },
+    )
+    assert get_child_device_names(node) == {
+        endpoint_id: _channel(str(endpoint_id)) for endpoint_id in range(1, 7)
+    }
 
 
 def test_literal_name_collides_with_translated_name() -> None:
