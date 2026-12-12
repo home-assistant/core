@@ -915,6 +915,7 @@ class DPCode(StrEnum):
     RESET_FILTER = "reset_filter"
     RESET_MAP = "reset_map"
     RESET_ROLL_BRUSH = "reset_roll_brush"
+    RESIDUAL_ELECTRICITY = "residual_electricity"  # Remaining battery (locks)
     REVERSE_ENERGY1 = "reverse_energy1"
     REVERSE_ENERGY2 = "reverse_energy2"
     REVERSE_ENERGY_TOTAL = "reverse_energy_total"
