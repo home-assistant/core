@@ -407,7 +407,7 @@ def test_functional_block_platforms() -> None:
         "422": [Platform.LIGHT],
         "423": [Platform.LIGHT],
         "427": [Platform.LIGHT],
-        "800": [Platform.COVER],
+        "800": [Platform.COVER, Platform.VALVE],
         "802": [Platform.BINARY_SENSOR],
         "803": [Platform.BINARY_SENSOR],
         "804": [Platform.BINARY_SENSOR],
