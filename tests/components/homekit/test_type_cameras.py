@@ -64,6 +64,9 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.type_cameras import (
     CONFIG_DEFAULTS,
+    FFMPEG_LOGGER,
+    FFMPEG_WATCH_INTERVAL,
+    FFMPEG_WATCHER,
     MOTION_EVENT_RESET_SECONDS,
     Camera,
     recording_ffmpeg_args,
@@ -2460,3 +2463,69 @@ async def test_camera_secure_video_recording_long_stderr_line(
     assert [packet.data async for packet in recording] == [FRAGMENT, b""]
     assert "Recording ffmpeg: more output" in caplog.text
     assert "token" not in caplog.text
+
+
+@pytest.mark.usefixtures("no_state_file", "recording_transport", "live_ffmpeg")
+async def test_camera_orphaned_ffmpeg_watch_cancels(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test orphaned ffmpeg watch cancels itself when session is removed."""
+    acc = await _live_camera(hass, run_driver)
+    await _async_start_streaming(hass, acc)
+
+    session_info = acc.sessions.pop(MOCK_START_STREAM_SESSION_UUID)
+    assert FFMPEG_WATCHER in session_info
+    logger_task = session_info[FFMPEG_LOGGER]
+
+    with patch.object(
+        acc, "_async_cancel_ffmpeg_watch", wraps=acc._async_cancel_ffmpeg_watch
+    ) as mock_cancel:
+        freezer.tick(FFMPEG_WATCH_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        # The watchdog must not fire again once it cancelled itself
+        freezer.tick(FFMPEG_WATCH_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    mock_cancel.assert_called_once_with(session_info)
+    with pytest.raises(asyncio.CancelledError):
+        await logger_task
+    assert logger_task.cancelled()
+
+
+@pytest.mark.usefixtures("no_state_file", "recording_transport")
+async def test_camera_session_removed_while_starting(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    live_ffmpeg: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a stream whose session disappeared while starting stops ffmpeg."""
+    acc = await _live_camera(hass, run_driver)
+    session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
+
+    async def open_and_remove_session(**kwargs: Any) -> bool:
+        await acc.stop_stream(session_info)
+        acc.sessions.pop(MOCK_START_STREAM_SESSION_UUID, None)
+        return True
+
+    live_ffmpeg.open.side_effect = open_and_remove_session
+    await _async_start_streaming(hass, acc)
+
+    live_ffmpeg.close.assert_awaited_once_with()
+    assert acc.sessions == {}
+
+    freezer.tick(FFMPEG_WATCH_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert "KeyError" not in caplog.text
+    assert FFMPEG_WATCHER not in session_info
+    assert FFMPEG_LOGGER not in session_info
+    assert await acc._async_ffmpeg_watch(session_info["id"]) is False
+    await acc.stop()
