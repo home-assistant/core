@@ -1,7 +1,9 @@
 """Test the HomeKit config flow."""
 
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
@@ -71,8 +73,20 @@ async def test_user_aborts_when_set_up(hass: HomeAssistant) -> None:
     assert result["reason"] == "already_set_up"
 
 
-async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
-    """Test a bridge from the Apple Home page keeps its rules in its options."""
+@pytest.mark.parametrize(
+    "network",
+    [
+        pytest.param({}, id="default_network"),
+        pytest.param(
+            {"ip_address": "192.168.1.5", "advertise_ip": ["10.0.0.9"]},
+            id="network_of_the_main_bridge",
+        ),
+    ],
+)
+async def test_bridge_step_stores_rules(
+    hass: HomeAssistant, network: dict[str, Any]
+) -> None:
+    """Test a bridge from the Apple Home page keeps its rules and network settings."""
     with (
         patch(
             "homeassistant.components.homekit.config_flow.async_find_next_available_port",
@@ -84,7 +98,7 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": "bridge"},
-            data={CONF_NAME: "Tower", "rules": {"domains": []}},
+            data={CONF_NAME: "Tower", "rules": {"domains": []}, **network},
         )
         await hass.async_block_till_done()
 
@@ -94,6 +108,7 @@ async def test_bridge_step_stores_rules(hass: HomeAssistant) -> None:
         "port": 21064,
         "mode": "bridge",
         "unique_linked_sensors": True,
+        **network,
     }
     assert result["options"] == {"rules": Rules(domains=frozenset()).as_dict()}
 

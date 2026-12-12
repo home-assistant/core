@@ -124,13 +124,13 @@ from .const import (
 )
 from .iidmanager import AccessoryIIDStorage
 from .linked_sensors import DeviceLookup, async_device_lookup, linked_sensors
-from .manager import (
-    AppleHomeManager,
-    accessory_entity_id,
+from .manager import AppleHomeManager, accessory_entity_id
+from .models import (
+    HomeKitConfigEntry,
+    HomeKitEntryData,
     entry_config,
     entry_is_accessory,
 )
-from .models import HomeKitConfigEntry, HomeKitEntryData
 from .rules import legacy_filter_shares
 from .services import async_setup_services
 from .type_triggers import DeviceTriggerAccessory
@@ -1224,13 +1224,12 @@ class HomeKit:
                 self._async_set_status(STATUS_STOPPED)
             await self._starting.wait()
         # One that ran by then stops as usual
-        if self.status != STATUS_RUNNING:
-            return
-        async with self._reset_lock:
-            self._async_set_status(STATUS_STOPPED)
-            _LOGGER.debug("Driver stop for %s", self._name)
-            if self.driver:
-                await self.driver.async_stop()
+        if self.status == STATUS_RUNNING:
+            async with self._reset_lock:
+                self._async_set_status(STATUS_STOPPED)
+                _LOGGER.debug("Driver stop for %s", self._name)
+                if self.driver:
+                    await self.driver.async_stop()
 
     @callback
     def _async_configure_linked_sensors(
