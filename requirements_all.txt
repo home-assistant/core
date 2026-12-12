@@ -1683,7 +1683,7 @@ messagebird==1.2.1
 meteo-lt-pkg==0.7.3
 
 # homeassistant.components.meteoalarm
-meteoalarmapi==0.9.0
+meteoalarmapi==0.11.0
 
 # homeassistant.components.meteo_france
 meteofrance-api==1.5.0
@@ -3518,7 +3518,7 @@ voip-utils==0.5.1
 volkszaehler==0.4.0
 
 # homeassistant.components.volvo
-volvocarsapi==0.6.0
+volvocarsapi==0.7.0
 
 # homeassistant.components.verisure
 vsure==2.10.0
