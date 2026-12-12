@@ -1769,8 +1769,9 @@
       "connectivity": [
         "bluetooth"
       ],
-      "config_flow": false,
-      "iot_class": "local_push"
+      "config_flow": true,
+      "iot_class": "local_push",
+      "single_config_entry": true
     },
     "bluetti_modbus": {
       "name": "BLUETTI Modbus",
