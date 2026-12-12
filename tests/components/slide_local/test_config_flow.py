@@ -354,6 +354,7 @@ async def test_reconfigure_uses_saved_password(
     mock_setup_entry: AsyncMock,
 ) -> None:
     """Use the saved API-v1 password when reconfiguring the host."""
+    mock_slide_api.slide_info.side_effect = [None, get_data()]
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={
@@ -372,7 +373,8 @@ async def test_reconfigure_uses_saved_password(
     )
 
     assert result["reason"] == "reconfigure_successful"
-    mock_slide_api.slide_add.assert_awaited_once_with("127.0.0.3", "pwd", 1)
+    mock_slide_api.slide_add.assert_awaited_with("127.0.0.3", "pwd", 1)
+    assert mock_slide_api.slide_add.await_count == 2
 
     entry = hass.config_entries.async_get_entry(config_entry.entry_id)
     assert entry
@@ -493,6 +495,7 @@ async def test_zeroconf_updates_api_1_entry_with_saved_password(
     discovery_info: ZeroconfServiceInfo,
 ) -> None:
     """Use the configured API-v1 credentials to verify an updated host."""
+    mock_slide_api.slide_info.side_effect = [None, get_data()]
     MockConfigEntry(
         domain=DOMAIN,
         data={
@@ -513,16 +516,17 @@ async def test_zeroconf_updates_api_1_entry_with_saved_password(
     assert entries[0].data[CONF_HOST] == "127.0.0.2"
     assert entries[0].data[CONF_API_VERSION] == 1
     assert entries[0].data[CONF_PASSWORD] == "pwd"
-    mock_slide_api.slide_add.assert_awaited_once_with("127.0.0.2", "pwd", 1)
+    mock_slide_api.slide_add.assert_awaited_with("127.0.0.2", "pwd", 1)
+    assert mock_slide_api.slide_add.await_count == 2
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_zeroconf_does_not_fallback_to_api_1(
+async def test_zeroconf_aborts_if_only_api_1_works(
     hass: HomeAssistant,
     mock_slide_api: AsyncMock,
 ) -> None:
-    """Don't create a new entry when v2 discovery fails."""
-    mock_slide_api.slide_info.return_value = None
+    """Don't create a new entry when only API v1 works."""
+    mock_slide_api.slide_info.side_effect = [None, get_data()]
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_ZEROCONF}, data=MOCK_ZEROCONF_DATA
     )
@@ -530,7 +534,8 @@ async def test_zeroconf_does_not_fallback_to_api_1(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "discovery_connection_failed"
     assert hass.config_entries.async_entries(DOMAIN) == []
-    mock_slide_api.slide_add.assert_awaited_once_with("127.0.0.2", "", 2)
+    mock_slide_api.slide_add.assert_awaited_with("127.0.0.2", "", 1)
+    assert mock_slide_api.slide_add.await_count == 2
 
 
 @pytest.mark.parametrize(

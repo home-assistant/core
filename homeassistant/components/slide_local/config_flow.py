@@ -48,64 +48,58 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         return SlideOptionsFlowHandler()
 
     async def async_test_connection(
-        self,
-        user_input: dict[str, str | int],
-        *,
-        api_version: int | None = None,
+        self, user_input: dict[str, str | int]
     ) -> dict[str, str]:
-        """Test the connection, optionally using a fixed API version."""
+        """Reusable Auth Helper."""
         slide = SlideLocalApi()
 
-        if api_version in (None, 2):
-            await slide.slide_add(
-                user_input[CONF_HOST],
-                user_input.get(CONF_PASSWORD, ""),
-                2,
-            )
+        # first test, if API version 2 is working
+        await slide.slide_add(
+            user_input[CONF_HOST],
+            user_input.get(CONF_PASSWORD, ""),
+            2,
+        )
 
-            try:
-                result = await slide.slide_info(user_input[CONF_HOST])
-            except ClientConnectionError, ClientTimeoutError:
-                return {"base": "cannot_connect"}
-            except AuthenticationFailed, DigestAuthCalcError:
-                return {"base": "invalid_auth"}
-            except Exception:
-                _LOGGER.exception("Exception occurred during connection test")
-                return {"base": "unknown"}
+        try:
+            result = await slide.slide_info(user_input[CONF_HOST])
+        except ClientConnectionError, ClientTimeoutError:
+            return {"base": "cannot_connect"}
+        except AuthenticationFailed, DigestAuthCalcError:
+            return {"base": "invalid_auth"}
+        except Exception:
+            _LOGGER.exception("Exception occurred during connection test")
+            return {"base": "unknown"}
 
-            if result is not None:
-                self._api_version = 2
-                self._mac = format_mac(result["mac"])
-                return {}
-
-            if api_version == 2:
-                return {"base": "unknown"}
-
-        if api_version in (None, 1):
-            await slide.slide_add(
-                user_input[CONF_HOST],
-                user_input.get(CONF_PASSWORD, ""),
-                1,
-            )
-
-            try:
-                result = await slide.slide_info(user_input[CONF_HOST])
-            except ClientConnectionError, ClientTimeoutError:
-                return {"base": "cannot_connect"}
-            except AuthenticationFailed, DigestAuthCalcError:
-                return {"base": "invalid_auth"}
-            except Exception:
-                _LOGGER.exception("Exception occurred during connection test")
-                return {"base": "unknown"}
-
-            if result is None:
-                return {"base": "unknown"}
-
-            self._api_version = 1
+        if result is not None:
+            self._api_version = 2
             self._mac = format_mac(result["mac"])
             return {}
 
-        return {"base": "unknown"}
+        # API version 2 is not working, try API version 1 instead
+        await slide.slide_add(
+            user_input[CONF_HOST],
+            user_input.get(CONF_PASSWORD, ""),
+            1,
+        )
+
+        try:
+            result = await slide.slide_info(user_input[CONF_HOST])
+        except ClientConnectionError, ClientTimeoutError:
+            return {"base": "cannot_connect"}
+        except AuthenticationFailed, DigestAuthCalcError:
+            return {"base": "invalid_auth"}
+        except Exception:
+            _LOGGER.exception("Exception occurred during connection test")
+            return {"base": "unknown"}
+
+        if result is None:
+            # API version 1 isn't working either
+            return {"base": "unknown"}
+
+        self._api_version = 1
+        self._mac = format_mac(result["mac"])
+
+        return {}
 
     @override
     async def async_step_user(
@@ -154,12 +148,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             user_input.setdefault(CONF_PASSWORD, entry.data.get(CONF_PASSWORD, ""))
-            if not (
-                errors := await self.async_test_connection(
-                    user_input,
-                    api_version=entry.data[CONF_API_VERSION],
-                )
-            ):
+            if not (errors := await self.async_test_connection(user_input)):
                 await self.async_set_unique_id(self._mac)
                 self._abort_if_unique_id_mismatch(
                     description_placeholders={"mac": self._mac}
@@ -229,21 +218,20 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(discovered_mac)
             self._abort_if_unique_id_configured()
 
-        api_version = (
-            existing_entry.data[CONF_API_VERSION] if existing_entry is not None else 2
-        )
         password = (
             existing_entry.data.get(CONF_PASSWORD, "")
             if existing_entry is not None
             else ""
         )
-        if errors := await self.async_test_connection(
+        errors = await self.async_test_connection(
             {
                 CONF_HOST: ip,
                 CONF_PASSWORD: password,
-            },
-            api_version=api_version,
-        ):
+            }
+        )
+        if not errors and existing_entry is None and self._api_version != 2:
+            errors = {"base": "unknown"}
+        if errors:
             return self.async_abort(
                 reason="discovery_connection_failed",
                 description_placeholders={
