@@ -1108,8 +1108,14 @@
     "cannot_load_certificates": {
       "message": "Unable to load the certificates to connect to MQTT broker {broker}. Check that the certificate files exist and are readable, and that the private key matches the client certificate."
     },
+    "child_device_removal_not_possible": {
+      "message": "Child device {device} could not be removed, because the MQTT device discovery config that {application} publishes on topic {topic} also has other components. Configure {application} to no longer send this child device."
+    },
     "command_template_error": {
       "message": "Parsing template `{command_template}` for entity `{entity_id}` failed with error: {error}."
+    },
+    "device_removal_not_possible": {
+      "message": "Device {device} could not be removed, because it also has MQTT entities {entities} from configuration.yaml or from an MQTT device configured in the UI. Only its components from MQTT discovery are removed."
     },
     "invalid_platform_config_message": {
       "message": "Reloading YAML config for manually configured MQTT `{domain}` item failed. Message: {message}"
