@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Self
+from typing import Any, Self, override
 
 import aiounifi
 from aiounifi.models.api import ApiRequest
@@ -36,6 +36,7 @@ class ConsoleBackupRequest(ApiRequest):
     UniFi Network application behind /proxy/network.
     """
 
+    @override
     def full_path(self, site: str, is_unifi_os: bool) -> str:
         """Create url to the console, outside of the UniFi Network proxy."""
         return f"/api{self.path}"
