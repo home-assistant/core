@@ -30,6 +30,16 @@ from .const import DOMAIN, SCAN_INTERVAL
 _LOGGER = logging.getLogger(__name__)
 
 
+def get_last_ready_recording(
+    history_data: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Return the first ready recording from Ring's newest-first history."""
+    for entry in history_data:
+        if (entry.get("recording") or {}).get("status") == "ready":
+            return entry
+    return None
+
+
 @dataclass
 class RingData:
     """Class to support type hinting of ring data collection."""
