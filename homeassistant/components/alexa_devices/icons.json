@@ -54,6 +54,11 @@
         }
       }
     },
+    "timer_list": {
+      "timers": {
+        "default": "mdi:timer-outline"
+      }
+    },
     "todo": {
       "shop": {
         "default": "mdi:cart"

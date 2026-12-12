@@ -1,0 +1,254 @@
+"""Support for Alexa Devices timers."""
+
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
+from functools import partial
+from typing import override
+
+from aioamazondevices.const.schedules import TIMER_STATUS_RUNNING
+from aioamazondevices.structures import AmazonTimer
+
+from homeassistant.components.timer_list import (
+    DOMAIN as TIMER_LIST_DOMAIN,
+    TimerItem,
+    TimerListEntity,
+    TimerListEntityFeature,
+    TimerListEventType,
+    TimerStatus,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity import EntityDescription
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
+
+from .coordinator import AmazonConfigEntry, AmazonDevicesCoordinator, alexa_api_call
+from .entity import AmazonEntity
+
+# Coordinator is used to centralize the data updates
+PARALLEL_UPDATES = 0
+
+
+def _as_timer_item(timer: AmazonTimer, now: datetime) -> TimerItem:
+    """Convert a library timer into a timer list item."""
+    created_duration = timedelta(seconds=timer.original_duration)
+    if timer.status == TIMER_STATUS_RUNNING:
+        status = TimerStatus.ACTIVE
+        finishes_at = dt_util.as_utc(timer.finishes_at) if timer.finishes_at else None
+        paused_remaining = None
+        remaining = (
+            max(timedelta(0), finishes_at - now) if finishes_at else timedelta(0)
+        )
+    else:
+        status = TimerStatus.PAUSED
+        finishes_at = None
+        paused_remaining = (
+            timedelta(seconds=timer.remaining_duration)
+            if timer.remaining_duration is not None
+            else None
+        )
+        remaining = paused_remaining or timedelta(0)
+
+    return TimerItem(
+        timer_id=timer.id,
+        name=timer.label,
+        status=status,
+        created_duration=created_duration,
+        created_at=dt_util.as_utc(timer.created_at),
+        # A timer extended past its original duration needs a bigger total so
+        # progress never exceeds it
+        total_duration=max(created_duration, remaining),
+        finishes_at=finishes_at,
+        paused_remaining=paused_remaining,
+    )
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: AmazonConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Alexa Devices timers based on a config entry."""
+    coordinator = entry.runtime_data
+
+    known_devices: set[str] = set()
+
+    def _check_device() -> None:
+        current_devices = set(coordinator.data)
+        known_devices.intersection_update(current_devices)
+        new_devices = current_devices - known_devices
+        if new_devices:
+            known_devices.update(new_devices)
+            async_add_entities(
+                AlexaTimerList(coordinator, serial_num)
+                for serial_num in new_devices
+                if coordinator.data[serial_num].notifications_supported
+            )
+
+    _check_device()
+    entry.async_on_unload(coordinator.async_add_listener(_check_device))
+
+
+class AlexaTimerList(AmazonEntity, TimerListEntity):
+    """Running and paused timers of an Alexa device.
+
+    Amazon owns the timers and pushes the full set of running and paused ones;
+    this entity mirrors them and forwards changes back through the library.
+    Cancelling deletes the timer on the device. Timers that disappear on their
+    own (they finished, or were cancelled elsewhere) are reported as removed,
+    since Amazon does not say which, and are not archived. Amazon has no create
+    or finish endpoint, so those features are not advertised.
+    """
+
+    _attr_supported_features = (
+        TimerListEntityFeature.PAUSE_TIMER
+        | TimerListEntityFeature.ADD_TIME
+        | TimerListEntityFeature.CANCEL_TIMER
+    )
+
+    def __init__(self, coordinator: AmazonDevicesCoordinator, serial_num: str) -> None:
+        """Initialize the timer list entity."""
+        AmazonEntity.__init__(
+            self,
+            coordinator,
+            serial_num,
+            EntityDescription(key="timers", translation_key="timers"),
+        )
+        TimerListEntity.__init__(self)
+        self._timers: dict[str, TimerItem] = {
+            item.timer_id: item for item in self._current_items(dt_util.utcnow())
+        }
+
+    def _current_items(self, now: datetime) -> list[TimerItem]:
+        """Return the device's timers as timer list items."""
+        return [
+            _as_timer_item(timer, now)
+            for timer in self.coordinator.timers.get(self._serial_num, [])
+        ]
+
+    @property
+    @override
+    def timers(self) -> list[TimerItem]:
+        """Return the timers in the list."""
+        return list(self._timers.values())
+
+    def _get_timer(self, timer_id: str) -> TimerItem:
+        """Return a mirrored timer by id or raise if it is unknown."""
+        if (timer := self._timers.get(timer_id)) is None:
+            raise ServiceValidationError(
+                translation_domain=TIMER_LIST_DOMAIN,
+                translation_key="timer_not_found",
+                translation_placeholders={"timer_id": timer_id},
+            )
+        return timer
+
+    async def _mutate(self, func: Callable[[], Awaitable[None]]) -> None:
+        """Run a timer change and pull the resulting state back from Amazon.
+
+        The library commands only send the request, so the mirror is refreshed
+        explicitly; the reconcile on the refresh emits the change event.
+        """
+        async with alexa_api_call(self.coordinator):
+            await func()
+            await self.coordinator.api.sync_timers()
+
+    @override
+    async def async_pause_timer(self, timer_id: str) -> None:
+        """Pause a running timer."""
+        if self._get_timer(timer_id).status != TimerStatus.ACTIVE:
+            return
+        await self._mutate(partial(self.coordinator.api.pause_timer, timer_id))
+
+    @override
+    async def async_unpause_timer(self, timer_id: str) -> None:
+        """Resume a paused timer."""
+        if self._get_timer(timer_id).status != TimerStatus.PAUSED:
+            return
+        await self._mutate(partial(self.coordinator.api.resume_timer, timer_id))
+
+    @override
+    async def async_add_time(self, timer_id: str, duration: timedelta) -> None:
+        """Add (or, with a negative duration, subtract) time on a timer.
+
+        Amazon re-arms the timer to apply the change, so a paused timer resumes.
+        """
+        if not duration:
+            return
+        self._get_timer(timer_id)
+        await self._mutate(
+            partial(self.coordinator.api.change_timer, timer_id, duration)
+        )
+
+    @override
+    async def async_cancel_timer(self, timer_id: str) -> None:
+        """Cancel a timer, deleting it from the device.
+
+        Amazon drops the timer instead of keeping it as cancelled, so the
+        cancellation is emitted here rather than waiting for the reconcile,
+        which would otherwise only see it disappear and report it as removed.
+        """
+        timer = self._get_timer(timer_id)
+        if timer.status not in (TimerStatus.ACTIVE, TimerStatus.PAUSED):
+            return
+        async with alexa_api_call(self.coordinator):
+            await self.coordinator.api.delete_timer(timer_id)
+        cancelled = self._timers.pop(timer_id)
+        cancelled.status = TimerStatus.CANCELLED
+        cancelled.finishes_at = None
+        cancelled.paused_remaining = None
+        cancelled.ended_at = dt_util.utcnow()
+        self._notify(TimerListEventType.CANCELLED, cancelled)
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Reconcile the local timers with the pushed state, emitting events."""
+        current = {
+            item.timer_id: item for item in self._current_items(dt_util.utcnow())
+        }
+
+        for timer_id in self._timers.keys() - current.keys():
+            self._notify(TimerListEventType.REMOVED, self._timers.pop(timer_id))
+
+        for timer_id, item in current.items():
+            previous = self._timers.get(timer_id)
+            if previous is not None:
+                # The progress total only ever grows
+                item.total_duration = max(item.total_duration, previous.total_duration)
+            # Always store the latest item so changes without an event, such as
+            # a renamed timer, are not left stale
+            self._timers[timer_id] = item
+
+            if previous is None:
+                self._notify(TimerListEventType.CREATED, item)
+            elif previous.status != item.status:
+                event_type = (
+                    TimerListEventType.UNPAUSED
+                    if item.status == TimerStatus.ACTIVE
+                    else TimerListEventType.PAUSED
+                )
+                self._notify(event_type, item)
+            elif (delta := self._time_delta(previous, item)) is not None:
+                self._notify(TimerListEventType.TIME_CHANGED, item, delta=delta)
+
+        # Written unconditionally so an availability change is reflected even
+        # when no timer changed
+        self.async_write_ha_state()
+
+    @callback
+    def _time_delta(self, previous: TimerItem, current: TimerItem) -> timedelta | None:
+        """Return how much time was added since the previous state, if any.
+
+        Compared on the raw deadline or paused remaining, never on the live
+        remaining, which clamps at zero and would hide a change past the old
+        deadline. The caller only reaches here with an unchanged status.
+        """
+        if current.status == TimerStatus.ACTIVE:
+            if previous.finishes_at is None or current.finishes_at is None:
+                return None
+            delta = current.finishes_at - previous.finishes_at
+        else:
+            if previous.paused_remaining is None or current.paused_remaining is None:
+                return None
+            delta = current.paused_remaining - previous.paused_remaining
+        return delta or None

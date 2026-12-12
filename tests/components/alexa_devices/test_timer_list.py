@@ -1,0 +1,415 @@
+"""Tests for the Alexa Devices timer list platform."""
+
+from copy import deepcopy
+from datetime import timedelta
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+from aioamazondevices.const.schedules import TIMER_STATUS_PAUSED, TIMER_STATUS_RUNNING
+from aioamazondevices.structures import AmazonTimer
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.typing import WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.components.timer_list import (
+    DOMAIN as TIMER_LIST_DOMAIN,
+    TimerListService,
+)
+from homeassistant.const import Platform, TargetKey
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+
+from . import setup_integration
+from .const import (
+    TEST_DEVICE_1_SN,
+    TEST_TIMER_PAUSED_ID,
+    TEST_TIMER_RUNNING_ID,
+    TEST_TIMERS,
+)
+
+ENTITY_ID = "timer_list.echo_test_timers"
+ATTR_TIMER_ID = "timer_id"
+ATTR_DURATION = "duration"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_all_entities(
+    hass: HomeAssistant,
+    snapshot: SnapshotAssertion,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test all entities."""
+    with patch(
+        "homeassistant.components.alexa_devices.PLATFORMS", [Platform.TIMER_LIST]
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_timer_list_state(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the timer list state counts the running timers."""
+    await setup_integration(hass, mock_config_entry)
+
+    # One running and one paused timer -> one active
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "1"
+
+
+@pytest.mark.freeze_time("2023-10-01 07:05:00+00:00")
+async def test_timer_list_pushed_events(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test timer changes pushed by the Amazon API are mirrored as events."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    msg = await ws_client.receive_json()
+    assert msg["success"]
+
+    # The two already-running timers arrive as the initial snapshot
+    msg = await ws_client.receive_json()
+    assert msg["event"]["type"] == "timers"
+    assert {timer["timer_id"] for timer in msg["event"]["timers"]} == {
+        TEST_TIMER_RUNNING_ID,
+        TEST_TIMER_PAUSED_ID,
+    }
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # Cumulative state the Amazon API reports, mutated step by step
+    timers = deepcopy(TEST_TIMERS)
+    running = timers[TEST_DEVICE_1_SN][0]
+
+    # Pause the running timer
+    running.status = TIMER_STATUS_PAUSED
+    running.finishes_at = None
+    running.remaining_duration = 60
+    await event_handler(deepcopy(timers))
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "paused"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"
+
+    # Resume the timer
+    running.status = TIMER_STATUS_RUNNING
+    running.finishes_at = TEST_TIMERS[TEST_DEVICE_1_SN][0].finishes_at
+    running.remaining_duration = None
+    await event_handler(deepcopy(timers))
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "unpaused"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+
+    # Add five minutes to the running timer
+    running.finishes_at = running.finishes_at.replace(minute=15)
+    await event_handler(deepcopy(timers))
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "time_changed"
+    assert msg["event"]["delta"] == 300.0
+
+    # A new timer appears
+    timers[TEST_DEVICE_1_SN].append(
+        AmazonTimer(
+            id="timer_new_id",
+            status=TIMER_STATUS_RUNNING,
+            label="Tea",
+            original_duration=180,
+            created_at=running.created_at,
+            finishes_at=running.finishes_at,
+            remaining_duration=None,
+        )
+    )
+    await event_handler(deepcopy(timers))
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "created"
+    assert msg["event"]["timer"]["timer_id"] == "timer_new_id"
+
+    # Amazon drops finished and cancelled timers, surfaced as removed
+    await event_handler({TEST_DEVICE_1_SN: []})
+    removed = [
+        (await ws_client.receive_json())["event"]["event_type"] for _ in range(3)
+    ]
+    assert removed == ["removed", "removed", "removed"]
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"
+
+
+async def test_timer_list_not_created_without_notifications(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test no timer list is created for a device without notification support."""
+    device = deepcopy(mock_amazon_devices_client.get_devices_data.return_value)
+    device[TEST_DEVICE_1_SN].notifications_supported = False
+    mock_amazon_devices_client.get_devices_data.return_value = device
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID) is None
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "method", "expected_args"),
+    [
+        pytest.param(
+            TimerListService.PAUSE_TIMER,
+            {ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
+            "pause_timer",
+            (TEST_TIMER_RUNNING_ID,),
+            id="pause",
+        ),
+        pytest.param(
+            TimerListService.UNPAUSE_TIMER,
+            {ATTR_TIMER_ID: TEST_TIMER_PAUSED_ID},
+            "resume_timer",
+            (TEST_TIMER_PAUSED_ID,),
+            id="unpause",
+        ),
+        pytest.param(
+            TimerListService.ADD_TIME,
+            {ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID, ATTR_DURATION: {"seconds": 30}},
+            "change_timer",
+            (TEST_TIMER_RUNNING_ID, timedelta(seconds=30)),
+            id="add_time",
+        ),
+        pytest.param(
+            TimerListService.SUBTRACT_TIME,
+            {ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID, ATTR_DURATION: {"seconds": 15}},
+            "change_timer",
+            (TEST_TIMER_RUNNING_ID, timedelta(seconds=-15)),
+            id="subtract_time",
+        ),
+    ],
+)
+async def test_timer_controls(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: TimerListService,
+    data: dict[str, Any],
+    method: str,
+    expected_args: tuple[Any, ...],
+) -> None:
+    """Test timer control actions are forwarded to the library and refreshed."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_amazon_devices_client.sync_timers.reset_mock()
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **data},
+        blocking=True,
+    )
+
+    getattr(mock_amazon_devices_client, method).assert_awaited_once_with(*expected_args)
+    # The mirror is pulled back from Amazon after the change
+    mock_amazon_devices_client.sync_timers.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("service", "timer_id", "method"),
+    [
+        pytest.param(
+            TimerListService.PAUSE_TIMER,
+            TEST_TIMER_PAUSED_ID,
+            "pause_timer",
+            id="pause",
+        ),
+        pytest.param(
+            TimerListService.UNPAUSE_TIMER,
+            TEST_TIMER_RUNNING_ID,
+            "resume_timer",
+            id="unpause",
+        ),
+    ],
+)
+async def test_timer_control_noop_on_wrong_status(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: TimerListService,
+    timer_id: str,
+    method: str,
+) -> None:
+    """Test pausing a paused timer (or resuming a running one) does nothing."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: timer_id},
+        blocking=True,
+    )
+
+    getattr(mock_amazon_devices_client, method).assert_not_awaited()
+
+
+async def test_timer_control_unknown_timer(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test controlling an unknown timer raises and never calls the library."""
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            TIMER_LIST_DOMAIN,
+            TimerListService.PAUSE_TIMER,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: "does_not_exist"},
+            blocking=True,
+        )
+
+    mock_amazon_devices_client.pause_timer.assert_not_awaited()
+
+
+async def test_timer_cancel(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test cancelling deletes the timer and reports it as cancelled."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.CANCEL_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
+        blocking=True,
+    )
+
+    mock_amazon_devices_client.delete_timer.assert_awaited_once_with(
+        TEST_TIMER_RUNNING_ID
+    )
+
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "cancelled"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+    assert msg["event"]["timer"]["ended_at"] is not None
+
+    # The running timer is gone, leaving no active timers
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"
+
+
+async def _get_timers(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Return the entity's timers via the get_timers service."""
+    result = await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.GET_TIMERS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+        return_response=True,
+    )
+    return result[ENTITY_ID]["timers"]
+
+
+@pytest.mark.freeze_time("2023-10-01 07:05:00+00:00")
+async def test_timer_total_duration_tracks_extension(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the progress total grows when a timer is extended past its duration."""
+    await setup_integration(hass, mock_config_entry)
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # Extend the 10 minute timer so it now finishes 20 minutes from now
+    timers = deepcopy(TEST_TIMERS)
+    timers[TEST_DEVICE_1_SN][0].finishes_at = timers[TEST_DEVICE_1_SN][
+        0
+    ].finishes_at.replace(minute=25)
+    await event_handler(timers)
+
+    running = next(
+        timer
+        for timer in await _get_timers(hass)
+        if timer["timer_id"] == TEST_TIMER_RUNNING_ID
+    )
+    assert running["remaining"] == 1200
+    # Original duration was only 600 seconds; the total must cover the extension
+    assert running["total_duration"] == 1200
+
+
+async def test_timer_rename_updates_cache(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a push that only renames a timer is reflected in the cached items."""
+    await setup_integration(hass, mock_config_entry)
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    timers = deepcopy(TEST_TIMERS)
+    timers[TEST_DEVICE_1_SN][0].label = "Risotto"
+    await event_handler(timers)
+
+    running = next(
+        timer
+        for timer in await _get_timers(hass)
+        if timer["timer_id"] == TEST_TIMER_RUNNING_ID
+    )
+    assert running["name"] == "Risotto"
+
+
+@pytest.mark.freeze_time("2023-10-01 07:12:00+00:00")
+async def test_timer_time_delta_past_deadline(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test extending a timer whose deadline already passed reports the full delta."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # The old deadline (07:10) is already in the past; extend it to 07:20
+    timers = deepcopy(TEST_TIMERS)
+    timers[TEST_DEVICE_1_SN][0].finishes_at = timers[TEST_DEVICE_1_SN][
+        0
+    ].finishes_at.replace(minute=20)
+    await event_handler(timers)
+
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "time_changed"
+    # Full 10 minutes, not clamped by the elapsed deadline
+    assert msg["event"]["delta"] == 600.0
