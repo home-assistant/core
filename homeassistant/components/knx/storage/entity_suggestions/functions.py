@@ -295,29 +295,30 @@ class LinkedObjects:
     # a linked object answers reads of the group address (read flag): only on its
     # first group address, as a response is sent on the object's sending address
     answers: dict[str, bool]
-    # devices with an object only receiving the group address (write flag, not
-    # sending it): an actuator's input - or a push button's status feedback
-    only_receivers: dict[str, set[str | None]] = field(default_factory=dict)
-    # devices with an object sending the group address (its first) and answering
-    # reads, but not receiving it (transmit and read, no write flag)
-    state_senders: dict[str, set[str | None]] = field(default_factory=dict)
+    # devices with an object receiving the group address without transmitting it
+    # (write flag, no transmit flag): an actuator's input - or a push button's
+    # status feedback
+    only_receivers: dict[str, set[str]] = field(default_factory=dict)
+    # devices with an object answering reads of the group address (its first), but
+    # not receiving it (read, no write flag)
+    state_senders: dict[str, set[str]] = field(default_factory=dict)
     # devices with an object receiving the group address (write flag)
-    receivers: dict[str, set[str | None]] = field(default_factory=dict)
-    # devices with an object sending the group address (its first), receiving it
-    # or not
-    senders: dict[str, set[str | None]] = field(default_factory=dict)
+    receivers: dict[str, set[str]] = field(default_factory=dict)
+    # devices with an object sending the group address (its first), transmitting
+    # it or answering reads, receiving it or not
+    senders: dict[str, set[str]] = field(default_factory=dict)
     # communication objects receiving the group address (write flag)
     receiving_objects: dict[str, set[str]] = field(default_factory=dict)
-    # devices with an object sending the group address (its first) and answering
-    # reads, receiving it or not
-    readable_senders: dict[str, set[str | None]] = field(default_factory=dict)
+    # devices with an object answering reads of the group address (its first),
+    # receiving it or not
+    readable_senders: dict[str, set[str]] = field(default_factory=dict)
     # devices with a generic object on the group address (its first): sending,
     # receiving and answering reads - a gateway's
-    generic_objects: dict[str, set[str | None]] = field(default_factory=dict)
+    generic_objects: dict[str, set[str]] = field(default_factory=dict)
     # devices with an object sending the group address (its first) without
-    # receiving it (transmit, no write flag): a status, a sensor value or a push
-    # button's command
-    sent_only: dict[str, set[str | None]] = field(default_factory=dict)
+    # receiving it (transmit or read, no write flag): a status, a sensor value or a
+    # push button's command
+    sent_only: dict[str, set[str]] = field(default_factory=dict)
 
 
 def _linked_objects(project: KNXProject) -> LinkedObjects:
@@ -325,7 +326,7 @@ def _linked_objects(project: KNXProject) -> LinkedObjects:
     linked = LinkedObjects({}, {})
     for object_id, com_object in (project.get("communication_objects") or {}).items():
         flags = com_object["flags"]
-        device = com_object.get("device_address")
+        device = com_object["device_address"]
         for index, address in enumerate(com_object["group_address_links"]):
             linked.receives[address] = linked.receives.get(address, False) or (
                 flags["communication"] and flags["write"]
@@ -335,22 +336,24 @@ def _linked_objects(project: KNXProject) -> LinkedObjects:
             )
             if not flags["communication"]:
                 continue
-            # an object sends on its first group address only
-            sends = index == 0 and flags["transmit"]
-            if sends:
+            # an object sends on its first group address only, by itself or
+            # answering reads
+            transmits = index == 0 and flags["transmit"]
+            responds = index == 0 and flags["read"]
+            if transmits or responds:
                 linked.senders.setdefault(address, set()).add(device)
-                if flags["read"]:
-                    linked.readable_senders.setdefault(address, set()).add(device)
-                    if flags["write"]:
-                        linked.generic_objects.setdefault(address, set()).add(device)
+            if responds:
+                linked.readable_senders.setdefault(address, set()).add(device)
+                if transmits and flags["write"]:
+                    linked.generic_objects.setdefault(address, set()).add(device)
             if flags["write"]:
                 linked.receivers.setdefault(address, set()).add(device)
                 linked.receiving_objects.setdefault(address, set()).add(object_id)
-                if not sends:
+                if not transmits:
                     linked.only_receivers.setdefault(address, set()).add(device)
-            elif sends:
+            elif transmits or responds:
                 linked.sent_only.setdefault(address, set()).add(device)
-                if flags["read"]:
+                if responds:
                     linked.state_senders.setdefault(address, set()).add(device)
     return linked
 
@@ -399,9 +402,7 @@ class _Direction(StrEnum):
     UNKNOWN = "unknown"
 
 
-def _state_devices(
-    addresses: list[str], linked: LinkedObjects
-) -> dict[str, set[str | None]]:
+def _state_devices(addresses: list[str], linked: LinkedObjects) -> dict[str, set[str]]:
     """The devices sending a state of each group address of a function.
 
     A state is sent by an object answering reads and not receiving it, on a
@@ -423,8 +424,8 @@ def _state_devices(
 
 def _direction(
     address: str,
-    state_devices: dict[str, set[str | None]],
-    actuators: set[str | None],
+    state_devices: dict[str, set[str]],
+    actuators: set[str],
     linked: LinkedObjects,
 ) -> _Direction:
     """Whether a group address of a function is a command or a state.
@@ -456,7 +457,7 @@ def _generic_actuator(
     without_role: list[str],
     dpt_of: Callable[[str], DPTType | None],
     linked: LinkedObjects,
-) -> tuple[set[str | None], dict[str, _Direction]]:
+) -> tuple[set[str], dict[str, _Direction]]:
     """The actuators with generic objects, all flags set, and their directions.
 
     An actuator behind a gateway: it answers reads on an address with a status DPT
@@ -566,21 +567,40 @@ def _function_roles(
         point_dpts[role] for role in _MEASUREMENT_POINTS & point_dpts.keys()
     ]
     sent_states = _state_devices(function_addresses, linked)
+    measured = {
+        address
+        for address in function_addresses
+        if (dpt := dpt_of(address)) is not None
+        and any(_fits(dpt, point) for point in measurement_dpts)
+    }
+    # only an address fitting a state point of the function tells an actuator by
+    # the state it sends (a push button may answer reads of a dimming command)
+    state_points = {
+        address
+        for address in function_addresses
+        if (dpt := dpt_of(address)) is not None
+        and any(
+            _fits_role(dpt, point, is_command=False)
+            for role, point in point_dpts.items()
+            if role in targets and not is_command(role)
+        )
+    }
     sources, gateway_directions = _generic_actuator(
         function_addresses, without_role, dpt_of, linked
     )
 
-    def command_receivers() -> set[str | None]:
+    def command_receivers(receivers: dict[str, set[str]]) -> set[str]:
         """Devices receiving a known command."""
         return set().union(
             *(
-                linked.only_receivers.get(address, set())
+                receivers.get(address, set())
                 for role, address in roles.addresses.items()
                 if is_command(role)
             )
         )
 
-    stored_command_receivers = command_receivers()
+    # a command stored in ETS: every device receiving it, also one sending it
+    stored_command_receivers = command_receivers(linked.receivers)
 
     def inputs() -> set[str]:
         """Values another device sends to an actuator receiving them.
@@ -612,22 +632,23 @@ def _function_roles(
     # a point taken by one address can leave a single one for another
     while True:
         # a command found tells sensors and directions anew
-        receivers_of_commands = command_receivers()
-        state_devices = {
-            # a measurement a device receiving a known command receives is its
-            # input: sent by a sensor, though it answers reads and shows a state (a
-            # room operating device showing the setpoint)
-            address: set()
+        receivers_of_commands = command_receivers(linked.only_receivers)
+        # a measurement a device receiving a known command receives is its input:
+        # sent by a sensor, though it answers reads and shows a state (a room
+        # operating device showing the setpoint)
+        sensed = {
+            address
+            for address in measured
             if linked.receivers.get(address, set()) & receivers_of_commands
-            and (dpt := dpt_of(address)) is not None
-            and any(_fits(dpt, point) for point in measurement_dpts)
-            else devices
+        }
+        state_devices = {
+            address: set() if address in sensed else devices
             for address, devices in sent_states.items()
         }
         # devices sending a state of the function, else devices receiving a stored
         # command - unless an actuator with generic objects tells the directions of
         # its status and command (a visualisation receives the command as well)
-        actuators = set().union(*state_devices.values())
+        actuators = set().union(*(state_devices[address] for address in state_points))
         if actuators or not sources:
             actuators |= stored_command_receivers
         if not actuators:
@@ -646,15 +667,28 @@ def _function_roles(
                     if _is_status(dpt_of(address))
                 )
             )
-        # an actuator sending a state on a gateway's command, answering reads or
-        # not, leaves it open; a readable status stays one
+        # the feedback of an actuator known by another state is a state, answering
+        # reads or not - not of a device known by a measurement only (a room
+        # operating device sends a setpoint)
+        feedback_sources = set().union(
+            *(state_devices[address] for address in state_points - measured)
+        )
+        state_devices = {
+            address: set()
+            if address in sensed
+            else sent_states[address]
+            | linked.sent_only.get(address, set()) & feedback_sources
+            for address in function_addresses
+        }
+        # another device sending a gateway's command, a state or a push button's
+        # command, leaves it open; a readable status stays one
         generic = {
             address: direction
             for address, direction in gateway_directions.items()
             if direction is _Direction.STATE
             or not (
                 state_devices.get(address)
-                or linked.sent_only.get(address, set()) & actuators
+                or linked.sent_only.get(address, set()) - sources
             )
         }
         directions = {
