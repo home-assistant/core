@@ -95,12 +95,18 @@ async def coordinator_for_device(
     device: Device | Remote,
     coordinators_by_id: dict[str, SwitchBotCoordinator],
     manageable_by_webhook: bool = False,
+    poll_with_webhook: bool = False,
 ) -> SwitchBotCoordinator:
     """Instantiate coordinator and adds to list for gathering."""
     coordinator = coordinators_by_id.get(device.device_id)
     if coordinator is None:
         coordinator = SwitchBotCoordinator(
-            hass, entry, api, device, manageable_by_webhook
+            hass,
+            entry,
+            api,
+            device,
+            manageable_by_webhook,
+            poll_with_webhook=poll_with_webhook,
         )
         coordinators_by_id[device.device_id] = coordinator
 
@@ -211,6 +217,7 @@ async def make_new_device_data(
         device,
         coordinators_by_id,
         manageable_by_webhook=default_config.webhook,
+        poll_with_webhook=default_config.poll_with_webhook,
     )
 
     _platform_list_map: dict[Platform, list] = {
@@ -494,6 +501,6 @@ def _create_handle_webhook(
         if context["deviceType"] == ROBOT_VACUUM_K11_PRO:
             # Keep the last battery reading when an event only reports activity.
             context = (coordinator.data or {}) | context
-        coordinator.async_set_updated_data(context)
+        coordinator.async_set_webhook_data(context)
 
     return _internal_handle_webhook
