@@ -119,6 +119,9 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
             self._attr_max_humidity = round(
                 definition.target_humidity_wrapper.max_value
             )
+            self._attr_target_humidity_step = (
+                definition.target_humidity_wrapper.value_step
+            )
 
         # Determine mode support and provided modes
         if definition.mode_wrapper:
