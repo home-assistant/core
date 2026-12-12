@@ -1,15 +1,16 @@
 """Test the Model Context Protocol config flow."""
 
 import asyncio
+from collections.abc import Callable
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import web
+from aiohttp.test_utils import TestServer
 import httpx2
 from mcp import MCPError
 import pytest
-from pytest_aiohttp.plugin import AiohttpServer
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -462,7 +463,7 @@ async def test_oauth_token_requests_do_not_send_cookies(
     hass: HomeAssistant,
     mock_mcp_client: AsyncMock,
     hass_client_no_auth: ClientSessionGenerator,
-    aiohttp_server: AiohttpServer,
+    aiohttp_server: Callable[[], TestServer],
 ) -> None:
     """Verify both MCP token grants reach the endpoint without cookies."""
     requests: list[tuple[str, str | None]] = []
