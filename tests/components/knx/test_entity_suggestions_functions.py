@@ -1377,6 +1377,88 @@ def test_cover_with_position_shown_by_the_push_button(
     assert roles["StopStepUpDown"] == "2/0/2"
 
 
+@pytest.mark.parametrize("first", ["1/0/1", "4/0/1"])
+def test_duplicate_stored_status_tells_no_actuator(first: str) -> None:
+    """Test every address stored as a status tells no actuator by being unsent."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "4/0/1": _group_address("4/0/1", DPT_SWITCH),
+        },
+        "communication_objects": {
+            # a display shows a stored status nothing sends and the actuator's
+            "O-1": _com_object("4/0/1", write=True, device="1.1.9"),
+            "O-2": _com_object(
+                "1/0/2", write=False, read=False, transmit=True, device="1.1.1"
+            ),
+            "O-3": _com_object("1/0/2", write=True, device="1.1.9"),
+        },
+    }
+    second = "4/0/1" if first == "1/0/1" else "1/0/1"
+    function = _function(
+        "Light",
+        "FT-1",
+        "P-2",
+        (first, "InfoOnOff"),
+        (second, "InfoOnOff"),
+        ("1/0/2", _GUID),
+    )
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+    assert _build_platform_suggestion(project, function) is None
+
+
+def test_cover_push_button_with_separate_objects() -> None:
+    """Test a push button moving a cover and receiving it on separate objects."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            "O-1": _com_object("2/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object(
+                "2/0/1", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-3": _com_object("2/0/1", write=True, device="1.1.2"),
+        },
+    }
+    function = _function("Blind", "FT-7", "P-2", ("2/0/1", ""))
+    assert _function_roles(project, function).addresses == {"MoveUpDown": "2/0/1"}
+
+
+@pytest.mark.parametrize("setpoint_role", ["TempRoomSetpoint", ""])
+def test_operating_device_with_separate_setpoint_objects(setpoint_role: str) -> None:
+    """Test a room operating device sending and receiving the setpoint apart."""
+    project = _controller(
+        **{
+            # the operating device measures, sets on two objects and switches the
+            # operating mode
+            "O-1": _com_object(
+                "3/0/1", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-4": _com_object(
+                "3/0/2", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-5": _com_object("3/0/2", write=True, device="1.1.2"),
+            "O-6": _com_object(
+                "3/0/4", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-7": _com_object("3/0/4", write=True, device="1.1.1"),
+        }
+    )
+    function = _function(
+        "Radiator",
+        "FT-9",
+        "P-3",
+        ("3/0/1", ""),
+        ("3/0/2", setpoint_role),
+        ("3/0/4", ""),
+    )
+    assert _function_roles(project, function).addresses == {
+        "TempRoomSetpoint": "3/0/2",
+        "HVACMode": "3/0/4",
+        "TempRoom": "3/0/1",
+    }
+
+
 def test_push_buttons_command_a_group() -> None:
     """Test a push button sending and receiving a command of a group."""
     project = {

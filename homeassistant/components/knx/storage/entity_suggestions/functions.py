@@ -463,7 +463,8 @@ def _generic_actuator(
     """The actuators with generic objects, all flags set, and their directions.
 
     An actuator behind a gateway: it answers reads on a switching status (1.011)
-    and has a generic object on a switching address (1.001) - its command. A
+    and has a generic object on a switching address (1.001, or main type 1
+    without a subtype) - its command. A
     status tells nothing of addresses of another type or only received.
     """
     statuses = [address for address in addresses if _is_status(dpt_of(address))]
@@ -488,6 +489,16 @@ def _generic_actuator(
         ):
             directions[address] = _Direction.COMMAND
     return sources, directions
+
+
+def _command_receivers(linked: LinkedObjects, address: str) -> set[str]:
+    """Devices receiving a command without sending it.
+
+    A push button toggling it sends and receives it, on one object or two.
+    """
+    return linked.only_receivers.get(address, set()) - linked.senders.get(
+        address, set()
+    )
 
 
 def _push_buttons(one_bit: list[str], linked: LinkedObjects) -> set[str]:
@@ -533,6 +544,8 @@ class _FunctionView:
     addresses: list[str]
     # those without a stored role of the function type
     without_role: list[str]
+    # addresses stored with a state role, also a further one with the same role
+    stored_states: set[str]
 
     def dpt_of(self, address: str) -> DPTType | None:
         """The DPT of a group address."""
@@ -589,11 +602,6 @@ def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
     stored_commands = [
         address for role, address in roles.addresses.items() if view.is_command(role)
     ]
-    stored_states = {
-        address
-        for role, address in roles.addresses.items()
-        if not view.is_command(role)
-    }
     # only an address fitting a state point of the function tells an actuator by
     # the state it sends (a push button may answer reads of a dimming command)
     state_points = set(
@@ -622,7 +630,7 @@ def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
         for address in view.fitting(
             lambda role: role not in targets or view.is_command(role), command=True
         )
-        if not _is_status(view.dpt_of(address)) and address not in stored_states
+        if not _is_status(view.dpt_of(address)) and address not in view.stored_states
     ]
     # addresses whose subtype fits a single point of the function, a command (a
     # cover's 1.008): a command when received, unless an actuator reports on it
@@ -652,8 +660,7 @@ def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
     # button toggling it, on one object or two
     stored_command_receivers = set().union(
         *(
-            linked.only_receivers.get(address, set())
-            - linked.senders.get(address, set())
+            _command_receivers(linked, address)
             | linked.receivers.get(address, set())
             & linked.readable_senders.get(address, set())
             for address in stored_commands
@@ -754,7 +761,7 @@ def _evaluate_pass(
     linked = view.linked
     receivers_of_commands = evidence.stored_command_receivers.union(
         *(
-            linked.only_receivers.get(address, set())
+            _command_receivers(linked, address)
             for role, address in roles.addresses.items()
             if view.is_command(role)
         )
@@ -944,11 +951,12 @@ def _function_roles(
     function_type = function["function_type"]
     point_dpts = dict(FUNCTION_POINTS.get(function_type, ()))
     references = list(function["group_addresses"].values())
+    targets = _role_targets(function_type)
     view = _FunctionView(
         project,
         linked,
         point_dpts,
-        _role_targets(function_type),
+        targets,
         # an address stored with a role of another function type tells nothing
         [
             ref["address"]
@@ -962,6 +970,12 @@ def _function_roles(
             for ref in references
             if not ref["role"] or _USER_DEFINED_ROLE.fullmatch(ref["role"])
         ],
+        {
+            ref["address"]
+            for ref in references
+            if ref["role"] in targets
+            and not any(target.slot == "write" for target in targets[ref["role"]])
+        },
     )
     roles = FunctionRoles()
 
