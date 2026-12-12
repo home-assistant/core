@@ -1,11 +1,13 @@
 """Water heater platform for La Marzocco espresso machines."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast, override
 
-from pylamarzocco.const import MachineMode, WidgetType
+from pylamarzocco import LaMarzoccoMachine
+from pylamarzocco.const import MachineMode, ModelName, WidgetType
 from pylamarzocco.exceptions import LaMarzoccoError
-from pylamarzocco.models import CoffeeBoiler, MachineStatus
+from pylamarzocco.models import BluetoothMachineTelemetry, CoffeeBoiler, MachineStatus
 
 from homeassistant.components.water_heater import (
     STATE_ECO,
@@ -17,7 +19,7 @@ from homeassistant.components.water_heater import (
 )
 from homeassistant.const import STATE_OFF, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
@@ -44,11 +46,37 @@ class LaMarzoccoWaterHeaterEntityDescription(
 ):
     """Description of a La Marzocco water heater entity."""
 
+    widget_type: WidgetType
+    current_temperature_fn: Callable[[BluetoothMachineTelemetry], float | None]
+    set_temperature_fn: Callable[[LaMarzoccoMachine, float], Awaitable[bool]]
 
-COFFEE_BOILER = LaMarzoccoWaterHeaterEntityDescription(
-    key="coffee_boiler",
-    translation_key="coffee_boiler",
-    bt_offline_mode=True,
+
+ENTITIES: tuple[LaMarzoccoWaterHeaterEntityDescription, ...] = (
+    LaMarzoccoWaterHeaterEntityDescription(
+        key="coffee_boiler",
+        translation_key="coffee_boiler",
+        bt_offline_mode=True,
+        widget_type=WidgetType.CM_COFFEE_BOILER,
+        current_temperature_fn=lambda telemetry: telemetry.coffee_boiler_temperature,
+        set_temperature_fn=lambda machine, temperature: (
+            machine.set_coffee_target_temperature(temperature=temperature)
+        ),
+    ),
+    LaMarzoccoWaterHeaterEntityDescription(
+        key="steam_boiler",
+        translation_key="steam_boiler",
+        bt_offline_mode=True,
+        widget_type=WidgetType.CM_STEAM_BOILER_TEMPERATURE,
+        current_temperature_fn=lambda telemetry: telemetry.steam_boiler_temperature,
+        set_temperature_fn=lambda machine, temperature: (
+            machine.set_steam_target_temperature(temperature=temperature)
+        ),
+        # the other models only have steam levels or no steam target
+        supported_fn=lambda coordinator: (
+            coordinator.device.dashboard.model_name
+            in (ModelName.GS3_AV, ModelName.GS3_MP)
+        ),
+    ),
 )
 
 
@@ -62,19 +90,16 @@ async def async_setup_entry(
     if (bluetooth_coordinator := entry.runtime_data.bluetooth_coordinator) is None:
         return
 
+    coordinator = entry.runtime_data.config_coordinator
     async_add_entities(
-        [
-            LaMarzoccoCoffeeBoilerWaterHeaterEntity(
-                entry.runtime_data.config_coordinator,
-                COFFEE_BOILER,
-                bluetooth_coordinator,
-            )
-        ]
+        LaMarzoccoWaterHeaterEntity(coordinator, description, bluetooth_coordinator)
+        for description in ENTITIES
+        if description.supported_fn(coordinator)
     )
 
 
-class LaMarzoccoCoffeeBoilerWaterHeaterEntity(LaMarzoccoEntity, WaterHeaterEntity):
-    """La Marzocco coffee boiler water heater entity."""
+class LaMarzoccoWaterHeaterEntity(LaMarzoccoEntity, WaterHeaterEntity):
+    """La Marzocco boiler water heater entity."""
 
     entity_description: LaMarzoccoWaterHeaterEntityDescription
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
@@ -86,19 +111,22 @@ class LaMarzoccoCoffeeBoilerWaterHeaterEntity(LaMarzoccoEntity, WaterHeaterEntit
         entity_description: LaMarzoccoWaterHeaterEntityDescription,
         bluetooth_coordinator: LaMarzoccoBluetoothUpdateCoordinator,
     ) -> None:
-        """Initialize the coffee boiler entity."""
+        """Initialize the boiler entity."""
         super().__init__(coordinator, entity_description, bluetooth_coordinator)
-        boiler = self._coffee_boiler
+        boiler = self._boiler
         self._attr_min_temp = boiler.target_temperature_min
         self._attr_max_temp = boiler.target_temperature_max
         self._attr_target_temperature_step = boiler.target_temperature_step
 
     @property
-    def _coffee_boiler(self) -> CoffeeBoiler:
-        """Return the coffee boiler widget."""
+    def _boiler(self) -> CoffeeBoiler:
+        """Return the boiler widget."""
+        # the steam boiler temperature widget extends the coffee boiler widget
         return cast(
             CoffeeBoiler,
-            self.coordinator.device.dashboard.config[WidgetType.CM_COFFEE_BOILER],
+            self.coordinator.device.dashboard.config[
+                self.entity_description.widget_type
+            ],
         )
 
     @property
@@ -110,7 +138,9 @@ class LaMarzoccoCoffeeBoilerWaterHeaterEntity(LaMarzoccoEntity, WaterHeaterEntit
     @property
     @override
     def current_operation(self) -> str:
-        """Return the operation of the machine."""
+        """Return the operation of the boiler."""
+        if not self._boiler.enabled:
+            return STATE_OFF
         machine_status = cast(
             MachineStatus,
             self.coordinator.device.dashboard.config[WidgetType.CM_MACHINE_STATUS],
@@ -120,27 +150,44 @@ class LaMarzoccoCoffeeBoilerWaterHeaterEntity(LaMarzoccoEntity, WaterHeaterEntit
     @property
     @override
     def native_current_temperature(self) -> float | None:
-        """Return the current coffee boiler temperature."""
-        return self.coordinator.device.bluetooth_telemetry.coffee_boiler_temperature
+        """Return the current boiler temperature."""
+        return self.entity_description.current_temperature_fn(
+            self.coordinator.device.bluetooth_telemetry
+        )
 
     @property
     @override
     def native_target_temperature(self) -> float:
-        """Return the coffee target temperature."""
-        return self._coffee_boiler.target_temperature
+        """Return the boiler target temperature."""
+        return self._boiler.target_temperature
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set the coffee target temperature."""
+        """Set the boiler target temperature."""
         temperature = kwargs[WaterHeaterServiceArgument.TEMPERATURE]
+        boiler = self._boiler
+        if not (
+            boiler.target_temperature_min
+            <= temperature
+            <= boiler.target_temperature_max
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="temperature_out_of_range",
+                translation_placeholders={
+                    "temperature": str(temperature),
+                    "min_temp": str(boiler.target_temperature_min),
+                    "max_temp": str(boiler.target_temperature_max),
+                },
+            )
         error = HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="set_temperature_error",
             translation_placeholders={"temperature": str(temperature)},
         )
         try:
-            success = await self.coordinator.device.set_coffee_target_temperature(
-                temperature=temperature
+            success = await self.entity_description.set_temperature_fn(
+                self.coordinator.device, temperature
             )
         except (LaMarzoccoError, TimeoutError) as exc:
             raise error from exc

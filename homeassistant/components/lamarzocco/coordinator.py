@@ -365,7 +365,10 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
         """Refresh right away when the machine reports a new mode or temperature."""
         if telemetry.machine_mode is not None:
             self._async_update_all_listeners()
-        elif telemetry.coffee_boiler_temperature is not None:
+        elif (
+            telemetry.coffee_boiler_temperature is not None
+            or telemetry.steam_boiler_temperature is not None
+        ):
             self.async_update_listeners()
 
     async def _async_connect_shot_timer(self) -> None:
