@@ -1664,7 +1664,12 @@ class AppleHomeManager:
         else:
             scope = [rules_entry]
         return async_preview_rules(
-            self.hass, rules, data.bridges, scope, self.accessory_entries()
+            self.hass,
+            rules,
+            self.rules_for(entry_id),
+            data.bridges,
+            scope,
+            self.accessory_entries(),
         )
 
     async def async_set_rules(
