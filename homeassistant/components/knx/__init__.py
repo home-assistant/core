@@ -141,15 +141,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     entry.async_on_unload(async_register_llm_api(hass, knx_module))
 
     if (time_server := knx_module.config_store.get_time_server()) is not None:
-        knx_module.ui_time_server_controller.start(
-            knx_module.xknx, time_server)
+        knx_module.ui_time_server_controller.start(knx_module.xknx, time_server)
     knx_module.ui_expose_controller.start(
         hass, knx_module.xknx, knx_module.config_store.get_exposes()
     )
     if CONF_KNX_EXPOSE in config:
         knx_module.yaml_exposures.extend(
-            create_combined_knx_exposure(
-                hass, knx_module.xknx, config[CONF_KNX_EXPOSE])
+            create_combined_knx_exposure(hass, knx_module.xknx, config[CONF_KNX_EXPOSE])
         )
 
     configured_platforms_yaml = {
@@ -196,10 +194,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         new_options.setdefault(
             CONF_KNX_TELEGRAM_DB_LOAD_HOURS, KNX_TELEGRAM_LOAD_HOURS_DEFAULT
         )
-        new_options.setdefault(CONF_KNX_STATE_UPDATER,
-                               CONF_KNX_DEFAULT_STATE_UPDATER)
-        new_options.setdefault(CONF_KNX_RATE_LIMIT,
-                               CONF_KNX_DEFAULT_RATE_LIMIT)
+        new_options.setdefault(CONF_KNX_STATE_UPDATER, CONF_KNX_DEFAULT_STATE_UPDATER)
+        new_options.setdefault(CONF_KNX_RATE_LIMIT, CONF_KNX_DEFAULT_RATE_LIMIT)
 
         new_options[CONF_KNX_TELEGRAM_DB_BACKEND] = KNX_TELEGRAM_BACKEND_SQLITE
 
