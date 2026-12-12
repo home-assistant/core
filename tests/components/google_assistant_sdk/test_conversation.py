@@ -1504,3 +1504,35 @@ async def test_assist_pipeline_prefers_configured_language(
         await pipeline_input.execute()
 
     assert mock_assistant_clients[0].calls[0]["language_code"] == expected_language
+
+
+async def test_requested_supported_language_overrides_option(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    setup_integration: ComponentSetup,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
+) -> None:
+    """Test an explicitly requested supported locale is sent unchanged."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={"language_code": "en-US"}
+    )
+    await setup_integration()
+
+    agent = conversation.async_get_agent(hass, AGENT_ID)
+    assert agent is not None
+    assert "en-AU" not in agent.supported_languages
+    assert "en-US" in agent.supported_languages
+
+    mock_assistant.steps.append(
+        [
+            DialogStateEvent(
+                text="G'day.",
+                conversation_state=None,
+                microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+            )
+        ]
+    )
+    await conversation.async_converse(hass, "hello", None, Context(), "en-AU", AGENT_ID)
+
+    assert mock_assistant_clients[0].calls[0]["language_code"] == "en-AU"

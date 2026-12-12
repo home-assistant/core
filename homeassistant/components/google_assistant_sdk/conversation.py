@@ -138,8 +138,20 @@ class GoogleAssistantConversationEntity(
     @property
     @override
     def supported_languages(self) -> list[str]:
-        """Return a list of supported languages."""
-        return SUPPORTED_LANGUAGE_CODES
+        """Return a list of supported languages.
+
+        The configured language replaces the other regions of its language, so a
+        pipeline without a language picker uses the configured region.
+        """
+        configured = self.entry.options.get(CONF_LANGUAGE_CODE)
+        if configured not in SUPPORTED_LANGUAGE_CODES:
+            return SUPPORTED_LANGUAGE_CODES
+        base = configured.split("-", maxsplit=1)[0]
+        return [
+            code
+            for code in SUPPORTED_LANGUAGE_CODES
+            if code == configured or not code.startswith(f"{base}-")
+        ]
 
     @override
     async def async_added_to_hass(self) -> None:

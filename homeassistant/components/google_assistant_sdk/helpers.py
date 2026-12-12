@@ -137,19 +137,11 @@ def best_matching_language_code(
     Based on the preferred assist language and the configured
     agent language.
     """
-    language = assist_language.split("-", maxsplit=1)[0]
-
-    # The configured agent language picks the region of the assist language
-    if (
-        agent_language is not None
-        and agent_language in SUPPORTED_LANGUAGE_CODES
-        and agent_language.split("-", maxsplit=1)[0] == language
-    ):
-        return agent_language
 
     # Use the assist language if supported
     if assist_language in SUPPORTED_LANGUAGE_CODES:
         return assist_language
+    language = assist_language.split("-", maxsplit=1)[0]
 
     # Use the agent language if assist and agent start with the same language part
     if agent_language is not None and agent_language.startswith(language):
