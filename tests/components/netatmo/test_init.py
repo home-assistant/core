@@ -9,7 +9,7 @@ from itertools import pairwise
 import logging
 from time import time
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import aiohttp
 from freezegun.api import FrozenDateTimeFactory
@@ -27,6 +27,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import cloud, netatmo, webhook
 from homeassistant.components.cloud import SIGNAL_CLOUD_CONNECTION_STATE
 from homeassistant.components.netatmo import DOMAIN, coordinator
+from homeassistant.components.netatmo.const import CONF_CLOUDHOOK_URL
 from homeassistant.components.netatmo.coordinator import (
     ACCOUNT,
     WEATHER,
@@ -106,6 +107,13 @@ SCHEDULED_UPDATES = 80
 # values so that tuning those cannot break the timing assertions here
 TEST_RETRY_DELAY = 30
 TEST_MAX_RETRY_DELAY = 3600
+TEST_REARM_GRACE = 150
+TEST_REARM_PAUSE = 10
+OLD_CLOUDHOOK_URL = "https://hooks.nabu.casa/OLD"
+TEST_WEBHOOK_ID = "mock-webhook-id"
+LOCAL_WEBHOOK_URL = f"https://ha.example.com/api/webhook/{TEST_WEBHOOK_ID}"
+OLD_LOCAL_WEBHOOK_URL = f"https://old.example.com/api/webhook/{TEST_WEBHOOK_ID}"
+FOREIGN_WEBHOOK_URL = "https://other.example.com/hook"
 
 
 @contextmanager
@@ -114,6 +122,8 @@ def _patched_retry_delays() -> Iterator[None]:
     with (
         patch.object(netatmo.webhook, "WEBHOOK_RETRY_DELAY", TEST_RETRY_DELAY),
         patch.object(netatmo.webhook, "MAX_WEBHOOK_RETRY_DELAY", TEST_MAX_RETRY_DELAY),
+        patch.object(netatmo.webhook, "WEBHOOK_REARM_GRACE", TEST_REARM_GRACE),
+        patch.object(netatmo.webhook, "WEBHOOK_REARM_PAUSE", TEST_REARM_PAUSE),
     ):
         yield
 
@@ -2544,6 +2554,274 @@ async def test_a_webhook_never_registered_is_still_dropped(
 
     # Netatmo keeps a registration across restarts, so one is dropped regardless
     mock_auth.return_value.async_dropwebhook.assert_called_once()
+
+
+@contextmanager
+def _webhook_mocks(hass: HomeAssistant) -> Iterator[Mock]:
+    """Mock the Netatmo auth, yielding it with the webhook calls stubbed."""
+    with (
+        patch(
+            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
+        ) as mock_auth,
+        patch("homeassistant.components.netatmo.coordinator.PLATFORMS", []),
+        patch(
+            "homeassistant.components.netatmo.async_get_config_entry_implementation",
+        ),
+    ):
+        auth = mock_auth.return_value
+        auth.async_post_api_request.side_effect = partial(fake_post_request, hass)
+        auth.async_addwebhook = AsyncMock(
+            return_value=pyatmo.WebhookRegistration.REGISTERED
+        )
+        auth.async_dropwebhook = AsyncMock()
+        auth.async_list_webhooks = AsyncMock(return_value=[])
+        yield auth
+
+
+async def _advance(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: int
+) -> None:
+    """Move time forward and run whatever came due."""
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_an_unchanged_registration_is_re_armed_once(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that a registration Netatmo kept is dropped and added after a grace."""
+    with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
+        auth.async_addwebhook.return_value = (
+            pyatmo.WebhookRegistration.ALREADY_REGISTERED
+        )
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert auth.async_addwebhook.call_count == 1
+
+        # No activation can have arrived yet
+        await _advance(hass, freezer, TEST_REARM_GRACE - 1)
+        auth.async_dropwebhook.assert_not_called()
+
+        await _advance(hass, freezer, 2)
+        auth.async_dropwebhook.assert_called_once()
+        assert auth.async_addwebhook.call_count == 1
+
+        # Netatmo refuses an add that follows the drop too closely
+        await _advance(hass, freezer, TEST_REARM_PAUSE - 2)
+        assert auth.async_addwebhook.call_count == 1
+
+        await _advance(hass, freezer, 2)
+        assert auth.async_addwebhook.call_count == 2
+
+        # It is registered again, so there is nothing left to re-arm
+        await _advance(hass, freezer, TEST_REARM_GRACE * 2)
+        auth.async_dropwebhook.assert_called_once()
+        assert auth.async_addwebhook.call_count == 2
+
+
+async def test_a_delivering_webhook_is_not_re_armed(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that an activation inside the grace period cancels the re-arm."""
+    with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
+        auth.async_addwebhook.return_value = (
+            pyatmo.WebhookRegistration.ALREADY_REGISTERED
+        )
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await simulate_webhook(
+            hass, config_entry.data[CONF_WEBHOOK_ID], FAKE_WEBHOOK_ACTIVATION
+        )
+
+        await _advance(hass, freezer, TEST_REARM_GRACE + TEST_REARM_PAUSE + 1)
+
+    auth.async_dropwebhook.assert_not_called()
+    assert auth.async_addwebhook.call_count == 1
+
+
+async def test_a_new_registration_is_not_re_armed(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that only a registration Netatmo already had is re-armed."""
+    with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await _advance(hass, freezer, TEST_REARM_GRACE + TEST_REARM_PAUSE + 1)
+
+    auth.async_dropwebhook.assert_not_called()
+    assert auth.async_addwebhook.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("unload_after", "drops", "adds"),
+    [
+        pytest.param(TEST_REARM_GRACE // 2, 1, 1, id="unload_during_the_grace_period"),
+        pytest.param(
+            TEST_REARM_GRACE + TEST_REARM_PAUSE // 2, 2, 1, id="unload_during_the_pause"
+        ),
+    ],
+)
+async def test_an_unload_cancels_the_re_arm(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    unload_after: int,
+    drops: int,
+    adds: int,
+) -> None:
+    """Test that unloading leaves nothing registering the webhook again."""
+    with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
+        auth.async_addwebhook.return_value = (
+            pyatmo.WebhookRegistration.ALREADY_REGISTERED
+        )
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await _advance(hass, freezer, unload_after)
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await _advance(hass, freezer, TEST_REARM_GRACE * 2)
+
+    # The unload's own drop, and the re-arm's when it had already run
+    assert auth.async_dropwebhook.call_count == drops
+    assert auth.async_addwebhook.call_count == adds
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "stale_url"),
+    [
+        pytest.param(
+            {CONF_CLOUDHOOK_URL: OLD_CLOUDHOOK_URL},
+            OLD_CLOUDHOOK_URL,
+            id="cloudhook_from_before_the_subscription_ended",
+        ),
+        pytest.param(
+            {},
+            OLD_LOCAL_WEBHOOK_URL,
+            id="local_url_from_before_the_external_url_changed",
+        ),
+    ],
+)
+async def test_a_stale_webhook_of_this_entry_is_replaced(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entry_data: dict[str, str],
+    stale_url: str,
+) -> None:
+    """Test that a registration this entry made earlier gives way to the new URL."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={**config_entry.data, CONF_WEBHOOK_ID: TEST_WEBHOOK_ID, **entry_data},
+    )
+
+    with (
+        _webhook_mocks(hass) as auth,
+        patch(
+            "homeassistant.components.netatmo.webhook.webhook_generate_url",
+            return_value=LOCAL_WEBHOOK_URL,
+        ),
+    ):
+        auth.async_addwebhook.side_effect = [
+            pyatmo.ApiError("Conflict", status=409, code="WH009"),
+            pyatmo.WebhookRegistration.REPLACED,
+        ]
+        auth.async_list_webhooks.return_value = [stale_url]
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert auth.async_addwebhook.call_args_list == [
+        call(LOCAL_WEBHOOK_URL),
+        call(LOCAL_WEBHOOK_URL, replace=True),
+    ]
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        pytest.param(
+            {"return_value": [FOREIGN_WEBHOOK_URL]}, id="another_webhook_is_registered"
+        ),
+        pytest.param({"return_value": []}, id="nothing_is_registered_any_more"),
+        pytest.param(
+            {"side_effect": pyatmo.ApiError("Webhook listing timed out")},
+            id="the_listing_fails",
+        ),
+    ],
+)
+async def test_a_conflict_that_is_not_ours_to_resolve_is_retried(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    listing: dict[str, Any],
+) -> None:
+    """Test that a conflict we cannot resolve leaves the registration alone."""
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_WEBHOOK_ID: TEST_WEBHOOK_ID}
+    )
+
+    with (
+        _patched_retry_delays(),
+        _webhook_mocks(hass) as auth,
+        patch(
+            "homeassistant.components.netatmo.webhook.webhook_generate_url",
+            return_value=LOCAL_WEBHOOK_URL,
+        ),
+    ):
+        auth.async_addwebhook.side_effect = pyatmo.ApiError(
+            "Conflict", status=409, code="WH009"
+        )
+        auth.async_list_webhooks = AsyncMock(**listing)
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await _advance(hass, freezer, TEST_RETRY_DELAY + 1)
+
+    assert auth.async_addwebhook.call_args_list == [call(LOCAL_WEBHOOK_URL)] * 2
+
+
+async def test_a_foreign_webhook_is_warned_about(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a webhook of someone else is reported, without its URL."""
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_WEBHOOK_ID: TEST_WEBHOOK_ID}
+    )
+
+    with (
+        _patched_retry_delays(),
+        _webhook_mocks(hass) as auth,
+        patch(
+            "homeassistant.components.netatmo.webhook.webhook_generate_url",
+            return_value=LOCAL_WEBHOOK_URL,
+        ),
+    ):
+        auth.async_addwebhook.side_effect = pyatmo.ApiError(
+            "Conflict", status=409, code="WH009"
+        )
+        auth.async_list_webhooks.return_value = [FOREIGN_WEBHOOK_URL]
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await _advance(hass, freezer, TEST_RETRY_DELAY + 1)
+        await _advance(hass, freezer, TEST_RETRY_DELAY * 2 + 1)
+
+    assert auth.async_addwebhook.call_count == 3
+    assert caplog.text.count("Another webhook is registered") == 3
+    assert FOREIGN_WEBHOOK_URL not in caplog.text
 
 
 async def _drive_scheduled_updates(

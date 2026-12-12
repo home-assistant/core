@@ -1,6 +1,8 @@
 """The Netatmo integration."""
 
 import asyncio
+from dataclasses import dataclass
+from http import HTTPStatus
 import logging
 import secrets
 from typing import Any
@@ -44,6 +46,13 @@ from .const import (
 from .coordinator import NetatmoConfigEntry, NetatmoDataHandler
 
 _LOGGER = logging.getLogger(__name__)
+
+# Netatmo's answer to registering while the application already has a webhook
+WEBHOOK_LIMIT_REACHED_CODE = "WH009"
+# Activations can take one to two minutes to arrive
+WEBHOOK_REARM_GRACE = 150
+# Netatmo refuses a registration that follows a drop too closely
+WEBHOOK_REARM_PAUSE = 10
 
 SUBEVENT_TYPE_MAP = {
     "outdoor": "",
@@ -182,16 +191,24 @@ async def async_unregister_webhook(
         _LOGGER.debug("No webhook to be dropped for %s", entry.data[CONF_WEBHOOK_ID])
 
 
+@dataclass(frozen=True, slots=True)
+class WebhookAttempt:
+    """The outcome of an attempt to register the webhook.
+
+    A settled attempt needs no retry. A URL that cannot work is settled without
+    having been registered: trying again cannot help until the configuration
+    changes. A URL that cannot be built yet is the opposite - unsettled, so that
+    the caller tries again.
+    """
+
+    settled: bool
+    registration: pyatmo.WebhookRegistration | None = None
+
+
 async def async_register_webhook(
     hass: HomeAssistant, entry: NetatmoConfigEntry
-) -> bool:
-    """Register the webhook with the Netatmo backend.
-
-    Return whether the registration is settled, which a caller that retries needs
-    to know. A URL that cannot work is settled without having been registered:
-    trying again cannot help until the configuration changes. A URL that cannot be
-    built yet is the opposite - unsettled, so that the caller tries again.
-    """
+) -> WebhookAttempt:
+    """Register the webhook with the Netatmo backend."""
     if CONF_WEBHOOK_ID not in entry.data:
         data = {**entry.data, CONF_WEBHOOK_ID: secrets.token_hex()}
         hass.config_entries.async_update_entry(entry, data=data)
@@ -202,7 +219,7 @@ async def async_register_webhook(
         except cloud.CloudNotAvailable:
             # The cloud can drop out between the caller's check and this call
             _LOGGER.debug("No cloudhook to register yet")
-            return False
+            return WebhookAttempt(settled=False)
     else:
         webhook_url = webhook_generate_url(hass, entry.data[CONF_WEBHOOK_ID])
 
@@ -213,7 +230,7 @@ async def async_register_webhook(
             "Webhook not registered - "
             "https and port 443 is required to register the webhook"
         )
-        return True
+        return WebhookAttempt(settled=True)
 
     webhook_unregister(hass, entry.data[CONF_WEBHOOK_ID])
     webhook_register(
@@ -227,13 +244,64 @@ async def async_register_webhook(
     entry.runtime_data.webhook_dropped = False
 
     try:
-        await entry.runtime_data.auth.async_addwebhook(webhook_url)
-    except (pyatmo.ApiError, TimeoutError, aiohttp.ClientError) as err:
+        registration = await entry.runtime_data.auth.async_addwebhook(webhook_url)
+    except pyatmo.ApiError as err:
+        if err.status == HTTPStatus.CONFLICT and err.code == WEBHOOK_LIMIT_REACHED_CODE:
+            return await _async_replace_stale_webhook(entry, webhook_url)
         _LOGGER.error("Error during webhook registration - %s", err)
-        return False
-    else:
-        _LOGGER.debug("Register Netatmo webhook: %s", webhook_url)
-        return True
+        return WebhookAttempt(settled=False)
+    except (TimeoutError, aiohttp.ClientError) as err:
+        _LOGGER.error("Error during webhook registration - %s", err)
+        return WebhookAttempt(settled=False)
+
+    _LOGGER.debug("Register Netatmo webhook: %s", webhook_url)
+    return WebhookAttempt(settled=True, registration=registration)
+
+
+async def _async_replace_stale_webhook(
+    entry: NetatmoConfigEntry, webhook_url: str
+) -> WebhookAttempt:
+    """Replace the webhook Netatmo holds, if it is one this entry registered.
+
+    Netatmo allows one webhook per application. A URL that differs from the
+    current one is replaced only when it is recognisably this entry's, such as
+    the cloudhook from before the cloud subscription ended or the local URL
+    from before the external URL changed. Anything else is left alone.
+    """
+    auth = entry.runtime_data.auth
+
+    try:
+        registered = await auth.async_list_webhooks()
+    except (pyatmo.ApiError, TimeoutError, aiohttp.ClientError) as err:
+        _LOGGER.error("Error listing the registered webhook - %s", err)
+        return WebhookAttempt(settled=False)
+
+    # Nothing listed means the registration changed since the conflict
+    if not registered:
+        return WebhookAttempt(settled=False)
+
+    if not all(_is_own_webhook_url(entry, url) for url in registered):
+        _LOGGER.warning(
+            "Another webhook is registered for the Netatmo application "
+            "and is left in place"
+        )
+        return WebhookAttempt(settled=False)
+
+    try:
+        registration = await auth.async_addwebhook(webhook_url, replace=True)
+    except (pyatmo.ApiError, TimeoutError, aiohttp.ClientError) as err:
+        _LOGGER.error("Error replacing the registered webhook - %s", err)
+        return WebhookAttempt(settled=False)
+
+    _LOGGER.debug("Replaced the stale Netatmo webhook")
+    return WebhookAttempt(settled=True, registration=registration)
+
+
+def _is_own_webhook_url(entry: NetatmoConfigEntry, url: str) -> bool:
+    """Return whether a registered URL belongs to this entry."""
+    return (
+        url == entry.data.get(CONF_CLOUDHOOK_URL) or entry.data[CONF_WEBHOOK_ID] in url
+    )
 
 
 class NetatmoWebhookManager:
@@ -253,9 +321,19 @@ class NetatmoWebhookManager:
         self._registered = False
         self._attempt_delay = WEBHOOK_RETRY_DELAY
         self._cancel_attempt: CALLBACK_TYPE | None = None
+        self._cancel_rearm: CALLBACK_TYPE | None = None
+        self._rearm_used = False
 
     @callback
     def cancel_pending_attempt(self) -> None:
+        """Drop a scheduled registration attempt or re-arm, if one is pending."""
+        self._cancel_retry()
+        if self._cancel_rearm is not None:
+            self._cancel_rearm()
+            self._cancel_rearm = None
+
+    @callback
+    def _cancel_retry(self) -> None:
         """Drop a scheduled registration attempt, if one is pending."""
         if self._cancel_attempt is not None:
             self._cancel_attempt()
@@ -264,7 +342,7 @@ class NetatmoWebhookManager:
     @callback
     def _schedule_attempt(self) -> None:
         """Arm the next attempt, replacing any already pending."""
-        self.cancel_pending_attempt()
+        self._cancel_retry()
         self._cancel_attempt = async_call_later(
             self.hass, self._attempt_delay, self.async_ensure_registered
         )
@@ -272,25 +350,66 @@ class NetatmoWebhookManager:
     async def async_ensure_registered(self, _: Any = None) -> None:
         """Register the webhook, and keep trying until it sticks."""
         async with self._register_lock:
-            self.cancel_pending_attempt()
+            self._cancel_retry()
             if self._registered:
                 return
 
             # Registering while the cloud is down points Netatmo at an endpoint
             # that cannot answer, and the failed deliveries suspend the URL
-            settled = False
+            attempt = WebhookAttempt(settled=False)
             if not cloud.async_active_subscription(
                 self.hass
             ) or cloud.async_is_connected(self.hass):
-                settled = await async_register_webhook(self.hass, self.entry)
+                attempt = await async_register_webhook(self.hass, self.entry)
 
-            if settled:
+            if attempt.settled:
                 self._registered = True
                 self._attempt_delay = WEBHOOK_RETRY_DELAY
+                self._schedule_rearm(attempt.registration)
                 return
 
             self._schedule_attempt()
             self._attempt_delay = min(self._attempt_delay * 2, MAX_WEBHOOK_RETRY_DELAY)
+
+    @callback
+    def _schedule_rearm(self, registration: pyatmo.WebhookRegistration | None) -> None:
+        """Arm a re-arm for a registration Netatmo had already, once per load.
+
+        Netatmo sends no activation for a registration that is unchanged, so
+        after an unclean restart nothing proves the webhook is delivering.
+        """
+        data_handler = self.entry.runtime_data
+        if (
+            self._rearm_used
+            or registration is not pyatmo.WebhookRegistration.ALREADY_REGISTERED
+            or data_handler.webhook_delivering
+        ):
+            return
+
+        self._cancel_rearm = async_call_later(
+            self.hass, WEBHOOK_REARM_GRACE, self._async_rearm
+        )
+
+    async def _async_rearm(self, _: Any = None) -> None:
+        """Drop the registration and register again, to get an activation."""
+        async with self._register_lock:
+            self._cancel_rearm = None
+            data_handler = self.entry.runtime_data
+            if not self._registered or data_handler.webhook_delivering:
+                return
+
+            self._rearm_used = True
+            _LOGGER.debug("No webhook activation received, registering again")
+
+            try:
+                await data_handler.auth.async_dropwebhook()
+            except pyatmo.ApiError, TimeoutError, aiohttp.ClientError:
+                _LOGGER.debug("The webhook could not be dropped to register again")
+
+            self._registered = False
+            self._attempt_delay = WEBHOOK_REARM_PAUSE
+            self._schedule_attempt()
+            self._attempt_delay = WEBHOOK_RETRY_DELAY
 
     async def async_unregister(self, _: Any = None) -> None:
         """Drop the webhook, waiting out a registration still in flight."""
