@@ -288,6 +288,15 @@ class GoogleAssistantConversationEntity(
     ) -> conversation.ConversationResult:
         """Process text or spoken audio with Google Assistant."""
         audio_in = user_input.audio
+        input_ended = False
+
+        def end_input() -> None:
+            nonlocal input_ended
+            if not input_ended and audio_in is not None:
+                input_ended = True
+                chat_log.end_audio_input = None
+                audio_in.async_end_input()
+
         if audio_in is not None and (
             audio_in.pcm_format.sample_width != 2
             or audio_in.pcm_format.channels != 1
@@ -295,7 +304,7 @@ class GoogleAssistantConversationEntity(
             <= audio_in.pcm_format.sample_rate
             <= MAX_INPUT_SAMPLE_RATE
         ):
-            audio_in.async_end_input()
+            end_input()
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="unsupported_audio_format",
@@ -313,18 +322,11 @@ class GoogleAssistantConversationEntity(
             else None
         )
 
-        input_ended = False
         latest_transcript = ""
         transcript_added = False
         dialog_text = ""
-        new_conversation_state: bytes | None = None
+        new_conversation_state = prior_state
         microphone_mode = MicrophoneMode.UNSPECIFIED
-
-        def end_input() -> None:
-            nonlocal input_ended
-            if not input_ended and audio_in is not None:
-                input_ended = True
-                audio_in.async_end_input()
 
         def add_transcript() -> None:
             nonlocal transcript_added
@@ -402,6 +404,7 @@ class GoogleAssistantConversationEntity(
                 chat_log.async_add_assistant_content_without_tools(
                     conversation.AssistantContent(
                         agent_id=user_input.agent_id,
+                        content="",
                         native=_ConversationState(new_conversation_state),
                     )
                 )
