@@ -304,7 +304,7 @@ def epex_slots_cover_day(
 ) -> bool:
     """Return True when the slots tile the Brussels calendar day without gaps."""
     start, end = epex_window(day)
-    duration = timedelta(minutes=granularity.value)
+    duration = timedelta(minutes=granularity.minutes)
     day_slots = sorted(epex_slots_for_day(slots, day), key=lambda slot: slot.start)
     if not day_slots or day_slots[0].start != start or day_slots[-1].end != end:
         return False
@@ -355,7 +355,7 @@ class EngieBePeaksData:
     @property
     def peak_month(self) -> str | None:
         """Return the YYYY-MM month the displayed peak belongs to."""
-        if (source := self._source) is None:
+        if (source := self._source) is None or None in (source.year, source.month):
             return None
         return f"{source.year}-{source.month:02d}"
 

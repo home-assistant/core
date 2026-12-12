@@ -121,16 +121,55 @@ async def test_user_step_errors(
     assert mock_setup_entry.called
 
 
+async def test_mfa_wrong_code_can_retry(
+    hass: HomeAssistant,
+    mock_engie_client: MagicMock,
+    mock_auth_flow: MagicMock,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test a wrong MFA code keeps the flow open for a corrected retry."""
+    mock_engie_client.return_value.subject = SUBJECT
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["step_id"] == "mfa"
+
+    mock_auth_flow.async_submit_mfa.side_effect = EngieBeMfaError("bad code")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "000000"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "mfa"
+    assert result["errors"] == {"base": "invalid_mfa_code"}
+
+    mock_auth_flow.async_submit_mfa.side_effect = None
+    mock_auth_flow.async_submit_mfa.return_value = ("access", "refresh")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "123456"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_setup_entry.called
+
+
 @pytest.mark.parametrize(
     ("exception", "error", "logged"),
     [
-        (EngieBeMfaError("bad code"), "invalid_mfa_code", False),
-        (EngieBeAuthenticationError("boom"), "invalid_auth", False),
-        (EngieBeCommunicationError("boom"), "cannot_connect", False),
-        (EngieBeError("boom"), "unknown", True),
+        pytest.param(
+            EngieBeAuthenticationError("boom"), "invalid_auth", False, id="invalid_auth"
+        ),
+        pytest.param(
+            EngieBeCommunicationError("boom"),
+            "cannot_connect",
+            False,
+            id="cannot_connect",
+        ),
+        pytest.param(EngieBeError("boom"), "unknown", True, id="unknown"),
     ],
 )
-async def test_mfa_submit_errors_recovery(
+async def test_terminal_mfa_failure_returns_to_credentials(
     hass: HomeAssistant,
     mock_engie_client: MagicMock,
     mock_auth_flow: MagicMock,
@@ -140,7 +179,7 @@ async def test_mfa_submit_errors_recovery(
     error: str,
     logged: bool,
 ) -> None:
-    """Test recoverable errors on the MFA submit step."""
+    """Test a terminal MFA failure sends the user back to the credentials step."""
     mock_engie_client.return_value.subject = SUBJECT
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -155,12 +194,19 @@ async def test_mfa_submit_errors_recovery(
         result["flow_id"], {"code": "000000"}
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "mfa"
+    assert result["step_id"] == "user"
     assert result["errors"] == {"base": error}
     assert ("Unexpected error during MFA submission" in caplog.text) is logged
 
     mock_auth_flow.async_submit_mfa.side_effect = None
     mock_auth_flow.async_submit_mfa.return_value = ("access", "refresh")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "mfa"
+    assert mock_engie_client.return_value.async_start_authentication.call_count == 2
+
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"code": "123456"}
     )
@@ -344,6 +390,46 @@ async def test_reauth_flow_errors(
     assert mock_config_entry.data[CONF_ACCESS_TOKEN] == "new-access-token"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_terminal_mfa_failure_returns_to_password_step(
+    hass: HomeAssistant,
+    mock_engie_client: MagicMock,
+    mock_auth_flow: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a terminal MFA failure in reauth sends the user back to the password step."""
+    mock_engie_client.return_value.subject = SUBJECT
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new-password"}
+    )
+    assert result["step_id"] == "mfa"
+
+    mock_auth_flow.async_submit_mfa.side_effect = EngieBeCommunicationError("boom")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "000000"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_auth_flow.async_submit_mfa.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new-password"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "mfa"
+    assert mock_engie_client.return_value.async_start_authentication.call_count == 2
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "123456"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+
+
 async def test_reauth_flow_unique_id_mismatch(
     hass: HomeAssistant,
     mock_engie_client: MagicMock,
@@ -459,6 +545,56 @@ async def test_reconfigure_flow_errors(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "mfa"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "123456"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+
+
+async def test_reconfigure_terminal_mfa_failure_returns_to_credentials_step(
+    hass: HomeAssistant,
+    mock_engie_client: MagicMock,
+    mock_auth_flow: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a terminal MFA failure in reconfigure sends the user back to the credentials step."""
+    mock_engie_client.return_value.subject = SUBJECT
+    await setup_entry(hass, mock_config_entry)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_EMAIL: EMAIL,
+            CONF_PASSWORD: "new-password",
+            CONF_MFA_METHOD: "sms",
+        },
+    )
+    assert result["step_id"] == "mfa"
+
+    mock_auth_flow.async_submit_mfa.side_effect = EngieBeCommunicationError("boom")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "000000"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_auth_flow.async_submit_mfa.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_EMAIL: EMAIL,
+            CONF_PASSWORD: "new-password",
+            CONF_MFA_METHOD: "sms",
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "mfa"
+    assert mock_engie_client.return_value.async_start_authentication.call_count == 2
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"code": "123456"}
