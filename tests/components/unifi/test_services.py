@@ -369,3 +369,134 @@ async def test_remove_clients_request_failed(
         )
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "remove_clients_request_failed"
+
+
+async def test_create_backup_console(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Verify a UniFi OS console gets a console backup, outside the Network proxy."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        "/api/backup/now?destination=local",
+        status=204,
+    )
+
+    config_entry_setup.runtime_data.api.connectivity.is_unifi_os = True
+    await hass.services.async_call(DOMAIN, UnifiService.CREATE_BACKUP, blocking=True)
+
+    assert aioclient_mock.call_count == 1
+    assert aioclient_mock.mock_calls[0][0] == "post"
+    assert aioclient_mock.mock_calls[0][1].path == "/api/backup/now"
+
+
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_create_backup_network_controller(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Verify a stand-alone UniFi Network controller gets a Network backup."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}/cmd/backup",
+        json={"meta": {"rc": "ok"}, "data": [{"url": "/dl/backup/file.unf"}]},
+    )
+
+    await hass.services.async_call(DOMAIN, UnifiService.CREATE_BACKUP, blocking=True)
+
+    assert aioclient_mock.call_count == 1
+
+
+async def test_create_backup_console_falls_back_to_network(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify a Network backup is created if the console backup fails."""
+    caplog.set_level("INFO")
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        "/api/backup/now?destination=local",
+        status=404,
+    )
+    aioclient_mock.post(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/proxy/network/api/s/{config_entry_setup.data[CONF_SITE_ID]}/cmd/backup",
+        json={"meta": {"rc": "ok"}, "data": []},
+    )
+
+    config_entry_setup.runtime_data.api.connectivity.is_unifi_os = True
+    await hass.services.async_call(DOMAIN, UnifiService.CREATE_BACKUP, blocking=True)
+
+    assert aioclient_mock.call_count == 2
+    assert "console backup is not available" in caplog.text
+
+
+async def test_create_backup_console_forbidden(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify a refused console backup is logged before the fallback."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        "/api/backup/now?destination=local",
+        status=403,
+    )
+    aioclient_mock.post(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/proxy/network/api/s/{config_entry_setup.data[CONF_SITE_ID]}/cmd/backup",
+        json={"meta": {"rc": "ok"}, "data": []},
+    )
+
+    config_entry_setup.runtime_data.api.connectivity.is_unifi_os = True
+    await hass.services.async_call(DOMAIN, UnifiService.CREATE_BACKUP, blocking=True)
+
+    assert aioclient_mock.call_count == 2
+    assert "Super Admin" in caplog.text
+
+
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_create_backup_request_failed(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Verify an error is raised if no backup could be created."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}/cmd/backup",
+        status=500,
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN, UnifiService.CREATE_BACKUP, blocking=True
+        )
+    assert exc_info.value.translation_key == "create_backup_request_failed"
+
+
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_create_backup_hub_unavailable(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Verify no backup is requested from an unavailable hub."""
+    aioclient_mock.clear_requests()
+
+    with patch(
+        "homeassistant.components.unifi.UnifiHub.available", new_callable=PropertyMock
+    ) as ws_mock:
+        ws_mock.return_value = False
+        await hass.services.async_call(
+            DOMAIN, UnifiService.CREATE_BACKUP, blocking=True
+        )
+    assert aioclient_mock.call_count == 0

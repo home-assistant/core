@@ -1,10 +1,12 @@
 """UniFi Network services."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Any, Self
 
 import aiounifi
+from aiounifi.models.api import ApiRequest
 from aiounifi.models.client import ClientReconnectRequest, ClientRemoveRequest
 import probatio
 
@@ -14,14 +16,46 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 
-from .const import DOMAIN
+from .const import DOMAIN, LOGGER
 
 
 class UnifiService(StrEnum):
     """Store keys for UniFi services."""
 
+    CREATE_BACKUP = "create_backup"
     RECONNECT_CLIENT = "reconnect_client"
     REMOVE_CLIENTS = "remove_clients"
+
+
+@dataclass
+class ConsoleBackupRequest(ApiRequest):
+    """Create a UniFi OS console backup in the console's local storage.
+
+    The console backup includes the UniFi OS users and settings next to the
+    applications, and is addressed on the console itself, not on the
+    UniFi Network application behind /proxy/network.
+    """
+
+    def full_path(self, site: str, is_unifi_os: bool) -> str:
+        """Create url to the console, outside of the UniFi Network proxy."""
+        return f"/api{self.path}"
+
+    @classmethod
+    def create(cls) -> Self:
+        """Create a console backup request."""
+        return cls(method="post", path="/backup/now?destination=local")
+
+
+@dataclass
+class NetworkBackupRequest(ApiRequest):
+    """Create a UniFi Network application backup."""
+
+    @classmethod
+    def create(cls) -> Self:
+        """Create a backup request of settings only, without statistics."""
+        return cls(
+            method="post", path="/cmd/backup", data={"cmd": "backup", "days": -1}
+        )
 
 
 SERVICE_RECONNECT_CLIENT_SCHEMA = probatio.All(
@@ -38,6 +72,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Set up services for UniFi integration."""
 
     services = {
+        UnifiService.CREATE_BACKUP: async_create_backup,
         UnifiService.RECONNECT_CLIENT: async_reconnect_client,
         UnifiService.REMOVE_CLIENTS: async_remove_clients,
     }
@@ -131,3 +166,49 @@ async def async_remove_clients(hass: HomeAssistant, data: Mapping[str, Any]) -> 
                     translation_domain=DOMAIN,
                     translation_key="remove_clients_request_failed",
                 ) from err
+
+
+async def async_create_backup(hass: HomeAssistant, data: Mapping[str, Any]) -> None:
+    """Create a backup on every connected UniFi console or controller.
+
+    A UniFi OS console gets a console backup, which includes its users. If that
+    is not possible, or the controller is a stand-alone UniFi Network
+    application, a UniFi Network backup is created instead.
+    """
+    for config_entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        if not (hub := config_entry.runtime_data).available:
+            continue
+
+        if hub.api.connectivity.is_unifi_os:
+            try:
+                await hub.api.request(ConsoleBackupRequest.create())
+            except aiounifi.Forbidden:
+                LOGGER.warning(
+                    "UniFi OS console backup on %s was refused (403), the user "
+                    "needs to be a Super Admin; creating a UniFi Network backup "
+                    "instead, which does not include users",
+                    config_entry.title,
+                )
+            except aiounifi.EndpointNotFound:
+                LOGGER.info(
+                    "UniFi OS console backup is not available on %s (404); "
+                    "creating a UniFi Network backup instead",
+                    config_entry.title,
+                )
+            except aiounifi.AiounifiException as err:
+                LOGGER.warning(
+                    "UniFi OS console backup on %s failed (%s); creating a "
+                    "UniFi Network backup instead",
+                    config_entry.title,
+                    err,
+                )
+            else:
+                continue
+
+        try:
+            await hub.api.request(NetworkBackupRequest.create())
+        except aiounifi.AiounifiException as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="create_backup_request_failed",
+            ) from err

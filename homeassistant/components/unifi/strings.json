@@ -259,6 +259,9 @@
     "action_request_failed": {
       "message": "Failed to send action request to UniFi Network"
     },
+    "create_backup_request_failed": {
+      "message": "Failed to create a backup on UniFi"
+    },
     "reconnect_client_device_not_found": {
       "message": "Unable to reconnect client: device not found"
     },
@@ -334,6 +337,10 @@
     }
   },
   "services": {
+    "create_backup": {
+      "description": "Creates a UniFi OS full backup if possible, falling back to a Network backup. Requires admin at each respective level.",
+      "name": "Create UniFi backup"
+    },
     "reconnect_client": {
       "description": "Tries to get wireless client to reconnect to UniFi Network.",
       "fields": {
