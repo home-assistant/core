@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 import dataclasses
-from functools import wraps
+from functools import partial, wraps
 import logging
 import random
 from typing import TYPE_CHECKING, Any, Concatenate, cast
@@ -18,17 +18,94 @@ from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon 
     get_multiprotocol_addon_manager,
     is_multiprotocol_url,
 )
-from homeassistant.config_entries import SOURCE_USER
-from homeassistant.core import HomeAssistant
+from homeassistant.components.thread import (
+    active_timestamp,
+    after,
+    async_add_dataset,
+    async_check_no_pending_dataset,
+    async_drop_unless_landed,
+    async_get_dataset_lock,
+    async_get_propagation_windows,
+    async_get_store,
+    async_get_unconfirmed_changes,
+    async_newest_elsewhere,
+    async_notify_network_changed,
+    async_read_back_later,
+    async_read_back_network,
+)
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 
-from .const import DOMAIN
+from .const import DOMAIN, WRITE_WINDOW_S
 
 if TYPE_CHECKING:
     from .types import OTBRConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+
+# The one reason ot-br-posix gives for a rejected pending dataset.
+_REJECTED_BY_LEADER = "rejected by leader"
+
+
+def parse_dataset(
+    tlvs: bytes,
+) -> dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]:
+    """Parse dataset TLVs, raising router_dataset_invalid when malformed."""
+    try:
+        return tlv_parser.parse_tlv(tlvs.hex())
+    except tlv_parser.TLVError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+        ) from err
+
+
+class _Refused(HomeAssistantError):
+    """A write refused before it was sent."""
+
+
+def _write_may_have_landed(err: HomeAssistantError) -> bool:
+    """Return whether a failed pending dataset write may have reached the router.
+
+    A refusal, a failed connect or a timeout before the write sent nothing;
+    python-otbr-api reports a timed-out write as the unknown outcome.
+    """
+    if isinstance(err, _Refused):
+        return False
+    cause = err.__cause__
+    return isinstance(
+        cause, python_otbr_api.PendingDatasetOutcomeUnknownError
+    ) or not isinstance(
+        cause,
+        (python_otbr_api.OTBRError, aiohttp.ClientConnectorError, TimeoutError),
+    )
+
+
+async def _router_holds_a_pending_dataset(data: OTBRData) -> bool:
+    """Return whether the router may be propagating a pending dataset.
+
+    Assumed when it cannot be asked, or registers datasets with the leader
+    and so holds no copy right after a write.
+    """
+    try:
+        if await data.registers_pending_dataset_with_leader():
+            return True
+        return await data.get_pending_dataset_tlvs() is not None
+    except HomeAssistantError:
+        return True
+
+
+async def async_write_in_flight(data: OTBRData, err: HomeAssistantError) -> bool:
+    """Return whether a failed pending dataset write may still propagate."""
+    if not _write_may_have_landed(err):
+        return False
+    if isinstance(err.__cause__, python_otbr_api.PendingDatasetOutcomeUnknownError):
+        # The leader did not answer: it may be propagating.
+        return True
+    # The connection dropped: ask the router.
+    return await _router_holds_a_pending_dataset(data)
 
 
 INSECURE_NETWORK_KEYS = (
@@ -48,6 +125,35 @@ class GetBorderAgentIdNotSupported(HomeAssistantError):
     """Raised from python_otbr_api.GetBorderAgentIdNotSupportedError."""
 
 
+async def _async_store_if_newer(
+    hass: HomeAssistant, data: OTBRData, changed: str
+) -> tuple[bool, bytes | None]:
+    """Store the router's active dataset if it is newer than its network's stored one.
+
+    Whichever network the router runs, one a change moved it onto included, as
+    long as the store knows it, or it is the network changed; the router's
+    repair issues are judged against it either way. Return whether there is
+    nothing left to read back: it was stored, or the router runs a network
+    the store does not know; and the dataset stored, if any.
+    """
+    if (tlvs := await data.get_active_dataset_tlvs()) is None:
+        return False, None
+    active = parse_dataset(tlvs)
+    await update_issues(hass, data, tlvs)
+    if (xpan := active.get(MeshcopTLVType.EXTPANID)) is None:
+        return False, None
+    extended_pan_id = str(xpan).lower()
+    store = await async_get_store(hass)
+    newest = store.async_newest_timestamp(extended_pan_id)
+    if newest is None and extended_pan_id != changed:
+        return True, None
+    if newest is not None and active_timestamp(active) <= newest:
+        return False, None
+    await async_add_dataset(hass, DOMAIN, tlvs.hex())
+    await store.async_save()
+    return True, tlvs
+
+
 def compose_default_network_name(pan_id: int) -> str:
     """Generate a default network name."""
     return f"ha-thread-{pan_id:04x}"
@@ -62,12 +168,31 @@ def generate_random_pan_id() -> int:
 def _handle_otbr_error[**_P, _R](
     func: Callable[Concatenate[OTBRData, _P], Coroutine[Any, Any, _R]],
 ) -> Callable[Concatenate[OTBRData, _P], Coroutine[Any, Any, _R]]:
-    """Handle OTBR errors."""
+    """Handle OTBR errors, each pending dataset verdict as its own error."""
 
     @wraps(func)
     async def _func(self: OTBRData, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return await func(self, *args, **kwargs)
+        except python_otbr_api.PendingDatasetConflictError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pending_dataset_in_place",
+            ) from exc
+        except python_otbr_api.PendingDatasetRejectedError as exc:
+            if exc.reason == _REJECTED_BY_LEADER:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="pending_dataset_rejected_by_leader",
+                ) from exc
+            # The router's own words stay in the cause, untranslated.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_refused"
+            ) from exc
+        except python_otbr_api.PendingDatasetOutcomeUnknownError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_unanswered"
+            ) from exc
         except (python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError) as exc:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="api_error"
@@ -109,6 +234,11 @@ class OTBRData:
             raise GetBorderAgentIdNotSupported from exc
 
     @_handle_otbr_error
+    async def registers_pending_dataset_with_leader(self) -> bool:
+        """Return whether the router registers pending datasets with the leader."""
+        return await self.api.registers_pending_dataset_with_leader()
+
+    @_handle_otbr_error
     async def set_enabled(self, enabled: bool) -> None:
         """Enable or disable the router."""
         return await self.api.set_enabled(enabled)
@@ -146,10 +276,202 @@ class OTBRData:
         await self.api.set_active_dataset_tlvs(dataset)
 
     @_handle_otbr_error
+    async def set_pending_dataset_tlvs(self, dataset: bytes) -> None:
+        """Set the pending operational dataset in TLVS format."""
+        await self.api.set_pending_dataset_tlvs(dataset)
+
     async def set_channel(
-        self, channel: int, delay: float = PENDING_DATASET_DELAY_TIMER / 1000
+        self,
+        hass: HomeAssistant,
+        channel: int,
+        delay: float = PENDING_DATASET_DELAY_TIMER / 1000,
     ) -> None:
-        """Set current channel."""
+        """Change the channel with a pending dataset the router builds.
+
+        Refused while the network's window is open, a change of it awaits
+        confirmation or a managed router of it holds a pending dataset, and
+        through a router behind the stored dataset. The store keeps the
+        dataset the mesh runs: what the router runs is read back once the
+        window closes, also after a write that may have landed unanswered.
+        Hold the dataset lock.
+        """
+        if not 11 <= channel <= 26:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_channel",
+                translation_placeholders={"channel": str(channel)},
+            )
+        if (active_tlvs := await self.get_active_dataset_tlvs()) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_has_no_dataset"
+            )
+        active = parse_dataset(active_tlvs)
+        if (xpan := active.get(MeshcopTLVType.EXTPANID)) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+            )
+        extended_pan_id = str(xpan).lower()
+        windows = await async_get_propagation_windows(hass)
+        if remaining := windows.pending_seconds_left(extended_pan_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="dataset_propagating",
+                translation_placeholders={"remaining": str(remaining)},
+            )
+        if windows.seconds_left(extended_pan_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="network_devices_moving"
+            )
+        # The router may have missed a change the store has not followed yet,
+        # and one built on its dataset would clash with it.
+        store = await async_get_store(hass)
+        changes = await async_get_unconfirmed_changes(hass)
+        if changes.is_unconfirmed(extended_pan_id, store):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="dataset_unconfirmed"
+            )
+        await async_check_no_pending_dataset(
+            hass, extended_pan_id, checked=(DOMAIN, self.entry_id)
+        )
+        # A router behind the stored dataset, or at its timestamp with another
+        # one, or behind another managed router of its network missed a change.
+        judged = store.async_network_tlvs(extended_pan_id)
+        if store.async_would_discard(active) or (
+            await async_newest_elsewhere(hass, extended_pan_id, (DOMAIN, self.entry_id))
+            > active_timestamp(active)
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_dataset_outdated"
+            )
+
+        # Recorded before the change is sent. The router builds the change from
+        # its own dataset, which may be ahead of the store's: confirmed once the
+        # store holds one newer than both.
+        previous = changes.get(extended_pan_id)
+        since = max(
+            store.async_newest_timestamp(extended_pan_id) or (0, 0),
+            active_timestamp(active),
+        )
+        generation = await changes.async_record(extended_pan_id, after(since), store)
+
+        async def write() -> None:
+            # Imports take no lock: the router was judged against these.
+            if store.async_network_tlvs(extended_pan_id) != judged:
+                raise _Refused(
+                    translation_domain=DOMAIN,
+                    translation_key="router_dataset_outdated",
+                )
+            # Unloaded or set up again during the saves: nothing would read
+            # the router back.
+            entry = hass.config_entries.async_get_entry(self.entry_id)
+            if (
+                entry is None
+                or entry.state is not ConfigEntryState.LOADED
+                or getattr(entry, "runtime_data", None) is not self
+            ):
+                raise _Refused(
+                    translation_domain=DOMAIN, translation_key="router_reloaded"
+                )
+            await self._async_api_set_channel(channel, delay)
+
+        try:
+            await windows.async_write(
+                (extended_pan_id,),
+                delay,
+                write,
+                write_timeout=WRITE_WINDOW_S,
+                in_flight=partial(async_write_in_flight, self),
+            )
+        except HomeAssistantError:
+            # A window kept is a write that may land yet; one handed back was
+            # refused unsent.
+            if remaining := windows.pending_seconds_left(extended_pan_id):
+                await self.async_read_back_later(
+                    hass, extended_pan_id, remaining, generation
+                )
+            else:
+                await changes.async_restore(extended_pan_id, previous, store)
+            raise
+        await self.async_read_back_later(
+            hass,
+            extended_pan_id,
+            windows.pending_seconds_left(extended_pan_id),
+            generation,
+        )
+
+    async def async_read_back_later(
+        self,
+        hass: HomeAssistant,
+        extended_pan_id: str,
+        delay: float,
+        generation: str | None,
+    ) -> None:
+        """Store the dataset the router runs after the delay, until unloaded.
+
+        A router unloaded or set up again meanwhile, or unloaded later, hands
+        the network to thread, which reads it back through every managed
+        router as after a restart.
+        A router that could not be read is tried on while the change of the
+        network awaits confirmation. One that still runs the dataset from
+        before, though read, leaves thread to read every managed router of the
+        network: the change holds the network off no longer unless one runs
+        it, one cannot be read, or a newer change replaced it (see
+        generation).
+        """
+        entry: OTBRConfigEntry | None = hass.config_entries.async_get_entry(
+            self.entry_id
+        )
+        if (
+            entry is None
+            or entry.state
+            not in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS)
+            or getattr(entry, "runtime_data", None) is not self
+        ):
+            await async_read_back_network(hass, extended_pan_id)
+            return
+
+        changes = await async_get_unconfirmed_changes(hass)
+        store = await async_get_store(hass)
+
+        async def read_back() -> bool:
+            async with async_get_dataset_lock(hass):
+                done, stored = await _async_store_if_newer(hass, self, extended_pan_id)
+            if stored is not None:
+                xpan = str(parse_dataset(stored)[MeshcopTLVType.EXTPANID]).lower()
+                await async_notify_network_changed(hass, stored, {xpan})
+            if generation is None:
+                return done
+            # A router ahead of the store may be read on its dataset from
+            # before the change: done once the change is confirmed.
+            return not changes.is_unconfirmed(extended_pan_id, store)
+
+        cancel = async_read_back_later(
+            hass,
+            read_back,
+            delay,
+            self.url,
+            unconfirmed=partial(changes.is_unconfirmed, extended_pan_id, store),
+            not_landed=None
+            if generation is None
+            else partial(async_drop_unless_landed, hass, extended_pan_id, generation),
+        )
+
+        @callback
+        def hand_over() -> None:
+            # Another router of the network may take the change: Thread reads
+            # it back through every managed router, as after a restart.
+            cancel()
+            hass.async_create_task(
+                async_read_back_network(hass, extended_pan_id),
+                "otbr read-back handed to thread",
+                eager_start=True,
+            )
+
+        entry.async_on_unload(hand_over)
+
+    @_handle_otbr_error
+    async def _async_api_set_channel(self, channel: int, delay: float) -> None:
+        """Have the router write a pending dataset moving to the channel."""
         await self.api.set_channel(channel, delay=int(delay * 1000))
 
     @_handle_otbr_error
