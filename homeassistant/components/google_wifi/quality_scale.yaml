@@ -4,8 +4,8 @@ rules:
     status: exempt
     comment: The integration does not provide actions.
   appropriate-polling: done
-  brands: todo
-  common-modules: todo
+  brands: done
+  common-modules: done
   config-flow: done
   config-flow-test-coverage: done
   dependency-transparency: done
@@ -17,7 +17,7 @@ rules:
     comment: The integration does not provide conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
-  docs-removal-instructions: todo
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: The integration does not provide triggers.
@@ -25,7 +25,7 @@ rules:
     status: exempt
     comment: The integration does not subscribe entities to events.
   entity-unique-id: done
-  has-entity-name: todo
+  has-entity-name: done
   runtime-data: done
   test-before-configure: done
   test-before-setup: done

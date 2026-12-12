@@ -8,6 +8,6 @@
   "documentation": "https://www.home-assistant.io/integrations/google_wifi",
   "integration_type": "hub",
   "iot_class": "local_polling",
-  "quality_scale": "legacy",
+  "quality_scale": "bronze",
   "requirements": ["googlewifiapi==0.1.4"]
 }
