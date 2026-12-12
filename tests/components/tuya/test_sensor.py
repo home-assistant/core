@@ -497,3 +497,86 @@ async def test_hwsb_sensors_with_quirk(
     state_energy = hass.states.get("sensor.inverflow_total_energy")
     assert state_energy is not None
     assert float(state_energy.state) == pytest.approx(12.5)
+
+
+@pytest.mark.parametrize("mock_device_code", ["znrb_ohnnnaoc5cmcwhm0"])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_heat_pump_sensors(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test the znrb heat pump sensors, including datapoint scaling.
+
+    The captured diagnostics only contain `switch` in `status`, because the
+    device had not reported yet, so representative values are seeded here.
+    """
+    mock_device.status.update(
+        {
+            "inlet_temp": 258,
+            "outlet_temp": 319,
+            "dhw_tank_temp": 356,
+            "temp_around": 29,
+            "power_input": 23,
+            "capacity_output": 93,
+            "cop": 406,
+            "flow_rate": 133,
+            "heating_consumption": 224,
+            "heating_generated": 502,
+            "cooling_consumption": 0,
+            "cooling_generated": 0,
+            "dhw_consumption": 0,
+            "dhw_generated": 0,
+        }
+    )
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    # temperatures report tenths of a degree (scale 1)
+    for entity_id, expected in (
+        ("sensor.climate_inlet_temperature", "25.8"),
+        ("sensor.climate_outlet_temperature", "31.9"),
+        ("sensor.climate_hot_water_tank_temperature", "35.6"),
+        ("sensor.climate_outside_temperature", "2.9"),
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None, entity_id
+        assert state.state == expected
+        assert state.attributes["device_class"] == "temperature"
+        assert state.attributes["unit_of_measurement"] == "°C"
+
+    # power in and thermal out, also scale 1
+    for entity_id, expected in (
+        ("sensor.climate_input_power", "2.3"),
+        ("sensor.climate_thermal_output", "9.3"),
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None, entity_id
+        assert state.state == expected
+        assert state.attributes["device_class"] == "power"
+        assert state.attributes["unit_of_measurement"] == "kW"
+
+    # COP and flow rate report hundredths (scale 2) and carry no unit
+    state = hass.states.get("sensor.climate_coefficient_of_performance")
+    assert state is not None
+    assert state.state == "4.06"
+    assert state.attributes["state_class"] == SensorStateClass.MEASUREMENT
+    assert "unit_of_measurement" not in state.attributes
+
+    state = hass.states.get("sensor.climate_water_flow_rate")
+    assert state is not None
+    assert state.state == "1.33"
+
+    # the energy counters are whole kWh (scale 0) and report "kW*h"
+    for entity_id, expected in (
+        ("sensor.climate_heating_energy_consumed", "224.0"),
+        ("sensor.climate_heating_energy_delivered", "502.0"),
+        ("sensor.climate_cooling_energy_consumed", "0.0"),
+        ("sensor.climate_hot_water_energy_consumed", "0.0"),
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None, entity_id
+        assert state.state == expected
+        assert state.attributes["device_class"] == "energy"
+        assert state.attributes["state_class"] == SensorStateClass.TOTAL_INCREASING
+        assert state.attributes["unit_of_measurement"] == "kWh"

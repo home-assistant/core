@@ -186,3 +186,27 @@ async def test_hwsb_select_with_quirk(
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id, [{"code": "mode", "value": "AI"}]
     )
+
+
+@pytest.mark.parametrize("mock_device_code", ["znrb_ohnnnaoc5cmcwhm0"])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_heat_pump_mode(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test the znrb heat pump mode select."""
+    mock_device.status["mode"] = "1_heating"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get("select.climate_mode")
+    assert state is not None
+    assert state.state == "1_heating"
+    assert state.attributes["options"] == [
+        "0_hot_water",
+        "1_heating",
+        "2_cooling",
+        "3_hot_water_heating",
+        "4_hot_water_cooling",
+    ]
