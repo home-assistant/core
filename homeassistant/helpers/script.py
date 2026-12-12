@@ -1032,8 +1032,17 @@ class _ScriptRun:
         choose_data = await self._script._async_get_choose_data(self._step)  # noqa: SLF001
 
         with trace_path("choose"):
-            for idx, (conditions, script) in enumerate(choose_data["choices"]):
+            for idx, (conditions, enabled, script) in enumerate(choose_data["choices"]):
                 with trace_path(str(idx)):
+                    if isinstance(enabled, Template):
+                        enabled = enabled.async_render(self._variables)
+                    if not enabled:
+                        self._log(
+                            "Skipped disabled choose option %s",
+                            idx,
+                            level=logging.DEBUG,
+                        )
+                        continue
                     try:
                         if self._test_conditions(conditions, "choose", "conditions"):
                             trace_set_result(choice=idx)
@@ -1754,7 +1763,7 @@ def _referenced_extract_ids(data: Any, key: str, found: set[str]) -> None:
 
 
 class _ChooseData(TypedDict):
-    choices: list[tuple[list[ConditionChecker], Script]]
+    choices: list[tuple[list[ConditionChecker], bool | Template, Script]]
     default: Script | None
 
 
@@ -1885,7 +1894,7 @@ class Script:
             for parallel_script in parallel_scripts:
                 parallel_script.update_logger(self._logger)
         for choose_data in self._choose_data.values():
-            for _, script in choose_data["choices"]:
+            for _, _, script in choose_data["choices"]:
                 script.update_logger(self._logger)
             if choose_data["default"] is not None:
                 choose_data["default"].update_logger(self._logger)
@@ -2343,7 +2352,7 @@ class Script:
         # Conditions in _choose_data and _if_data are the same objects as in
         # _condition_cache, so they're already unloaded above. Only unload scripts.
         for choose_data in self._choose_data.values():
-            for _conditions, sub_script in choose_data["choices"]:
+            for _conditions, _enabled, sub_script in choose_data["choices"]:
                 sub_script._async_unload()  # noqa: SLF001
             if choose_data["default"] is not None:
                 choose_data["default"]._async_unload()  # noqa: SLF001
@@ -2421,7 +2430,7 @@ class Script:
             sub_script.change_listener = partial(
                 self._chain_change_listener, sub_script
             )
-            choices.append((conditions, sub_script))
+            choices.append((conditions, choice.get(CONF_ENABLED, True), sub_script))
 
         default_script: Script | None
         if CONF_DEFAULT in action:

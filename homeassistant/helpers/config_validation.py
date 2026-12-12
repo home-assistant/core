@@ -2161,6 +2161,7 @@ _SCRIPT_CHOOSE_SCHEMA = probatio.Schema(
                     probatio.Remove(CONF_NOTE): str,  # Is only used in frontend
                     probatio.Required(CONF_CONDITIONS): CONDITIONS_SCHEMA,
                     probatio.Required(CONF_SEQUENCE): SCRIPT_SCHEMA,
+                    probatio.Optional(CONF_ENABLED): probatio.Any(boolean, template),
                 }
             )
         ),
