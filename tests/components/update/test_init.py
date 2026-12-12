@@ -1,6 +1,7 @@
 """The tests for the Update component."""
 
 from collections.abc import Generator, Iterable
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +13,7 @@ from pytest_homeassistant.common import (
     MockModule,
     MockPlatform,
     MockUser,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -20,6 +22,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import update as update_module
 from homeassistant.components.update import (
     DOMAIN,
     RELEASE_NOTES_MESSAGE_DO_NOT_INTERRUPT,
@@ -1697,3 +1700,69 @@ async def test_update_percentage_backwards_compatibility(
         assert (
             state.attributes == expected_attributes | extra_expected_attributes[i + 1]
         )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(update_module, id="update"),
+        pytest.param(update_module.const, id="update.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(
+            UpdateEntityStateAttribute.AUTO_UPDATE, "ATTR_", id="ATTR_AUTO_UPDATE"
+        ),
+        pytest.param(UpdateServiceArgument.BACKUP, "ATTR_", id="ATTR_BACKUP"),
+        pytest.param(
+            UpdateEntityStateAttribute.DISPLAY_PRECISION,
+            "ATTR_",
+            id="ATTR_DISPLAY_PRECISION",
+        ),
+        pytest.param(
+            UpdateEntityStateAttribute.INSTALLED_VERSION,
+            "ATTR_",
+            id="ATTR_INSTALLED_VERSION",
+        ),
+        pytest.param(
+            UpdateEntityStateAttribute.IN_PROGRESS, "ATTR_", id="ATTR_IN_PROGRESS"
+        ),
+        pytest.param(
+            UpdateEntityStateAttribute.LATEST_VERSION, "ATTR_", id="ATTR_LATEST_VERSION"
+        ),
+        pytest.param(
+            UpdateEntityStateAttribute.RELEASE_SUMMARY,
+            "ATTR_",
+            id="ATTR_RELEASE_SUMMARY",
+        ),
+        pytest.param(
+            UpdateEntityStateAttribute.RELEASE_URL, "ATTR_", id="ATTR_RELEASE_URL"
+        ),
+        pytest.param(
+            UpdateEntityStateAttribute.SKIPPED_VERSION,
+            "ATTR_",
+            id="ATTR_SKIPPED_VERSION",
+        ),
+        pytest.param(UpdateEntityStateAttribute.TITLE, "ATTR_", id="ATTR_TITLE"),
+        pytest.param(
+            UpdateEntityStateAttribute.UPDATE_PERCENTAGE,
+            "ATTR_",
+            id="ATTR_UPDATE_PERCENTAGE",
+        ),
+        pytest.param(UpdateServiceArgument.VERSION, "ATTR_", id="ATTR_VERSION"),
+        pytest.param(UpdateService.INSTALL, "SERVICE_", id="SERVICE_INSTALL"),
+        pytest.param(UpdateService.SKIP, "SERVICE_", id="SERVICE_SKIP"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: UpdateEntityStateAttribute | UpdateService | UpdateServiceArgument,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )

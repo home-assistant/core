@@ -1,10 +1,34 @@
-"""API for yolink bound to Home Assistant OAuth."""
+"""API helpers for the YoLink integration."""
+
+from dataclasses import dataclass
 
 from aiohttp import ClientSession
 from yolink.auth_mgr import YoLinkAuthMgr
+from yolink.cloud_client import YoLinkCloudClinet
+from yolink.exception import YoLinkClientError
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_entry_oauth2_flow
+
+
+@dataclass(frozen=True)
+class YoLinkHomeInfo:
+    """Identity of a YoLink home."""
+
+    id: str
+    name: str | None
+
+
+async def async_get_home_info(auth_mgr: YoLinkAuthMgr) -> YoLinkHomeInfo:
+    """Look up a home without loading devices or connecting to MQTT."""
+    response = await YoLinkCloudClinet(auth_mgr).async_get_home_info()
+    if not isinstance(response.data, dict):
+        raise YoLinkClientError("invalid_response", "Invalid home information")
+    home_id = response.data.get("id")
+    if not isinstance(home_id, str) or not home_id:
+        raise YoLinkClientError("invalid_response", "Invalid home ID")
+    name = response.data.get("name")
+    return YoLinkHomeInfo(home_id, name if isinstance(name, str) else None)
 
 
 class ConfigEntryAuth(YoLinkAuthMgr):

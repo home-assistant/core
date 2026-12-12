@@ -85,8 +85,8 @@ def make_state(
 
 
 @pytest.fixture
-def mock_touchline_controller() -> Generator[MagicMock]:
-    """Mock TouchlineController across all integration modules."""
+def mock_touchline_controller_class() -> Generator[MagicMock]:
+    """Mock the TouchlineController class across all integration modules."""
     with (
         patch(
             "homeassistant.components.touchline.coordinator.TouchlineController",
@@ -97,13 +97,19 @@ def mock_touchline_controller() -> Generator[MagicMock]:
             new=mock_class,
         ),
     ):
-        instance = mock_class.return_value
-        instance.url = TEST_HOST
-        instance.fetch_async.return_value = make_state(ROOM_STATUS)
-        instance.set_room_target_temperature_async.return_value = True
-        instance.set_room_operation_mode_async.return_value = True
-        instance.set_room_week_program_async.return_value = True
-        yield instance
+        yield mock_class
+
+
+@pytest.fixture
+def mock_touchline_controller(mock_touchline_controller_class: MagicMock) -> MagicMock:
+    """Mock the TouchlineController instance."""
+    instance = mock_touchline_controller_class.return_value
+    instance.url = TEST_HOST
+    instance.fetch_async.return_value = make_state(ROOM_STATUS)
+    instance.set_room_target_temperature_async.return_value = True
+    instance.set_room_operation_mode_async.return_value = True
+    instance.set_room_week_program_async.return_value = True
+    return instance
 
 
 @pytest.fixture

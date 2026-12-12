@@ -1,7 +1,5 @@
 """Test the Threema Gateway image platform."""
 
-from __future__ import annotations
-
 from http import HTTPStatus
 from unittest.mock import AsyncMock, patch
 

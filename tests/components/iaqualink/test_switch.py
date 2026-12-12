@@ -1,7 +1,5 @@
 """Switch platform tests for iAquaLink."""
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock
 
 import httpx2

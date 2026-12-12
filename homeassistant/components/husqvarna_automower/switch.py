@@ -133,7 +133,6 @@ class StayOutZoneSwitchEntity(AutomowerControlEntity, SwitchEntity):
     ) -> None:
         """Set up Automower switch."""
         super().__init__(mower_id, coordinator)
-        self.coordinator = coordinator
         self.stay_out_zone_uid = stay_out_zone_uid
         self._attr_unique_id = (
             f"{self.mower_id}_{stay_out_zone_uid}_{self._attr_translation_key}"

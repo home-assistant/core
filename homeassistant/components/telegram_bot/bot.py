@@ -11,6 +11,7 @@ import ssl
 import sys
 from types import MappingProxyType
 from typing import Any, cast
+from urllib.parse import unquote
 
 import httpx2
 from telegram import (
@@ -559,9 +560,10 @@ class TelegramNotificationService:
         ] = []
         input_media: list[dict[str, Any]] = kwargs[TelegramBotServiceArgument.MEDIA]
         for entry in input_media:
+            url = entry.get(TelegramBotServiceArgument.URL)
             file_content = await load_data(
                 self.hass,
-                url=entry.get(TelegramBotServiceArgument.URL),
+                url=url,
                 filepath=entry.get(TelegramBotServiceArgument.FILE),
                 username=entry.get(TelegramBotServiceArgument.USERNAME, ""),
                 password=entry.get(TelegramBotServiceArgument.PASSWORD, ""),
@@ -570,8 +572,9 @@ class TelegramNotificationService:
             )
             _LOGGER.debug(
                 "downloaded: %s",
-                entry.get(TelegramBotServiceArgument.URL)
-                or entry.get(TelegramBotServiceArgument.FILE),
+                _url_origin(url)
+                if url is not None
+                else entry.get(TelegramBotServiceArgument.FILE),
             )
 
             # The parse mode of the media group itself only applies to a caption
@@ -1184,6 +1187,28 @@ def _url_origin(url: str) -> str:
         return "URL"
 
 
+def _url_file_name(url: str) -> str | None:
+    """Return the last path segment of a URL as a file name.
+
+    The segment is percent-decoded, without query, fragment, path parameters
+    and non-printable characters. Dot segments give no file name.
+    """
+    try:
+        # Not normalized, so an encoded ";" in the name stays encoded
+        raw_name = URL(url, encoded=True).raw_name
+    except ValueError:
+        return None
+    # Invalid UTF-8 becomes lone surrogates, which are dropped as non-printable
+    name = unquote(raw_name.partition(";")[0], errors="surrogateescape")
+    # A decoded "%2F" can add a "/" to the segment
+    name = name.rpartition("/")[2]
+    name = "".join(char for char in name if char.isprintable())
+    # Dot segments are not normalized away with encoded=True
+    if name in ("", ".", ".."):
+        return None
+    return name
+
+
 def _is_cert_verification_error(
     err: BaseException, caller_exc: BaseException | None
 ) -> bool:
@@ -1209,6 +1234,7 @@ async def _load_url_data(
     num_retries: int,
 ) -> io.BytesIO:
     """Load data from a URL into a ByteIO/File container."""
+    origin = _url_origin(url)
     retry_num = 0
     async with get_async_client(hass, verify_ssl) as client:
         while retry_num < num_retries:
@@ -1221,7 +1247,7 @@ async def _load_url_data(
                     translation_domain=DOMAIN,
                     translation_key="failed_to_load_url",
                     translation_placeholders={
-                        "url": _url_origin(url),
+                        "url": origin,
                         "error": str(err),
                     },
                 ) from err
@@ -1231,16 +1257,17 @@ async def _load_url_data(
                     "Status code %s (retry #%s) loading %s",
                     response.status_code,
                     retry_num + 1,
-                    url,
+                    origin,
                 )
             else:
                 data = io.BytesIO(response.content)
                 if data.read():
                     data.seek(0)
-                    data.name = url
-                    _LOGGER.debug("file downloaded: %s", url)
+                    if file_name := _url_file_name(url):
+                        data.name = file_name
+                    _LOGGER.debug("file downloaded: %s", origin)
                     return data
-                _LOGGER.warning("Empty data (retry #%s) in %s)", retry_num + 1, url)
+                _LOGGER.warning("Empty data (retry #%s) in %s", retry_num + 1, origin)
             retry_num += 1
             if retry_num < num_retries:
                 # Add a sleep to allow other async operations to proceed
@@ -1251,13 +1278,13 @@ async def _load_url_data(
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="failed_to_load_url_empty",
-                translation_placeholders={"url": _url_origin(url)},
+                translation_placeholders={"url": origin},
             )
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="failed_to_load_url_status",
             translation_placeholders={
-                "url": _url_origin(url),
+                "url": origin,
                 "status_code": str(response.status_code),
             },
         )

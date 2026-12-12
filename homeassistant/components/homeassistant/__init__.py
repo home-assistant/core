@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from functools import partial
 import logging
 import struct
 from typing import Any
@@ -9,6 +10,11 @@ from typing import Any
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, RESTART_EXIT_CODE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.issue_registry import IssueSeverity
 from homeassistant.helpers.signal import KEY_HA_STOP
 from homeassistant.helpers.start import async_at_started
@@ -22,25 +28,38 @@ from homeassistant.helpers.typing import ConfigType
 # does not do blocking I/O in the event loop.
 from . import scene as scene_pre_import  # noqa: F401
 from .const import (
+    _DEPRECATED_SERVICE_HOMEASSISTANT_RESTART as _DEPRECATED_SERVICE_HOMEASSISTANT_RESTART,
+    _DEPRECATED_SERVICE_HOMEASSISTANT_STOP as _DEPRECATED_SERVICE_HOMEASSISTANT_STOP,
     DATA_EXPOSED_ENTITIES,
     DATA_STOP_HANDLER,
     DOMAIN,
-    SERVICE_HOMEASSISTANT_RESTART,
-    SERVICE_HOMEASSISTANT_STOP,
     HomeAssistantService,
     HomeAssistantServiceArgument,
 )
 from .exposed_entities import ExposedEntities, async_should_expose
 from .services import async_setup_services
 
-# To be deprecated at a later stage, replaced by HomeAssistantService
-SERVICE_RELOAD_CORE_CONFIG = HomeAssistantService.RELOAD_CORE_CONFIG.value
-SERVICE_RELOAD_CONFIG_ENTRY = HomeAssistantService.RELOAD_CONFIG_ENTRY.value
-SERVICE_RELOAD_CUSTOM_TEMPLATES = HomeAssistantService.RELOAD_CUSTOM_TEMPLATES.value
-SERVICE_CHECK_CONFIG = HomeAssistantService.CHECK_CONFIG.value
-SERVICE_UPDATE_ENTITY = HomeAssistantService.UPDATE_ENTITY.value
-SERVICE_SET_LOCATION = HomeAssistantService.SET_LOCATION.value
-SERVICE_RELOAD_ALL = HomeAssistantService.RELOAD_ALL.value
+_DEPRECATED_SERVICE_CHECK_CONFIG = DeprecatedConstantEnum(
+    HomeAssistantService.CHECK_CONFIG, "2028.2.0"
+)
+_DEPRECATED_SERVICE_RELOAD_ALL = DeprecatedConstantEnum(
+    HomeAssistantService.RELOAD_ALL, "2028.2.0"
+)
+_DEPRECATED_SERVICE_RELOAD_CONFIG_ENTRY = DeprecatedConstantEnum(
+    HomeAssistantService.RELOAD_CONFIG_ENTRY, "2028.2.0"
+)
+_DEPRECATED_SERVICE_RELOAD_CORE_CONFIG = DeprecatedConstantEnum(
+    HomeAssistantService.RELOAD_CORE_CONFIG, "2028.2.0"
+)
+_DEPRECATED_SERVICE_RELOAD_CUSTOM_TEMPLATES = DeprecatedConstantEnum(
+    HomeAssistantService.RELOAD_CUSTOM_TEMPLATES, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_LOCATION = DeprecatedConstantEnum(
+    HomeAssistantService.SET_LOCATION, "2028.2.0"
+)
+_DEPRECATED_SERVICE_UPDATE_ENTITY = DeprecatedConstantEnum(
+    HomeAssistantService.UPDATE_ENTITY, "2028.2.0"
+)
 
 DEPRECATION_URL = (
     "https://www.home-assistant.io/blog/2025/05/22/"
@@ -55,12 +74,15 @@ LEGACY_ALMOND_STORAGE_VERSION = 1
 
 __all__ = [
     "DOMAIN",
+    "SERVICE_CHECK_CONFIG",
     "SERVICE_HOMEASSISTANT_RESTART",
     "SERVICE_HOMEASSISTANT_STOP",
     "SERVICE_RELOAD_ALL",
     "SERVICE_RELOAD_CONFIG_ENTRY",
     "SERVICE_RELOAD_CORE_CONFIG",
     "SERVICE_RELOAD_CUSTOM_TEMPLATES",
+    "SERVICE_SET_LOCATION",
+    "SERVICE_UPDATE_ENTITY",
     "HomeAssistantService",
     "HomeAssistantServiceArgument",
     "async_set_stop_handler",
@@ -179,3 +201,9 @@ def async_set_stop_handler(
     If stop handler is omitted it will restore the default stop handler.
     """
     hass.data[DATA_STOP_HANDLER] = _async_stop if stop_handler is None else stop_handler
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

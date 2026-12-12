@@ -352,6 +352,12 @@ def build_item_response(
         children=children,
         can_play=playable,
         can_expand=can_expand(payload["search_type"]),
+        # A search sent from a top-level category such as A:ALBUM carries this
+        # page's media type, which async_search_media maps to that category.
+        # Folders (S:) are left out: Sonos treats a share search term as a path.
+        can_search=(
+            payload["idstring"].startswith("A:") and "/" not in payload["idstring"]
+        ),
     )
 
 

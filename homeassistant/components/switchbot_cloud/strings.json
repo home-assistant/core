@@ -45,6 +45,18 @@
         }
       }
     },
+    "cover": {
+      "curtain": {
+        "state_attributes": {
+          "speed": {
+            "state": {
+              "normal": "Normal",
+              "silent": "Silent"
+            }
+          }
+        }
+      }
+    },
     "fan": {
       "air_purifier": {
         "state_attributes": {
@@ -142,6 +154,37 @@
           "unlocked": "[%key:common::state::unlocked%]",
           "unlocking": "Unlocking"
         }
+      },
+      "vacuum_robot_status": {
+        "name": "Robot status",
+        "state": {
+          "charge_done": "Fully charged",
+          "charging": "Charging",
+          "cleaning": "Cleaning",
+          "dormant": "Dormant",
+          "going_to_charge_base": "Returning to the dock",
+          "in_dust_collecting": "Emptying dustbin",
+          "in_remote_control": "Remote control",
+          "in_trouble": "Error",
+          "paused": "Paused",
+          "standby": "Standby"
+        }
+      },
+      "vacuum_task": {
+        "name": "Task",
+        "state": {
+          "back_to_charge": "Returning to the dock",
+          "clean_all": "Cleaning all areas",
+          "clean_area": "Cleaning an area",
+          "clean_room": "Cleaning a room",
+          "clean_with_explorer": "Exploring and cleaning",
+          "collect_dust": "Emptying dustbin",
+          "deep_washing": "Deep washing",
+          "drying": "Drying",
+          "explore": "Exploring",
+          "remote_control": "Remote control",
+          "standby": "Standby"
+        }
       }
     }
   },
@@ -160,6 +203,9 @@
     },
     "invalid_effect": {
       "message": "Light effect {effect} is not supported."
+    },
+    "invalid_fan_speed": {
+      "message": "Fan speed {fan_speed} is not supported."
     },
     "no_valid_mac_address": {
       "message": "No valid MAC address obtained."

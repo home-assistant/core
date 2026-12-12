@@ -1,6 +1,7 @@
 """Test the certifi-backed default SSL context for httpx2."""
 
 from collections.abc import Callable
+from importlib import import_module
 from pathlib import Path
 import ssl
 from typing import Any
@@ -18,6 +19,23 @@ from homeassistant.util.httpx2_ssl import CertifiSSLContext
 def test_truststore_ssl_context_replaced() -> None:
     """Test truststore.SSLContext is replaced when importing Home Assistant."""
     assert truststore.SSLContext is CertifiSSLContext
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "httpcore2._ssl",
+        "httpcore2._async.connection",
+        "httpcore2._async.http_proxy",
+        "httpcore2._async.socks_proxy",
+        "httpcore2._sync.connection",
+        "httpcore2._sync.http_proxy",
+        "httpcore2._sync.socks_proxy",
+    ],
+)
+def test_httpcore2_modules_use_default_ssl_context(module: str) -> None:
+    """Test httpcore2 modules use the replaced default SSL context."""
+    assert import_module(module).default_ssl_context is httpcore2.default_ssl_context
 
 
 DEFAULT_SSL_CONTEXT_FACTORIES = [

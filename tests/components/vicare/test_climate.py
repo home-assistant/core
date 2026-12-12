@@ -236,3 +236,103 @@ async def test_set_hvac_mode_off_uses_standby(
         "setMode",
         {"mode": "standby"},
     )
+
+
+@pytest.mark.parametrize(
+    ("stepping", "expected_step"),
+    [
+        (0.5, 0.5),
+        (1, 1),
+        (None, 1),
+    ],
+)
+async def test_target_temperature_step_from_active_program(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    stepping: float | None,
+    expected_step: float,
+) -> None:
+    """target_temp_step follows the active program's API stepping constraint."""
+    fixtures: list[Fixture] = [Fixture({"type:boiler"}, "vicare/Vitodens300W.json")]
+    mock_vicare = MockPyViCare(fixtures)
+    features = mock_vicare.services["gateway0"]._features["deviceId0"]
+    active = next(
+        feature
+        for feature in features
+        if feature["feature"] == "heating.circuits.0.operating.programs.active"
+    )
+    active["properties"]["value"]["value"] = "normal"
+    program = next(
+        feature
+        for feature in features
+        if feature["feature"] == "heating.circuits.0.operating.programs.normal"
+    )
+    constraints = program["commands"]["setTemperature"]["params"]["targetTemperature"][
+        "constraints"
+    ]
+    if stepping is None:
+        constraints.pop("stepping", None)
+    else:
+        constraints["stepping"] = stepping
+
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=mock_vicare),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+    await entity_component.async_update_entity(hass, "climate.model0_heating")
+
+    state = hass.states.get("climate.model0_heating")
+    assert state is not None
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP]
+        == expected_step
+    )
+
+
+async def test_target_temperature_step_resets_when_unavailable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """target_temp_step resets to 1 when switching to a program without stepping."""
+    fixtures: list[Fixture] = [Fixture({"type:boiler"}, "vicare/Vitodens300W.json")]
+    mock_vicare = MockPyViCare(fixtures)
+    features = mock_vicare.services["gateway0"]._features["deviceId0"]
+    active = next(
+        feature
+        for feature in features
+        if feature["feature"] == "heating.circuits.0.operating.programs.active"
+    )
+    active["properties"]["value"]["value"] = "normal"
+    program = next(
+        feature
+        for feature in features
+        if feature["feature"] == "heating.circuits.0.operating.programs.normal"
+    )
+    program["commands"]["setTemperature"]["params"]["targetTemperature"]["constraints"][
+        "stepping"
+    ] = 0.5
+
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=mock_vicare),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+    await entity_component.async_update_entity(hass, "climate.model0_heating")
+
+    state = hass.states.get("climate.model0_heating")
+    assert state is not None
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 0.5
+
+    active["properties"]["value"]["value"] = "standby"
+    await entity_component.async_update_entity(hass, "climate.model0_heating")
+
+    state = hass.states.get("climate.model0_heating")
+    assert state is not None
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1

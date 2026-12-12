@@ -13,7 +13,7 @@ ATTR_HAZARDS = "hazards"
 
 # Icon alias "mdi:mountain" not working.
 DEFAULT_ICON = "mdi:image-filter-hdr"
-DEFAULT_RADIUS = 50.0
+DEFAULT_RADIUS = 50000
 DEFAULT_SCAN_INTERVAL = timedelta(minutes=5)
 
 PLATFORMS = [Platform.SENSOR]

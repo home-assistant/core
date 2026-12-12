@@ -1,8 +1,15 @@
 """Provides the constants needed for the component."""
 
 from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -23,14 +30,6 @@ class TextEntityCapabilityAttribute(StrEnum):
     PATTERN = "pattern"
 
 
-ATTR_MAX = "max"
-ATTR_MIN = "min"
-ATTR_PATTERN = "pattern"
-ATTR_VALUE = "value"
-
-SERVICE_SET_VALUE = "set_value"
-
-
 class TextMode(StrEnum):
     """Modes for text entities."""
 
@@ -48,3 +47,24 @@ class TextServiceArgument(StrEnum):
     """Store keys for text service arguments."""
 
     VALUE = "value"
+
+
+_DEPRECATED_ATTR_MAX = DeprecatedConstantEnum(
+    TextEntityCapabilityAttribute.MAX, "2028.2.0"
+)
+_DEPRECATED_ATTR_MIN = DeprecatedConstantEnum(
+    TextEntityCapabilityAttribute.MIN, "2028.2.0"
+)
+_DEPRECATED_ATTR_PATTERN = DeprecatedConstantEnum(
+    TextEntityCapabilityAttribute.PATTERN, "2028.2.0"
+)
+_DEPRECATED_ATTR_VALUE = DeprecatedConstantEnum(TextServiceArgument.VALUE, "2028.2.0")
+_DEPRECATED_SERVICE_SET_VALUE = DeprecatedConstantEnum(
+    TextService.SET_VALUE, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

@@ -115,7 +115,9 @@ class AmazonSwitchEntityDescription(SwitchEntityDescription):
     method: Callable[
         [AmazonDevicesCoordinator, AmazonDevice, str, bool], Awaitable[None]
     ]
-    update_state_fn: Callable[[AmazonDevicesCoordinator, str, str, bool], None]
+    update_state_fn: (
+        Callable[[AmazonDevicesCoordinator, str, str, bool], None] | None
+    ) = None
 
 
 DND_SWITCH: Final = AmazonSwitchEntityDescription(
@@ -129,9 +131,6 @@ DND_SWITCH: Final = AmazonSwitchEntityDescription(
     ),
     method=lambda coordinator, device, _, state: coordinator.api.set_do_not_disturb(
         device, state
-    ),
-    update_state_fn=lambda coordinator, serial_num, _, state: coordinator.set_dnd_state(
-        serial_num, state
     ),
 )
 COMMUNICATION_SWITCHES: Final = (
@@ -263,12 +262,13 @@ class AmazonSwitchEntity(AmazonEntity, SwitchEntity):
             await self.entity_description.method(
                 self.coordinator, self.device, self.entity_description.key, state
             )
-        self.entity_description.update_state_fn(
-            self.coordinator,
-            self.device.serial_number,
-            self.entity_description.key,
-            state,
-        )
+        if (update_state_fn := self.entity_description.update_state_fn) is not None:
+            update_state_fn(
+                self.coordinator,
+                self.device.serial_number,
+                self.entity_description.key,
+                state,
+            )
         self.async_write_ha_state()
 
     @override

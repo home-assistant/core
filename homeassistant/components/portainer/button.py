@@ -41,7 +41,7 @@ from .entity import (
     PortainerEndpointEntity,
     PortainerStackEntity,
 )
-from .util import async_add_entities_by_subentry
+from .util import async_add_entities_by_subentry, is_portainer_container
 
 PARALLEL_UPDATES = 1
 # Library streams have no total timeout
@@ -97,6 +97,7 @@ class PortainerContainerButtonDescription(ButtonEntityDescription):
         Coroutine[Any, Any, DockerContainer | None],
     ]
     available_fn: Callable[[PortainerContainerData], bool]
+    supported_fn: Callable[[PortainerContainerData], bool] = lambda _: True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -203,6 +204,7 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
             container.container.state
             not in (DockerContainerState.REMOVING, DockerContainerState.DEAD)
         ),
+        supported_fn=lambda container: not is_portainer_container(container),
     ),
     PortainerContainerButtonDescription(
         key="pull_image",
@@ -292,6 +294,7 @@ async def async_setup_entry(
                 )
                 for (endpoint, container) in containers
                 for entity_description in CONTAINER_BUTTONS
+                if entity_description.supported_fn(container)
             ),
         )
 

@@ -142,6 +142,8 @@
         }),
         'portfw': False,
         'provmode': dict({
+          'status': None,
+          'timeout': None,
         }),
         'services': dict({
           'airview': 2,

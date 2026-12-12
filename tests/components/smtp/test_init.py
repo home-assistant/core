@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 from aiosmtplib import SMTPAuthenticationError, SMTPException
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN
 from homeassistant.components.smtp.const import (
@@ -207,6 +208,7 @@ async def test_import_errors(
     mock_setup_entry: AsyncMock,
     issue_registry: ir.IssueRegistry,
     aiosmtplib: AsyncMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test yaml triggers import flow, aborts with errors, and creates error issue."""
     aiosmtplib.__aenter__.side_effect = ValueError
@@ -242,10 +244,12 @@ async def test_import_errors(
         domain=HOMEASSISTANT_DOMAIN,
         issue_id=f"deprecated_yaml_{DOMAIN}",
     )
-    assert issue_registry.async_get_issue(
+    issue = issue_registry.async_get_issue(
         domain=DOMAIN,
         issue_id=(
             "deprecated_yaml_import_issue_error_notifier_name"
             "_email@example.com_mail.example.com"
         ),
     )
+    assert issue
+    assert issue.translation_placeholders == snapshot

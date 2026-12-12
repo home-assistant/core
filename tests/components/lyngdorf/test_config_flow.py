@@ -1,7 +1,5 @@
 """Configuration flow tests for the Lyngdorf integration."""
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock
 
 from lyngdorf import LyngdorfModel

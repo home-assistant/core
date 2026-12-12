@@ -24,8 +24,8 @@ from homeassistant.components.icloud.coordinator import (
 )
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
@@ -258,7 +258,7 @@ async def test_subtasks_follow_their_parent(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
@@ -277,7 +277,7 @@ async def test_create_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             TodoServiceArgument.ITEM: "Eggs",
@@ -310,7 +310,7 @@ async def test_update_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             TodoServiceArgument.ITEM: "Milk",
@@ -338,7 +338,7 @@ async def test_delete_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
         blocking=True,
     )
@@ -367,7 +367,7 @@ async def test_partial_delete_still_refreshes(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {
                 TargetKey.ENTITY_ID: ENTITY_ID,
                 TodoServiceArgument.ITEM: ["Milk", "Eggs"],
@@ -393,7 +393,7 @@ async def test_api_error_raises(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
             blocking=True,
         )
@@ -435,7 +435,7 @@ async def test_create_item_with_date_due(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             TodoServiceArgument.ITEM: "Eggs",
@@ -465,7 +465,7 @@ async def test_update_item_with_datetime_due(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             TodoServiceArgument.ITEM: "Milk",
@@ -540,7 +540,7 @@ async def test_item_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Eggs", **due_data},
         blocking=True,
     )
@@ -556,7 +556,7 @@ async def test_item_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk", **due_data},
         blocking=True,
     )
@@ -623,7 +623,7 @@ async def test_update_item_with_unchanged_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             TodoServiceArgument.ITEM: "Milk",
@@ -658,7 +658,7 @@ async def test_nested_subtasks_follow_their_parent(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
@@ -689,7 +689,7 @@ async def test_orphaned_subtask_is_kept(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
@@ -719,7 +719,7 @@ async def test_orphan_parent_returned_after_its_child(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
@@ -747,7 +747,7 @@ async def test_update_refused_when_title_undecrypted(
     with pytest.raises(HomeAssistantError, match="could not be decrypted"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
                 TargetKey.ENTITY_ID: ENTITY_ID,
                 TodoServiceArgument.ITEM: "Milk",
@@ -772,7 +772,7 @@ async def test_missing_reminder_raises_service_error(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
             blocking=True,
         )
@@ -800,7 +800,7 @@ async def test_undecryptable_reminders_are_left_out(
 
     items = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
@@ -957,7 +957,7 @@ async def test_zone_not_found_keeps_existing_entities(
 
     items = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,

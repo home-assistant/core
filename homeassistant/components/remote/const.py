@@ -1,8 +1,15 @@
 """Constants for the remote component."""
 
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -13,20 +20,6 @@ if TYPE_CHECKING:
 DOMAIN: Final = "remote"
 DATA_COMPONENT: HassKey[EntityComponent[RemoteEntity]] = HassKey(DOMAIN)
 
-ATTR_ACTIVITY = "activity"
-ATTR_ACTIVITY_LIST = "activity_list"
-ATTR_CURRENT_ACTIVITY = "current_activity"
-ATTR_COMMAND_TYPE = "command_type"
-ATTR_DEVICE = "device"
-ATTR_NUM_REPEATS = "num_repeats"
-ATTR_DELAY_SECS = "delay_secs"
-ATTR_HOLD_SECS = "hold_secs"
-ATTR_ALTERNATIVE = "alternative"
-ATTR_TIMEOUT = "timeout"
-
-SERVICE_SEND_COMMAND = "send_command"
-SERVICE_LEARN_COMMAND = "learn_command"
-SERVICE_DELETE_COMMAND = "delete_command"
 SERVICE_SYNC = "sync"
 
 DEFAULT_NUM_REPEATS = 1
@@ -72,3 +65,50 @@ class RemoteServiceArgument(StrEnum):
     HOLD_SECS = "hold_secs"
     NUM_REPEATS = "num_repeats"
     TIMEOUT = "timeout"
+
+
+_DEPRECATED_ATTR_ACTIVITY = DeprecatedConstantEnum(
+    RemoteServiceArgument.ACTIVITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_ACTIVITY_LIST = DeprecatedConstantEnum(
+    RemoteEntityStateAttribute.ACTIVITY_LIST, "2028.2.0"
+)
+_DEPRECATED_ATTR_ALTERNATIVE = DeprecatedConstantEnum(
+    RemoteServiceArgument.ALTERNATIVE, "2028.2.0"
+)
+_DEPRECATED_ATTR_COMMAND_TYPE = DeprecatedConstantEnum(
+    RemoteServiceArgument.COMMAND_TYPE, "2028.2.0"
+)
+_DEPRECATED_ATTR_CURRENT_ACTIVITY = DeprecatedConstantEnum(
+    RemoteEntityStateAttribute.CURRENT_ACTIVITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_DELAY_SECS = DeprecatedConstantEnum(
+    RemoteServiceArgument.DELAY_SECS, "2028.2.0"
+)
+_DEPRECATED_ATTR_DEVICE = DeprecatedConstantEnum(
+    RemoteServiceArgument.DEVICE, "2028.2.0"
+)
+_DEPRECATED_ATTR_HOLD_SECS = DeprecatedConstantEnum(
+    RemoteServiceArgument.HOLD_SECS, "2028.2.0"
+)
+_DEPRECATED_ATTR_NUM_REPEATS = DeprecatedConstantEnum(
+    RemoteServiceArgument.NUM_REPEATS, "2028.2.0"
+)
+_DEPRECATED_ATTR_TIMEOUT = DeprecatedConstantEnum(
+    RemoteServiceArgument.TIMEOUT, "2028.2.0"
+)
+_DEPRECATED_SERVICE_DELETE_COMMAND = DeprecatedConstantEnum(
+    RemoteService.DELETE_COMMAND, "2028.2.0"
+)
+_DEPRECATED_SERVICE_LEARN_COMMAND = DeprecatedConstantEnum(
+    RemoteService.LEARN_COMMAND, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SEND_COMMAND = DeprecatedConstantEnum(
+    RemoteService.SEND_COMMAND, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

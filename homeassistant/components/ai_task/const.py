@@ -1,16 +1,9 @@
 """Constants for the AI Task integration."""
 
 from enum import IntFlag, StrEnum
-from functools import partial
 import logging
 from typing import TYPE_CHECKING, Final
 
-from homeassistant.helpers.deprecation import (
-    DeprecatedConstantEnum,
-    all_with_deprecated_constants,
-    check_if_deprecated_constant,
-    dir_with_deprecated_constants,
-)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -72,39 +65,3 @@ class AITaskServiceArgument(StrEnum):
     STATE = "state"
     STRUCTURE = "structure"
     TASK_NAME = "task_name"
-
-
-_DEPRECATED_SERVICE_CLEAR_IMAGES = DeprecatedConstantEnum(
-    AITaskService.CLEAR_IMAGES, "2028.2.0"
-)
-_DEPRECATED_SERVICE_EVALUATE = DeprecatedConstantEnum(
-    AITaskService.EVALUATE, "2028.2.0"
-)
-_DEPRECATED_SERVICE_GENERATE_DATA = DeprecatedConstantEnum(
-    AITaskService.GENERATE_DATA, "2028.2.0"
-)
-_DEPRECATED_SERVICE_GENERATE_IMAGE = DeprecatedConstantEnum(
-    AITaskService.GENERATE_IMAGE, "2028.2.0"
-)
-_DEPRECATED_ATTR_ATTACHMENTS = DeprecatedConstantEnum(
-    AITaskServiceArgument.ATTACHMENTS, "2028.2.0"
-)
-_DEPRECATED_ATTR_DAYS = DeprecatedConstantEnum(AITaskServiceArgument.DAYS, "2028.2.0")
-_DEPRECATED_ATTR_INSTRUCTIONS = DeprecatedConstantEnum(
-    AITaskServiceArgument.INSTRUCTIONS, "2028.2.0"
-)
-_DEPRECATED_ATTR_QUESTIONS = DeprecatedConstantEnum(
-    AITaskServiceArgument.QUESTIONS, "2028.2.0"
-)
-_DEPRECATED_ATTR_STRUCTURE = DeprecatedConstantEnum(
-    AITaskServiceArgument.STRUCTURE, "2028.2.0"
-)
-_DEPRECATED_ATTR_TASK_NAME = DeprecatedConstantEnum(
-    AITaskServiceArgument.TASK_NAME, "2028.2.0"
-)
-
-__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
-__dir__ = partial(
-    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
-)
-__all__ = all_with_deprecated_constants(globals())

@@ -10,6 +10,9 @@
     {
       "hostname": "roth-*",
       "macaddress": "5CC213*"
+    },
+    {
+      "registered_devices": true
     }
   ],
   "documentation": "https://www.home-assistant.io/integrations/touchline",

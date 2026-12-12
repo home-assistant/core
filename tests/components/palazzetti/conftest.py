@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from pypalazzetti.fan import FanType
 from pypalazzetti.temperature import TemperatureDefinition, TemperatureDescriptionKey
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -59,8 +60,6 @@ def mock_palazzetti_client() -> Generator[AsyncMock]:
                 "telemetry": {},
             },
         }
-        mock_client.fan_speed_min = 1
-        mock_client.fan_speed_max = 5
         mock_client.has_fan_silent = True
         mock_client.has_fan_high = True
         mock_client.has_fan_auto = True
@@ -75,7 +74,7 @@ def mock_palazzetti_client() -> Generator[AsyncMock]:
         mock_client.status = 6
         mock_client.is_heating = True
         mock_client.is_door_open = False
-        mock_client.room_temperature = 18
+        mock_client.current_temperature = 18
         mock_client.T1 = 21.5
         mock_client.T2 = 25.1
         mock_client.T3 = 45
@@ -88,12 +87,16 @@ def mock_palazzetti_client() -> Generator[AsyncMock]:
         mock_client.pellet_level = 0
         mock_client.has_second_fan = True
         mock_client.has_second_fan = False
-        mock_client.fan_speed = 3
         mock_client.current_fan_speed.return_value = 3
-        mock_client.min_fan_speed.return_value = 0
+        # The main fan's minimum is 1 (climate fan modes start at "1");
+        # the left/right fans can be 0. Return per fan type so both the
+        # climate and number snapshots stay as they were.
+        mock_client.min_fan_speed.side_effect = lambda fan=FanType.MAIN: (
+            1 if fan is FanType.MAIN else 0
+        )
         mock_client.max_fan_speed.return_value = 5
         mock_client.connect.return_value = True
-        mock_client.update_state.return_value = True
+        mock_client.update_telemetry.return_value = True
         mock_client.set_door.return_value = True
         mock_client.set_on.return_value = True
         mock_client.set_light.return_value = True

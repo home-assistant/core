@@ -911,6 +911,14 @@ class HomeKit:
                         ex,
                     )
                     continue
+                except Exception:
+                    # A bug in the validator of an integration
+                    _LOGGER.exception(
+                        "%s: Unexpected error validating trigger %s",
+                        self._name,
+                        trigger,
+                    )
+                    continue
                 valid_device_triggers.append(validated_trigger)
             await self.add_bridge_triggers_accessory(device, valid_device_triggers)
 

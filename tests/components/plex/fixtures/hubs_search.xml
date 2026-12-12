@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MediaContainer size="4" identifier="com.plexapp.plugins.library">
+<Hub title="Movies" type="movie" hubIdentifier="movie" context="" size="1" more="0" style="">
+<Video ratingKey="1" key="/library/metadata/1" type="movie" title="Movie 1" librarySectionTitle="Movies" librarySectionID="1" librarySectionKey="/library/sections/1" year="2000" thumb="/library/metadata/1/thumb/1590245989" />
+</Hub>
+<Hub title="Tracks" type="track" hubIdentifier="track" context="" size="1" more="0" style="">
+<Track ratingKey="100" key="/library/metadata/100" parentRatingKey="200" grandparentRatingKey="300" type="track" title="Track 1" grandparentTitle="Artist" parentTitle="Album" librarySectionTitle="Music" librarySectionID="3" librarySectionKey="/library/sections/3" index="1" parentIndex="1" />
+</Hub>
+<Hub title="Photos" type="photo" hubIdentifier="photo" context="" size="1" more="0" style="">
+<Photo ratingKey="203184" key="/library/metadata/203184" type="photo" title="Photo 1" librarySectionTitle="Photos" librarySectionID="11" librarySectionKey="/library/sections/11" index="1" year="2021" />
+</Hub>
+<Hub title="Actors" type="actor" hubIdentifier="actor" context="" size="1" more="0" style="">
+<Directory id="1" key="/library/sections/1/all?actor=1" filter="actor=1" type="tag" tag="Actor 1" tagType="6" librarySectionID="1" librarySectionKey="/library/sections/1" librarySectionTitle="Movies" librarySectionType="1" />
+</Hub>
+</MediaContainer>

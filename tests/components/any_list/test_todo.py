@@ -12,8 +12,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
     intent as todo_intent,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
@@ -60,7 +60,7 @@ async def test_add_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TodoServiceArgument.ITEM: "Apples",
             TodoServiceArgument.DESCRIPTION: "Honeycrisp",
@@ -86,7 +86,7 @@ async def test_update_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: ITEM_ID,
             TodoServiceArgument.RENAME: "Oat milk",
@@ -122,7 +122,7 @@ async def test_update_item_deleted_before_write(
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {TodoServiceArgument.ITEM: ITEM_ID, TodoServiceArgument.RENAME: "Oat milk"},
             target={TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
@@ -145,7 +145,7 @@ async def test_delete_items(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TodoServiceArgument.ITEM: ITEM_ID},
         target={TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
@@ -198,7 +198,7 @@ async def test_assist_waits_for_service_write(
         tasks.create_task(
             hass.services.async_call(
                 TODO_DOMAIN,
-                TodoServices.UPDATE_ITEM,
+                TodoService.UPDATE_ITEM,
                 {
                     TodoServiceArgument.ITEM: ITEM_ID,
                     TodoServiceArgument.RENAME: "Oat milk",
@@ -233,19 +233,19 @@ async def test_assist_waits_for_service_write(
     ("service", "data", "method", "translation_key"),
     [
         (
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TodoServiceArgument.ITEM: "Apples"},
             "lists.add_item",
             "add_item_failed",
         ),
         (
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {TodoServiceArgument.ITEM: ITEM_ID, TodoServiceArgument.RENAME: "Oat milk"},
             "flush",
             "update_item_failed",
         ),
         (
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TodoServiceArgument.ITEM: ITEM_ID},
             "lists.bulk_remove_items",
             "delete_item_failed",
@@ -284,19 +284,19 @@ async def test_todo_action_errors(
     ("service", "data", "method"),
     [
         pytest.param(
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TodoServiceArgument.ITEM: "Apples"},
             "lists.add_item",
             id="add",
         ),
         pytest.param(
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {TodoServiceArgument.ITEM: ITEM_ID, TodoServiceArgument.RENAME: "Oat milk"},
             "flush",
             id="update",
         ),
         pytest.param(
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TodoServiceArgument.ITEM: ITEM_ID},
             "lists.bulk_remove_items",
             id="remove",
@@ -438,7 +438,7 @@ async def test_inflight_write_preserves_outage(
     mock_anylist_client.lists.add_item.side_effect = add_item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "Apples"},
         target={TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,

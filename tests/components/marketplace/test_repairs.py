@@ -65,6 +65,7 @@ async def test_restart_required_fix_flow(
     data = await process_repair_fix_flow(client, data["flow_id"])
 
     assert data["type"] == "create_entry"
+    assert data["description_placeholders"] == {"name": "Basic integration"}
     assert len(restarts) == 1
     assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
 

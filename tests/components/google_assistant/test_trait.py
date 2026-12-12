@@ -4633,3 +4633,58 @@ async def test_binary_sensorstate(
         )
         is False
     )
+
+
+@pytest.mark.parametrize(
+    ("state", "occupancy"),
+    [
+        (STATE_ON, "OCCUPIED"),
+        (STATE_OFF, "UNOCCUPIED"),
+        (STATE_UNKNOWN, "UNKNOWN_OCCUPANCY_STATE"),
+    ],
+)
+@pytest.mark.parametrize(
+    "device_class",
+    [
+        binary_sensor.BinarySensorDeviceClass.MOTION,
+        binary_sensor.BinarySensorDeviceClass.OCCUPANCY,
+    ],
+)
+async def test_occupancy_sensing(
+    hass: HomeAssistant,
+    state: str,
+    occupancy: str,
+    device_class: binary_sensor.BinarySensorDeviceClass,
+) -> None:
+    """Test OccupancySensing trait support for binary sensor domain."""
+    assert trait.OccupancySensingTrait.supported(
+        binary_sensor.DOMAIN, 0, device_class, None
+    )
+
+    trt = trait.OccupancySensingTrait(
+        hass,
+        State(
+            "binary_sensor.test",
+            state,
+            {EntityStateAttribute.DEVICE_CLASS: device_class},
+        ),
+        BASIC_CONFIG,
+    )
+
+    assert trt.sync_attributes() == {}
+    assert trt.query_attributes() == {"occupancy": occupancy}
+
+
+@pytest.mark.parametrize(
+    ("domain", "device_class"),
+    [
+        (binary_sensor.DOMAIN, binary_sensor.BinarySensorDeviceClass.PRESENCE),
+        (binary_sensor.DOMAIN, None),
+        (sensor.DOMAIN, binary_sensor.BinarySensorDeviceClass.OCCUPANCY),
+    ],
+)
+async def test_occupancy_sensing_not_supported(
+    domain: str, device_class: str | None
+) -> None:
+    """Test OccupancySensing trait is only supported for motion and occupancy binary sensors."""
+    assert trait.OccupancySensingTrait.supported(domain, 0, device_class, None) is False

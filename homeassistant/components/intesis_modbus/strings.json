@@ -3,7 +3,7 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "unload_failed": "The gateway could not be stopped to try the new settings. Restart Home Assistant and reconfigure the gateway again.",
-      "unsupported_brand": "This is a {brand} gateway. Its code and error tables are not written yet, so it cannot be set up. See the intesis-gw-modbus library for how to contribute them."
+      "unsupported_brand": "This is a {brand} gateway, which is not supported yet."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -182,7 +182,7 @@
         "name": "Gateway disabled"
       },
       "master": {
-        "name": "XY bus master"
+        "name": "Bus master"
       },
       "remote_controller_lock": {
         "name": "Remote controller lock"
@@ -208,11 +208,44 @@
     "unit_unreachable": {
       "message": "The gateway cannot reach the air conditioner."
     },
+    "unsupported_value": {
+      "message": "The air conditioner does not support this value."
+    },
     "write_failed": {
       "message": "The gateway did not accept the command."
     },
     "wrong_model": {
-      "message": "The gateway on this port reports another device ID than the model this entry was set up as. Remove the entry and set the gateway up again."
+      "message": "The device at this address reports another device ID than the model this entry was set up as. Reconfigure the entry to check the connection and the Modbus unit ID."
+    }
+  },
+  "issues": {
+    "device_in_use": {
+      "fix_flow": {
+        "abort": {
+          "reconfigure_started": "Reconfiguration started. Finish it to set up the gateway again."
+        },
+        "step": {
+          "confirm": {
+            "description": "The connection {endpoint} is already in use with other link settings: {existing_params} against {params}. All devices on one line must use the same link settings.\n\nThis gateway always uses 8 data bits, no parity and 2 stop bits. If only the baud rate differs, select **Submit** and enter the baud rate the connection already uses. Otherwise, change the settings of the other integration that uses this connection, or select **Submit** to move {name} to a separate connection.",
+            "title": "{name} uses a connection with other link settings"
+          }
+        }
+      },
+      "title": "{name} uses a connection with other link settings"
+    },
+    "wrong_model": {
+      "fix_flow": {
+        "abort": {
+          "reconfigure_started": "Reconfiguration started. Finish it to set up the gateway again."
+        },
+        "step": {
+          "confirm": {
+            "description": "The device at the address of {name} reports another device ID than the model this entry was set up as. This happens when the Modbus unit ID or the connection now belongs to another device.\n\nSelect **Submit** to reconfigure {name} and check the connection and the Modbus unit ID.",
+            "title": "{name} found another device at its address"
+          }
+        }
+      },
+      "title": "{name} found another device at its address"
     }
   }
 }

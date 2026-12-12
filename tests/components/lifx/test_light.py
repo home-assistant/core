@@ -61,7 +61,6 @@ from homeassistant.util.yaml import load_yaml_dict
 
 from . import (
     SERIAL,
-    async_enable_components,
     async_setup_lifx_entries,
     async_setup_lifx_entry,
     async_trigger_update,
@@ -250,7 +249,7 @@ async def test_zoned_effect_names_and_firmware_state(
     effect_list: list[str],
     component_keys: tuple[str, ...],
 ) -> None:
-    """Test existing zoned effect names, alongside any disabled component entities."""
+    """Test existing zoned effect names, alongside any component entities."""
     device = factory()
     device.state.effect = FirmwareEffect.MOVE
     await async_setup_lifx_entry(hass, device)
@@ -2841,8 +2840,7 @@ async def test_set_mood_rejects_a_component_only_target(
     Moods paint whole devices, so naming only a component must not paint the light.
     """
     device = create_mock_ceiling_light()
-    entry = await async_setup_lifx_entry(hass, device)
-    await async_enable_components(hass, entry, entity_registry, device, ("downlight",))
+    await async_setup_lifx_entry(hass, device)
     downlight = entity_registry.async_get_entity_id(
         Platform.LIGHT, DOMAIN, f"{SERIAL}_downlight"
     )
@@ -2894,9 +2892,9 @@ async def test_set_mood_on_an_area_applies_each_whole_light_once(
     """Test an area holding a Ceiling and its components applies the Ceiling once."""
     device = create_mock_ceiling_light()
     entry = await async_setup_lifx_entry(hass, device)
-    await async_enable_components(
-        hass, entry, entity_registry, device, ("uplight", "downlight")
-    )
+    # Area targets skip hidden entities, so the components only count once shown
+    for key in ("uplight", "downlight"):
+        entity_registry.async_update_entity(f"{ENTITY_ID}_{key}", hidden_by=None)
     area = area_registry.async_create("Living Room")
     registered = device_registry.async_get_device_by_identifier(
         (DOMAIN, SERIAL), entry.entry_id

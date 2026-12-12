@@ -44,6 +44,7 @@ class LIFXConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for LIFX."""
 
     VERSION = 2
+    MINOR_VERSION = 2
 
     host: str | None = None
 

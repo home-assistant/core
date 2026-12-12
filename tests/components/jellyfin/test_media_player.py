@@ -390,7 +390,7 @@ async def test_browse_media(
         response["result"]["children"][1]["thumbnail"]
         == "/api/brands/integration/jellyfin/logo.png"
     )
-    assert response["result"]["can_search"] is False
+    assert response["result"]["can_search"] is True
     assert response["result"]["children"][0] == expected_child_item
 
     # browse collection folder

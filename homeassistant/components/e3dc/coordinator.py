@@ -54,6 +54,10 @@ class E3dcPart:
         """Whether this is the power station's own inverter."""
         return self.kind is PartKind.INVERTER and self.slot == 0
 
+    def identifier(self, serial: str) -> str:
+        """Return the part's device identifier, which also prefixes its unique IDs."""
+        return f"{serial}_{self.kind}_{self.number}"
+
 
 def _installed_meters(device: E3dcPowerStation) -> list[int]:
     """The power meter slots with a meter configured, other than the grid connection point.
@@ -107,6 +111,8 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
         self.device = device
         # The parts the power station reported in the last successful poll
         self.parts: set[E3dcPart] = set()
+        # The parts each platform added entities for
+        self.added_parts: list[set[E3dcPart]] = []
         self._next_inverter_scan = dt_util.utcnow() + INVERTER_SCAN_INTERVAL
 
     @cached_property

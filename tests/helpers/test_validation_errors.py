@@ -5,13 +5,16 @@ import copy
 from datetime import timedelta
 from enum import Enum, StrEnum
 import gc
+from io import StringIO
 import threading
 from typing import Any
+from unittest.mock import Mock
 
 import probatio
 from probatio import VirtualPathComponent
 import pytest
 
+from homeassistant.config import find_annotation
 from homeassistant.exceptions import (
     ConfigValidationError,
     HomeAssistantError,
@@ -22,11 +25,13 @@ from homeassistant.helpers.json import json_bytes
 from homeassistant.helpers.validation_errors import (
     MAX_HUMANIZED_ERRORS,
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
     validation_errors_as_dicts,
 )
+from homeassistant.util.yaml import parse_yaml
 
 
 class _Key(StrEnum):
@@ -909,6 +914,18 @@ def test_no_reference_cycles(validate: Callable[[], None]) -> None:
             id="invalid_long_value",
         ),
         pytest.param(
+            {"event_type": "{{ broken"},
+            lambda: _invalid("invalid template", ["event_type", 0]),
+            "invalid template at 'event_type[0]'. Got '{{ broken'",
+            id="invalid_index_in_string",
+        ),
+        pytest.param(
+            {"event_type": "{{ broken"},
+            lambda: _invalid("bad", ["event_type", "key", 0]),
+            "bad at 'event_type.key[0]'. Got '{{ broken'",
+            id="invalid_path_in_string",
+        ),
+        pytest.param(
             {"password": _SECRET},
             _secret_multiple_invalid,
             "invalid value at 'password'. Got <redacted>",
@@ -1007,4 +1024,190 @@ def test_humanize_validation_errors_secret() -> None:
     assert humanize_validation_errors(data, exc_info.value) == (
         "expected str at 'name'. Got 1\n"
         "invalid value at 'outer.password'. Got <redacted>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("data", "err", "location", "expected", "located_paths"),
+    [
+        pytest.param(
+            {"actions": [{"delay": 1}, {"bogus": 2}]},
+            lambda: _invalid("not a valid option", ["actions", 1, "bogus"]),
+            ValidationErrorLocation("automations.yaml", 12),
+            "not a valid option at 'actions[1].bogus' (automations.yaml, line 12)."
+            " Got 2",
+            [("actions", 1, "bogus")],
+            id="located",
+        ),
+        pytest.param(
+            {"actions": [{"delay": 1}, {"bogus": 2}]},
+            lambda: _invalid("not a valid option", ["actions", 1, "bogus"]),
+            None,
+            "not a valid option at 'actions[1].bogus'. Got 2",
+            [("actions", 1, "bogus")],
+            id="not_located",
+        ),
+        pytest.param(
+            {"actions": [{"delay": 1}]},
+            lambda: _invalid("bad", ["actions", 0]),
+            ValidationErrorLocation("automations.yaml", "?"),
+            "bad at 'actions[0]' (automations.yaml, line ?). Got {'delay': 1}",
+            [("actions", 0)],
+            id="line_not_known",
+        ),
+        pytest.param(
+            {"actions": {"delay": 1}},
+            lambda: _invalid("required key not provided", ["triggers"]),
+            ValidationErrorLocation("automations.yaml", 3),
+            "required key not provided at 'triggers' (automations.yaml, line 3)."
+            " Got None",
+            [("triggers",)],
+            id="path_not_in_data",
+        ),
+        pytest.param(
+            "Bad Id",
+            lambda: _invalid("invalid slug Bad Id"),
+            ValidationErrorLocation("scripts.yaml", 5),
+            "invalid slug Bad Id (scripts.yaml, line 5). Got 'Bad Id'",
+            [()],
+            id="without_path",
+        ),
+        pytest.param(
+            {"repeat": {"count": 1, "while": []}},
+            lambda: _invalid("bad", ["repeat", VirtualPathComponent("repeat")]),
+            ValidationErrorLocation("scripts.yaml", 7),
+            "bad at 'repeat.<repeat>' (scripts.yaml, line 7)."
+            " Got {'count': 1, 'while': []}",
+            [("repeat",)],
+            id="group_segment",
+        ),
+        pytest.param(
+            {"triggers": [{"event_type": "{{ broken"}]},
+            lambda: _invalid("invalid template", ["triggers", 0, "event_type", 0]),
+            ValidationErrorLocation("automations.yaml", 4),
+            "invalid template at 'triggers[0].event_type[0]'"
+            " (automations.yaml, line 4). Got '{{ broken'",
+            [("triggers", 0, "event_type")],
+            id="index_in_string",
+        ),
+        pytest.param(
+            {"password": _SECRET},
+            _secret_multiple_invalid,
+            ValidationErrorLocation("configuration.yaml", 2),
+            "invalid value at 'password' (configuration.yaml, line 2). Got <redacted>",
+            [("password",)],
+            id="secret",
+        ),
+        pytest.param(
+            {"actions": [{"device_id": "abc"}]},
+            lambda: _validation_errors(
+                (HomeAssistantError("Unknown device 'abc'"), ("actions", 0))
+            ),
+            ValidationErrorLocation("automations.yaml", 9),
+            "Unknown device 'abc' at 'actions[0]' (automations.yaml, line 9)."
+            " Got {'device_id': 'abc'}",
+            [("actions", 0)],
+            id="homeassistant_error",
+        ),
+        pytest.param(
+            {"use_blueprint": {"path": "test.yaml"}},
+            lambda: HomeAssistantError("Missing input a_number"),
+            ValidationErrorLocation("automations.yaml", 1),
+            "Missing input a_number",
+            [],
+            id="homeassistant_error_without_path",
+        ),
+        pytest.param(
+            {"a": 1, "b": 2},
+            lambda: _multiple_invalid(
+                _invalid("first", ["a"]), _invalid("next", ["b"])
+            ),
+            ValidationErrorLocation("automations.yaml", 6),
+            "first at 'a' (automations.yaml, line 6). Got 1\n"
+            "next at 'b' (automations.yaml, line 6). Got 2",
+            [("a",), ("b",)],
+            id="each_error",
+        ),
+    ],
+)
+def test_humanize_validation_errors_locate(
+    data: Any,
+    err: Callable[[], probatio.Invalid | HomeAssistantError],
+    location: ValidationErrorLocation | None,
+    expected: str,
+    located_paths: list[tuple[Any, ...]],
+) -> None:
+    """Test the text of errors has the file and the line locate returns."""
+    locate = Mock(return_value=location)
+
+    assert humanize_validation_errors(data, err(), locate=locate) == expected
+    assert [call.args for call in locate.call_args_list] == [
+        (path,) for path in located_paths
+    ]
+
+
+_ANNOTATED_YAML = """\
+alias: test
+triggers:
+  - trigger: event
+    event_type: "{{ broken"
+  - trigger: event
+    event_type:
+      - test_event
+      - "{{ also broken"
+actions:
+  - delay: 1
+  - bogus: 2
+"""
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        pytest.param(
+            ["actions", 1],
+            "bad at 'actions[1]' (test.yaml, line 11). Got {'bogus': 2}",
+            id="list_item",
+        ),
+        pytest.param(
+            ["actions", 0, "delay"],
+            "bad at 'actions[0].delay' (test.yaml, line 10). Got 1",
+            id="key",
+        ),
+        pytest.param(
+            ["triggers", 0, "event_type", 0],
+            "bad at 'triggers[0].event_type[0]' (test.yaml, line 4). Got '{{ broken'",
+            id="index_in_string",
+        ),
+        pytest.param(
+            ["triggers", 1, "event_type", 1],
+            "bad at 'triggers[1].event_type[1]' (test.yaml, line 8)."
+            " Got '{{ also broken'",
+            id="string_in_list",
+        ),
+        pytest.param(
+            ["triggers", 1, "entity_id"],
+            "bad at 'triggers[1].entity_id' (test.yaml, line 5). Got None",
+            id="missing_key",
+        ),
+        pytest.param(
+            ["conditions", 0],
+            "bad at 'conditions[0]' (test.yaml, line 1). Got None",
+            id="missing_section",
+        ),
+    ],
+)
+def test_humanize_validation_errors_locate_with_find_annotation(
+    path: list[Any], expected: str
+) -> None:
+    """Test the file and the line of errors in a config loaded from YAML."""
+    content = StringIO(_ANNOTATED_YAML)
+    content.name = "test.yaml"
+    data = parse_yaml(content)
+
+    def locate(path: tuple[Any, ...]) -> ValidationErrorLocation:
+        return ValidationErrorLocation(*find_annotation(data, list(path)))
+
+    assert humanize_validation_errors(data, _invalid("bad", path), locate=locate) == (
+        expected
     )

@@ -146,9 +146,10 @@ class OneDriveConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
                 errors["base"] = "folder_creation_error"
             if not errors:
                 title = (
-                    f"{self.approot.created_by.user.display_name}'s OneDrive"
-                    if self.approot.created_by.user
-                    and self.approot.created_by.user.display_name
+                    f"{created_by.user.display_name}'s OneDrive"
+                    if (created_by := self.approot.created_by)
+                    and created_by.user
+                    and created_by.user.display_name
                     else "OneDrive"
                 )
                 return self.async_create_entry(

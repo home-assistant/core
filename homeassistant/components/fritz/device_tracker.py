@@ -73,7 +73,7 @@ class FritzBoxTracker(FritzDeviceBase, ScannerEntity):
     @override
     def is_connected(self) -> bool:
         """Return device status."""
-        return self._avm_wrapper.devices[self._mac].is_connected
+        return self.coordinator.devices[self._mac].is_connected
 
     @property
     @override
@@ -92,7 +92,7 @@ class FritzBoxTracker(FritzDeviceBase, ScannerEntity):
     def extra_state_attributes(self) -> dict[str, str]:
         """Return the attributes."""
         attrs: dict[str, str] = {}
-        device = self._avm_wrapper.devices[self._mac]
+        device = self.coordinator.devices[self._mac]
         self._last_activity = device.last_activity
         # Updates on every scan while connected, so only expose it while away
         # to avoid unnecessary state updates

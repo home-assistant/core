@@ -33,11 +33,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from . import setup_integration
+from . import CONTAINER_IMAGE_CASES, mock_container_images, setup_integration
 
 BUTTON_DOMAIN = "button"
 UPDATE_STACK_ENTITY_ID = "button.webstack_update_stack"
 PULL_IMAGE_ENTITY_ID = "button.practical_morse_pull_image"
+RECREATE_ENTITY_ID = "button.practical_morse_recreate_container"
 
 
 async def test_all_button_entities_snapshot(
@@ -399,3 +400,23 @@ async def test_button_pull_image_unavailable_without_config_image(
 
     assert (state := hass.states.get(PULL_IMAGE_ENTITY_ID))
     assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("config_image", "container_image", "is_portainer"), CONTAINER_IMAGE_CASES
+)
+async def test_button_no_recreate_for_portainer_container(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    config_image: str | None,
+    container_image: str,
+    is_portainer: bool,
+) -> None:
+    """Test Portainer and its agent get no recreate button."""
+    mock_container_images(mock_portainer_client, config_image, container_image)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (entity_registry.async_get(RECREATE_ENTITY_ID) is None) is is_portainer

@@ -25,6 +25,8 @@ from homeassistant.components.plex.const import (
     PLEX_SERVER_CONFIG,
 )
 from homeassistant.config_entries import (
+    DEFAULT_DISCOVERY_UNIQUE_ID,
+    SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_USER,
     ConfigEntryState,
@@ -315,6 +317,43 @@ async def test_multiple_servers_with_selection(
         assert result["result"].unique_id == "unique_id_123"
 
     mock_setup_entry.assert_called_once()
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_multiple_servers_with_ignored_server(
+    hass: HomeAssistant,
+    mock_plex_calls,
+    requests_mock: requests_mock.Mocker,
+    plextv_resources_two_servers,
+) -> None:
+    """Test selecting a server when a discovered server was ignored."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEFAULT_DISCOVERY_UNIQUE_ID,
+        source=SOURCE_IGNORE,
+        data={},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    requests_mock.get(
+        "https://plex.tv/api/v2/resources",
+        text=plextv_resources_two_servers,
+    )
+    with (
+        patch("plexauth.PlexAuth.initiate_auth"),
+        patch("plexauth.PlexAuth.token", return_value=MOCK_TOKEN),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={"next_step_id": "website_auth"},
+        )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "select_server"
 
 
 @pytest.mark.usefixtures("current_request_with_host")

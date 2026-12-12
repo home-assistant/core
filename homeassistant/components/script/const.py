@@ -1,11 +1,17 @@
 """Constants for the script integration."""
 
 from enum import StrEnum
+from functools import partial
 import logging
 
-DOMAIN = "script"
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 
-ATTR_LAST_TRIGGERED = "last_triggered"
+DOMAIN = "script"
 
 CONF_ADVANCED = "advanced"
 CONF_EXAMPLE = "example"
@@ -43,3 +49,14 @@ class ScriptServiceArgument(StrEnum):
     """Store keys for script service arguments."""
 
     VARIABLES = "variables"
+
+
+_DEPRECATED_ATTR_LAST_TRIGGERED = DeprecatedConstantEnum(
+    ScriptEntityStateAttribute.LAST_TRIGGERED, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())
