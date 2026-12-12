@@ -694,10 +694,10 @@ async def test_this_variable(hass: HomeAssistant, before: str, after: str) -> No
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
-async def test_restore_state_whole_attributes_icon_and_picture(
+async def test_restore_state_whole_attributes_icon_picture_and_unit(
     hass: HomeAssistant, style: ConfigurationStyle
 ) -> None:
-    """Test whole-map icon and picture restore without top-level templates."""
+    """Test whole-map built-in restore without top-level templates or unit."""
     await async_trigger(hass, TEST_STATE_SENSOR, None)
 
     setup_mock_template_entity_restore_state(
@@ -708,7 +708,7 @@ async def test_restore_state_whole_attributes_icon_and_picture(
             "native_value": 44,
             "native_unit_of_measurement": None,
         },
-        saved_attributes={"plus_one": 55},
+        saved_attributes={"plus_one": 55, "unit_of_measurement": "%"},
     )
     await setup_entity(
         hass,
@@ -732,6 +732,7 @@ async def test_restore_state_whole_attributes_icon_and_picture(
             "plus_one": 55,
             "icon": "mdi:restored",
             "entity_picture": "local/restored.png",
+            "unit_of_measurement": "%",
         },
     )
 
@@ -1674,6 +1675,7 @@ async def test_restore_state(
         "attribution": "Restored attribution",
         "latitude": 1.5,
         "longitude": 2.5,
+        "unit_of_measurement": "stale",
     }
     setup_mock_template_entity_restore_state(
         hass,
@@ -1712,6 +1714,8 @@ async def test_restore_state(
     )
     assert "plus_two" not in state.attributes
     assert "state_class" not in state.attributes
+    # The configured unit wins over a stale whole-map unit.
+    assert state.attributes["unit_of_measurement"] == "%"
 
     next_state = "2"
     await async_trigger(hass, TEST_STATE_SENSOR, next_state)

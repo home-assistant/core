@@ -466,7 +466,6 @@ class AbstractTemplateEntity(Entity):
                 EntityStateAttribute.FRIENDLY_NAME,
                 EntityStateAttribute.RESTORED,
                 EntityStateAttribute.SUPPORTED_FEATURES,
-                EntityStateAttribute.UNIT_OF_MEASUREMENT,
             }
             # Icon and entity picture are only managed separately when
             # their top-level templates are configured. Otherwise they may
@@ -475,6 +474,10 @@ class AbstractTemplateEntity(Entity):
                 blocked_attributes.add(EntityStateAttribute.ICON)
             if CONF_PICTURE in self._config:
                 blocked_attributes.add(EntityStateAttribute.ENTITY_PICTURE)
+            # Likewise, only block the unit of measurement when the entity
+            # supplies one independently of the attributes map.
+            if self.unit_of_measurement is not None:
+                blocked_attributes.add(EntityStateAttribute.UNIT_OF_MEASUREMENT)
             if self._blocked_attributes is not None:
                 blocked_attributes |= self._blocked_attributes.blocked(
                     last_state.attributes
