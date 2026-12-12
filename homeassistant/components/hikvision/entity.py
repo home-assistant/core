@@ -36,11 +36,23 @@ class HikvisionEntity(Entity):
 
         if self._data.device_type == "NVR":
             # NVR channels get their own device linked to the NVR via via_device_id
+            identifier = (DOMAIN, f"{self._data.device_id}_{channel}")
+            nvr_id: str | None = dr.async_get_device_id_by_identifier(
+                hass, (DOMAIN, self._data.device_id), config_entry_id=entry.entry_id
+            )
+            if (
+                channel_device := dr.async_get(hass).async_get_device_by_identifier(
+                    identifier, entry.entry_id
+                )
+            ) is not None and channel_device.id == nvr_id:
+                # A device kept from earlier IDs can be the NVR and the channel at
+                # once: it cannot be linked through itself, and it stays the NVR,
+                # which the linking of the other channels goes by.
+                self._attr_device_info = DeviceInfo(identifiers={identifier})
+                return
             self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, f"{self._data.device_id}_{channel}")},
-                via_device_id=dr.async_get_device_id_by_identifier(
-                    hass, (DOMAIN, self._data.device_id), config_entry_id=entry.entry_id
-                ),
+                identifiers={identifier},
+                via_device_id=nvr_id,
                 translation_key="nvr_channel",
                 translation_placeholders={
                     "device_name": self._data.device_name,
