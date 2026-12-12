@@ -167,8 +167,8 @@
       "dhw_operating_mode": {
         "name": "DHW operating mode",
         "state": {
-          "efficient": "Efficient",
-          "efficient_with_min_comfort": "Efficient with minimum comfort",
+          "efficient": "[%key:component::climate::entity_component::_::state_attributes::preset_mode::state::eco%]",
+          "efficient_with_min_comfort": "[%key:component::climate::entity_component::_::state_attributes::preset_mode::state::comfort%]",
           "off": "[%key:common::state::off%]"
         }
       },
