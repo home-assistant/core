@@ -1098,9 +1098,7 @@ class NodeEvents:
         if disc_info.discovery_suppressed:
             return
         platform = disc_info.platform
-        # This migration logic was added in 2021.3 to handle a breaking change to
-        # the value_id format. Some time in the future, this call (as well as the
-        # helper functions) can be removed.
+        # Keep existing entities when a value moved to another endpoint
         async_migrate_discovered_value(
             self.hass,
             self.ent_reg,

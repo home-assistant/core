@@ -6,7 +6,6 @@ import logging
 from zwave_js_server.const import CommandClass
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node
-from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, callback
@@ -150,15 +149,6 @@ def async_migrate_discovered_value(
     if new_unique_id in registered_unique_ids:
         return
 
-    # Migration logic was added in 2021.3 to handle a breaking change to the value_id
-    # format. Some time in the future, the logic to migrate unique IDs can be removed.
-
-    # 2021.2.*, 2021.3.0b0, and 2021.3.0 formats
-    old_unique_ids = [
-        get_unique_id(driver, value_id)
-        for value_id in get_old_value_ids(disc_info.primary_value)
-    ]
-
     if (
         disc_info.platform == Platform.BINARY_SENSOR
         and disc_info.primary_value.command_class == CommandClass.NOTIFICATION
@@ -175,15 +165,6 @@ def async_migrate_discovered_value(
             if new_bin_sensor_unique_id in registered_unique_ids:
                 continue
 
-            # Unique ID migration
-            for old_unique_id in old_unique_ids:
-                async_migrate_unique_id(
-                    ent_reg,
-                    disc_info.platform,
-                    f"{old_unique_id}.{state_key}",
-                    new_bin_sensor_unique_id,
-                )
-
             # Migrate entities in case upstream changes cause endpoint change
             async_migrate_old_entity(
                 hass,
@@ -197,12 +178,6 @@ def async_migrate_discovered_value(
 
         # Once we've iterated through all state keys, we are done
         return
-
-    # Unique ID migration
-    for old_unique_id in old_unique_ids:
-        async_migrate_unique_id(
-            ent_reg, disc_info.platform, old_unique_id, new_unique_id
-        )
 
     # Migrate entities in case upstream changes cause endpoint change
     async_migrate_old_entity(
@@ -227,32 +202,3 @@ def async_migrate_statistics_sensors(
         old_unique_id = f"{base_unique_id}_{old_key}"
         new_unique_id = f"{base_unique_id}_{new_key}"
         async_migrate_unique_id(ent_reg, Platform.SENSOR, old_unique_id, new_unique_id)
-
-
-@callback
-def get_old_value_ids(value: ZwaveValue) -> list[str]:
-    """Get old value IDs so we can migrate entity unique ID."""
-    value_ids = []
-
-    # Pre 2021.3.0 value ID
-    command_class = value.command_class
-    endpoint = value.endpoint or "00"
-    property_ = value.property_
-    property_key_name = value.property_key_name or "00"
-    value_ids.append(
-        f"{value.node.node_id}.{value.node.node_id}-{command_class}-{endpoint}-"
-        f"{property_}-{property_key_name}"
-    )
-
-    endpoint = "00" if value.endpoint is None else value.endpoint
-    property_key = "00" if value.property_key is None else value.property_key
-    property_key_name = value.property_key_name or "00"
-
-    value_id = (
-        f"{value.node.node_id}-{command_class}-{endpoint}-"
-        f"{property_}-{property_key}-{property_key_name}"
-    )
-    # 2021.3.0b0 and 2021.3.0 value IDs
-    value_ids.extend([f"{value.node.node_id}.{value_id}", value_id])
-
-    return value_ids
