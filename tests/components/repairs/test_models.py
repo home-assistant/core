@@ -1,6 +1,6 @@
 """Tests for repairs model.py."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from types import FrameType
 from unittest.mock import MagicMock, patch
@@ -19,6 +19,7 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.repairs import (
     DOMAIN,
+    ConfirmRepairFlow,
     FlowType,
     RepairsFlow,
     RepairsFlowResult,
@@ -32,6 +33,7 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.frame import IntegrationFrame
 import homeassistant.helpers.issue_registry as ir
 
@@ -48,6 +50,8 @@ async def mock_repairs_integration(hass: HomeAssistant) -> None:
     ) -> RepairsFlow:
         if issue_id == "context_issue":
             return MockFixFlowContext()
+        if issue_id == "issue_1":
+            return ConfirmRepairFlow()
         return MockFixFlowNextFlow()
 
     mock_platform(
@@ -89,7 +93,7 @@ class MockFixFlowContext(RepairsFlow):
 
 
 @contextmanager
-def mock_core_config_flow() -> Iterator[None]:
+def mock_core_config_flow() -> Generator[None]:
     """Mock a config flow."""
 
     class CompConfigSubentryFlowHandler(ConfigSubentryFlow):
@@ -174,8 +178,10 @@ class MockFixFlowNextFlow(RepairsFlow):
         (FlowType.CONFIG_SUBENTRIES_FLOW, ["fake_integration"]),
     ],
 )
-async def test_fix_issue_next_flow(hass: HomeAssistant, flow_type: FlowType) -> None:
-    """Test that that a repair flow can refer to an options flow."""
+async def test_fix_issue_next_flow(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, flow_type: FlowType
+) -> None:
+    """Test that that a repair flow can refer to an options/subentries flow."""
     assert await async_setup_component(hass, DOMAIN, {})
 
     mock_entry = MockConfigEntry(
@@ -211,6 +217,8 @@ async def test_fix_issue_next_flow(hass: HomeAssistant, flow_type: FlowType) -> 
 
     assert next_flow_type is flow_type
     assert mock_entry == flow["result"]
+    assert flow["type"] == FlowResultType.CREATE_ENTRY
+    assert issue_registry.async_get_issue("fake_integration", flow_type) is None
 
 
 @pytest.mark.parametrize(
