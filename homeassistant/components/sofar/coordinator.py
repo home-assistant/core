@@ -1,6 +1,7 @@
 """Data update coordinator for Sofar devices."""
 
 from collections.abc import Awaitable, Callable
+import contextlib
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
@@ -22,7 +23,7 @@ from sofar_modbus import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import (
@@ -65,7 +66,14 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         self._poll = poll
         self._link = link
         self._silent_polls = 0
+        if link is not None:
+            entry.async_on_unload(link.on_connection_lost(self._forget_silent_polls))
         self._failing: set[str] = set()
+
+    @callback
+    def _forget_silent_polls(self) -> None:
+        """Count a new link's silent polls afresh."""
+        self._silent_polls = 0
 
     @property
     def device_info(self) -> dr.DeviceInfo:
@@ -99,19 +107,21 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
             ):
                 _LOGGER.debug("%s: reconnecting a silent link", self.name)
                 self._silent_polls = 0
-                await self._link.disconnect()
+                # The link is dropped even when tearing it down fails.
+                with contextlib.suppress(ModbusConnectionError):
+                    await self._link.disconnect()
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="inverter_unreachable",
             ) from err
         except (ModbusConnectionError, ModbusTimeoutError) as err:
-            # A dropped link starts the count afresh on the next one.
-            self._silent_polls = 0
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="inverter_unreachable",
             ) from err
         except ModbusError as err:
+            # An exception response is still an answer.
+            self._silent_polls = 0
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
