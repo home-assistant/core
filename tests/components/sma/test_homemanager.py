@@ -13,6 +13,10 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.plugins import MockConfigEntry
 
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.sma import speedwire
 from homeassistant.components.sma.const import (
     CONF_DEVICE_TYPE,
@@ -22,9 +26,11 @@ from homeassistant.components.sma.const import (
 )
 from homeassistant.components.sma.speedwire import HomeManagerTelegram, parse_telegram
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.const import ATTR_ENTITY_ID, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 SERIAL = 3009879169
 
@@ -606,3 +612,55 @@ async def test_homemanager_unavailable_after_timeout(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == "unavailable"
+
+
+async def test_homemanager_stop_closes_listener(
+    hass: HomeAssistant, mock_listener: MagicMock
+) -> None:
+    """Stopping Home Assistant stops the multicast listener."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_DEVICE_TYPE: DEVICE_TYPE_HOMEMANAGER, CONF_SERIAL: str(SERIAL)},
+        unique_id=str(SERIAL),
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    mock_listener.transport.close.assert_called_once()
+
+
+async def test_homemanager_manual_update_keeps_state(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_listener: MagicMock
+) -> None:
+    """A manual entity update does not mark the push-only sensors unavailable."""
+    await async_setup_component(hass, HA_DOMAIN, {})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_DEVICE_TYPE: DEVICE_TYPE_HOMEMANAGER, CONF_SERIAL: str(SERIAL)},
+        unique_id=str(SERIAL),
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    push = mock_listener.call_args.args[1]
+    push(HomeManagerTelegram(serial=SERIAL, timestamp=1, values={"power_import": 5.0}))
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{SERIAL}_power_import"
+    )
+    assert entity_id is not None
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {ATTR_ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    assert hass.states.get(entity_id).state == "5.0"
+    assert entry.runtime_data.last_update_success

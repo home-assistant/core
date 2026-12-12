@@ -13,7 +13,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -105,6 +105,15 @@ async def async_setup_homemanager(
             translation_domain=DOMAIN,
             translation_key="cannot_bind",
         ) from err
-    entry.async_on_unload(transport.close)
-    entry.async_on_unload(coordinator.cancel_timeout)
+
+    @callback
+    def _async_stop_listening(_event: Event | None = None) -> None:
+        transport.close()
+        coordinator.cancel_timeout()
+
+    entry.async_on_unload(_async_stop_listening)
+    # Shutdown does not unload config entries, so stop listening there too.
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop_listening)
+    )
     return coordinator

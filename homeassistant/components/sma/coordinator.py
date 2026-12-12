@@ -143,6 +143,10 @@ class SMAHomeManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
         # meter that is offline at startup does not show unknown values as available.
         self.last_update_success = False
 
+    @override
+    async def async_request_refresh(self) -> None:
+        """Ignore refresh requests, the Home Manager pushes its data."""
+
     @callback
     def async_handle_telegram(self, telegram: HomeManagerTelegram) -> None:
         """Handle a telegram received from the multicast listener."""
