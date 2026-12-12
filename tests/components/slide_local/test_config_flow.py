@@ -422,6 +422,52 @@ async def test_zeroconf_update_duplicate_entry(
     assert entries[0].data[CONF_HOST] == HOST
 
 
+@DISCOVERY_PARAMS
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_zeroconf_does_not_update_entry_for_mismatched_mac(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Do not associate a discovered identity with a different responding device."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "127.0.0.3"},
+        unique_id="12:34:56:78:90:ab",
+    ).add_to_hass(hass)
+    mock_slide_api.slide_info.return_value = get_data() | {"mac": "98f4ab0404ec"}
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": source}, data=discovery_info
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "discovery_identity_mismatch"
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert entries[0].data[CONF_HOST] == "127.0.0.3"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_zeroconf_detects_api_version_1(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+) -> None:
+    """Use the detected API version for a discovered device."""
+    mock_slide_api.slide_info.side_effect = [None, get_data()]
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=MOCK_ZEROCONF_DATA
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_API_VERSION] == 1
+    assert result["result"].unique_id == "12:34:56:78:90:ab"
+
+
 @pytest.mark.parametrize(
     ("exception"),
     [

@@ -202,15 +202,10 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_handle_discovery(self, mac: str, ip: str) -> ConfigFlowResult:
         """Handle a discovered Slide device."""
-        self._mac = format_mac(mac)
-
-        await self.async_set_unique_id(self._mac)
+        discovered_mac = format_mac(mac)
 
         _LOGGER.debug("Slide device discovered, ip %s", ip)
 
-        self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
-
-        errors = {}
         if errors := await self.async_test_connection(
             {
                 CONF_HOST: ip,
@@ -222,6 +217,20 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
                     "error": errors["base"],
                 },
             )
+
+        if self._mac != discovered_mac:
+            return self.async_abort(
+                reason="discovery_identity_mismatch",
+                description_placeholders={
+                    "actual_mac": self._mac,
+                    "expected_mac": discovered_mac,
+                    "host": ip,
+                },
+            )
+
+        self._mac = discovered_mac
+        await self.async_set_unique_id(self._mac)
+        self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
 
         self._host = ip
 
@@ -235,7 +244,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             user_input |= {
                 CONF_HOST: self._host,
-                CONF_API_VERSION: 2,
+                CONF_API_VERSION: self._api_version,
                 CONF_MAC: format_mac(self._mac),
             }
             return self.async_create_entry(

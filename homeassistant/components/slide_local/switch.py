@@ -55,6 +55,7 @@ class SlideSwitch(SlideEntity, SwitchEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off touchgo."""
+        await self.coordinator.async_validate_device()
         try:
             await self.coordinator.slide.slide_set_touchgo(self.coordinator.host, False)
         except (
@@ -75,6 +76,7 @@ class SlideSwitch(SlideEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on touchgo."""
+        await self.coordinator.async_validate_device()
         try:
             await self.coordinator.slide.slide_set_touchgo(self.coordinator.host, True)
         except (

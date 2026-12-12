@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 from goslideapi.goslideapi import ClientConnectionError
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -20,6 +21,7 @@ from homeassistant.components.cover import (
 )
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import get_data, setup_platform
@@ -126,6 +128,28 @@ async def test_open_cover(
         blocking=True,
     )
     mock_slide_api.slide_open.assert_called_once()
+
+
+async def test_open_cover_does_not_control_mismatched_device(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Do not control a different Slide at the configured address."""
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    mock_slide_api.slide_info.return_value = get_data() | {"mac": "98f4ab0404ec"}
+
+    with pytest.raises(HomeAssistantError, match="configured Slide has MAC"):
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {
+                TargetKey.ENTITY_ID: "cover.slide_bedroom",
+            },
+            blocking=True,
+        )
+
+    mock_slide_api.slide_open.assert_not_called()
 
 
 async def test_close_cover(
