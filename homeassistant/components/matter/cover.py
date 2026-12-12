@@ -19,9 +19,10 @@ from homeassistant.components.cover import (
     CoverServiceArgument,
 )
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 
 from .const import DOMAIN, LOGGER
 from .entity import MatterEntity, MatterEntityDescription
@@ -40,6 +41,15 @@ OPERATIONAL_STATUS_MASK = 0b11
 # after each other (e.g. stopped before the final position). Debounce state
 # writes to avoid writing intermittent states.
 STATE_WRITE_DEBOUNCE_COOLDOWN = 0.1
+
+# Some devices report their position(s) at the target before the operational
+# status clears, while still clearing the status once travel actually
+# finishes (e.g. SmartWings, home-assistant/core#194924). This is chosen well
+# above any realistic cover travel time, so the operational status is trusted
+# for that long before falling back to the position-derived state for
+# devices whose status never clears on its own (e.g. a Rademacher SmartHome
+# Box bridge, home-assistant/core#186168).
+STALE_OPERATIONAL_STATUS_TIMEOUT = 300
 
 WAGO_BLIND_TYPE_ROLLER_SHUTTER = 0
 
@@ -278,6 +288,7 @@ class MatterCover(MatterEntity, CoverEntity):
 
     _write_state_debounce_cooldown = STATE_WRITE_DEBOUNCE_COOLDOWN
     _tilt_only = False
+    _stale_operational_status_timer: CALLBACK_TYPE | None = None
     entity_description: MatterCoverEntityDescription
 
     @property
@@ -422,21 +433,41 @@ class MatterCover(MatterEntity, CoverEntity):
                 self._attr_is_opening = False
                 self._attr_is_closing = False
 
-        # Some bridges (e.g. Rademacher SmartHome Box) report current = target
-        # with a moving status that never clears. Being at the target only ever
-        # clears the moving state; at movement start the debounce hides a status
-        # report arriving before the target update.
+        # Some devices (e.g. SmartWings) report their position(s) at the target
+        # as soon as a command is received, well before travel actually
+        # finishes, but still clear the operational status once it does. Other
+        # bridges (e.g. Rademacher SmartHome Box) report current = target the
+        # same way but never clear the status at all. Being at the target
+        # therefore does not by itself prove the status is wrong: trust the
+        # status - as if positions were not comparable - until it disagrees
+        # with the target for too long to be explained by ongoing travel.
         if (at_target := self._positions_at_target()) is None:
             detection = "positions not comparable"
         else:
             detection = f"positions at target: {at_target}"
         if at_target and (self._attr_is_opening or self._attr_is_closing):
-            LOGGER.debug(
-                "Ignoring moving operational status for %s, position(s) match target position(s)",
-                self.entity_id,
-            )
-            self._attr_is_opening = False
-            self._attr_is_closing = False
+            if self._write_state_debouncer is None:
+                # the initial update, before the entity is added to hass: no
+                # fallback timer can be scheduled yet, so resolve immediately
+                LOGGER.debug(
+                    "Ignoring moving operational status for %s, position(s) already match target position(s) at startup",
+                    self.entity_id,
+                )
+                self._attr_is_opening = False
+                self._attr_is_closing = False
+            elif self._stale_operational_status_timer is None:
+                LOGGER.debug(
+                    "Trusting moving operational status for %s for now, arming"
+                    " stale-status fallback in case it never clears",
+                    self.entity_id,
+                )
+                self._stale_operational_status_timer = async_call_later(
+                    self.hass,
+                    STALE_OPERATIONAL_STATUS_TIMEOUT,
+                    self._async_clear_stale_operational_status,
+                )
+        else:
+            self._cancel_stale_operational_status_timer()
         LOGGER.debug(
             "Movement state for %s: opening=%s closing=%s (%s)",
             self.entity_id,
@@ -546,6 +577,36 @@ class MatterCover(MatterEntity, CoverEntity):
                 | CoverEntityFeature.SET_TILT_POSITION
             )
         self._attr_supported_features = supported_features
+
+    @callback
+    def _cancel_stale_operational_status_timer(self) -> None:
+        """Cancel a pending stale-operational-status fallback, if any."""
+        if self._stale_operational_status_timer is not None:
+            self._stale_operational_status_timer()
+            self._stale_operational_status_timer = None
+
+    @callback
+    def _async_clear_stale_operational_status(self, _now: Any) -> None:
+        """Force the position-derived state once the status never cleared itself."""
+        self._stale_operational_status_timer = None
+        LOGGER.debug(
+            "Clearing stale moving operational status for %s, position(s) still"
+            " matched target position(s) %ss after it was last trusted",
+            self.entity_id,
+            STALE_OPERATIONAL_STATUS_TIMEOUT,
+        )
+        self._attr_is_opening = False
+        self._attr_is_closing = False
+        # the timer is only ever armed once added to hass, which is also
+        # when the debouncer is created, and cancelled before it is torn down
+        assert self._write_state_debouncer is not None
+        self._write_state_debouncer.async_schedule_call()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Handle being removed from Home Assistant."""
+        self._cancel_stale_operational_status_timer()
+        await super().async_will_remove_from_hass()
 
 
 class MatterClosure(MatterEntity, CoverEntity):
