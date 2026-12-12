@@ -44,7 +44,7 @@ async def test_valve_basic(hass: HomeAssistant, knx: KNXTestKit) -> None:
     )
     events = async_capture_events(hass, "state_changed")
 
-    # read position state address and angle state address
+    # read position state address
     await knx.assert_read("1/0/2")
     # StateUpdater initialize state
     await knx.receive_response("1/0/2", (0x0F,))
@@ -306,7 +306,7 @@ async def test_valve_assumed_state_not_recorded(
     [
         (
             {
-                "ga_up_down": {"write": "1/0/1"},
+                "ga_open_close": {"write": "1/0/1"},
                 "sync_state": True,
             },
             {},
@@ -329,14 +329,12 @@ async def test_valve_assumed_state_not_recorded(
         ),
         (
             {
-                "ga_up_down": {"write": "3/0/1", "passive": []},
+                "ga_open_close": {"write": "3/0/1", "passive": []},
                 "ga_stop": {"write": "3/0/2", "passive": []},
                 "ga_position_set": {"write": "3/1/1", "passive": []},
                 "ga_position_state": {"state": "3/1/0", "passive": []},
-                "ga_angle": {"write": "3/2/1", "state": "3/2/0", "passive": []},
                 "travelling_time_down": 16.0,
                 "travelling_time_up": 16.0,
-                "invert_angle": True,
                 "sync_state": True,
             },
             {"3/1/0": (0x00,), "3/2/0": (0x00,)},

@@ -87,6 +87,8 @@ class _KnxValve(ValveEntity, RestoreEntity):
             # when stop is supported, xknx travelcalculator can set position
             self._attr_supported_features |= ValveEntityFeature.SET_POSITION
 
+        self._attr_reports_position = self._device.supports_position
+
         if self._device.supports_stop:
             self._attr_supported_features |= ValveEntityFeature.STOP
 
@@ -250,3 +252,4 @@ class KnxUiValve(_KnxValve, KnxUiEntity):
             entity_config=config.entity,
         )
         self._device = _create_ui_valve(knx_module.xknx, config.knx, config.entity.name)
+        self.init_base()

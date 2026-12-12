@@ -1025,10 +1025,7 @@ class ValveKnxConfig:
     sync_state: SyncState = True
 
 
-VALVE_KNX_SCHEMA = AllSerializeFirst(
-    probatio.DataclassSchema(ValveKnxConfig, extra=probatio.REMOVE_EXTRA),
-    _cover_control_sub_validator,
-)
+VALVE_KNX_SCHEMA = probatio.DataclassSchema(ValveKnxConfig)
 
 
 @unique
