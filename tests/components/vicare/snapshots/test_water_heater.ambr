@@ -248,3 +248,93 @@
     }),
   })
 # ---
+# name: test_get_hot_water_schedule
+  dict({
+    'water_heater.model0_domestic_hot_water': dict({
+      'friday': list([
+        dict({
+          'from': '01:00:00',
+          'mode': 'on',
+          'to': '03:00:00',
+        }),
+        dict({
+          'from': '13:00:00',
+          'mode': 'on',
+          'to': '15:00:00',
+        }),
+      ]),
+      'monday': list([
+        dict({
+          'from': '01:00:00',
+          'mode': 'on',
+          'to': '03:00:00',
+        }),
+        dict({
+          'from': '13:00:00',
+          'mode': 'on',
+          'to': '15:00:00',
+        }),
+      ]),
+      'saturday': list([
+        dict({
+          'from': '01:00:00',
+          'mode': 'on',
+          'to': '03:00:00',
+        }),
+        dict({
+          'from': '13:00:00',
+          'mode': 'on',
+          'to': '15:00:00',
+        }),
+      ]),
+      'sunday': list([
+        dict({
+          'from': '01:00:00',
+          'mode': 'on',
+          'to': '03:00:00',
+        }),
+        dict({
+          'from': '13:00:00',
+          'mode': 'on',
+          'to': '15:00:00',
+        }),
+      ]),
+      'thursday': list([
+        dict({
+          'from': '01:00:00',
+          'mode': 'on',
+          'to': '03:00:00',
+        }),
+        dict({
+          'from': '13:00:00',
+          'mode': 'on',
+          'to': '15:00:00',
+        }),
+      ]),
+      'tuesday': list([
+        dict({
+          'from': '01:00:00',
+          'mode': 'on',
+          'to': '03:00:00',
+        }),
+        dict({
+          'from': '13:00:00',
+          'mode': 'on',
+          'to': '15:00:00',
+        }),
+      ]),
+      'wednesday': list([
+        dict({
+          'from': '01:00:00',
+          'mode': 'on',
+          'to': '03:00:00',
+        }),
+        dict({
+          'from': '13:00:00',
+          'mode': 'on',
+          'to': '15:00:00',
+        }),
+      ]),
+    }),
+  })
+# ---
