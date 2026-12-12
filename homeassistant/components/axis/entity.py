@@ -49,6 +49,14 @@ class AxisEventDescription(EntityDescription):
     """Function validating if event is supported."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class AxisEntityDescription(EntityDescription):
+    """Axis entity description for entities not based on events."""
+
+    supported_fn: Callable[[AxisHub], bool] = lambda hub: True
+    """Function validating if the device supports the entity."""
+
+
 class AxisEntity(Entity):
     """Base common to all Axis entities."""
 
@@ -79,6 +87,20 @@ class AxisEntity(Entity):
         """Call when device connection state change."""
         self._attr_available = self.hub.available
         self.async_write_ha_state()
+
+
+class AxisDescriptionEntity(AxisEntity):
+    """Base common to Axis entities not based on events."""
+
+    entity_description: AxisEntityDescription
+
+    _attr_should_poll = False
+
+    def __init__(self, hub: AxisHub, description: AxisEntityDescription) -> None:
+        """Initialize the Axis entity."""
+        super().__init__(hub)
+        self.entity_description = description
+        self._attr_unique_id = f"{hub.unique_id}-{description.key}"
 
 
 class AxisEventEntity(AxisEntity):

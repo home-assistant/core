@@ -31,6 +31,14 @@
       }
     }
   },
+  "exceptions": {
+    "restart_failed": {
+      "message": "Failed to restart {name}."
+    },
+    "restart_unauthorized": {
+      "message": "The account Home Assistant uses for {name} is not an administrator on that device, which is required to restart it."
+    }
+  },
   "options": {
     "step": {
       "configure_stream": {
