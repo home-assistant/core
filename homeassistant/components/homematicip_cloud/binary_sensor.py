@@ -1,54 +1,49 @@
 """Support for HomematicIP Cloud binary sensor."""
-from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, override
 
-from homematicip.aio.device import (
-    AsyncAccelerationSensor,
-    AsyncContactInterface,
-    AsyncDevice,
-    AsyncFullFlushContactInterface,
-    AsyncFullFlushContactInterface6,
-    AsyncMotionDetectorIndoor,
-    AsyncMotionDetectorOutdoor,
-    AsyncMotionDetectorPushButton,
-    AsyncPluggableMainsFailureSurveillance,
-    AsyncPresenceDetectorIndoor,
-    AsyncRainSensor,
-    AsyncRotaryHandleSensor,
-    AsyncShutterContact,
-    AsyncShutterContactMagnetic,
-    AsyncSmokeDetector,
-    AsyncTiltVibrationSensor,
-    AsyncWaterSensor,
-    AsyncWeatherSensor,
-    AsyncWeatherSensorPlus,
-    AsyncWeatherSensorPro,
-    AsyncWiredInput32,
+from homematicip.base.enums import (
+    BinaryBehaviorType,
+    FunctionalChannelType,
+    LockState,
+    SmokeDetectorAlarmType,
+    WindowState,
 )
-from homematicip.aio.group import AsyncSecurityGroup, AsyncSecurityZoneGroup
-from homematicip.base.enums import SmokeDetectorAlarmType, WindowState
+from homematicip.base.functionalChannels import FunctionalChannel, MultiModeInputChannel
+from homematicip.device import (
+    AccelerationSensor,
+    BaseDevice,
+    ContactInterface,
+    FullFlushContactInterface,
+    FullFlushContactInterface6,
+    RotaryHandleSensor,
+    ShutterContact,
+    ShutterContactMagnetic,
+    TiltVibrationSensor,
+    WeatherSensor,
+    WeatherSensorPlus,
+    WeatherSensorPro,
+    WiredInput32,
+)
+from homematicip.group import SecurityGroup, SecurityZoneGroup
 
 from homeassistant.components.binary_sensor import (
-    DEVICE_CLASS_BATTERY,
-    DEVICE_CLASS_DOOR,
-    DEVICE_CLASS_LIGHT,
-    DEVICE_CLASS_MOISTURE,
-    DEVICE_CLASS_MOTION,
-    DEVICE_CLASS_MOVING,
-    DEVICE_CLASS_OPENING,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_PRESENCE,
-    DEVICE_CLASS_SAFETY,
-    DEVICE_CLASS_SMOKE,
+    BinarySensorDeviceClass,
     BinarySensorEntity,
+    BinarySensorEntityDescription,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import DOMAIN as HMIPC_DOMAIN, HomematicipGenericEntity
-from .hap import HomematicipHAP
+from .const import DOMAIN, SIGNAL_ARMING_BLOCKED
+from .entity import HomematicipGenericEntity
+from .hap import HomematicIPConfigEntry, HomematicipHAP
+from .helpers import get_channel_index_by_type
 
 ATTR_ACCELERATION_SENSOR_MODE = "acceleration_sensor_mode"
 ATTR_ACCELERATION_SENSOR_NEUTRAL_POSITION = "acceleration_sensor_neutral_position"
@@ -80,106 +75,315 @@ SAM_DEVICE_ATTRIBUTES = {
 }
 
 
+@dataclass(frozen=True, kw_only=True)
+class HmipBinarySensorDescription(BinarySensorEntityDescription):
+    """Describe a simple HomematicIP binary sensor on a functional channel."""
+
+    value_fn: Callable[[FunctionalChannel], bool | None] = lambda _: None
+    # for values the library reads only on the device
+    device_value_fn: Callable[[BaseDevice], bool | None] | None = None
+    exists_fn: Callable[[FunctionalChannel], bool] = lambda _: True
+    # sensors that predate the lookup by channel type keep the fixed channel of
+    # their unique id, even where the channel sits at another index
+    unique_id_channel: int | None = None
+
+
+MOTION_DESCRIPTION = HmipBinarySensorDescription(
+    key="motion",
+    device_class=BinarySensorDeviceClass.MOTION,
+    value_fn=lambda channel: channel.motionDetected,
+    unique_id_channel=1,
+)
+
+RAIN_DESCRIPTION = HmipBinarySensorDescription(
+    key="rain",
+    translation_key="raining",
+    device_class=BinarySensorDeviceClass.MOISTURE,
+    value_fn=lambda channel: channel.raining,
+    unique_id_channel=1,
+)
+
+BATTERY_SENSOR_DESCRIPTION = HmipBinarySensorDescription(
+    key="battery",
+    device_class=BinarySensorDeviceClass.BATTERY,
+    device_value_fn=lambda device: bool(getattr(device, "lowBat", None)),
+)
+
+SIMPLE_BINARY_SENSOR_DESCRIPTIONS: dict[
+    FunctionalChannelType, tuple[HmipBinarySensorDescription, ...]
+] = {
+    FunctionalChannelType.MOTION_DETECTION_CHANNEL: (MOTION_DESCRIPTION,),
+    FunctionalChannelType.PRESENCE_DETECTION_CHANNEL: (
+        HmipBinarySensorDescription(
+            key="presence",
+            device_class=BinarySensorDeviceClass.PRESENCE,
+            value_fn=lambda channel: channel.presenceDetected,
+            unique_id_channel=1,
+        ),
+    ),
+    FunctionalChannelType.SMOKE_DETECTOR_CHANNEL: (
+        HmipBinarySensorDescription(
+            key="smoke",
+            device_class=BinarySensorDeviceClass.SMOKE,
+            value_fn=lambda channel: (
+                channel.smokeDetectorAlarmType == SmokeDetectorAlarmType.PRIMARY_ALARM
+            ),
+            unique_id_channel=1,
+        ),
+        HmipBinarySensorDescription(
+            key="chamber_degraded",
+            translation_key="chamber_degraded",
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            value_fn=lambda channel: channel.chamberDegraded,
+            # the library defaults the field, only the payload tells it was sent
+            exists_fn=lambda channel: (
+                "chamberDegraded" in getattr(channel, "_rawJSONData", {})
+            ),
+            unique_id_channel=1,
+        ),
+    ),
+    FunctionalChannelType.WATER_SENSOR_CHANNEL: (
+        HmipBinarySensorDescription(
+            key="water",
+            device_class=BinarySensorDeviceClass.MOISTURE,
+            value_fn=lambda channel: (
+                channel.moistureDetected or channel.waterlevelDetected
+            ),
+            unique_id_channel=1,
+        ),
+    ),
+    FunctionalChannelType.RAIN_DETECTION_CHANNEL: (RAIN_DESCRIPTION,),
+    FunctionalChannelType.WEATHER_SENSOR_PLUS_CHANNEL: (RAIN_DESCRIPTION,),
+    FunctionalChannelType.WEATHER_SENSOR_PRO_CHANNEL: (RAIN_DESCRIPTION,),
+    FunctionalChannelType.MAINS_FAILURE_CHANNEL: (
+        HmipBinarySensorDescription(
+            key="mains_failure",
+            device_class=BinarySensorDeviceClass.POWER,
+            value_fn=lambda channel: not channel.powerMainsFailure,
+            unique_id_channel=1,
+        ),
+    ),
+    FunctionalChannelType.INTERNAL_SWITCH_CHANNEL: (
+        HmipBinarySensorDescription(
+            key="heating",
+            translation_key="heating",
+            value_fn=lambda channel: (
+                None if channel.valvePosition is None else channel.valvePosition > 0
+            ),
+            exists_fn=lambda channel: bool(channel.internalSwitchOutputEnabled),
+        ),
+    ),
+    FunctionalChannelType.WATER_SUPPLY_STOP_CHANNEL: (
+        HmipBinarySensorDescription(
+            key="water_alarm",
+            translation_key="water_alarm",
+            device_class=BinarySensorDeviceClass.SAFETY,
+            value_fn=lambda channel: channel.waterAlarmActive,
+        ),
+    ),
+    FunctionalChannelType.DOOR_LOCK_SENSOR_CHANNEL: (
+        HmipBinarySensorDescription(
+            key="lock",
+            device_class=BinarySensorDeviceClass.LOCK,
+            value_fn=lambda channel: (
+                None
+                if channel.lockState is None
+                else channel.lockState != LockState.LOCKED
+            ),
+            unique_id_channel=1,
+        ),
+    ),
+}
+
+
+def _create_simple_binary_sensors(
+    hap: HomematicipHAP,
+    device: BaseDevice,
+) -> list[HomematicipGenericEntity]:
+    """Create the described binary sensors for the channels of a device."""
+    entities: list[HomematicipGenericEntity] = []
+    keys: set[str] = set()
+    for channel in sorted(device.functionalChannels, key=lambda ch: ch.index):
+        for description in SIMPLE_BINARY_SENSOR_DESCRIPTIONS.get(
+            channel.functionalChannelType, ()
+        ):
+            if not description.exists_fn(channel):
+                continue
+            # a second channel with the fixed channel would repeat its unique id
+            entities.append(
+                HomematicipSimpleBinarySensor(
+                    hap, device, channel, description, description.key not in keys
+                )
+            )
+            keys.add(description.key)
+
+    if getattr(device, "lowBat", None) is not None and (
+        base_channel := next(
+            (channel for channel in device.functionalChannels if channel.index == 0),
+            None,
+        )
+    ):
+        entities.append(
+            HomematicipSimpleBinarySensor(
+                hap, device, base_channel, BATTERY_SENSOR_DESCRIPTION
+            )
+        )
+
+    return entities
+
+
+def _is_full_flush_lock_controller(device: object) -> bool:
+    """Return whether the device is an HmIP-FLC."""
+    return getattr(device, "modelType", None) == "HmIP-FLC" and hasattr(
+        device, "functionalChannels"
+    )
+
+
+def _get_channel_by_role(
+    device: object,
+    functional_channel_type: str,
+    channel_role: str,
+) -> object | None:
+    """Return the matching functional channel for the device."""
+    for channel in getattr(device, "functionalChannels", []):
+        channel_type = getattr(channel, "functionalChannelType", None)
+        channel_type_name = getattr(channel_type, "name", channel_type)
+        if channel_type_name != functional_channel_type:
+            continue
+        if getattr(channel, "channelRole", None) != channel_role:
+            continue
+        return channel
+    return None
+
+
 async def async_setup_entry(
-    hass: HomeAssistant, config_entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant,
+    config_entry: HomematicIPConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the HomematicIP Cloud binary sensor from a config entry."""
-    hap = hass.data[HMIPC_DOMAIN][config_entry.unique_id]
-    entities: list[HomematicipGenericEntity] = [HomematicipCloudConnectionSensor(hap)]
+    hap = config_entry.runtime_data
+    entities: list[HomematicipGenericEntity] = [
+        HomematicipCloudConnectionSensor(hap),
+        HomematicipArmingBlockedSensor(hap),
+    ]
     for device in hap.home.devices:
-        if isinstance(device, AsyncAccelerationSensor):
+        if isinstance(device, AccelerationSensor):
             entities.append(HomematicipAccelerationSensor(hap, device))
-        if isinstance(device, AsyncTiltVibrationSensor):
+        if isinstance(device, TiltVibrationSensor):
             entities.append(HomematicipTiltVibrationSensor(hap, device))
-        if isinstance(device, AsyncWiredInput32):
-            for channel in range(1, 33):
-                entities.append(
-                    HomematicipMultiContactInterface(hap, device, channel=channel)
+        if isinstance(device, WiredInput32):
+            entities.extend(
+                HomematicipMultiContactInterface(
+                    hap, device, channel_real_index=channel.index
                 )
-        elif isinstance(device, AsyncFullFlushContactInterface6):
-            for channel in range(1, 7):
-                entities.append(
-                    HomematicipMultiContactInterface(hap, device, channel=channel)
-                )
-        elif isinstance(
-            device, (AsyncContactInterface, AsyncFullFlushContactInterface)
-        ):
+                for channel in device.functionalChannels
+                if isinstance(channel, MultiModeInputChannel)
+            )
+        elif isinstance(device, FullFlushContactInterface6):
+            entities.extend(
+                HomematicipMultiContactInterface(hap, device, channel=channel)
+                for channel in range(1, 7)
+            )
+        elif isinstance(device, (ContactInterface, FullFlushContactInterface)):
             entities.append(HomematicipContactInterface(hap, device))
         if isinstance(
             device,
-            (AsyncShutterContact, AsyncShutterContactMagnetic),
+            (ShutterContact, ShutterContactMagnetic),
         ):
             entities.append(HomematicipShutterContact(hap, device))
-        if isinstance(device, AsyncRotaryHandleSensor):
+        if isinstance(device, RotaryHandleSensor):
             entities.append(HomematicipShutterContact(hap, device, True))
-        if isinstance(
-            device,
-            (
-                AsyncMotionDetectorIndoor,
-                AsyncMotionDetectorOutdoor,
-                AsyncMotionDetectorPushButton,
-            ),
-        ):
-            entities.append(HomematicipMotionDetector(hap, device))
-        if isinstance(device, AsyncPluggableMainsFailureSurveillance):
-            entities.append(
-                HomematicipPluggableMainsFailureSurveillanceSensor(hap, device)
-            )
-        if isinstance(device, AsyncPresenceDetectorIndoor):
-            entities.append(HomematicipPresenceDetector(hap, device))
-        if isinstance(device, AsyncSmokeDetector):
-            entities.append(HomematicipSmokeDetector(hap, device))
-        if isinstance(device, AsyncWaterSensor):
-            entities.append(HomematicipWaterDetector(hap, device))
-        if isinstance(
-            device, (AsyncRainSensor, AsyncWeatherSensorPlus, AsyncWeatherSensorPro)
-        ):
-            entities.append(HomematicipRainSensor(hap, device))
-        if isinstance(
-            device, (AsyncWeatherSensor, AsyncWeatherSensorPlus, AsyncWeatherSensorPro)
-        ):
+        entities.extend(_create_simple_binary_sensors(hap, device))
+
+        if _is_full_flush_lock_controller(device):
+            entities.append(HomematicipFullFlushLockControllerLocked(hap, device))
+            entities.append(HomematicipFullFlushLockControllerGlassBreak(hap, device))
+        if isinstance(device, (WeatherSensor, WeatherSensorPlus, WeatherSensorPro)):
             entities.append(HomematicipStormSensor(hap, device))
             entities.append(HomematicipSunshineSensor(hap, device))
-        if isinstance(device, AsyncDevice) and device.lowBat is not None:
-            entities.append(HomematicipBatterySensor(hap, device))
 
     for group in hap.home.groups:
-        if isinstance(group, AsyncSecurityGroup):
+        if isinstance(group, SecurityGroup):
             entities.append(HomematicipSecuritySensorGroup(hap, device=group))
-        elif isinstance(group, AsyncSecurityZoneGroup):
+        elif isinstance(group, SecurityZoneGroup):
             entities.append(HomematicipSecurityZoneSensorGroup(hap, device=group))
 
-    if entities:
-        async_add_entities(entities)
+    async_add_entities(entities)
+
+
+class HomematicipSimpleBinarySensor(HomematicipGenericEntity, BinarySensorEntity):
+    """A simple HomematicIP binary sensor backed by an entity description."""
+
+    entity_description: HmipBinarySensorDescription
+
+    def __init__(
+        self,
+        hap: HomematicipHAP,
+        device: BaseDevice,
+        channel: FunctionalChannel,
+        description: HmipBinarySensorDescription,
+        keep_unique_id_channel: bool = True,
+    ) -> None:
+        """Initialize the described binary sensor."""
+        super().__init__(
+            hap,
+            device,
+            channel=channel.index,
+            channel_real_index=channel.index,
+            feature_id=description.key,
+            use_description_name=True,
+        )
+        self.entity_description = description
+        self._unique_id_channel = (
+            description.unique_id_channel if keep_unique_id_channel else None
+        )
+
+    @property
+    @override
+    def unique_id(self) -> str:
+        """Return a unique ID."""
+        if self._unique_id_channel is None:
+            return super().unique_id
+        return f"{self._device.id}_{self._unique_id_channel}_{self._feature_id}"
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return whether the binary sensor is on."""
+        description = self.entity_description
+        if description.device_value_fn is not None:
+            return description.device_value_fn(self._device)
+        channel = self.functional_channel
+        return description.value_fn(channel) if channel else None
 
 
 class HomematicipCloudConnectionSensor(HomematicipGenericEntity, BinarySensorEntity):
     """Representation of the HomematicIP cloud connection sensor."""
 
+    _attr_translation_key = "cloud_connection"
+
     def __init__(self, hap: HomematicipHAP) -> None:
         """Initialize the cloud connection sensor."""
-        super().__init__(hap, hap.home)
+        super().__init__(hap, hap.home, feature_id="cloud_connection")
 
     @property
-    def name(self) -> str:
-        """Return the name cloud connection entity."""
-
-        name = "Cloud Connection"
-        # Add a prefix to the name if the homematic ip home has a name.
-        return name if not self._home.name else f"{self._home.name} {name}"
-
-    @property
+    @override
     def device_info(self) -> DeviceInfo:
         """Return device specific attributes."""
-        # Adds a sensor to the existing HAP device
-        return {
-            "identifiers": {
+        # Merges into the existing HAP device registered in __init__.py.
+        # Name must match __init__.py logic for has_entity_name to work.
+        label = self._home.label or ""
+        return DeviceInfo(
+            identifiers={
                 # Serial numbers of Homematic IP device
-                (HMIPC_DOMAIN, self._home.id)
-            }
-        }
+                (DOMAIN, self._home.id)
+            },
+            name=label,
+        )
 
     @property
+    @override
     def icon(self) -> str:
         """Return the icon of the access point entity."""
         return (
@@ -189,37 +393,82 @@ class HomematicipCloudConnectionSensor(HomematicipGenericEntity, BinarySensorEnt
         )
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if hap is connected to cloud."""
         return self._home.connected
 
     @property
+    @override
     def available(self) -> bool:
         """Sensor is always available."""
         return True
 
 
+class HomematicipArmingBlockedSensor(HomematicipGenericEntity, BinarySensorEntity):
+    """Representation of a refused arming attempt of the alarm control panel."""
+
+    entity_description = BinarySensorEntityDescription(
+        key="arming_blocked",
+        translation_key="arming_blocked",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    )
+
+    def __init__(self, hap: HomematicipHAP) -> None:
+        """Initialize the arming blocked sensor."""
+        super().__init__(
+            hap,
+            hap.home,
+            feature_id=self.entity_description.key,
+            use_description_name=True,
+        )
+
+    @property
+    @override
+    def device_info(self) -> DeviceInfo:
+        """Return device specific attributes."""
+        # the access point is registered before the platforms are set up
+        return DeviceInfo(identifiers={(DOMAIN, self._home.id)})
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return true if the last arming attempt was refused."""
+        return self._hap.arming_blocked
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register callbacks."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_ARMING_BLOCKED.format(self._hap.config_entry.entry_id),
+                self.async_write_ha_state,
+            )
+        )
+
+
 class HomematicipBaseActionSensor(HomematicipGenericEntity, BinarySensorEntity):
     """Representation of the HomematicIP base action sensor."""
 
-    @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_MOVING
+    _attr_device_class = BinarySensorDeviceClass.MOVING
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if acceleration is detected."""
         return self._device.accelerationSensorTriggered
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the acceleration sensor."""
         state_attr = super().extra_state_attributes
 
         for attr, attr_key in SAM_DEVICE_ATTRIBUTES.items():
-            attr_value = getattr(self._device, attr, None)
-            if attr_value:
+            if attr_value := getattr(self._device, attr, None):
                 state_attr[attr_key] = attr_value
 
         return state_attr
@@ -228,13 +477,30 @@ class HomematicipBaseActionSensor(HomematicipGenericEntity, BinarySensorEntity):
 class HomematicipAccelerationSensor(HomematicipBaseActionSensor):
     """Representation of the HomematicIP acceleration sensor."""
 
+    def __init__(self, hap: HomematicipHAP, device) -> None:
+        """Initialize the acceleration sensor."""
+        super().__init__(hap, device, feature_id="acceleration")
+
 
 class HomematicipTiltVibrationSensor(HomematicipBaseActionSensor):
     """Representation of the HomematicIP tilt vibration sensor."""
 
+    def __init__(self, hap: HomematicipHAP, device) -> None:
+        """Initialize the tilt vibration sensor."""
+        super().__init__(
+            hap,
+            device,
+            feature_id="tilt_vibration",
+            channel_real_index=get_channel_index_by_type(
+                device, FunctionalChannelType.TILT_VIBRATION_SENSOR_CHANNEL
+            ),
+        )
+
 
 class HomematicipMultiContactInterface(HomematicipGenericEntity, BinarySensorEntity):
     """Representation of the HomematicIP multi room/area contact interface."""
+
+    _attr_device_class = BinarySensorDeviceClass.OPENING
 
     def __init__(
         self,
@@ -242,26 +508,27 @@ class HomematicipMultiContactInterface(HomematicipGenericEntity, BinarySensorEnt
         device,
         channel=1,
         is_multi_channel=True,
+        channel_real_index=None,
+        feature_id: str = "contact",
     ) -> None:
         """Initialize the multi contact entity."""
         super().__init__(
-            hap, device, channel=channel, is_multi_channel=is_multi_channel
+            hap,
+            device,
+            channel=channel,
+            is_multi_channel=is_multi_channel,
+            channel_real_index=channel_real_index,
+            feature_id=feature_id,
         )
 
     @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_OPENING
-
-    @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if the contact interface is on/open."""
-        if self._device.functionalChannels[self._channel].windowState is None:
+        channel = self.get_channel_or_raise()
+        if channel.windowState is None:
             return None
-        return (
-            self._device.functionalChannels[self._channel].windowState
-            != WindowState.CLOSED
-        )
+        return channel.windowState != WindowState.CLOSED
 
 
 class HomematicipContactInterface(HomematicipMultiContactInterface, BinarySensorEntity):
@@ -269,25 +536,25 @@ class HomematicipContactInterface(HomematicipMultiContactInterface, BinarySensor
 
     def __init__(self, hap: HomematicipHAP, device) -> None:
         """Initialize the multi contact entity."""
-        super().__init__(hap, device, is_multi_channel=False)
+        super().__init__(hap, device, is_multi_channel=False, feature_id="contact")
 
 
 class HomematicipShutterContact(HomematicipMultiContactInterface, BinarySensorEntity):
     """Representation of the HomematicIP shutter contact."""
 
+    _attr_device_class = BinarySensorDeviceClass.DOOR
+
     def __init__(
         self, hap: HomematicipHAP, device, has_additional_state: bool = False
     ) -> None:
         """Initialize the shutter contact."""
-        super().__init__(hap, device, is_multi_channel=False)
+        super().__init__(
+            hap, device, is_multi_channel=False, feature_id="shutter_contact"
+        )
         self.has_additional_state = has_additional_state
 
     @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_DOOR
-
-    @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the Shutter Contact."""
         state_attr = super().extra_state_attributes
@@ -300,65 +567,78 @@ class HomematicipShutterContact(HomematicipMultiContactInterface, BinarySensorEn
         return state_attr
 
 
-class HomematicipMotionDetector(HomematicipGenericEntity, BinarySensorEntity):
-    """Representation of the HomematicIP motion detector."""
+class HomematicipFullFlushLockControllerLocked(
+    HomematicipGenericEntity, BinarySensorEntity
+):
+    """Representation of the HomematicIP full flush lock controller lock state."""
+
+    _attr_device_class = BinarySensorDeviceClass.LOCK
+
+    def __init__(self, hap: HomematicipHAP, device) -> None:
+        """Initialize the full flush lock controller lock sensor."""
+        super().__init__(hap, device, post="Locked", feature_id="lock_locked")
 
     @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_MOTION
-
-    @property
+    @override
     def is_on(self) -> bool:
-        """Return true if motion is detected."""
-        return self._device.motionDetected
+        """Return true if the controlled lock is unlocked.
+
+        Per HA's BinarySensorDeviceClass.LOCK contract, ON means
+        unlocked / open and OFF means locked / closed.
+
+        The mapping from the firmware-reported ``lockState`` depends on
+        the channel's ``binaryBehaviorType``. With the default
+        ``NORMALLY_OPEN`` wiring, the input goes ACTIVE (and lockState
+        flips to ``LOCKED``) when the contact closes — i.e. when a
+        magnetic door contact registers the door as closed. With
+        ``NORMALLY_CLOSE`` the same physical event puts the input into
+        the IDLE state (lockState ``UNLOCKED``). To present the same
+        HA semantics regardless of which way the user wired the
+        contact, ``lockState`` is interpreted relative to the
+        configured behavior.
+        """
+        channel = _get_channel_by_role(
+            self._device,
+            "MULTI_MODE_LOCK_INPUT_CHANNEL",
+            "DOOR_LOCK_SENSOR",
+        )
+        if channel is None:
+            return False
+        lock_state = getattr(channel, "lockState", None)
+        is_locked_state = (
+            getattr(lock_state, "name", lock_state) == LockState.LOCKED.name
+        )
+        binary_behavior = getattr(channel, "binaryBehaviorType", None)
+        normally_close = (
+            getattr(binary_behavior, "name", binary_behavior)
+            == BinaryBehaviorType.NORMALLY_CLOSE.name
+        )
+        return is_locked_state if normally_close else not is_locked_state
 
 
-class HomematicipPresenceDetector(HomematicipGenericEntity, BinarySensorEntity):
-    """Representation of the HomematicIP presence detector."""
+class HomematicipFullFlushLockControllerGlassBreak(
+    HomematicipGenericEntity, BinarySensorEntity
+):
+    """Representation of the HomematicIP full flush lock controller glass state."""
+
+    _attr_device_class = BinarySensorDeviceClass.GLASS_BREAK
+
+    def __init__(self, hap: HomematicipHAP, device) -> None:
+        """Initialize the full flush lock controller glass break sensor."""
+        super().__init__(hap, device, post="Glass break", feature_id="glass_break")
 
     @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_PRESENCE
-
-    @property
+    @override
     def is_on(self) -> bool:
-        """Return true if presence is detected."""
-        return self._device.presenceDetected
-
-
-class HomematicipSmokeDetector(HomematicipGenericEntity, BinarySensorEntity):
-    """Representation of the HomematicIP smoke detector."""
-
-    @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_SMOKE
-
-    @property
-    def is_on(self) -> bool:
-        """Return true if smoke is detected."""
-        if self._device.smokeDetectorAlarmType:
-            return (
-                self._device.smokeDetectorAlarmType
-                == SmokeDetectorAlarmType.PRIMARY_ALARM
-            )
-        return False
-
-
-class HomematicipWaterDetector(HomematicipGenericEntity, BinarySensorEntity):
-    """Representation of the HomematicIP water detector."""
-
-    @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_MOISTURE
-
-    @property
-    def is_on(self) -> bool:
-        """Return true, if moisture or waterlevel is detected."""
-        return self._device.moistureDetected or self._device.waterlevelDetected
+        """Return true if glass break has been detected."""
+        channel = _get_channel_by_role(
+            self._device,
+            "MULTI_MODE_LOCK_INPUT_CHANNEL",
+            "DOOR_LOCK_SENSOR",
+        )
+        if channel is None:
+            return False
+        return bool(getattr(channel, "glassBroken", False))
 
 
 class HomematicipStormSensor(HomematicipGenericEntity, BinarySensorEntity):
@@ -366,55 +646,38 @@ class HomematicipStormSensor(HomematicipGenericEntity, BinarySensorEntity):
 
     def __init__(self, hap: HomematicipHAP, device) -> None:
         """Initialize storm sensor."""
-        super().__init__(hap, device, "Storm")
+        super().__init__(hap, device, "Storm", feature_id="storm")
 
     @property
+    @override
     def icon(self) -> str:
         """Return the icon."""
         return "mdi:weather-windy" if self.is_on else "mdi:pinwheel-outline"
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true, if storm is detected."""
         return self._device.storm
 
 
-class HomematicipRainSensor(HomematicipGenericEntity, BinarySensorEntity):
-    """Representation of the HomematicIP rain sensor."""
-
-    def __init__(self, hap: HomematicipHAP, device) -> None:
-        """Initialize rain sensor."""
-        super().__init__(hap, device, "Raining")
-
-    @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_MOISTURE
-
-    @property
-    def is_on(self) -> bool:
-        """Return true, if it is raining."""
-        return self._device.raining
-
-
 class HomematicipSunshineSensor(HomematicipGenericEntity, BinarySensorEntity):
     """Representation of the HomematicIP sunshine sensor."""
 
+    _attr_device_class = BinarySensorDeviceClass.LIGHT
+
     def __init__(self, hap: HomematicipHAP, device) -> None:
         """Initialize sunshine sensor."""
-        super().__init__(hap, device, post="Sunshine")
+        super().__init__(hap, device, post="Sunshine", feature_id="sunshine")
 
     @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_LIGHT
-
-    @property
+    @override
     def is_on(self) -> bool:
         """Return true if sun is shining."""
         return self._device.sunshine
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the illuminance sensor."""
         state_attr = super().extra_state_attributes
@@ -426,58 +689,25 @@ class HomematicipSunshineSensor(HomematicipGenericEntity, BinarySensorEntity):
         return state_attr
 
 
-class HomematicipBatterySensor(HomematicipGenericEntity, BinarySensorEntity):
-    """Representation of the HomematicIP low battery sensor."""
-
-    def __init__(self, hap: HomematicipHAP, device) -> None:
-        """Initialize battery sensor."""
-        super().__init__(hap, device, post="Battery")
-
-    @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_BATTERY
-
-    @property
-    def is_on(self) -> bool:
-        """Return true if battery is low."""
-        return self._device.lowBat
-
-
-class HomematicipPluggableMainsFailureSurveillanceSensor(
-    HomematicipGenericEntity, BinarySensorEntity
-):
-    """Representation of the HomematicIP pluggable mains failure surveillance sensor."""
-
-    def __init__(self, hap: HomematicipHAP, device) -> None:
-        """Initialize pluggable mains failure surveillance sensor."""
-        super().__init__(hap, device)
-
-    @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_POWER
-
-    @property
-    def is_on(self) -> bool:
-        """Return true if power mains fails."""
-        return not self._device.powerMainsFailure
-
-
 class HomematicipSecurityZoneSensorGroup(HomematicipGenericEntity, BinarySensorEntity):
     """Representation of the HomematicIP security zone sensor group."""
 
-    def __init__(self, hap: HomematicipHAP, device, post: str = "SecurityZone") -> None:
+    _attr_has_entity_name = False
+    _attr_device_class = BinarySensorDeviceClass.SAFETY
+
+    def __init__(
+        self,
+        hap: HomematicipHAP,
+        device,
+        post: str = "SecurityZone",
+        feature_id: str = "security_zone",
+    ) -> None:
         """Initialize security zone group."""
         device.modelType = f"HmIP-{post}"
-        super().__init__(hap, device, post=post)
+        super().__init__(hap, device, post=post, feature_id=feature_id)
 
     @property
-    def device_class(self) -> str:
-        """Return the class of this sensor."""
-        return DEVICE_CLASS_SAFETY
-
-    @property
+    @override
     def available(self) -> bool:
         """Security-Group available."""
         # A security-group must be available, and should not be affected by
@@ -485,13 +715,13 @@ class HomematicipSecurityZoneSensorGroup(HomematicipGenericEntity, BinarySensorE
         return True
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the security zone group."""
         state_attr = super().extra_state_attributes
 
         for attr, attr_key in GROUP_ATTRIBUTES.items():
-            attr_value = getattr(self._device, attr, None)
-            if attr_value:
+            if attr_value := getattr(self._device, attr, None):
                 state_attr[attr_key] = attr_value
 
         window_state = getattr(self._device, "windowState", None)
@@ -501,6 +731,7 @@ class HomematicipSecurityZoneSensorGroup(HomematicipGenericEntity, BinarySensorE
         return state_attr
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if security issue detected."""
         if (
@@ -526,9 +757,10 @@ class HomematicipSecuritySensorGroup(
 
     def __init__(self, hap: HomematicipHAP, device) -> None:
         """Initialize security group."""
-        super().__init__(hap, device, post="Sensors")
+        super().__init__(hap, device, post="Sensors", feature_id="security")
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the security group."""
         state_attr = super().extra_state_attributes
@@ -542,10 +774,11 @@ class HomematicipSecuritySensorGroup(
         return state_attr
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if safety issue detected."""
-        parent_is_on = super().is_on
-        if parent_is_on:
+        if super().is_on:
+            # parent is on
             return True
 
         if (

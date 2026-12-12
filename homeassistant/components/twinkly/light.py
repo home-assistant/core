@@ -1,217 +1,198 @@
 """The Twinkly light component."""
-from __future__ import annotations
 
-import asyncio
 import logging
-
-from aiohttp import ClientError
+from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    SUPPORT_BRIGHTNESS,
+    EFFECT_OFF,
+    ColorMode,
     LightEntity,
+    LightEntityFeature,
+    LightServiceArgument,
 )
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.color import brightness_to_value
 
-from .const import (
-    ATTR_HOST,
-    CONF_ENTRY_HOST,
-    CONF_ENTRY_ID,
-    CONF_ENTRY_MODEL,
-    CONF_ENTRY_NAME,
-    DEV_MODEL,
-    DEV_NAME,
-    DOMAIN,
-    HIDDEN_DEV_VALUES,
-)
+from .const import BRIGHTNESS_SCALE, DEV_LED_PROFILE, DEV_PROFILE_RGB, DEV_PROFILE_RGBW
+from .coordinator import TwinklyConfigEntry, TwinklyCoordinator
+from .entity import TwinklyEntity
 
 _LOGGER = logging.getLogger(__name__)
 
+# "off" is the standard no-effect value. "None" is the old name some scenes still use.
+NO_EFFECT_OPTIONS = {EFFECT_OFF, "None", "none"}
+
 
 async def async_setup_entry(
-    hass: HomeAssistant, config_entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant,
+    config_entry: TwinklyConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Setups an entity from a config entry (UI config flow)."""
-
-    entity = TwinklyLight(config_entry, hass)
+    entity = TwinklyLight(config_entry.runtime_data)
 
     async_add_entities([entity], update_before_add=True)
 
 
-class TwinklyLight(LightEntity):
+class TwinklyLight(TwinklyEntity, LightEntity):
     """Implementation of the light for the Twinkly service."""
 
-    def __init__(
-        self,
-        conf: ConfigEntry,
-        hass: HomeAssistant,
-    ) -> None:
+    _attr_name = None
+    _attr_translation_key = "light"
+
+    def __init__(self, coordinator: TwinklyCoordinator) -> None:
         """Initialize a TwinklyLight entity."""
-        self._id = conf.data[CONF_ENTRY_ID]
-        self._hass = hass
-        self._conf = conf
+        super().__init__(coordinator)
+        device_info = coordinator.data.device_info
+        self._attr_unique_id = device_info["mac"]
 
-        # Those are saved in the config entry in order to have meaningful values even
-        # if the device is currently offline.
-        # They are expected to be updated using the device_info.
-        self.__name = conf.data[CONF_ENTRY_NAME]
-        self.__model = conf.data[CONF_ENTRY_MODEL]
-
-        self._client = hass.data.get(DOMAIN, {}).get(self._id)
-        if self._client is None:
-            raise ValueError(f"Client for {self._id} has not been configured.")
-
-        # Set default state before any update
-        self._is_on = False
-        self._brightness = 0
-        self._is_available = False
-        self._attributes = {ATTR_HOST: self._client.host}
-
-    @property
-    def supported_features(self):
-        """Get the features supported by this entity."""
-        return SUPPORT_BRIGHTNESS
+        if device_info.get(DEV_LED_PROFILE) == DEV_PROFILE_RGBW:
+            self._attr_supported_color_modes = {ColorMode.RGBW}
+            self._attr_color_mode = ColorMode.RGBW
+            self._attr_rgbw_color = (255, 255, 255, 0)
+        elif device_info.get(DEV_LED_PROFILE) == DEV_PROFILE_RGB:
+            self._attr_supported_color_modes = {ColorMode.RGB}
+            self._attr_color_mode = ColorMode.RGB
+            self._attr_rgb_color = (255, 255, 255)
+        else:
+            self._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+            self._attr_color_mode = ColorMode.BRIGHTNESS
+        self.client = coordinator.client
+        if coordinator.supports_effects:
+            self._attr_supported_features = LightEntityFeature.EFFECT
+        self._update_attr()
 
     @property
-    def should_poll(self) -> bool:
-        """Get a boolean which indicates if this entity should be polled."""
-        return True
+    @override
+    def effect(self) -> str | None:
+        """Return the current effect."""
+        # The device keeps reporting the last movie id while showing a solid color.
+        if self.coordinator.data.current_mode != "movie":
+            return EFFECT_OFF
+        if (current_movie_id := self.coordinator.data.current_movie) is not None:
+            movie_name = self.coordinator.data.movies.get(current_movie_id)
+            if movie_name is not None:
+                return f"{current_movie_id} {movie_name}"
+        return None
 
     @property
-    def available(self) -> bool:
-        """Get a boolean which indicates if this entity is currently available."""
-        return self._is_available
+    @override
+    def effect_list(self) -> list[str]:
+        """Return the list of saved effects."""
+        return [EFFECT_OFF] + [
+            f"{identifier} {name}"
+            for identifier, name in self.coordinator.data.movies.items()
+        ]
 
-    @property
-    def unique_id(self) -> str | None:
-        """Id of the device."""
-        return self._id
-
-    @property
-    def name(self) -> str:
-        """Name of the device."""
-        return self.__name if self.__name else "Twinkly light"
-
-    @property
-    def model(self) -> str:
-        """Name of the device."""
-        return self.__model
-
-    @property
-    def icon(self) -> str:
-        """Icon of the device."""
-        return "mdi:string-lights"
-
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Get device specific attributes."""
-        return (
-            {
-                "identifiers": {(DOMAIN, self._id)},
-                "name": self.name,
-                "manufacturer": "LEDWORKS",
-                "model": self.model,
-            }
-            if self._id
-            else None  # device_info is available only for entities configured from the UI
-        )
-
-    @property
-    def is_on(self) -> bool:
-        """Return true if light is on."""
-        return self._is_on
-
-    @property
-    def brightness(self) -> int | None:
-        """Return the brightness of the light."""
-        return self._brightness
-
-    @property
-    def extra_state_attributes(self) -> dict:
-        """Return device specific state attributes."""
-
-        attributes = self._attributes
-
-        # Make sure to update any normalized property
-        attributes[ATTR_HOST] = self._client.host
-        attributes[ATTR_BRIGHTNESS] = self._brightness
-
-        return attributes
-
-    async def async_turn_on(self, **kwargs) -> None:
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn device on."""
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = int(int(kwargs[ATTR_BRIGHTNESS]) / 2.55)
+        current_mode = self.coordinator.data.current_mode
 
-            # If brightness is 0, the twinkly will only "disable" the brightness,
-            # which means that it will be 100%.
-            if brightness == 0:
-                await self._client.set_is_on(False)
-                return
-
-            await self._client.set_brightness(brightness)
-
-        await self._client.set_is_on(True)
-
-    async def async_turn_off(self, **kwargs) -> None:
-        """Turn device off."""
-        await self._client.set_is_on(False)
-
-    async def async_update(self) -> None:
-        """Asynchronously updates the device properties."""
-        _LOGGER.info("Updating '%s'", self._client.host)
-
-        try:
-            self._is_on = await self._client.get_is_on()
-
-            self._brightness = (
-                int(round((await self._client.get_brightness()) * 2.55))
-                if self._is_on
-                else 0
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            await self.client.set_brightness(
+                max(
+                    1,
+                    round(
+                        brightness_to_value(
+                            BRIGHTNESS_SCALE, kwargs[LightServiceArgument.BRIGHTNESS]
+                        )
+                    ),
+                )
             )
 
-            device_info = await self._client.get_device_info()
-
-            if (
-                DEV_NAME in device_info
-                and DEV_MODEL in device_info
-                and (
-                    device_info[DEV_NAME] != self.__name
-                    or device_info[DEV_MODEL] != self.__model
-                )
-            ):
-                self.__name = device_info[DEV_NAME]
-                self.__model = device_info[DEV_MODEL]
-
-                if self._conf is not None:
-                    # If the name has changed, persist it in conf entry,
-                    # so we will be able to restore this new name if hass is started while the LED string is offline.
-                    self._hass.config_entries.async_update_entry(
-                        self._conf,
-                        data={
-                            CONF_ENTRY_HOST: self._client.host,  # this cannot change
-                            CONF_ENTRY_ID: self._id,  # this cannot change
-                            CONF_ENTRY_NAME: self.__name,
-                            CONF_ENTRY_MODEL: self.__model,
-                        },
+        if (
+            LightServiceArgument.RGBW_COLOR in kwargs
+            and kwargs[LightServiceArgument.RGBW_COLOR] != self._attr_rgbw_color
+        ):
+            await self.client.interview()
+            if LightEntityFeature.EFFECT & self.supported_features:
+                await self.client.set_static_colour(
+                    (
+                        kwargs[LightServiceArgument.RGBW_COLOR][3],
+                        kwargs[LightServiceArgument.RGBW_COLOR][0],
+                        kwargs[LightServiceArgument.RGBW_COLOR][1],
+                        kwargs[LightServiceArgument.RGBW_COLOR][2],
                     )
-
-            for key, value in device_info.items():
-                if key not in HIDDEN_DEV_VALUES:
-                    self._attributes[key] = value
-
-            if not self._is_available:
-                _LOGGER.info("Twinkly '%s' is now available", self._client.host)
-
-            # We don't use the echo API to track the availability since we already have to pull
-            # the device to get its state.
-            self._is_available = True
-        except (asyncio.TimeoutError, ClientError):
-            # We log this as "info" as it's pretty common that the christmas light are not reachable in july
-            if self._is_available:
-                _LOGGER.info(
-                    "Twinkly '%s' is not reachable (client error)", self._client.host
                 )
-            self._is_available = False
+                await self.client.set_mode("color")
+                self.client.default_mode = "color"
+                current_mode = "color"
+            else:
+                await self.client.set_cycle_colours(
+                    (
+                        kwargs[LightServiceArgument.RGBW_COLOR][3],
+                        kwargs[LightServiceArgument.RGBW_COLOR][0],
+                        kwargs[LightServiceArgument.RGBW_COLOR][1],
+                        kwargs[LightServiceArgument.RGBW_COLOR][2],
+                    )
+                )
+                await self.client.set_mode("movie")
+                self.client.default_mode = "movie"
+            self._attr_rgbw_color = kwargs[LightServiceArgument.RGBW_COLOR]
+
+        if (
+            LightServiceArgument.RGB_COLOR in kwargs
+            and kwargs[LightServiceArgument.RGB_COLOR] != self._attr_rgb_color
+        ):
+            await self.client.interview()
+            if LightEntityFeature.EFFECT & self.supported_features:
+                await self.client.set_static_colour(
+                    kwargs[LightServiceArgument.RGB_COLOR]
+                )
+                await self.client.set_mode("color")
+                self.client.default_mode = "color"
+                current_mode = "color"
+            else:
+                await self.client.set_cycle_colours(
+                    kwargs[LightServiceArgument.RGB_COLOR]
+                )
+                await self.client.set_mode("movie")
+                self.client.default_mode = "movie"
+
+            self._attr_rgb_color = kwargs[LightServiceArgument.RGB_COLOR]
+
+        if (
+            LightServiceArgument.EFFECT in kwargs
+            and LightEntityFeature.EFFECT & self.supported_features
+        ):
+            effect = kwargs[LightServiceArgument.EFFECT]
+            if effect in NO_EFFECT_OPTIONS:
+                await self.client.interview()
+                await self.client.set_mode("color")
+                self.client.default_mode = "color"
+            else:
+                # Skip only when this movie is already playing. A solid color
+                # keeps the last movie id, so the same effect is sent again.
+                movie_id = int(effect.split(" ")[0])
+                if (
+                    current_mode != "movie"
+                    or self.coordinator.data.current_movie is None
+                    or movie_id != self.coordinator.data.current_movie
+                ):
+                    await self.client.interview()
+                    await self.client.set_current_movie(movie_id)
+                    await self.client.set_mode("movie")
+                    self.client.default_mode = "movie"
+        if not self._attr_is_on:
+            await self.client.turn_on()
+        await self.coordinator.async_refresh()
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn device off."""
+        await self.client.turn_off()
+        await self.coordinator.async_refresh()
+
+    def _update_attr(self) -> None:
+        """Update the entity attributes."""
+        self._attr_is_on = self.coordinator.data.is_on
+        self._attr_brightness = self.coordinator.data.brightness
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._update_attr()
+        super()._handle_coordinator_update()

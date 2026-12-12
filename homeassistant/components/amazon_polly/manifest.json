@@ -1,8 +1,12 @@
 {
   "domain": "amazon_polly",
   "name": "Amazon Polly",
+  "categories": ["ai_voice.speech"],
+  "codeowners": ["@jschlyter"],
+  "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/amazon_polly",
-  "requirements": ["boto3==1.16.52"],
-  "codeowners": [],
-  "iot_class": "cloud_push"
+  "iot_class": "cloud_push",
+  "loggers": ["aiobotocore", "botocore"],
+  "quality_scale": "legacy",
+  "requirements": ["aiobotocore==3.10.0"]
 }

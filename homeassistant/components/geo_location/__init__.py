@@ -1,94 +1,88 @@
 """Support for Geolocation."""
-from __future__ import annotations
 
 from datetime import timedelta
+from functools import partial
 import logging
-from typing import final
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_LATITUDE, ATTR_LONGITUDE
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.config_validation import (  # noqa: F401
-    PLATFORM_SCHEMA,
-    PLATFORM_SCHEMA_BASE,
+from homeassistant.const import EntityStateAttribute
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
 )
-from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_component import EntityComponent
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.hass_dict import HassKey
 
-# mypy: allow-untyped-defs, no-check-untyped-defs
+from .const import DOMAIN, GeolocationEntityStateAttribute
+from .entity import GeolocationEvent
 
 _LOGGER = logging.getLogger(__name__)
 
-ATTR_DISTANCE = "distance"
-ATTR_SOURCE = "source"
-
-DOMAIN = "geo_location"
-
+DATA_COMPONENT: HassKey[EntityComponent[GeolocationEvent]] = HassKey(DOMAIN)
 ENTITY_ID_FORMAT = DOMAIN + ".{}"
-
+PLATFORM_SCHEMA = cv.PLATFORM_SCHEMA
+PLATFORM_SCHEMA_BASE = cv.PLATFORM_SCHEMA_BASE
 SCAN_INTERVAL = timedelta(seconds=60)
 
+_DEPRECATED_ATTR_DISTANCE = DeprecatedConstant("distance", None, "2028.2.0")
+_DEPRECATED_ATTR_LATITUDE = DeprecatedConstantEnum(
+    EntityStateAttribute.LATITUDE, "2028.2.0"
+)
+_DEPRECATED_ATTR_LONGITUDE = DeprecatedConstantEnum(
+    EntityStateAttribute.LONGITUDE, "2028.2.0"
+)
+_DEPRECATED_ATTR_SOURCE = DeprecatedConstantEnum(
+    GeolocationEntityStateAttribute.SOURCE, "2028.2.0"
+)
 
-async def async_setup(hass, config):
+
+__all__ = [
+    "ATTR_DISTANCE",
+    "ATTR_LATITUDE",
+    "ATTR_LONGITUDE",
+    "ATTR_SOURCE",
+    "DOMAIN",
+    "ENTITY_ID_FORMAT",
+    "PLATFORM_SCHEMA",
+    "PLATFORM_SCHEMA_BASE",
+    "GeolocationEntityStateAttribute",
+    "GeolocationEvent",
+]
+
+# mypy: disallow-any-generics
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Geolocation component."""
-    component = hass.data[DOMAIN] = EntityComponent(
+    component = hass.data[DATA_COMPONENT] = EntityComponent[GeolocationEvent](
         _LOGGER, DOMAIN, hass, SCAN_INTERVAL
     )
     await component.async_setup(config)
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
-    component: EntityComponent = hass.data[DOMAIN]
-    return await component.async_setup_entry(entry)
+    if not await hass.data[DATA_COMPONENT].async_setup_entry(entry):
+        raise ConfigEntryError(
+            translation_domain=HOMEASSISTANT_DOMAIN,
+            translation_key="platform_setup_failed",
+            translation_placeholders={"platform": entry.domain, "domain": DOMAIN},
+        )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    component: EntityComponent = hass.data[DOMAIN]
-    return await component.async_unload_entry(entry)
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)
 
 
-class GeolocationEvent(Entity):
-    """Base class for an external event with an associated geolocation."""
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        if self.distance is not None:
-            return round(self.distance, 1)
-        return None
-
-    @property
-    def source(self) -> str:
-        """Return source value of this external event."""
-        raise NotImplementedError
-
-    @property
-    def distance(self) -> float | None:
-        """Return distance value of this external event."""
-        return None
-
-    @property
-    def latitude(self) -> float | None:
-        """Return latitude value of this external event."""
-        return None
-
-    @property
-    def longitude(self) -> float | None:
-        """Return longitude value of this external event."""
-        return None
-
-    @final
-    @property
-    def state_attributes(self):
-        """Return the state attributes of this external event."""
-        data = {}
-        if self.latitude is not None:
-            data[ATTR_LATITUDE] = round(self.latitude, 5)
-        if self.longitude is not None:
-            data[ATTR_LONGITUDE] = round(self.longitude, 5)
-        if self.source is not None:
-            data[ATTR_SOURCE] = self.source
-        return data
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

@@ -1,10 +1,25 @@
 {
   "domain": "cloud",
-  "name": "Home Assistant Cloud",
-  "documentation": "https://www.home-assistant.io/integrations/cloud",
-  "requirements": ["hass-nabucasa==0.50.0"],
-  "dependencies": ["http", "webhook"],
-  "after_dependencies": ["google_assistant", "alexa"],
+  "name": "Home Assistant Link",
+  "after_dependencies": [
+    "alexa",
+    "assist_pipeline",
+    "backup",
+    "google_assistant",
+    "hassio"
+  ],
   "codeowners": ["@home-assistant/cloud"],
-  "iot_class": "cloud_push"
+  "dependencies": ["auth", "http", "repairs", "webhook", "web_rtc"],
+  "documentation": "https://www.home-assistant.io/integrations/cloud",
+  "integration_type": "system",
+  "iot_class": "cloud_push",
+  "loggers": ["acme", "hass_nabucasa", "snitun"],
+  "preview_features": {
+    "stt_v2": {
+      "feedback_url": "https://forms.gle/Juf2vsxJHUX5y6Ev5",
+      "learn_more_url": "https://support.nabucasa.com/hc/en-us/articles/29718084245149-Speech-to-text-STT"
+    }
+  },
+  "requirements": ["hass-nabucasa==2.10.0", "openai==3.60.0"],
+  "single_config_entry": true
 }

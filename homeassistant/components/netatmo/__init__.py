@@ -1,250 +1,139 @@
 """The Netatmo integration."""
-from __future__ import annotations
 
 import logging
-import secrets
-
-import pyatmo
-import voluptuous as vol
 
 from homeassistant.components import cloud
-from homeassistant.components.webhook import (
-    async_register as webhook_register,
-    async_unregister as webhook_unregister,
-)
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_CLIENT_ID,
-    CONF_CLIENT_SECRET,
-    CONF_WEBHOOK_ID,
-    EVENT_HOMEASSISTANT_START,
-    EVENT_HOMEASSISTANT_STOP,
-)
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.const import CONF_WEBHOOK_ID, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import (
     aiohttp_client,
-    config_entry_oauth2_flow,
     config_validation as cv,
+    device_registry as dr,
 )
-from homeassistant.helpers.dispatcher import (
-    async_dispatcher_connect,
-    async_dispatcher_send,
+from homeassistant.helpers.config_entry_oauth2_flow import (
+    OAuth2Session,
+    async_get_config_entry_implementation,
 )
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
-from . import api, config_flow
-from .const import (
-    AUTH,
-    CONF_CLOUDHOOK_URL,
-    DATA_CAMERAS,
-    DATA_DEVICE_IDS,
-    DATA_EVENTS,
-    DATA_HANDLER,
-    DATA_HOMES,
-    DATA_PERSONS,
-    DATA_SCHEDULES,
-    DOMAIN,
-    OAUTH2_AUTHORIZE,
-    OAUTH2_TOKEN,
-    PLATFORMS,
-    WEBHOOK_ACTIVATION,
-    WEBHOOK_DEACTIVATION,
-    WEBHOOK_PUSH_TYPE,
-)
-from .data_handler import NetatmoDataHandler
-from .webhook import async_handle_webhook
+from . import api
+from .const import DOMAIN, PLATFORMS
+from .coordinator import NetatmoConfigEntry, NetatmoDataHandler
+from .services import async_setup_services
+from .webhook import NetatmoWebhookManager
 
 _LOGGER = logging.getLogger(__name__)
 
-CONFIG_SCHEMA = vol.Schema(
-    {
-        DOMAIN: vol.Schema(
-            {
-                vol.Required(CONF_CLIENT_ID): cv.string,
-                vol.Required(CONF_CLIENT_SECRET): cv.string,
-            }
-        )
-    },
-    extra=vol.ALLOW_EXTRA,
-)
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Netatmo component."""
-    hass.data[DOMAIN] = {
-        DATA_PERSONS: {},
-        DATA_DEVICE_IDS: {},
-        DATA_SCHEDULES: {},
-        DATA_HOMES: {},
-        DATA_EVENTS: {},
-        DATA_CAMERAS: {},
-    }
-
-    if DOMAIN not in config:
-        return True
-
-    config_flow.NetatmoFlowHandler.async_register_implementation(
-        hass,
-        config_entry_oauth2_flow.LocalOAuth2Implementation(
-            hass,
-            DOMAIN,
-            config[DOMAIN][CONF_CLIENT_ID],
-            config[DOMAIN][CONF_CLIENT_SECRET],
-            OAUTH2_AUTHORIZE,
-            OAUTH2_TOKEN,
-        ),
-    )
+    async_setup_services(hass)
 
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: NetatmoConfigEntry) -> None:
     """Set up Netatmo from a config entry."""
-    implementation = (
-        await config_entry_oauth2_flow.async_get_config_entry_implementation(
-            hass, entry
-        )
-    )
+    implementation = await async_get_config_entry_implementation(hass, entry)
 
     # Set unique id if non was set (migration)
     if not entry.unique_id:
         hass.config_entries.async_update_entry(entry, unique_id=DOMAIN)
 
-    session = config_entry_oauth2_flow.OAuth2Session(hass, entry, implementation)
-    hass.data[DOMAIN][entry.entry_id] = {
-        AUTH: api.AsyncConfigEntryNetatmoAuth(
-            aiohttp_client.async_get_clientsession(hass), session
-        )
-    }
+    session = OAuth2Session(hass, entry, implementation)
+    await session.async_ensure_token_valid()
 
-    data_handler = NetatmoDataHandler(hass, entry)
+    required_scopes = set(api.get_api_scopes(entry.data["auth_implementation"]))
+    raw_token_scopes = session.token["scope"]
+    token_scopes = (
+        set(raw_token_scopes.split())
+        if isinstance(raw_token_scopes, str)
+        else set(raw_token_scopes)
+    )
+    if not (token_scopes & required_scopes):
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="missing_scopes",
+            translation_placeholders={
+                "scopes": ", ".join(sorted(required_scopes - token_scopes))
+            },
+        )
+
+    # Some, but not all, required scopes are granted: the token still works,
+    # so let setup succeed and only prompt for reauth to fill the gap.
+    # async_start_reauth is a no-op while a reauth/reconfigure flow is
+    # already in progress for this entry, so this does not spam duplicate
+    # flows across reloads within one run. It intentionally does not persist
+    # a "already prompted" marker either: a config flow does not survive a
+    # restart, and neither should our record of having started one, or a
+    # dismissed prompt would silently never come back.
+    if missing_scopes := required_scopes - token_scopes:
+        _LOGGER.warning(
+            "Session is missing scopes: %s; requesting reauthentication to grant them",
+            sorted(missing_scopes),
+        )
+        entry.async_start_reauth(hass)
+
+    auth = api.AsyncConfigEntryNetatmoAuth(
+        aiohttp_client.async_get_clientsession(hass), session
+    )
+
+    data_handler = NetatmoDataHandler(hass, entry, auth)
+    entry.runtime_data = data_handler
     await data_handler.async_setup()
-    hass.data[DOMAIN][entry.entry_id][DATA_HANDLER] = data_handler
 
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
+    webhook_manager = NetatmoWebhookManager(hass, entry)
+    data_handler.webhook_manager = webhook_manager
+    entry.async_on_unload(webhook_manager.cancel_pending_attempt)
 
-    async def unregister_webhook(_: None) -> None:
-        if CONF_WEBHOOK_ID not in entry.data:
-            return
-        _LOGGER.debug("Unregister Netatmo webhook (%s)", entry.data[CONF_WEBHOOK_ID])
-        async_dispatcher_send(
-            hass,
-            f"signal-{DOMAIN}-webhook-None",
-            {"type": "None", "data": {WEBHOOK_PUSH_TYPE: WEBHOOK_DEACTIVATION}},
-        )
-        webhook_unregister(hass, entry.data[CONF_WEBHOOK_ID])
-        try:
-            await hass.data[DOMAIN][entry.entry_id][AUTH].async_dropwebhook()
-        except pyatmo.ApiError:
-            _LOGGER.debug(
-                "No webhook to be dropped for %s", entry.data[CONF_WEBHOOK_ID]
-            )
-
-    async def register_webhook(_: None) -> None:
-        if CONF_WEBHOOK_ID not in entry.data:
-            data = {**entry.data, CONF_WEBHOOK_ID: secrets.token_hex()}
-            hass.config_entries.async_update_entry(entry, data=data)
-
-        if hass.components.cloud.async_active_subscription():
-            if CONF_CLOUDHOOK_URL not in entry.data:
-                webhook_url = await hass.components.cloud.async_create_cloudhook(
-                    entry.data[CONF_WEBHOOK_ID]
-                )
-                data = {**entry.data, CONF_CLOUDHOOK_URL: webhook_url}
-                hass.config_entries.async_update_entry(entry, data=data)
-            else:
-                webhook_url = entry.data[CONF_CLOUDHOOK_URL]
-        else:
-            webhook_url = hass.components.webhook.async_generate_url(
-                entry.data[CONF_WEBHOOK_ID]
-            )
-
-        if entry.data[
-            "auth_implementation"
-        ] == cloud.DOMAIN and not webhook_url.startswith("https://"):
-            _LOGGER.warning(
-                "Webhook not registered - "
-                "https and port 443 is required to register the webhook"
-            )
-            return
-
-        try:
-            webhook_register(
-                hass,
-                DOMAIN,
-                "Netatmo",
-                entry.data[CONF_WEBHOOK_ID],
-                async_handle_webhook,
-            )
-
-            async def handle_event(event: dict) -> None:
-                """Handle webhook events."""
-                if event["data"][WEBHOOK_PUSH_TYPE] == WEBHOOK_ACTIVATION:
-                    if activation_listener is not None:
-                        activation_listener()
-
-                    if activation_timeout is not None:
-                        activation_timeout()
-
-            activation_listener = async_dispatcher_connect(
-                hass,
-                f"signal-{DOMAIN}-webhook-None",
-                handle_event,
-            )
-
-            activation_timeout = async_call_later(hass, 30, unregister_webhook)
-
-            await hass.data[DOMAIN][entry.entry_id][AUTH].async_addwebhook(webhook_url)
-            _LOGGER.info("Register Netatmo webhook: %s", webhook_url)
-        except pyatmo.ApiError as err:
-            _LOGGER.error("Error during webhook registration - %s", err)
-
+    if cloud.async_active_subscription(hass):
+        if cloud.async_is_connected(hass):
+            await webhook_manager.async_ensure_registered()
         entry.async_on_unload(
-            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, unregister_webhook)
+            cloud.async_listen_connection_change(
+                hass, webhook_manager.async_handle_cloud_state
+            )
+        )
+    else:
+        entry.async_on_unload(
+            async_at_started(hass, webhook_manager.async_ensure_registered)
         )
 
-    if hass.state == CoreState.running:
-        await register_webhook(None)
-    else:
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_START, register_webhook)
+    entry.async_on_unload(
+        hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, webhook_manager.async_unregister
+        )
+    )
 
-    hass.services.async_register(DOMAIN, "register_webhook", register_webhook)
-    hass.services.async_register(DOMAIN, "unregister_webhook", unregister_webhook)
-
-    entry.add_update_listener(async_config_entry_updated)
-
-    return True
+    entry.async_on_unload(entry.add_update_listener(async_config_entry_updated))
 
 
-async def async_config_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_config_entry_updated(
+    hass: HomeAssistant, entry: NetatmoConfigEntry
+) -> None:
     """Handle signals of config entry being updated."""
     async_dispatcher_send(hass, f"signal-{DOMAIN}-public-update-{entry.entry_id}")
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: NetatmoConfigEntry) -> None:
     """Unload a config entry."""
-    if CONF_WEBHOOK_ID in entry.data:
-        webhook_unregister(hass, entry.data[CONF_WEBHOOK_ID])
-        await hass.data[DOMAIN][entry.entry_id][AUTH].async_dropwebhook()
-        _LOGGER.info("Unregister Netatmo webhook")
+    # Through the manager, so the drop cannot overtake a registration in flight.
+    # A setup that never got as far as the data handler has nothing to drop.
+    if (data_handler := getattr(entry, "runtime_data", None)) is not None:
+        await data_handler.webhook_manager.async_unregister()
 
-    await hass.data[DOMAIN][entry.entry_id][DATA_HANDLER].async_cleanup()
-
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
-
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_remove_entry(hass: HomeAssistant, entry: NetatmoConfigEntry) -> None:
     """Cleanup when entry is removed."""
-    if (
-        CONF_WEBHOOK_ID in entry.data
-        and hass.components.cloud.async_active_subscription()
-    ):
+    if CONF_WEBHOOK_ID in entry.data and cloud.async_active_subscription(hass):
         try:
             _LOGGER.debug(
                 "Removing Netatmo cloudhook (%s)", entry.data[CONF_WEBHOOK_ID]
@@ -252,3 +141,46 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             await cloud.async_delete_cloudhook(hass, entry.data[CONF_WEBHOOK_ID])
         except cloud.CloudNotAvailable:
             pass
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: NetatmoConfigEntry, device_entry: AnyDeviceEntry
+) -> bool:
+    """Remove a config entry from a device."""
+    account = config_entry.runtime_data.account
+    # A disabled home leaves the account, so everything below it looks stale to
+    # the inventory check. Its descendants keep their own disabler, hence a walk.
+    unpolled_home_ids = account.all_home_names.keys() - account.homes.keys()
+    device_registry = dr.async_get(hass)
+    device: AnyDeviceEntry | None = device_entry
+    while device is not None:
+        if any(
+            identifier[1] in unpolled_home_ids
+            for identifier in device.identifiers
+            if identifier[0] == DOMAIN
+        ):
+            return False
+        parent_id = (
+            device.parent_device_id
+            if isinstance(device, dr.ChildDeviceEntry)
+            else device.via_device_id
+        )
+        device = (
+            device_registry.async_get(parent_id, include_child_devices=False)
+            if parent_id
+            else None
+        )
+
+    homes = config_entry.runtime_data.account.homes.values()
+    valid_ids = {
+        *config_entry.runtime_data.account.all_home_names,
+        *config_entry.runtime_data.account.modules,
+        *(module for home in homes for module in home.modules),
+        *(room for home in homes for room in home.rooms),
+    }
+
+    return not any(
+        identifier[1] in valid_ids
+        for identifier in device_entry.identifiers
+        if identifier[0] == DOMAIN
+    )

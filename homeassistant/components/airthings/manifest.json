@@ -1,11 +1,26 @@
 {
   "domain": "airthings",
   "name": "Airthings",
+  "categories": ["sensors.air_quality"],
+  "codeowners": ["@danielhiversen", "@LaStrada"],
   "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/airthings",
-  "requirements": ["airthings_cloud==0.0.1"],
-  "codeowners": [
-    "@danielhiversen"
+  "connectivity": ["cloud"],
+  "dhcp": [
+    {
+      "hostname": "airthings-view"
+    },
+    {
+      "hostname": "airthings-hub",
+      "macaddress": "D0141190*"
+    },
+    {
+      "hostname": "airthings-hub",
+      "macaddress": "70B3D52A0*"
+    }
   ],
-  "iot_class": "cloud_polling"
+  "documentation": "https://www.home-assistant.io/integrations/airthings",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "loggers": ["airthings"],
+  "requirements": ["airthings-cloud==0.4.0"]
 }

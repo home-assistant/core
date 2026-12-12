@@ -1,23 +1,25 @@
 """Unit tests for platform/plant.py."""
-from datetime import datetime, timedelta
 
-import pytest
+from datetime import UTC, datetime, timedelta
 
-from homeassistant.components import recorder
-import homeassistant.components.plant as plant
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+
+from homeassistant.components import plant
+from homeassistant.components.plant.const import ATTR_MAX_BRIGHTNESS_HISTORY
+from homeassistant.components.plant.entity import DailyHistory
+from homeassistant.components.recorder import Recorder
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
-    CONDUCTIVITY,
     LIGHT_LUX,
     STATE_OK,
     STATE_PROBLEM,
     STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
+    EntityStateAttribute,
+    UnitOfConductivity,
 )
-from homeassistant.core import State
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.setup import async_setup_component
-
-from tests.common import init_recorder_component
+from homeassistant.util import dt as dt_util
 
 GOOD_DATA = {
     "moisture": 50,
@@ -47,7 +49,7 @@ GOOD_CONFIG = {
 }
 
 
-async def test_valid_data(hass):
+async def test_valid_data(hass: HomeAssistant) -> None:
     """Test processing valid data."""
     sensor = plant.Plant("my plant", GOOD_CONFIG)
     sensor.entity_id = "sensor.mqtt_plant_battery"
@@ -65,7 +67,7 @@ async def test_valid_data(hass):
         assert attrib[reading] == value
 
 
-async def test_low_battery(hass):
+async def test_low_battery(hass: HomeAssistant) -> None:
     """Test processing with low battery data and limit set."""
     sensor = plant.Plant("other plant", GOOD_CONFIG)
     sensor.entity_id = "sensor.mqtt_plant_battery"
@@ -79,9 +81,15 @@ async def test_low_battery(hass):
     assert sensor.extra_state_attributes["problem"] == "battery low"
 
 
-async def test_initial_states(hass):
+async def test_initial_states(hass: HomeAssistant) -> None:
     """Test plant initialises attributes if sensor already exists."""
-    hass.states.async_set(MOISTURE_ENTITY, 5, {ATTR_UNIT_OF_MEASUREMENT: CONDUCTIVITY})
+    hass.states.async_set(
+        MOISTURE_ENTITY,
+        5,
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
+    )
     plant_name = "some_plant"
     assert await async_setup_component(
         hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
@@ -91,7 +99,7 @@ async def test_initial_states(hass):
     assert state.attributes[plant.READING_MOISTURE] == 5
 
 
-async def test_update_states(hass):
+async def test_update_states(hass: HomeAssistant) -> None:
     """Test updating the state of a sensor.
 
     Make sure that plant processes this correctly.
@@ -100,14 +108,41 @@ async def test_update_states(hass):
     assert await async_setup_component(
         hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
     )
-    hass.states.async_set(MOISTURE_ENTITY, 5, {ATTR_UNIT_OF_MEASUREMENT: CONDUCTIVITY})
+    hass.states.async_set(
+        MOISTURE_ENTITY,
+        5,
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_PROBLEM
     assert state.attributes[plant.READING_MOISTURE] == 5
 
 
-async def test_unavailable_state(hass):
+async def test_state_tracking_stops_after_removal(hass: HomeAssistant) -> None:
+    """Test a removed plant no longer processes sensor state changes."""
+    plant_name = "some_plant"
+    entity_id = f"plant.{plant_name}"
+    assert await async_setup_component(
+        hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
+    )
+    hass.states.async_set(MOISTURE_ENTITY, 50)
+    await hass.async_block_till_done()
+    entity = hass.data[DATA_INSTANCES][plant.DOMAIN].get_entity(entity_id)
+    assert entity.extra_state_attributes[plant.READING_MOISTURE] == 50
+
+    await entity.async_remove()
+    assert hass.states.get(entity_id) is None
+
+    hass.states.async_set(MOISTURE_ENTITY, 5)
+    await hass.async_block_till_done()
+    assert entity.extra_state_attributes[plant.READING_MOISTURE] == 50
+    assert hass.states.get(entity_id) is None
+
+
+async def test_unavailable_state(hass: HomeAssistant) -> None:
     """Test updating the state with unavailable.
 
     Make sure that plant processes this correctly.
@@ -117,7 +152,11 @@ async def test_unavailable_state(hass):
         hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
     )
     hass.states.async_set(
-        MOISTURE_ENTITY, STATE_UNAVAILABLE, {ATTR_UNIT_OF_MEASUREMENT: CONDUCTIVITY}
+        MOISTURE_ENTITY,
+        STATE_UNAVAILABLE,
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -125,7 +164,7 @@ async def test_unavailable_state(hass):
     assert state.attributes[plant.READING_MOISTURE] == STATE_UNAVAILABLE
 
 
-async def test_state_problem_if_unavailable(hass):
+async def test_state_problem_if_unavailable(hass: HomeAssistant) -> None:
     """Test updating the state with unavailable after setting it to valid value.
 
     Make sure that plant processes this correctly.
@@ -134,13 +173,23 @@ async def test_state_problem_if_unavailable(hass):
     assert await async_setup_component(
         hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
     )
-    hass.states.async_set(MOISTURE_ENTITY, 42, {ATTR_UNIT_OF_MEASUREMENT: CONDUCTIVITY})
+    hass.states.async_set(
+        MOISTURE_ENTITY,
+        42,
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_OK
     assert state.attributes[plant.READING_MOISTURE] == 42
     hass.states.async_set(
-        MOISTURE_ENTITY, STATE_UNAVAILABLE, {ATTR_UNIT_OF_MEASUREMENT: CONDUCTIVITY}
+        MOISTURE_ENTITY,
+        STATE_UNAVAILABLE,
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -148,28 +197,20 @@ async def test_state_problem_if_unavailable(hass):
     assert state.attributes[plant.READING_MOISTURE] == STATE_UNAVAILABLE
 
 
-@pytest.mark.skipif(
-    plant.ENABLE_LOAD_HISTORY is False,
-    reason="tests for loading from DB are unstable, thus"
-    "this feature is turned of until tests become"
-    "stable",
-)
-async def test_load_from_db(hass):
+async def test_load_from_db(recorder_mock: Recorder, hass: HomeAssistant) -> None:
     """Test bootstrapping the brightness history from the database.
 
     This test can should only be executed if the loading of the history
     is enabled via plant.ENABLE_LOAD_HISTORY.
     """
-    init_recorder_component(hass)
     plant_name = "wise_plant"
-    for value in [20, 30, 10]:
-
+    for value in (20, 30, 10):
         hass.states.async_set(
-            BRIGHTNESS_ENTITY, value, {ATTR_UNIT_OF_MEASUREMENT: "Lux"}
+            BRIGHTNESS_ENTITY, value, {EntityStateAttribute.UNIT_OF_MEASUREMENT: "Lux"}
         )
         await hass.async_block_till_done()
     # wait for the recorder to really store the data
-    hass.data[recorder.DATA_INSTANCE].block_till_done()
+    await async_wait_recording_done(hass)
 
     assert await async_setup_component(
         hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
@@ -177,54 +218,60 @@ async def test_load_from_db(hass):
     await hass.async_block_till_done()
 
     state = hass.states.get(f"plant.{plant_name}")
-    assert state.state == STATE_UNKNOWN
-    max_brightness = state.attributes.get(plant.ATTR_MAX_BRIGHTNESS_HISTORY)
+    assert state.state == STATE_PROBLEM
+    max_brightness = state.attributes.get(ATTR_MAX_BRIGHTNESS_HISTORY)
     assert max_brightness == 30
 
 
-async def test_brightness_history(hass):
+async def test_brightness_history(hass: HomeAssistant) -> None:
     """Test the min_brightness check."""
     plant_name = "some_plant"
     assert await async_setup_component(
         hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
     )
-    hass.states.async_set(BRIGHTNESS_ENTITY, 100, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 100, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_PROBLEM
 
-    hass.states.async_set(BRIGHTNESS_ENTITY, 600, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 600, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_OK
 
-    hass.states.async_set(BRIGHTNESS_ENTITY, 100, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 100, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_OK
 
 
-def test_daily_history_no_data(hass):
+def test_daily_history_no_data(hass: HomeAssistant) -> None:
     """Test with empty history."""
-    dh = plant.DailyHistory(3)
+    dh = DailyHistory(3)
     assert dh.max is None
 
 
-def test_daily_history_one_day(hass):
+def test_daily_history_one_day(hass: HomeAssistant) -> None:
     """Test storing data for the same day."""
-    dh = plant.DailyHistory(3)
+    dh = DailyHistory(3)
     values = [-2, 10, 0, 5, 20]
-    for i in range(len(values)):
-        dh.add_measurement(values[i])
+    for i, value in enumerate(values):
+        dh.add_measurement(value)
         max_value = max(values[0 : i + 1])
         assert len(dh._days) == 1
         assert dh.max == max_value
 
 
-def test_daily_history_multiple_days(hass):
+def test_daily_history_multiple_days(hass: HomeAssistant) -> None:
     """Test storing data for different days."""
-    dh = plant.DailyHistory(3)
-    today = datetime.now()
+    dh = DailyHistory(3)
+    today = dt_util.now()
     today_minus_1 = today - timedelta(days=1)
     today_minus_2 = today_minus_1 - timedelta(days=1)
     today_minus_3 = today_minus_2 - timedelta(days=1)
@@ -232,6 +279,25 @@ def test_daily_history_multiple_days(hass):
     values = [10, 1, 7, 3]
     max_values = [10, 10, 10, 7]
 
-    for i in range(len(days)):
-        dh.add_measurement(values[i], days[i])
+    for i, value in enumerate(days):
+        dh.add_measurement(values[i], value)
         assert max_values[i] == dh.max
+
+
+async def test_daily_history_timezone_date_boundaries(hass: HomeAssistant) -> None:
+    """Test UTC timestamps are grouped by local date."""
+    await hass.config.async_set_time_zone("America/New_York")
+    dh = DailyHistory(2)
+
+    dh.add_measurement(10, datetime(2026, 1, 1, 23, 0, tzinfo=UTC))
+    dh.add_measurement(25, datetime(2026, 1, 2, 3, 0, tzinfo=UTC))
+    assert len(dh._days) == 1
+    assert dh.max == 25
+
+    dh.add_measurement(15, datetime(2026, 1, 2, 6, 0, tzinfo=UTC))
+    assert len(dh._days) == 2
+    assert dh.max == 25
+
+    dh.add_measurement(12, datetime(2026, 1, 3, 6, 0, tzinfo=UTC))
+    assert len(dh._days) == 2
+    assert dh.max == 15

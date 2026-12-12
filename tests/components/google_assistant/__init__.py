@@ -1,12 +1,14 @@
 """Tests for the Google Assistant integration."""
+
 from unittest.mock import MagicMock
 
-from homeassistant.components.google_assistant import helpers
+from homeassistant.components.google_assistant import http
+from homeassistant.core import HomeAssistant
 
 
 def mock_google_config_store(agent_user_ids=None):
     """Fake a storage for google assistant."""
-    store = MagicMock(spec=helpers.GoogleConfigStore)
+    store = MagicMock(spec=http.GoogleConfigStore)
     if agent_user_ids is not None:
         store.agent_user_ids = agent_user_ids
     else:
@@ -14,31 +16,29 @@ def mock_google_config_store(agent_user_ids=None):
     return store
 
 
-class MockConfig(helpers.AbstractConfig):
+class MockConfig(http.GoogleConfig):
     """Fake config that always exposes everything."""
 
     def __init__(
         self,
         *,
-        secure_devices_pin=None,
-        should_expose=None,
-        should_2fa=None,
-        entity_config=None,
-        hass=None,
-        local_sdk_webhook_id=None,
-        local_sdk_user_id=None,
-        enabled=True,
         agent_user_ids=None,
-    ):
+        enabled=True,
+        entity_config=None,
+        hass: HomeAssistant | None = None,
+        secure_devices_pin=None,
+        should_2fa=None,
+        should_expose=None,
+        should_report_state=False,
+    ) -> None:
         """Initialize config."""
-        super().__init__(hass)
-        self._should_expose = should_expose
-        self._should_2fa = should_2fa
-        self._secure_devices_pin = secure_devices_pin
-        self._entity_config = entity_config or {}
-        self._local_sdk_webhook_id = local_sdk_webhook_id
-        self._local_sdk_user_id = local_sdk_user_id
+        super().__init__(hass, None)
         self._enabled = enabled
+        self._entity_config = entity_config or {}
+        self._secure_devices_pin = secure_devices_pin
+        self._should_2fa = should_2fa
+        self._should_expose = should_expose
+        self._should_report_state = should_report_state
         self._store = mock_google_config_store(agent_user_ids)
 
     @property
@@ -56,23 +56,18 @@ class MockConfig(helpers.AbstractConfig):
         """Return secure devices pin."""
         return self._entity_config
 
-    @property
-    def local_sdk_webhook_id(self):
-        """Return local SDK webhook id."""
-        return self._local_sdk_webhook_id
-
-    @property
-    def local_sdk_user_id(self):
-        """Return local SDK webhook id."""
-        return self._local_sdk_user_id
-
-    def get_agent_user_id(self, context):
+    def get_agent_user_id_from_context(self, context):
         """Get agent user ID making request."""
         return context.user_id
 
-    def should_expose(self, state):
+    def should_expose(self, entity_id):
         """Expose it all."""
-        return self._should_expose is None or self._should_expose(state)
+        return self._should_expose is None or self._should_expose(entity_id)
+
+    @property
+    def should_report_state(self):
+        """Return if states should be proactively reported."""
+        return self._should_report_state
 
     def should_2fa(self, state):
         """Expose it all."""
@@ -149,7 +144,7 @@ DEMO_DEVICES = [
         "traits": [
             "action.devices.traits.OpenClose",
         ],
-        "type": "action.devices.types.BLINDS",
+        "type": "action.devices.types.AWNING",
         "willReportState": False,
     },
     {
@@ -159,7 +154,7 @@ DEMO_DEVICES = [
             "action.devices.traits.StartStop",
             "action.devices.traits.OpenClose",
         ],
-        "type": "action.devices.types.BLINDS",
+        "type": "action.devices.types.SHUTTER",
         "willReportState": False,
     },
     {
@@ -167,6 +162,36 @@ DEMO_DEVICES = [
         "name": {"name": "Garage Door"},
         "traits": ["action.devices.traits.OpenClose"],
         "type": "action.devices.types.GARAGE",
+        "willReportState": False,
+    },
+    {
+        "id": "cover.bedroom_curtains",
+        "name": {"name": "Bedroom Curtains"},
+        "traits": [
+            "action.devices.traits.StartStop",
+            "action.devices.traits.OpenClose",
+        ],
+        "type": "action.devices.types.CURTAIN",
+        "willReportState": False,
+    },
+    {
+        "id": "cover.front_gate",
+        "name": {"name": "Front Gate"},
+        "traits": [
+            "action.devices.traits.StartStop",
+            "action.devices.traits.OpenClose",
+        ],
+        "type": "action.devices.types.GATE",
+        "willReportState": False,
+    },
+    {
+        "id": "cover.office_blind",
+        "name": {"name": "Office Blind"},
+        "traits": [
+            "action.devices.traits.StartStop",
+            "action.devices.traits.OpenClose",
+        ],
+        "type": "action.devices.types.BLINDS",
         "willReportState": False,
     },
     {
@@ -228,7 +253,7 @@ DEMO_DEVICES = [
             "action.devices.traits.TransportControl",
             "action.devices.traits.MediaState",
         ],
-        "type": "action.devices.types.SETTOP",
+        "type": "action.devices.types.TV",
         "willReportState": False,
     },
     {
@@ -241,6 +266,33 @@ DEMO_DEVICES = [
             "action.devices.traits.TransportControl",
             "action.devices.traits.MediaState",
         ],
+        "type": "action.devices.types.SETTOP",
+        "willReportState": False,
+    },
+    {
+        "id": "media_player.browse",
+        "name": {"name": "Browse"},
+        "traits": ["action.devices.traits.MediaState", "action.devices.traits.OnOff"],
+        "type": "action.devices.types.SETTOP",
+        "willReportState": False,
+    },
+    {
+        "id": "media_player.group",
+        "name": {"name": "Group"},
+        "traits": [
+            "action.devices.traits.OnOff",
+            "action.devices.traits.Volume",
+            "action.devices.traits.Modes",
+            "action.devices.traits.TransportControl",
+            "action.devices.traits.MediaState",
+        ],
+        "type": "action.devices.types.SETTOP",
+        "willReportState": False,
+    },
+    {
+        "id": "media_player.search",
+        "name": {"name": "Search"},
+        "traits": ["action.devices.traits.MediaState", "action.devices.traits.OnOff"],
         "type": "action.devices.types.SETTOP",
         "willReportState": False,
     },
@@ -292,6 +344,7 @@ DEMO_DEVICES = [
         "id": "climate.hvac",
         "name": {"name": "Hvac"},
         "traits": [
+            "action.devices.traits.OnOff",
             "action.devices.traits.TemperatureSetting",
             "action.devices.traits.FanSpeed",
         ],
@@ -313,7 +366,10 @@ DEMO_DEVICES = [
     {
         "id": "climate.heatpump",
         "name": {"name": "HeatPump"},
-        "traits": ["action.devices.traits.TemperatureSetting"],
+        "traits": [
+            "action.devices.traits.OnOff",
+            "action.devices.traits.TemperatureSetting",
+        ],
         "type": "action.devices.types.THERMOSTAT",
         "willReportState": False,
     },
@@ -321,6 +377,7 @@ DEMO_DEVICES = [
         "id": "climate.ecobee",
         "name": {"name": "Ecobee"},
         "traits": [
+            "action.devices.traits.OnOff",
             "action.devices.traits.TemperatureSetting",
             "action.devices.traits.FanSpeed",
         ],
@@ -390,8 +447,8 @@ DEMO_DEVICES = [
         "willReportState": False,
     },
     {
-        "id": "alarm_control_panel.alarm",
-        "name": {"name": "Alarm"},
+        "id": "alarm_control_panel.security",
+        "name": {"name": "Security"},
         "traits": ["action.devices.traits.ArmDisarm"],
         "type": "action.devices.types.SECURITYSYSTEM",
         "willReportState": False,

@@ -2,18 +2,25 @@
 
 import pytest
 from pywemo.exceptions import ActionException
+from pywemo.ouimeaux_device.humidifier import DesiredHumidity, FanMode
 
-from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
+from homeassistant.components.fan import (
+    DOMAIN as FAN_DOMAIN,
+    FanService,
+    FanServiceArgument,
+)
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
-from homeassistant.components.wemo import fan
 from homeassistant.components.wemo.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.components.wemo.services import WemoService, WemoServiceArgument
+from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument, TargetKey
+from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from . import entity_test_helpers
+from .conftest import async_create_wemo_entity
 
 
 @pytest.fixture
@@ -37,8 +44,8 @@ test_async_update_locked_callback_and_update = (
 
 
 async def test_fan_registry_state_callback(
-    hass, pywemo_registry, pywemo_device, wemo_entity
-):
+    hass: HomeAssistant, pywemo_registry, pywemo_device, wemo_entity
+) -> None:
     """Verify that the fan receives state updates from the registry."""
     # On state.
     pywemo_device.get_state.return_value = 1
@@ -53,7 +60,9 @@ async def test_fan_registry_state_callback(
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF
 
 
-async def test_fan_update_entity(hass, pywemo_registry, pywemo_device, wemo_entity):
+async def test_fan_update_entity(
+    hass: HomeAssistant, pywemo_registry, pywemo_device, wemo_entity
+) -> None:
     """Verify that the fan performs state updates."""
     await async_setup_component(hass, HA_DOMAIN, {})
 
@@ -61,8 +70,8 @@ async def test_fan_update_entity(hass, pywemo_registry, pywemo_device, wemo_enti
     pywemo_device.get_state.return_value = 1
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_ON
@@ -71,57 +80,111 @@ async def test_fan_update_entity(hass, pywemo_registry, pywemo_device, wemo_enti
     pywemo_device.get_state.return_value = 0
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF
 
 
 async def test_available_after_update(
-    hass, pywemo_registry, pywemo_device, wemo_entity
-):
-    """Test the avaliability when an On call fails and after an update."""
+    hass: HomeAssistant, pywemo_registry, pywemo_device, wemo_entity
+) -> None:
+    """Test the availability when an On call fails and after an update."""
     pywemo_device.set_state.side_effect = ActionException
     pywemo_device.get_state.return_value = 1
     await entity_test_helpers.test_avaliable_after_update(
-        hass, pywemo_registry, pywemo_device, wemo_entity, FAN_DOMAIN
+        hass,
+        pywemo_registry,
+        pywemo_device,
+        wemo_entity,
+        FAN_DOMAIN,
+        FanService.TURN_ON,
     )
 
 
-async def test_fan_reset_filter_service(hass, pywemo_device, wemo_entity):
-    """Verify that SERVICE_RESET_FILTER_LIFE is registered and works."""
-    assert await hass.services.async_call(
+async def test_turn_off_state(hass: HomeAssistant, wemo_entity) -> None:
+    """Test that the device state is updated after turning off."""
+    await entity_test_helpers.test_turn_off_state(
+        hass, wemo_entity, FAN_DOMAIN, FanService.TURN_OFF
+    )
+
+
+async def test_fan_reset_filter_service(
+    hass: HomeAssistant, pywemo_device, wemo_entity
+) -> None:
+    """Verify that WemoService.RESET_FILTER_LIFE is registered and works."""
+    await hass.services.async_call(
         DOMAIN,
-        fan.SERVICE_RESET_FILTER_LIFE,
-        {ATTR_ENTITY_ID: wemo_entity.entity_id},
+        WemoService.RESET_FILTER_LIFE,
+        {TargetKey.ENTITY_ID: wemo_entity.entity_id},
         blocking=True,
     )
     pywemo_device.reset_filter_life.assert_called_with()
 
 
 @pytest.mark.parametrize(
-    "test_input,expected",
+    ("test_input", "expected"),
     [
-        (0, fan.WEMO_HUMIDITY_45),
-        (45, fan.WEMO_HUMIDITY_45),
-        (50, fan.WEMO_HUMIDITY_50),
-        (55, fan.WEMO_HUMIDITY_55),
-        (60, fan.WEMO_HUMIDITY_60),
-        (100, fan.WEMO_HUMIDITY_100),
+        (0, DesiredHumidity.FortyFivePercent),
+        (45, DesiredHumidity.FortyFivePercent),
+        (50, DesiredHumidity.FiftyPercent),
+        (55, DesiredHumidity.FiftyFivePercent),
+        (60, DesiredHumidity.SixtyPercent),
+        (100, DesiredHumidity.OneHundredPercent),
     ],
 )
 async def test_fan_set_humidity_service(
-    hass, pywemo_device, wemo_entity, test_input, expected
-):
-    """Verify that SERVICE_SET_HUMIDITY is registered and works."""
-    assert await hass.services.async_call(
+    hass: HomeAssistant, pywemo_device, wemo_entity, test_input, expected
+) -> None:
+    """Verify that WemoService.SET_HUMIDITY is registered and works."""
+    await hass.services.async_call(
         DOMAIN,
-        fan.SERVICE_SET_HUMIDITY,
+        WemoService.SET_HUMIDITY,
         {
-            ATTR_ENTITY_ID: wemo_entity.entity_id,
-            fan.ATTR_TARGET_HUMIDITY: test_input,
+            TargetKey.ENTITY_ID: wemo_entity.entity_id,
+            WemoServiceArgument.TARGET_HUMIDITY: test_input,
         },
         blocking=True,
     )
     pywemo_device.set_humidity.assert_called_with(expected)
+
+
+@pytest.mark.parametrize(
+    ("percentage", "expected_fan_mode"),
+    [
+        (0, FanMode.Off),
+        (10, FanMode.Minimum),
+        (30, FanMode.Low),
+        (50, FanMode.Medium),
+        (70, FanMode.High),
+        (100, FanMode.Maximum),
+    ],
+)
+async def test_fan_set_percentage(
+    hass: HomeAssistant, pywemo_device, wemo_entity, percentage, expected_fan_mode
+) -> None:
+    """Verify set_percentage works properly through the entire range of FanModes."""
+    await hass.services.async_call(
+        FAN_DOMAIN,
+        FanService.SET_PERCENTAGE,
+        {
+            TargetKey.ENTITY_ID: [wemo_entity.entity_id],
+            FanServiceArgument.PERCENTAGE: percentage,
+        },
+        blocking=True,
+    )
+    pywemo_device.set_state.assert_called_with(expected_fan_mode)
+
+
+async def test_fan_mode_high_initially(hass: HomeAssistant, pywemo_device) -> None:
+    """Verify the FanMode is set to High when turned on."""
+    pywemo_device.fan_mode = FanMode.Off
+    wemo_entity = await async_create_wemo_entity(hass, pywemo_device, "")
+    await hass.services.async_call(
+        FAN_DOMAIN,
+        FanService.TURN_ON,
+        {TargetKey.ENTITY_ID: [wemo_entity.entity_id]},
+        blocking=True,
+    )
+    pywemo_device.set_state.assert_called_with(FanMode.High)

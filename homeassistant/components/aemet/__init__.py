@@ -1,62 +1,85 @@
 """The AEMET OpenData component."""
-import logging
 
-from aemet_opendata.interface import AEMET
+import shutil
 
-from homeassistant.config_entries import ConfigEntry
+from aemet_opendata.exceptions import AemetError, AuthError, TownNotFound
+from aemet_opendata.interface import AEMET, ConnectionOptions, UpdateFeature
+
 from homeassistant.const import CONF_API_KEY, CONF_LATITUDE, CONF_LONGITUDE, CONF_NAME
 from homeassistant.core import HomeAssistant
-
-from .const import (
-    CONF_STATION_UPDATES,
-    DOMAIN,
-    ENTRY_NAME,
-    ENTRY_WEATHER_COORDINATOR,
-    PLATFORMS,
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
 )
-from .weather_update_coordinator import WeatherUpdateCoordinator
+from homeassistant.helpers import aiohttp_client
+from homeassistant.helpers.storage import STORAGE_DIR
 
-_LOGGER = logging.getLogger(__name__)
+from .const import CONF_RADAR_UPDATES, CONF_STATION_UPDATES, DOMAIN, PLATFORMS
+from .coordinator import AemetConfigEntry, AemetData, WeatherUpdateCoordinator
+from .repairs import (
+    async_delete_api_key_expiration_issue,
+    async_schedule_api_key_expiration_issue,
+)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: AemetConfigEntry) -> None:
     """Set up AEMET OpenData as config entry."""
-    name = entry.data[CONF_NAME]
+    name = entry.data.get(CONF_NAME) or entry.title
     api_key = entry.data[CONF_API_KEY]
     latitude = entry.data[CONF_LATITUDE]
     longitude = entry.data[CONF_LONGITUDE]
-    station_updates = entry.options.get(CONF_STATION_UPDATES, True)
+    update_features: int = UpdateFeature.FORECAST
+    if entry.options.get(CONF_RADAR_UPDATES, False):
+        update_features |= UpdateFeature.RADAR
+    if entry.options.get(CONF_STATION_UPDATES, True):
+        update_features |= UpdateFeature.STATION
 
-    aemet = AEMET(api_key)
-    weather_coordinator = WeatherUpdateCoordinator(
-        hass, aemet, latitude, longitude, station_updates
-    )
+    options = ConnectionOptions(api_key, update_features)
+    aemet = AEMET(aiohttp_client.async_get_clientsession(hass), options)
+    aemet.set_api_data_dir(hass.config.path(STORAGE_DIR, f"{DOMAIN}-{entry.unique_id}"))
 
+    try:
+        await aemet.select_coordinates(latitude, longitude)
+    except TownNotFound as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="town_not_found",
+            translation_placeholders={
+                "latitude": str(latitude),
+                "longitude": str(longitude),
+            },
+        ) from err
+    except AuthError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_api_key",
+        ) from err
+    except AemetError as err:
+        raise ConfigEntryNotReady(err) from err
+
+    weather_coordinator = WeatherUpdateCoordinator(hass, entry, aemet)
     await weather_coordinator.async_config_entry_first_refresh()
 
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {
-        ENTRY_NAME: name,
-        ENTRY_WEATHER_COORDINATOR: weather_coordinator,
-    }
+    entry.runtime_data = AemetData(name=name, coordinator=weather_coordinator)
 
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    entry.async_on_unload(entry.add_update_listener(async_update_options))
-
-    return True
+    if expiration_unsub := async_schedule_api_key_expiration_issue(hass, entry):
+        weather_coordinator.api_key_expiration_unsub = expiration_unsub
+        entry.async_on_unload(expiration_unsub)
 
 
-async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Update options."""
-    await hass.config_entries.async_reload(entry.entry_id)
-
-
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
+async def async_unload_entry(hass: HomeAssistant, entry: AemetConfigEntry) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    async_delete_api_key_expiration_issue(hass, entry)
 
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
 
-    return unload_ok
+async def async_remove_entry(hass: HomeAssistant, entry: AemetConfigEntry) -> None:
+    """Remove a config entry."""
+    async_delete_api_key_expiration_issue(hass, entry)
+    await hass.async_add_executor_job(
+        shutil.rmtree,
+        hass.config.path(STORAGE_DIR, f"{DOMAIN}-{entry.unique_id}"),
+    )

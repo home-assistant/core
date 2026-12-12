@@ -1,77 +1,71 @@
 """Tests for the Freedompro climate."""
 
+from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import ANY, patch
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
-    HVAC_MODE_COOL,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_OFF,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
+    HVACMode,
 )
-from homeassistant.components.climate.const import HVAC_MODE_AUTO
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import Platform, TargetKey
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.dt import utcnow
 
-from tests.common import async_fire_time_changed
-from tests.components.freedompro.const import DEVICES_STATE
+from .conftest import get_states_response_for_uid
 
-uid = "3WRRJR6RCZQZSND8VP0YTO3YXCSOFPKBMW8T51TU-LQ*TWMYQKL3UVED4HSIIB9GXJWJZBQCXG-9VE-N2IUAIWI"
+uid = (
+    "3WRRJR6RCZQZSND8VP0YTO3YXCSOFPKBMW8T51TU"
+    "-LQ*TWMYQKL3UVED4HSIIB9GXJWJZBQCXG-9VE-N2IUAIWI"
+)
 
 
-async def test_climate_get_state(hass, init_integration):
+@pytest.fixture(autouse=True)
+def platforms_only_climate() -> Generator[None]:
+    """Only set up the climate platform."""
+    with patch("homeassistant.components.freedompro.PLATFORMS", [Platform.CLIMATE]):
+        yield
+
+
+async def test_climate_get_state(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test states of the climate."""
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-
-    device = device_registry.async_get_device({("freedompro", uid)})
+    device = device_registry.async_get_device_by_identifier(
+        ("freedompro", uid), init_integration.entry_id
+    )
     assert device is not None
     assert device.identifiers == {("freedompro", uid)}
     assert device.manufacturer == "Freedompro"
     assert device.name == "thermostat"
     assert device.model == "thermostat"
 
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
+
     entity_id = "climate.thermostat"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.attributes.get("friendly_name") == "thermostat"
-
-    assert state.attributes[ATTR_HVAC_MODES] == [
-        HVAC_MODE_OFF,
-        HVAC_MODE_HEAT,
-        HVAC_MODE_COOL,
-    ]
-
-    assert state.attributes[ATTR_MIN_TEMP] == 7
-    assert state.attributes[ATTR_MAX_TEMP] == 35
-    assert state.attributes[ATTR_TEMPERATURE] == 14
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 14
-
-    assert state.state == HVAC_MODE_HEAT
-
-    entry = entity_registry.async_get(entity_id)
-    assert entry
-    assert entry.unique_id == uid
-
-    get_states_response = list(DEVICES_STATE)
-    for state_response in get_states_response:
-        if state_response["uid"] == uid:
-            state_response["state"]["currentTemperature"] = 20
-            state_response["state"]["targetTemperature"] = 21
+    states_response = get_states_response_for_uid(uid)
+    states_response[0]["state"]["currentTemperature"] = 20
+    states_response[0]["state"]["targetTemperature"] = 21
     with patch(
-        "homeassistant.components.freedompro.get_states",
-        return_value=get_states_response,
+        "homeassistant.components.freedompro.coordinator.get_states",
+        return_value=states_response,
     ):
         async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
         await hass.async_block_till_done()
@@ -84,14 +78,16 @@ async def test_climate_get_state(hass, init_integration):
         assert entry
         assert entry.unique_id == uid
 
-        assert state.attributes[ATTR_TEMPERATURE] == 21
-        assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+        assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20
 
 
-async def test_climate_set_off(hass, init_integration):
+async def test_climate_set_off(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test set off climate."""
-    init_integration
-    entity_registry = er.async_get(hass)
 
     entity_id = "climate.thermostat"
     state = hass.states.get(entity_id)
@@ -105,23 +101,28 @@ async def test_climate_set_off(hass, init_integration):
     with patch(
         "homeassistant.components.freedompro.climate.put_state"
     ) as mock_put_state:
-        assert await hass.services.async_call(
+        await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: [entity_id], ATTR_HVAC_MODE: HVAC_MODE_OFF},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: [entity_id],
+                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+            },
             blocking=True,
         )
     mock_put_state.assert_called_once_with(ANY, ANY, ANY, '{"heatingCoolingState": 0}')
 
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.state == HVAC_MODE_HEAT
+    assert state.state == HVACMode.HEAT
 
 
-async def test_climate_set_unsupported_hvac_mode(hass, init_integration):
+async def test_climate_set_unsupported_hvac_mode(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test set unsupported hvac mode climate."""
-    init_integration
-    entity_registry = er.async_get(hass)
 
     entity_id = "climate.thermostat"
     state = hass.states.get(entity_id)
@@ -132,19 +133,24 @@ async def test_climate_set_unsupported_hvac_mode(hass, init_integration):
     assert entry
     assert entry.unique_id == uid
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: [entity_id], ATTR_HVAC_MODE: HVAC_MODE_AUTO},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: [entity_id],
+                ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+            },
             blocking=True,
         )
 
 
-async def test_climate_set_temperature(hass, init_integration):
+async def test_climate_set_temperature(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test set temperature climate."""
-    init_integration
-    entity_registry = er.async_get(hass)
 
     entity_id = "climate.thermostat"
     state = hass.states.get(entity_id)
@@ -158,13 +164,13 @@ async def test_climate_set_temperature(hass, init_integration):
     with patch(
         "homeassistant.components.freedompro.climate.put_state"
     ) as mock_put_state:
-        assert await hass.services.async_call(
+        await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: [entity_id],
-                ATTR_HVAC_MODE: HVAC_MODE_OFF,
-                ATTR_TEMPERATURE: 25,
+                TargetKey.ENTITY_ID: [entity_id],
+                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+                ClimateServiceArgument.TEMPERATURE: 25,
             },
             blocking=True,
         )
@@ -172,15 +178,26 @@ async def test_climate_set_temperature(hass, init_integration):
         ANY, ANY, ANY, '{"heatingCoolingState": 0, "targetTemperature": 25.0}'
     )
 
-    await hass.async_block_till_done()
+    states_response = get_states_response_for_uid(uid)
+    states_response[0]["state"]["currentTemperature"] = 20
+    states_response[0]["state"]["targetTemperature"] = 21
+    with patch(
+        "homeassistant.components.freedompro.coordinator.get_states",
+        return_value=states_response,
+    ):
+        async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
+        await hass.async_block_till_done()
+
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
 
 
-async def test_climate_set_temperature_unsupported_hvac_mode(hass, init_integration):
+async def test_climate_set_temperature_unsupported_hvac_mode(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test set temperature climate unsupported hvac mode."""
-    init_integration
-    entity_registry = er.async_get(hass)
 
     entity_id = "climate.thermostat"
     state = hass.states.get(entity_id)
@@ -191,13 +208,13 @@ async def test_climate_set_temperature_unsupported_hvac_mode(hass, init_integrat
     assert entry
     assert entry.unique_id == uid
 
-    assert await hass.services.async_call(
+    await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
-            ATTR_HVAC_MODE: HVAC_MODE_AUTO,
-            ATTR_TEMPERATURE: 25,
+            TargetKey.ENTITY_ID: [entity_id],
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+            ClimateServiceArgument.TEMPERATURE: 25,
         },
         blocking=True,
     )

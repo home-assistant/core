@@ -1,13 +1,15 @@
 """Test the WattTime config flow."""
+
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from aiowatttime.errors import CoordinatesNotFoundError, InvalidCredentialsError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant import config_entries, setup
+from homeassistant import config_entries
 from homeassistant.components.watttime.config_flow import (
     CONF_LOCATION_TYPE,
-    LOCATION_TYPE_COORDINATES,
     LOCATION_TYPE_HOME,
 )
 from homeassistant.components.watttime.const import (
@@ -19,85 +21,196 @@ from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_PASSWORD,
+    CONF_SHOW_ON_MAP,
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import (
-    RESULT_TYPE_ABORT,
-    RESULT_TYPE_CREATE_ENTRY,
-    RESULT_TYPE_FORM,
+from homeassistant.data_entry_flow import FlowResultType
+
+
+@pytest.mark.parametrize(
+    ("exc", "error"),
+    [(InvalidCredentialsError, "invalid_auth"), (Exception, "unknown")],
 )
-
-from tests.common import MockConfigEntry
-
-
-@pytest.fixture(name="client")
-def client_fixture(get_grid_region):
-    """Define a fixture for an aiowatttime client."""
-    client = AsyncMock(return_value=None)
-    client.emissions.async_get_grid_region = get_grid_region
-    return client
-
-
-@pytest.fixture(name="client_login")
-def client_login_fixture(client):
-    """Define a fixture for patching the aiowatttime coroutine to get a client."""
-    with patch("homeassistant.components.watttime.config_flow.Client.async_login") as m:
-        m.return_value = client
-        yield m
-
-
-@pytest.fixture(name="get_grid_region")
-def get_grid_region_fixture():
-    """Define a fixture for getting grid region data."""
-    return AsyncMock(return_value={"abbrev": "AUTH_1", "id": 1, "name": "Authority 1"})
-
-
-async def test_duplicate_error(hass: HomeAssistant, client_login):
-    """Test that errors are shown when duplicate entries are added."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="32.87336, -117.22743",
-        data={
-            CONF_USERNAME: "user",
-            CONF_PASSWORD: "password",
-            CONF_LATITUDE: 32.87336,
-            CONF_LONGITUDE: -117.22743,
-        },
-    ).add_to_hass(hass)
-
+@pytest.mark.usefixtures("patch_watttime")
+async def test_auth_errors(
+    hass: HomeAssistant,
+    config_auth: dict[str, Any],
+    config_coordinates: dict[str, Any],
+    config_location_type: dict[str, Any],
+    exc: type[Exception],
+    error: str,
+) -> None:
+    """Test that issues with auth show the correct error."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-        data={CONF_USERNAME: "user", CONF_PASSWORD: "password"},
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert not result["errors"]
+
+    with patch(
+        "homeassistant.components.watttime.config_flow.Client.async_login",
+        side_effect=exc,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=config_auth
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_auth
+    )
+    assert result["step_id"] == "location"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_location_type
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={CONF_LOCATION_TYPE: LOCATION_TYPE_HOME},
+        result["flow_id"], user_input=config_coordinates
     )
-    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
-    assert result["type"] == RESULT_TYPE_ABORT
+
+@pytest.mark.parametrize(
+    ("get_grid_region", "errors"),
+    [
+        (
+            AsyncMock(side_effect=CoordinatesNotFoundError),
+            {"latitude": "unknown_coordinates"},
+        ),
+        (
+            AsyncMock(side_effect=Exception),
+            {"base": "unknown"},
+        ),
+    ],
+)
+@pytest.mark.usefixtures("patch_watttime")
+async def test_coordinate_errors(
+    hass: HomeAssistant,
+    config_auth: dict[str, Any],
+    config_coordinates: dict[str, Any],
+    config_location_type: dict[str, Any],
+    data_grid_region: dict[str, Any],
+    get_grid_region: AsyncMock,
+    errors: dict[str, str],
+) -> None:
+    """Test that issues with coordinates show the correct error."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert not result["errors"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_auth
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+    assert not result["errors"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_location_type
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "coordinates"
+    assert not result["errors"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_coordinates
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == errors
+
+    get_grid_region.side_effect = None
+    get_grid_region.return_value = data_grid_region
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_coordinates
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    "config_location_type", [{CONF_LOCATION_TYPE: LOCATION_TYPE_HOME}]
+)
+@pytest.mark.usefixtures("config_entry", "setup_watttime")
+async def test_duplicate_error(
+    hass: HomeAssistant,
+    config_auth: dict[str, Any],
+    config_location_type: dict[str, Any],
+) -> None:
+    """Test that errors are shown when duplicate entries are added."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert not result["errors"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_auth
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+    assert not result["errors"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_location_type
+    )
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
 
-async def test_show_form_coordinates(hass: HomeAssistant) -> None:
+async def test_options_flow(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    """Test config flow options."""
+    with patch(
+        "homeassistant.components.watttime.async_setup_entry", return_value=None
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        result = await hass.config_entries.options.async_init(config_entry.entry_id)
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "init"
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={CONF_SHOW_ON_MAP: False}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert config_entry.options == {CONF_SHOW_ON_MAP: False}
+
+
+@pytest.mark.usefixtures("patch_watttime")
+async def test_show_form_coordinates(
+    hass: HomeAssistant,
+    config_auth: dict[str, Any],
+    config_location_type: dict[str, Any],
+) -> None:
     """Test showing the form to input custom latitude/longitude."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={CONF_USERNAME: "user", CONF_PASSWORD: "password"},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={CONF_LOCATION_TYPE: LOCATION_TYPE_COORDINATES},
-    )
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
-    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert not result["errors"]
 
-    assert result["type"] == RESULT_TYPE_FORM
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_auth
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+    assert not result["errors"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_location_type
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "coordinates"
+    assert not result["errors"]
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "coordinates"
     assert result["errors"] is None
 
@@ -107,157 +220,109 @@ async def test_show_form_user(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    await hass.async_block_till_done()
-
-    assert result["type"] == RESULT_TYPE_FORM
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["errors"] is None
 
 
-@pytest.mark.parametrize(
-    "get_grid_region", [AsyncMock(side_effect=CoordinatesNotFoundError)]
-)
-async def test_step_coordinates_unknown_coordinates(
-    hass: HomeAssistant, client_login
+@pytest.mark.usefixtures("setup_watttime")
+async def test_step_reauth(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    """Test a full reauth flow."""
+    result = await config_entry.start_reauth_flow(hass)
+    with patch(
+        "homeassistant.components.watttime.async_setup_entry",
+        return_value=None,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={CONF_PASSWORD: "password"},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert len(hass.config_entries.async_entries()) == 1
+
+
+@pytest.mark.usefixtures("patch_watttime")
+async def test_step_user_coordinates(
+    hass: HomeAssistant,
+    config_auth: dict[str, Any],
+    config_location_type: dict[str, Any],
+    config_coordinates: dict[str, Any],
 ) -> None:
-    """Test that providing coordinates with no data is handled."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-        data={CONF_USERNAME: "user", CONF_PASSWORD: "password"},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={CONF_LOCATION_TYPE: LOCATION_TYPE_COORDINATES},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={CONF_LATITUDE: "0", CONF_LONGITUDE: "0"},
-    )
-    await hass.async_block_till_done()
-
-    assert result["type"] == RESULT_TYPE_FORM
-    assert result["errors"] == {"latitude": "unknown_coordinates"}
-
-
-@pytest.mark.parametrize("get_grid_region", [AsyncMock(side_effect=Exception)])
-async def test_step_coordinates_unknown_error(
-    hass: HomeAssistant, client_login
-) -> None:
-    """Test that providing coordinates with no data is handled."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-        data={CONF_USERNAME: "user", CONF_PASSWORD: "password"},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={CONF_LOCATION_TYPE: LOCATION_TYPE_HOME},
-    )
-    await hass.async_block_till_done()
-
-    assert result["type"] == RESULT_TYPE_FORM
-    assert result["errors"] == {"base": "unknown"}
-
-
-async def test_step_login_coordinates(hass: HomeAssistant, client_login) -> None:
     """Test a full login flow (inputting custom coordinates)."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
-    with patch(
-        "homeassistant.components.watttime.async_setup_entry",
-        return_value=True,
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_USER},
-            data={CONF_USERNAME: "user", CONF_PASSWORD: "password"},
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={CONF_LOCATION_TYPE: LOCATION_TYPE_COORDINATES},
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={CONF_LATITUDE: "51.528308", CONF_LONGITUDE: "-0.3817765"},
-        )
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert not result["errors"]
 
-    assert result["type"] == RESULT_TYPE_CREATE_ENTRY
-    assert result["title"] == "51.528308, -0.3817765"
-    assert result["data"] == {
-        CONF_USERNAME: "user",
-        CONF_PASSWORD: "password",
-        CONF_LATITUDE: 51.528308,
-        CONF_LONGITUDE: -0.3817765,
-        CONF_BALANCING_AUTHORITY: "Authority 1",
-        CONF_BALANCING_AUTHORITY_ABBREV: "AUTH_1",
-    }
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_auth
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+    assert not result["errors"]
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_location_type
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "coordinates"
+    assert not result["errors"]
 
-async def test_step_user_home(hass: HomeAssistant, client_login) -> None:
-    """Test a full login flow (selecting the home location)."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
-    with patch(
-        "homeassistant.components.watttime.async_setup_entry",
-        return_value=True,
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_USER},
-            data={CONF_USERNAME: "user", CONF_PASSWORD: "password"},
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={CONF_LOCATION_TYPE: LOCATION_TYPE_HOME},
-        )
-        await hass.async_block_till_done()
-
-    assert result["type"] == RESULT_TYPE_CREATE_ENTRY
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_coordinates
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "32.87336, -117.22743"
     assert result["data"] == {
         CONF_USERNAME: "user",
         CONF_PASSWORD: "password",
         CONF_LATITUDE: 32.87336,
         CONF_LONGITUDE: -117.22743,
-        CONF_BALANCING_AUTHORITY: "Authority 1",
-        CONF_BALANCING_AUTHORITY_ABBREV: "AUTH_1",
+        CONF_BALANCING_AUTHORITY: "PJM New Jersey",
+        CONF_BALANCING_AUTHORITY_ABBREV: "PJM_NJ",
     }
+    assert result["result"].unique_id == "32.87336, -117.22743"
 
 
-async def test_step_user_invalid_credentials(hass: HomeAssistant) -> None:
-    """Test that invalid credentials are handled."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
-    with patch(
-        "homeassistant.components.watttime.config_flow.Client.async_login",
-        AsyncMock(side_effect=InvalidCredentialsError),
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_USER},
-            data={CONF_USERNAME: "user", CONF_PASSWORD: "password"},
-        )
-        await hass.async_block_till_done()
+@pytest.mark.parametrize(
+    "config_location_type", [{CONF_LOCATION_TYPE: LOCATION_TYPE_HOME}]
+)
+@pytest.mark.usefixtures("patch_watttime")
+async def test_step_user_home(
+    hass: HomeAssistant,
+    config_auth: dict[str, Any],
+    config_location_type: dict[str, Any],
+) -> None:
+    """Test a full login flow (selecting the home location)."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert not result["errors"]
 
-    assert result["type"] == RESULT_TYPE_FORM
-    assert result["errors"] == {"username": "invalid_auth"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_auth
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+    assert not result["errors"]
 
-
-@pytest.mark.parametrize("get_grid_region", [AsyncMock(side_effect=Exception)])
-async def test_step_user_unknown_error(hass: HomeAssistant, client_login) -> None:
-    """Test that an unknown error during the login step is handled."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
-    with patch(
-        "homeassistant.components.watttime.config_flow.Client.async_login",
-        AsyncMock(side_effect=Exception),
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_USER},
-            data={CONF_USERNAME: "user", CONF_PASSWORD: "password"},
-        )
-        await hass.async_block_till_done()
-
-    assert result["type"] == RESULT_TYPE_FORM
-    assert result["errors"] == {"base": "unknown"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config_location_type
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "32.87336, -117.22743"
+    assert result["data"] == {
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: "password",
+        CONF_LATITUDE: 32.87336,
+        CONF_LONGITUDE: -117.22743,
+        CONF_BALANCING_AUTHORITY: "PJM New Jersey",
+        CONF_BALANCING_AUTHORITY_ABBREV: "PJM_NJ",
+    }
+    assert result["result"].unique_id == "32.87336, -117.22743"

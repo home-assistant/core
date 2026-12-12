@@ -1,11 +1,8 @@
 """Tests for the Hyperion integration."""
-from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Awaitable
-import logging
-from typing import Callable
+from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import web
@@ -24,6 +21,7 @@ from homeassistant.components.hyperion.const import (
     HYPERION_MODEL_NAME,
     TYPE_HYPERION_CAMERA,
 )
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -34,12 +32,12 @@ from . import (
     TEST_INSTANCE_1,
     TEST_SYSINFO_ID,
     async_call_registered_callback,
+    call_registered_callback,
     create_mock_client,
     register_test_entity,
     setup_test_config_entry,
 )
 
-_LOGGER = logging.getLogger(__name__)
 TEST_CAMERA_ENTITY_ID = "camera.test_instance_1"
 TEST_IMAGE_DATA = "TEST DATA"
 TEST_IMAGE_UPDATE = {
@@ -123,7 +121,7 @@ async def test_camera_image_failed_start_stream_call(hass: HomeAssistant) -> Non
     await setup_test_config_entry(hass, hyperion_client=client)
 
     with pytest.raises(HomeAssistantError):
-        await async_get_image(hass, TEST_CAMERA_ENTITY_ID, timeout=0)
+        await async_get_image(hass, TEST_CAMERA_ENTITY_ID, timeout=0.01)
 
     assert client.async_send_image_stream_start.called
     assert not client.async_send_image_stream_stop.called
@@ -180,7 +178,11 @@ async def test_camera_stream_failed_start_stream_call(hass: HomeAssistant) -> No
     assert not client.async_send_image_stream_stop.called
 
 
-async def test_device_info(hass: HomeAssistant) -> None:
+async def test_device_info(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
     """Verify device information includes expected details."""
     client = create_mock_client()
 
@@ -193,19 +195,39 @@ async def test_device_info(hass: HomeAssistant) -> None:
     await setup_test_config_entry(hass, hyperion_client=client)
 
     device_id = get_hyperion_device_id(TEST_SYSINFO_ID, TEST_INSTANCE)
-    device_registry = dr.async_get(hass)
 
-    device = device_registry.async_get_device({(DOMAIN, device_id)})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device_id), TEST_CONFIG_ENTRY_ID
+    )
     assert device
-    assert device.config_entries == {TEST_CONFIG_ENTRY_ID}
+    assert device.config_entry_id == TEST_CONFIG_ENTRY_ID
     assert device.identifiers == {(DOMAIN, device_id)}
     assert device.manufacturer == HYPERION_MANUFACTURER_NAME
     assert device.model == HYPERION_MODEL_NAME
     assert device.name == TEST_INSTANCE_1["friendly_name"]
 
-    entity_registry = await er.async_get_registry(hass)
     entities_from_device = [
         entry.entity_id
         for entry in er.async_entries_for_device(entity_registry, device.id)
     ]
     assert TEST_CAMERA_ENTITY_ID in entities_from_device
+
+
+async def test_camera_availability_follows_connection(hass: HomeAssistant) -> None:
+    """Test the camera becomes unavailable when the connection is lost."""
+    client = create_mock_client()
+    await setup_test_config_entry(hass, hyperion_client=client)
+
+    client.has_loaded_state = False
+    call_registered_callback(client, "client-update", {"loaded-state": False})
+
+    entity_state = hass.states.get(TEST_CAMERA_ENTITY_ID)
+    assert entity_state
+    assert entity_state.state == STATE_UNAVAILABLE
+
+    client.has_loaded_state = True
+    call_registered_callback(client, "client-update", {"loaded-state": True})
+
+    entity_state = hass.states.get(TEST_CAMERA_ENTITY_ID)
+    assert entity_state
+    assert entity_state.state == "idle"

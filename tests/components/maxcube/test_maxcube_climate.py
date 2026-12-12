@@ -1,4 +1,5 @@
 """Test EQ3 Max! Thermostats."""
+
 from datetime import timedelta
 
 from maxcube.cube import MaxCube
@@ -11,34 +12,22 @@ from maxcube.device import (
 from maxcube.thermostat import MaxThermostat
 from maxcube.wallthermostat import MaxWallThermostat
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
-from homeassistant.components.climate.const import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    CURRENT_HVAC_HEAT,
-    CURRENT_HVAC_IDLE,
-    CURRENT_HVAC_OFF,
+from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
-    HVAC_MODE_AUTO,
-    HVAC_MODE_DRY,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_OFF,
     PRESET_AWAY,
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_NONE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
+    HVACAction,
+    HVACMode,
 )
 from homeassistant.components.maxcube.climate import (
     MAX_TEMPERATURE,
@@ -46,41 +35,42 @@ from homeassistant.components.maxcube.climate import (
     OFF_TEMPERATURE,
     ON_TEMPERATURE,
     PRESET_ON,
-    SUPPORT_FLAGS,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
-)
+from homeassistant.const import EntityStateAttribute, TargetKey
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import utcnow
-
-from tests.common import async_fire_time_changed
 
 ENTITY_ID = "climate.testroom_testthermostat"
 WALL_ENTITY_ID = "climate.testroom_testwallthermostat"
 VALVE_POSITION = "valve_position"
 
 
-async def test_setup_thermostat(hass, cube: MaxCube):
+async def test_setup_thermostat(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, cube: MaxCube
+) -> None:
     """Test a successful setup of a thermostat device."""
-    entity_registry = er.async_get(hass)
     assert entity_registry.async_is_registered(ENTITY_ID)
     entity = entity_registry.async_get(ENTITY_ID)
     assert entity.unique_id == "AABBCCDD01"
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_AUTO
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "TestRoom TestThermostat"
-    assert state.attributes.get(ATTR_HVAC_ACTION) == CURRENT_HVAC_HEAT
-    assert state.attributes.get(ATTR_HVAC_MODES) == [
-        HVAC_MODE_OFF,
-        HVAC_MODE_AUTO,
-        HVAC_MODE_HEAT,
+    assert state.state == HVACMode.AUTO
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "TestRoom TestThermostat"
+    )
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
+        == HVACAction.HEATING
+    )
+    assert state.attributes.get(ClimateEntityCapabilityAttribute.HVAC_MODES) == [
+        HVACMode.OFF,
+        HVACMode.AUTO,
+        HVACMode.HEAT,
     ]
-    assert state.attributes.get(ATTR_PRESET_MODES) == [
+    assert state.attributes.get(ClimateEntityCapabilityAttribute.PRESET_MODES) == [
         PRESET_NONE,
         PRESET_BOOST,
         PRESET_COMFORT,
@@ -88,41 +78,60 @@ async def test_setup_thermostat(hass, cube: MaxCube):
         PRESET_AWAY,
         PRESET_ON,
     ]
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_NONE
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == SUPPORT_FLAGS
-    assert state.attributes.get(ATTR_MAX_TEMP) == MAX_TEMPERATURE
-    assert state.attributes.get(ATTR_MIN_TEMP) == 5.0
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) == 19.0
-    assert state.attributes.get(ATTR_TEMPERATURE) == 20.5
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_NONE
+    assert (
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
+        == ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.PRESET_MODE
+        | ClimateEntityFeature.TURN_OFF
+        | ClimateEntityFeature.TURN_ON
+    )
+    assert (
+        state.attributes.get(ClimateEntityCapabilityAttribute.MAX_TEMP)
+        == MAX_TEMPERATURE
+    )
+    assert state.attributes.get(ClimateEntityCapabilityAttribute.MIN_TEMP) == 5.0
+    assert state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE) == 19.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 20.5
     assert state.attributes.get(VALVE_POSITION) == 25
 
 
-async def test_setup_wallthermostat(hass, cube: MaxCube):
+async def test_setup_wallthermostat(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, cube: MaxCube
+) -> None:
     """Test a successful setup of a wall thermostat device."""
-    entity_registry = er.async_get(hass)
     assert entity_registry.async_is_registered(WALL_ENTITY_ID)
     entity = entity_registry.async_get(WALL_ENTITY_ID)
     assert entity.unique_id == "AABBCCDD02"
 
     state = hass.states.get(WALL_ENTITY_ID)
-    assert state.state == HVAC_MODE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "TestRoom TestWallThermostat"
-    assert state.attributes.get(ATTR_HVAC_ACTION) == CURRENT_HVAC_HEAT
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_NONE
-    assert state.attributes.get(ATTR_MAX_TEMP) == 29.0
-    assert state.attributes.get(ATTR_MIN_TEMP) == 5.0
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) == 19.0
-    assert state.attributes.get(ATTR_TEMPERATURE) is None
+    assert state.state == HVACMode.OFF
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "TestRoom TestWallThermostat"
+    )
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
+        == HVACAction.HEATING
+    )
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_NONE
+    assert state.attributes.get(ClimateEntityCapabilityAttribute.MAX_TEMP) == 29.0
+    assert state.attributes.get(ClimateEntityCapabilityAttribute.MIN_TEMP) == 5.0
+    assert state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE) == 19.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) is None
 
 
 async def test_thermostat_set_hvac_mode_off(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Turn off thermostat."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVAC_MODE_OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -134,26 +143,34 @@ async def test_thermostat_set_hvac_mode_off(
     thermostat.valve_position = 0
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_OFF
-    assert state.attributes.get(ATTR_TEMPERATURE) is None
-    assert state.attributes.get(ATTR_HVAC_ACTION) == CURRENT_HVAC_OFF
+    assert state.state == HVACMode.OFF
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) is None
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) == HVACAction.OFF
+    )
     assert state.attributes.get(VALVE_POSITION) == 0
 
     wall_state = hass.states.get(WALL_ENTITY_ID)
-    assert wall_state.attributes.get(ATTR_HVAC_ACTION) == CURRENT_HVAC_OFF
+    assert (
+        wall_state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
+        == HVACAction.OFF
+    )
 
 
 async def test_thermostat_set_hvac_mode_heat(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set hvac mode to heat."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVAC_MODE_HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -162,35 +179,38 @@ async def test_thermostat_set_hvac_mode_heat(
     thermostat.mode = MAX_DEVICE_MODE_MANUAL
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_HEAT
+    assert state.state == HVACMode.HEAT
 
 
 async def test_thermostat_set_invalid_hvac_mode(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set hvac mode to heat."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVAC_MODE_DRY},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.DRY,
+            },
             blocking=True,
         )
     cube.set_temperature_mode.assert_not_called()
 
 
 async def test_thermostat_set_temperature(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set hvac mode to heat."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 10.0},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 10.0},
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(thermostat, 10.0, None)
@@ -198,38 +218,42 @@ async def test_thermostat_set_temperature(
     thermostat.valve_position = 0
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_AUTO
-    assert state.attributes.get(ATTR_TEMPERATURE) == 10.0
-    assert state.attributes.get(ATTR_HVAC_ACTION) == CURRENT_HVAC_IDLE
+    assert state.state == HVACMode.AUTO
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 10.0
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) == HVACAction.IDLE
+    )
 
 
 async def test_thermostat_set_no_temperature(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set hvac mode to heat."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_TARGET_TEMP_HIGH: 29.0,
-                ATTR_TARGET_TEMP_LOW: 10.0,
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 29.0,
+                ClimateServiceArgument.TARGET_TEMP_LOW: 10.0,
             },
             blocking=True,
         )
-        cube.set_temperature_mode.assert_not_called()
+    cube.set_temperature_mode.assert_not_called()
 
 
-async def test_thermostat_set_preset_on(hass, cube: MaxCube, thermostat: MaxThermostat):
+async def test_thermostat_set_preset_on(
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set preset mode to on."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_ON},
+        ClimateService.SET_PRESET_MODE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.PRESET_MODE: PRESET_ON},
         blocking=True,
     )
 
@@ -240,22 +264,25 @@ async def test_thermostat_set_preset_on(hass, cube: MaxCube, thermostat: MaxTher
     thermostat.target_temperature = ON_TEMPERATURE
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_HEAT
-    assert state.attributes.get(ATTR_TEMPERATURE) is None
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_ON
+    assert state.state == HVACMode.HEAT
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_ON
 
 
 async def test_thermostat_set_preset_comfort(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set preset mode to comfort."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_COMFORT},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_COMFORT,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -265,22 +292,30 @@ async def test_thermostat_set_preset_comfort(
     thermostat.target_temperature = thermostat.comfort_temperature
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_HEAT
-    assert state.attributes.get(ATTR_TEMPERATURE) == thermostat.comfort_temperature
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_COMFORT
+    assert state.state == HVACMode.HEAT
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == thermostat.comfort_temperature
+    )
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_COMFORT
+    )
 
 
 async def test_thermostat_set_preset_eco(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set preset mode to eco."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_ECO},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_ECO,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -290,22 +325,28 @@ async def test_thermostat_set_preset_eco(
     thermostat.target_temperature = thermostat.eco_temperature
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_HEAT
-    assert state.attributes.get(ATTR_TEMPERATURE) == thermostat.eco_temperature
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_ECO
+    assert state.state == HVACMode.HEAT
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == thermostat.eco_temperature
+    )
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_ECO
 
 
 async def test_thermostat_set_preset_away(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set preset mode to away."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_AWAY},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_AWAY,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -315,22 +356,28 @@ async def test_thermostat_set_preset_away(
     thermostat.target_temperature = thermostat.eco_temperature
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_HEAT
-    assert state.attributes.get(ATTR_TEMPERATURE) == thermostat.eco_temperature
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_AWAY
+    assert state.state == HVACMode.HEAT
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == thermostat.eco_temperature
+    )
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_AWAY
 
 
 async def test_thermostat_set_preset_boost(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set preset mode to boost."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_BOOST},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_BOOST,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -340,22 +387,28 @@ async def test_thermostat_set_preset_boost(
     thermostat.target_temperature = thermostat.eco_temperature
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.state == HVAC_MODE_AUTO
-    assert state.attributes.get(ATTR_TEMPERATURE) == thermostat.eco_temperature
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_BOOST
+    assert state.state == HVACMode.AUTO
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == thermostat.eco_temperature
+    )
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_BOOST
 
 
 async def test_thermostat_set_preset_none(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set preset mode to boost."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: PRESET_NONE},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_NONE,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -364,27 +417,33 @@ async def test_thermostat_set_preset_none(
 
 
 async def test_thermostat_set_invalid_preset(
-    hass, cube: MaxCube, thermostat: MaxThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, thermostat: MaxThermostat
+) -> None:
     """Set hvac mode to heat."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PRESET_MODE: "invalid"},
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: "invalid",
+            },
             blocking=True,
         )
     cube.set_temperature_mode.assert_not_called()
 
 
 async def test_wallthermostat_set_hvac_mode_heat(
-    hass, cube: MaxCube, wallthermostat: MaxWallThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, wallthermostat: MaxWallThermostat
+) -> None:
     """Set wall thermostat hvac mode to heat."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: WALL_ENTITY_ID, ATTR_HVAC_MODE: HVAC_MODE_HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: WALL_ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -393,21 +452,27 @@ async def test_wallthermostat_set_hvac_mode_heat(
     wallthermostat.target_temperature = MIN_TEMPERATURE
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(WALL_ENTITY_ID)
-    assert state.state == HVAC_MODE_HEAT
-    assert state.attributes.get(ATTR_TEMPERATURE) == MIN_TEMPERATURE
+    assert state.state == HVACMode.HEAT
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == MIN_TEMPERATURE
+    )
 
 
 async def test_wallthermostat_set_hvac_mode_auto(
-    hass, cube: MaxCube, wallthermostat: MaxWallThermostat
-):
+    hass: HomeAssistant, cube: MaxCube, wallthermostat: MaxWallThermostat
+) -> None:
     """Set wall thermostat hvac mode to auto."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: WALL_ENTITY_ID, ATTR_HVAC_MODE: HVAC_MODE_AUTO},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: WALL_ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+        },
         blocking=True,
     )
     cube.set_temperature_mode.assert_called_once_with(
@@ -417,8 +482,8 @@ async def test_wallthermostat_set_hvac_mode_auto(
     wallthermostat.target_temperature = 23.0
 
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(WALL_ENTITY_ID)
-    assert state.state == HVAC_MODE_AUTO
-    assert state.attributes.get(ATTR_TEMPERATURE) == 23.0
+    assert state.state == HVACMode.AUTO
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 23.0

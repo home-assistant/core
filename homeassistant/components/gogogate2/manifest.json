@@ -1,17 +1,21 @@
 {
   "domain": "gogogate2",
   "name": "Gogogate2 and ismartgate",
+  "categories": ["blinds_curtains"],
+  "codeowners": ["@vangorra"],
   "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/gogogate2",
-  "requirements": ["ismartgate==4.0.0"],
-  "codeowners": ["@vangorra", "@bdraco"],
-  "homekit": {
-    "models": ["iSmartGate"]
-  },
+  "connectivity": ["network"],
   "dhcp": [
     {
       "hostname": "ismartgate*"
     }
   ],
-  "iot_class": "local_polling"
+  "documentation": "https://www.home-assistant.io/integrations/gogogate2",
+  "homekit": {
+    "models": ["iSmartGate"]
+  },
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "loggers": ["ismartgate"],
+  "requirements": ["ismartgate==5.0.2"]
 }

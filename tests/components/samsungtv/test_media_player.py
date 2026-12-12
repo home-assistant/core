@@ -1,86 +1,90 @@
 """Tests for samsungtv component."""
-import asyncio
+
+from copy import deepcopy
 from datetime import timedelta
-import logging
-from unittest.mock import DEFAULT as DEFAULT_MOCK, Mock, PropertyMock, call, patch
+from unittest.mock import DEFAULT as DEFAULT_MOCK, AsyncMock, Mock, call, patch
 
+from async_upnp_client.exceptions import (
+    UpnpActionResponseError,
+    UpnpCommunicationError,
+    UpnpConnectionError,
+    UpnpError,
+    UpnpResponseError,
+)
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from samsungctl import exceptions
-from samsungtvws.exceptions import ConnectionFailure
-from websocket import WebSocketException
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+)
+from samsungtvws.async_remote import SamsungTVWSAsyncRemote
+from samsungtvws.command import SamsungTVSleepCommand
+from samsungtvws.encrypted.remote import (
+    SamsungTVEncryptedCommand,
+    SamsungTVEncryptedWSAsyncRemote,
+)
+from samsungtvws.exceptions import (
+    ConnectionFailure,
+    HttpApiError,
+    ResponseError,
+    UnauthorizedError,
+)
+from samsungtvws.remote import ChannelEmitCommand, SendRemoteKey
+from websockets.exceptions import ConnectionClosedError, WebSocketException
 
-from homeassistant.components.media_player import DEVICE_CLASS_TV
-from homeassistant.components.media_player.const import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_VOLUME_MUTED,
-    DOMAIN,
-    MEDIA_TYPE_CHANNEL,
-    MEDIA_TYPE_URL,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
-    SUPPORT_TURN_ON,
+from homeassistant.components.media_player import (
+    DOMAIN as MP_DOMAIN,
+    MediaPlayerDeviceClass,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
+    MediaType,
 )
 from homeassistant.components.samsungtv.const import (
-    CONF_ON_ACTION,
-    DOMAIN as SAMSUNGTV_DOMAIN,
+    CONF_SSDP_RENDERING_CONTROL_LOCATION,
+    DOMAIN,
+    ENCRYPTED_WEBSOCKET_PORT,
+    ENTRY_RELOAD_COOLDOWN,
+    METHOD_ENCRYPTED_WEBSOCKET,
+    METHOD_WEBSOCKET,
     TIMEOUT_WEBSOCKET,
 )
 from homeassistant.components.samsungtv.media_player import SUPPORT_SAMSUNGTV
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     CONF_HOST,
-    CONF_IP_ADDRESS,
     CONF_MAC,
     CONF_METHOD,
+    CONF_MODEL,
     CONF_NAME,
     CONF_PORT,
     CONF_TIMEOUT,
     CONF_TOKEN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PLAY_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
 from homeassistant.setup import async_setup_component
-import homeassistant.util.dt as dt_util
 
-from tests.common import MockConfigEntry, async_fire_time_changed
+from . import setup_samsungtv_entry
+from .const import (
+    ENTRYDATA_ENCRYPTED_WEBSOCKET,
+    ENTRYDATA_LEGACY,
+    ENTRYDATA_WEBSOCKET,
+    SAMPLE_DEVICE_INFO_WIFI,
+)
 
-ENTITY_ID = f"{DOMAIN}.fake"
-MOCK_CONFIG = {
-    SAMSUNGTV_DOMAIN: [
-        {
-            CONF_HOST: "fake_host",
-            CONF_NAME: "fake",
-            CONF_PORT: 55000,
-            CONF_ON_ACTION: [{"delay": "00:00:01"}],
-        }
-    ]
-}
+ENTITY_ID = f"{MP_DOMAIN}.mock_title"
 MOCK_CONFIGWS = {
-    SAMSUNGTV_DOMAIN: [
-        {
-            CONF_HOST: "fake_host",
-            CONF_NAME: "fake",
-            CONF_PORT: 8001,
-            CONF_TOKEN: "123456789",
-            CONF_ON_ACTION: [{"delay": "00:00:01"}],
-        }
-    ]
+    CONF_HOST: "fake_host",
+    CONF_NAME: "fake",
+    CONF_PORT: 8001,
+    CONF_TOKEN: "123456789",
+    CONF_METHOD: METHOD_WEBSOCKET,
 }
 MOCK_CALLS_WS = {
     CONF_HOST: "fake_host",
@@ -91,196 +95,307 @@ MOCK_CALLS_WS = {
 }
 
 MOCK_ENTRY_WS = {
-    CONF_IP_ADDRESS: "test",
     CONF_HOST: "fake_host",
     CONF_METHOD: "websocket",
     CONF_NAME: "fake",
     CONF_PORT: 8001,
     CONF_TOKEN: "123456789",
+    CONF_SSDP_RENDERING_CONTROL_LOCATION: "https://any",
 }
 
 
-MOCK_ENTRY_WS_WITH_MAC = {
-    CONF_IP_ADDRESS: "test",
-    CONF_HOST: "fake_host",
-    CONF_METHOD: "websocket",
-    CONF_MAC: "aa:bb:cc:dd:ee:ff",
-    CONF_NAME: "fake",
-    CONF_PORT: 8002,
-    CONF_TOKEN: "123456789",
-}
-
-ENTITY_ID_NOTURNON = f"{DOMAIN}.fake_noturnon"
-MOCK_CONFIG_NOTURNON = {
-    SAMSUNGTV_DOMAIN: [
-        {CONF_HOST: "fake_noturnon", CONF_NAME: "fake_noturnon", CONF_PORT: 55000}
-    ]
-}
-
-
-@pytest.fixture(name="delay")
-def delay_fixture():
-    """Patch the delay script function."""
-    with patch(
-        "homeassistant.components.samsungtv.media_player.Script.async_run"
-    ) as delay:
-        yield delay
-
-
-@pytest.fixture(autouse=True)
-def mock_no_mac_address(no_mac_address):
-    """Fake mac address in all mediaplayer tests."""
-
-
-async def setup_samsungtv(hass, config):
-    """Set up mock Samsung TV."""
-    await async_setup_component(hass, SAMSUNGTV_DOMAIN, config)
-    await hass.async_block_till_done()
-
-
-async def test_setup_with_turnon(hass, remote):
+@pytest.mark.usefixtures("remote_legacy")
+async def test_setup(hass: HomeAssistant) -> None:
     """Test setup of platform."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     assert hass.states.get(ENTITY_ID)
 
 
-async def test_setup_without_turnon(hass, remote):
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_setup_websocket(hass: HomeAssistant) -> None:
     """Test setup of platform."""
-    await setup_samsungtv(hass, MOCK_CONFIG_NOTURNON)
-    assert hass.states.get(ENTITY_ID_NOTURNON)
-
-
-async def test_setup_websocket(hass, remotews, mock_now):
-    """Test setup of platform."""
-    with patch("homeassistant.components.samsungtv.bridge.SamsungTVWS") as remote_class:
-        enter = Mock()
-        type(enter).token = PropertyMock(return_value="987654321")
-        remote = Mock()
-        remote.__enter__ = Mock(return_value=enter)
-        remote.__exit__ = Mock()
-        remote.rest_device_info.return_value = {
-            "id": "uuid:be9554b9-c9fb-41f4-8920-22da015376a4",
-            "device": {
-                "modelName": "82GXARRS",
-                "wifiMac": "aa:bb:cc:dd:ee:ff",
-                "name": "[TV] Living Room",
-                "type": "Samsung SmartTV",
-                "networkType": "wireless",
-            },
-        }
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote"
+    ) as remote_class:
+        remote = Mock(SamsungTVWSAsyncRemote)
+        remote.__aenter__ = AsyncMock(return_value=remote)
+        remote.__aexit__ = AsyncMock()
+        remote.token = "123456789"
         remote_class.return_value = remote
 
-        await setup_samsungtv(hass, MOCK_CONFIGWS)
+        await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
 
-        assert remote_class.call_count == 2
-        assert remote_class.call_args_list == [
-            call(**MOCK_CALLS_WS),
-            call(**MOCK_CALLS_WS),
-        ]
+        assert remote_class.call_count == 1
+        assert remote_class.call_args_list == [call(**MOCK_CALLS_WS)]
         assert hass.states.get(ENTITY_ID)
 
         await hass.async_block_till_done()
 
-        config_entries = hass.config_entries.async_entries(SAMSUNGTV_DOMAIN)
+        config_entries = hass.config_entries.async_entries(DOMAIN)
         assert len(config_entries) == 1
-        assert config_entries[0].data[CONF_MAC] == "aa:bb:cc:dd:ee:ff"
+        assert config_entries[0].data[CONF_MAC] == "aa:bb:aa:aa:aa:aa"
 
 
-async def test_setup_websocket_2(hass, mock_now):
+@pytest.mark.usefixtures("rest_api")
+async def test_setup_websocket_2(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
     """Test setup of platform from config entry."""
-    entity_id = f"{DOMAIN}.fake"
-
     entry = MockConfigEntry(
-        domain=SAMSUNGTV_DOMAIN,
+        domain=DOMAIN,
         data=MOCK_ENTRY_WS,
-        unique_id=entity_id,
     )
     entry.add_to_hass(hass)
 
-    config_entries = hass.config_entries.async_entries(SAMSUNGTV_DOMAIN)
+    config_entries = hass.config_entries.async_entries(DOMAIN)
     assert len(config_entries) == 1
     assert entry is config_entries[0]
 
-    with patch("homeassistant.components.samsungtv.bridge.SamsungTVWS") as remote_class:
-        enter = Mock()
-        type(enter).token = PropertyMock(return_value="987654321")
-        remote = Mock()
-        remote.__enter__ = Mock(return_value=enter)
-        remote.__exit__ = Mock()
-        remote.rest_device_info.return_value = {
-            "id": "uuid:be9554b9-c9fb-41f4-8920-22da015376a4",
-            "device": {
-                "modelName": "82GXARRS",
-                "wifiMac": "aa:bb:cc:dd:ee:ff",
-                "name": "[TV] Living Room",
-                "type": "Samsung SmartTV",
-                "networkType": "wireless",
-            },
-        }
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVWSAsyncRemote"
+    ) as remote_class:
+        remote = Mock(SamsungTVWSAsyncRemote)
+        remote.__aenter__ = AsyncMock(return_value=remote)
+        remote.__aexit__ = AsyncMock()
+        remote.token = "987654321"
         remote_class.return_value = remote
-        assert await async_setup_component(hass, SAMSUNGTV_DOMAIN, {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-        assert config_entries[0].data[CONF_MAC] == "aa:bb:cc:dd:ee:ff"
+        assert config_entries[0].data[CONF_MAC] == "aa:bb:aa:aa:aa:aa"
 
-        next_update = mock_now + timedelta(minutes=5)
-        with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-            async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
-    state = hass.states.get(entity_id)
+    state = hass.states.get(ENTITY_ID)
     assert state
-    assert remote_class.call_count == 3
-    assert remote_class.call_args_list[0] == call(**MOCK_CALLS_WS)
+    remote_class.assert_called_once_with(**MOCK_CALLS_WS)
 
 
-async def test_update_on(hass, remote, mock_now):
+@pytest.mark.usefixtures("rest_api")
+async def test_setup_encrypted_websocket(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test setup of platform from config entry."""
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVEncryptedWSAsyncRemote"
+    ) as remote_class:
+        remote = Mock(SamsungTVEncryptedWSAsyncRemote)
+        remote.__aenter__ = AsyncMock(return_value=remote)
+        remote.__aexit__ = AsyncMock()
+        remote_class.return_value = remote
+
+        await setup_samsungtv_entry(hass, ENTRYDATA_ENCRYPTED_WEBSOCKET)
+
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    remote_class.assert_called_once()
+
+
+@pytest.mark.usefixtures("remote_legacy")
+async def test_update_on(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
     """Testing update tv on."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
 
-    next_update = mock_now + timedelta(minutes=5)
-    with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-        async_fire_time_changed(hass, next_update)
-        await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
 
 
-async def test_update_off(hass, remote, mock_now):
+async def test_update_off(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, remote_legacy: Mock
+) -> None:
     """Testing update tv off."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
 
-    with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=[OSError("Boom"), DEFAULT_MOCK],
+    with patch.object(
+        remote_legacy, "open", side_effect=[ConnectionFailure("Boom"), DEFAULT_MOCK]
     ):
-
-        next_update = mock_now + timedelta(minutes=5)
-        with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-            async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         state = hass.states.get(ENTITY_ID)
-        assert state.state == STATE_OFF
+        assert state.state == STATE_UNAVAILABLE
 
 
-async def test_update_access_denied(hass, remote, mock_now):
+async def test_update_off_ws_no_power_state(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    rest_api: Mock,
+) -> None:
+    """Testing update tv off."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    # device_info should only get called once, as part of the setup
+    rest_api.rest_device_info.assert_called_once()
+    rest_api.rest_device_info.reset_mock()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+    remote_websocket.start_listening = Mock(side_effect=WebSocketException("Boom"))
+    remote_websocket.is_alive.return_value = False
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_OFF
+    rest_api.rest_device_info.assert_not_called()
+
+
+@pytest.mark.usefixtures("remote_websocket")
+async def test_update_off_ws_with_power_state(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    rest_api: Mock,
+) -> None:
+    """Testing update tv off."""
+    with (
+        patch.object(
+            rest_api, "rest_device_info", side_effect=HttpApiError
+        ) as mock_device_info,
+        patch.object(
+            remote_websocket, "start_listening", side_effect=WebSocketException("Boom")
+        ) as mock_start_listening,
+    ):
+        await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+
+        # Once for the MAC lookup, once by the power check before the websocket
+        assert mock_device_info.call_count == 2
+        mock_start_listening.assert_called_once()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_UNAVAILABLE
+
+    # First update initialises device_info, then refreshes PowerState
+    device_info = deepcopy(SAMPLE_DEVICE_INFO_WIFI)
+    device_info["device"]["PowerState"] = "on"
+    rest_api.rest_device_info.return_value = device_info
+
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    remote_websocket.start_listening.assert_called_once()
+    assert rest_api.rest_device_info.call_count == 2
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+    # After initial update, start_listening shouldn't be called
+    remote_websocket.start_listening.reset_mock()
+
+    # Second update uses device_info(ON)
+    rest_api.rest_device_info.reset_mock()
+
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    rest_api.rest_device_info.assert_called_once()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+    # Third update uses device_info (OFF)
+    rest_api.rest_device_info.reset_mock()
+    device_info["device"]["PowerState"] = "off"
+
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    rest_api.rest_device_info.assert_called_once()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_UNAVAILABLE
+
+    remote_websocket.start_listening.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("power_state", "expected_state", "start_listening_calls"),
+    [
+        pytest.param("standby", STATE_OFF, 0, id="standby"),
+        pytest.param("on", STATE_ON, 1, id="on"),
+    ],
+)
+async def test_setup_ws_with_power_state(
+    hass: HomeAssistant,
+    remote_websocket: Mock,
+    rest_api: Mock,
+    power_state: str,
+    expected_state: str,
+    start_listening_calls: int,
+) -> None:
+    """Test the first power check on an existing entry uses PowerState."""
+    device_info = deepcopy(SAMPLE_DEVICE_INFO_WIFI)
+    device_info["device"]["PowerState"] = power_state
+    rest_api.rest_device_info.return_value = device_info
+    # Some TVs accept the websocket connection while in standby
+    remote_websocket.is_alive.return_value = True
+
+    await setup_samsungtv_entry(hass, ENTRYDATA_WEBSOCKET)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == expected_state
+    assert remote_websocket.start_listening.call_count == start_listening_calls
+
+
+async def test_update_off_encryptedws(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_encrypted_websocket: Mock,
+    rest_api: Mock,
+) -> None:
+    """Testing update tv off."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_ENCRYPTED_WEBSOCKET)
+
+    rest_api.rest_device_info.assert_called_once()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+    remote_encrypted_websocket.start_listening = Mock(
+        side_effect=WebSocketException("Boom")
+    )
+    remote_encrypted_websocket.is_alive.return_value = False
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_OFF
+    rest_api.rest_device_info.assert_called_once()
+
+
+async def test_update_access_denied(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, remote_legacy: Mock
+) -> None:
     """Testing update tv access denied exception."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
 
-    with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=exceptions.AccessDenied("Boom"),
-    ):
-        next_update = mock_now + timedelta(minutes=5)
-        with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-            async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
-        next_update = mock_now + timedelta(minutes=10)
-        with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-            async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
+    with patch.object(remote_legacy, "open", side_effect=UnauthorizedError("Boom")):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert [
         flow
@@ -291,550 +406,1167 @@ async def test_update_access_denied(hass, remote, mock_now):
     assert state.state == STATE_UNAVAILABLE
 
 
-async def test_update_connection_failure(hass, remotews, mock_now):
+@pytest.mark.usefixtures("rest_api")
+async def test_update_ws_connection_failure_channel_timeout(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Testing update tv connection failure exception."""
-    with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=[OSError("Boom"), DEFAULT_MOCK],
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+
+    with (
+        patch.object(
+            remote_websocket,
+            "start_listening",
+            side_effect=ConnectionFailure({"event": "ms.channel.timeOut"}),
+        ),
+        patch.object(remote_websocket, "is_alive", return_value=False),
     ):
-        await setup_samsungtv(hass, MOCK_CONFIGWS)
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
-        with patch(
-            "homeassistant.components.samsungtv.bridge.SamsungTVWS",
-            side_effect=ConnectionFailure("Boom"),
-        ):
-            next_update = mock_now + timedelta(minutes=5)
-            with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-                async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
-            next_update = mock_now + timedelta(minutes=10)
-            with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-                async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
-
-    assert [
-        flow
-        for flow in hass.config_entries.flow.async_progress()
-        if flow["context"]["source"] == "reauth"
-    ]
-    state = hass.states.get(ENTITY_ID)
-    assert state.state == STATE_UNAVAILABLE
-
-
-async def test_update_unhandled_response(hass, remote, mock_now):
-    """Testing update tv unhandled response exception."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-
-    with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=[exceptions.UnhandledResponse("Boom"), DEFAULT_MOCK],
-    ):
-
-        next_update = mock_now + timedelta(minutes=5)
-        with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-            async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
-
-        state = hass.states.get(ENTITY_ID)
-        assert state.state == STATE_ON
-
-
-async def test_connection_closed_during_update_can_recover(hass, remote, mock_now):
-    """Testing update tv connection closed exception can recover."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-
-    with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=[exceptions.ConnectionClosed(), DEFAULT_MOCK],
-    ):
-
-        next_update = mock_now + timedelta(minutes=5)
-        with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-            async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
-
-        state = hass.states.get(ENTITY_ID)
-        assert state.state == STATE_OFF
-
-        next_update = mock_now + timedelta(minutes=10)
-        with patch("homeassistant.util.dt.utcnow", return_value=next_update):
-            async_fire_time_changed(hass, next_update)
-            await hass.async_block_till_done()
-
-        state = hass.states.get(ENTITY_ID)
-        assert state.state == STATE_ON
-
-
-async def test_send_key(hass, remote):
-    """Test for send key."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    assert (
+        "Channel timeout occurred trying to get remote for fake_host: "
+        "ConnectionFailure({'event': 'ms.channel.timeOut'})" in caplog.text
     )
-    state = hass.states.get(ENTITY_ID)
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_VOLUP")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
-    assert state.state == STATE_ON
 
-
-async def test_send_key_broken_pipe(hass, remote):
-    """Testing broken pipe Exception."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    remote.control = Mock(side_effect=BrokenPipeError("Boom"))
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    state = hass.states.get(ENTITY_ID)
-    assert state.state == STATE_ON
-
-
-async def test_send_key_connection_closed_retry_succeed(hass, remote):
-    """Test retry on connection closed."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    remote.control = Mock(
-        side_effect=[exceptions.ConnectionClosed("Boom"), DEFAULT_MOCK, DEFAULT_MOCK]
-    )
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    state = hass.states.get(ENTITY_ID)
-    # key because of retry two times and update called
-    assert remote.control.call_count == 2
-    assert remote.control.call_args_list == [
-        call("KEY_VOLUP"),
-        call("KEY_VOLUP"),
-    ]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
-    assert state.state == STATE_ON
-
-
-async def test_send_key_unhandled_response(hass, remote):
-    """Testing unhandled response exception."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    remote.control = Mock(side_effect=exceptions.UnhandledResponse("Boom"))
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    state = hass.states.get(ENTITY_ID)
-    assert state.state == STATE_ON
-
-
-async def test_send_key_websocketexception(hass, remote):
-    """Testing unhandled response exception."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    remote.control = Mock(side_effect=WebSocketException("Boom"))
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    state = hass.states.get(ENTITY_ID)
-    assert state.state == STATE_ON
-
-
-async def test_send_key_os_error(hass, remote):
-    """Testing broken pipe Exception."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    remote.control = Mock(side_effect=OSError("Boom"))
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    state = hass.states.get(ENTITY_ID)
-    assert state.state == STATE_ON
-
-
-async def test_name(hass, remote):
-    """Test for name property."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "fake"
-
-
-async def test_state_with_turnon(hass, remote, delay):
-    """Test for state property."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    state = hass.states.get(ENTITY_ID)
-    assert state.state == STATE_ON
-    assert delay.call_count == 1
-
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_OFF
 
 
-async def test_state_without_turnon(hass, remote):
-    """Test for state property."""
-    await setup_samsungtv(hass, MOCK_CONFIG_NOTURNON)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID_NOTURNON}, True
-    )
-    state = hass.states.get(ENTITY_ID_NOTURNON)
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        pytest.param(
+            ConnectionFailure({"event": "ms.voiceApp.hide"}),
+            "Unexpected ConnectionFailure trying to get remote for fake_host, please "
+            "report this issue: ConnectionFailure({'event': 'ms.voiceApp.hide'})",
+            id="connection_failure",
+        ),
+        pytest.param(
+            ConnectionClosedError(None, None),
+            "Failed to get remote for fake_host: ConnectionClosedError(None, None)",
+            id="connection_closed",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("rest_api")
+async def test_update_ws_connection_failure(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    message: str,
+) -> None:
+    """Test connection failures are logged once until the connection is restored."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+
+    with (
+        patch.object(remote_websocket, "start_listening", side_effect=error),
+        patch.object(remote_websocket, "is_alive", return_value=False),
+    ):
+        for _ in range(2):
+            freezer.tick(timedelta(minutes=5))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [
+        record.levelname for record in caplog.records if record.message == message
+    ] == ["WARNING", "DEBUG"]
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_OFF
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Connection to fake_host restored" in caplog.text
+    state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID_NOTURNON}, True
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_update_ws_unauthorized_error(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, remote_websocket: Mock
+) -> None:
+    """Testing update tv unauthorized failure exception."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+
+    with (
+        patch.object(
+            remote_websocket, "start_listening", side_effect=UnauthorizedError
+        ),
+        patch.object(remote_websocket, "is_alive", return_value=False),
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [
+        flow
+        for flow in hass.config_entries.flow.async_progress()
+        if flow["context"]["source"] == "reauth"
+    ]
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_UNAVAILABLE
+
+
+async def test_update_unhandled_response(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, remote_legacy: Mock
+) -> None:
+    """Testing update tv unhandled response exception."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+
+    with patch.object(
+        remote_legacy, "open", side_effect=[ResponseError("Boom"), DEFAULT_MOCK]
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        state = hass.states.get(ENTITY_ID)
+        assert state.state == STATE_ON
+
+
+async def test_connection_closed_during_update_can_recover(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, remote_legacy: Mock
+) -> None:
+    """Testing update tv connection closed exception can recover."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+
+    with patch.object(
+        remote_legacy, "open", side_effect=[ConnectionFailure(), DEFAULT_MOCK]
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        state = hass.states.get(ENTITY_ID)
+        assert state.state == STATE_UNAVAILABLE
+
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        state = hass.states.get(ENTITY_ID)
+        assert state.state == STATE_ON
+
+
+async def test_send_key(hass: HomeAssistant, remote_legacy: Mock) -> None:
+    """Test for send key."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.VOLUME_UP, {TargetKey.ENTITY_ID: ENTITY_ID}, True
     )
-    state = hass.states.get(ENTITY_ID_NOTURNON)
+    state = hass.states.get(ENTITY_ID)
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_VOLUP")]
+    assert state.state == STATE_ON
+
+
+async def test_send_key_connection_failure(
+    hass: HomeAssistant, remote_legacy: Mock
+) -> None:
+    """Testing connection failure exception."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    remote_legacy.control.side_effect = ConnectionFailure("Boom")
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.VOLUME_UP,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
+    assert err.value.translation_key == "send_command_failed"
+    assert remote_legacy.control.call_count == 2
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+
+async def test_send_key_connection_closed_retry_succeed(
+    hass: HomeAssistant, remote_legacy: Mock
+) -> None:
+    """Test retry on connection closed."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    remote_legacy.control.side_effect = [
+        ConnectionFailure("Boom"),
+        DEFAULT_MOCK,
+        DEFAULT_MOCK,
+    ]
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.VOLUME_UP, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    state = hass.states.get(ENTITY_ID)
+    # key because of retry two times
+    assert remote_legacy.control.call_count == 2
+    assert remote_legacy.control.call_args_list == [
+        call("KEY_VOLUP"),
+        call("KEY_VOLUP"),
+    ]
+    assert state.state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ResponseError("Boom"), id="unhandled_response"),
+        pytest.param(UnauthorizedError("Boom"), id="access_denied"),
+    ],
+)
+async def test_send_key_error_response(
+    hass: HomeAssistant, remote_legacy: Mock, error: Exception
+) -> None:
+    """Testing error responses to a key are raised."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    remote_legacy.control.side_effect = error
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.VOLUME_UP,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
+    assert err.value.translation_key == "error_sending_command"
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("error", "call_count"),
+    [
+        pytest.param(WebSocketException("Boom"), 2, id="websocket_exception"),
+        pytest.param(OSError("Boom"), 1, id="os_error"),
+    ],
+)
+@pytest.mark.usefixtures("rest_api")
+async def test_send_key_failure_ws(
+    hass: HomeAssistant,
+    remote_websocket: Mock,
+    error: Exception,
+    call_count: int,
+) -> None:
+    """Testing send key failure on websocket."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    remote_websocket.send_commands = Mock(side_effect=error)
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.VOLUME_UP,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
+    assert err.value.translation_key == "send_command_failed"
+    assert remote_websocket.send_commands.call_count == call_count
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("error", "call_count"),
+    [
+        pytest.param(WebSocketException("Boom"), 2, id="websocket_exception"),
+        pytest.param(OSError("Boom"), 1, id="os_error"),
+    ],
+)
+@pytest.mark.usefixtures("rest_api")
+async def test_send_key_failure_ws_encrypted(
+    hass: HomeAssistant,
+    remote_encrypted_websocket: Mock,
+    error: Exception,
+    call_count: int,
+) -> None:
+    """Testing send key failure on encrypted websocket."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_ENCRYPTED_WEBSOCKET)
+    remote_encrypted_websocket.send_commands = Mock(side_effect=error)
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.VOLUME_UP,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
+    assert err.value.translation_key == "send_command_failed"
+    assert remote_encrypted_websocket.send_commands.call_count == call_count
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+
+@pytest.mark.usefixtures("remote_legacy")
+async def test_name(hass: HomeAssistant) -> None:
+    """Test for name property."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Mock Title"
+
+
+async def test_state(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, remote_legacy: Mock
+) -> None:
+    """Test for state property."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.VOLUME_UP, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    state = hass.states.get(ENTITY_ID)
     # Should be STATE_UNAVAILABLE after the timer expires
     assert state.state == STATE_OFF
 
-    next_update = dt_util.utcnow() + timedelta(seconds=20)
-    with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=OSError,
-    ), patch("homeassistant.util.dt.utcnow", return_value=next_update):
-        async_fire_time_changed(hass, next_update)
-        await hass.async_block_till_done()
+    with patch.object(remote_legacy, "open", side_effect=ConnectionFailure):
+        freezer.tick(timedelta(seconds=20))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
-    state = hass.states.get(ENTITY_ID_NOTURNON)
+    state = hass.states.get(ENTITY_ID)
     # Should be STATE_UNAVAILABLE since there is no way to turn it back on
     assert state.state == STATE_UNAVAILABLE
 
 
-async def test_supported_features_with_turnon(hass, remote):
+@pytest.mark.usefixtures("remote_legacy")
+async def test_supported_features(hass: HomeAssistant) -> None:
     """Test for supported_features property."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     state = hass.states.get(ENTITY_ID)
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV | SUPPORT_TURN_ON
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV
     )
 
 
-async def test_supported_features_without_turnon(hass, remote):
-    """Test for supported_features property."""
-    await setup_samsungtv(hass, MOCK_CONFIG_NOTURNON)
-    state = hass.states.get(ENTITY_ID_NOTURNON)
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV
-
-
-async def test_device_class(hass, remote):
+@pytest.mark.usefixtures("remote_legacy")
+async def test_device_class(hass: HomeAssistant) -> None:
     """Test for device_class property."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_DEVICE_CLASS] == DEVICE_CLASS_TV
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == MediaPlayerDeviceClass.TV
+    )
 
 
-async def test_turn_off_websocket(hass, remotews):
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_websocket(
+    hass: HomeAssistant, remote_websocket: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
     """Test for turn_off."""
+    remote_websocket.app_list_data = await async_load_json_object_fixture(
+        hass, "ws_installed_app_event.json", DOMAIN
+    )
     with patch(
-        "homeassistant.components.samsungtv.bridge.Remote",
-        side_effect=[OSError("Boom"), DEFAULT_MOCK],
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=[ConnectionFailure("Boom"), DEFAULT_MOCK],
     ):
-        await setup_samsungtv(hass, MOCK_CONFIGWS)
-        assert await hass.services.async_call(
-            DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, True
-        )
-        # key called
-        assert remotews.send_key.call_count == 1
-        assert remotews.send_key.call_args_list == [call("KEY_POWER")]
+        await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
 
+    remote_websocket.send_commands.reset_mock()
 
-async def test_turn_off_legacy(hass, remote):
-    """Test for turn_off."""
-    await setup_samsungtv(hass, MOCK_CONFIG_NOTURNON)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID_NOTURNON}, True
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
     )
     # key called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_POWEROFF")]
+    assert remote_websocket.send_commands.call_count == 1
+    commands = remote_websocket.send_commands.call_args_list[0].args[0]
+    assert len(commands) == 1
+    assert isinstance(commands[0], SendRemoteKey)
+    assert commands[0].params["DataOfCmd"] == "KEY_POWER"
 
-
-async def test_turn_off_os_error(hass, remote, caplog):
-    """Test for turn_off with OSError."""
-    caplog.set_level(logging.DEBUG)
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    remote.close = Mock(side_effect=OSError("BOOM"))
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    # commands not sent : power off in progress
+    remote_websocket.send_commands.reset_mock()
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.VOLUME_UP, {TargetKey.ENTITY_ID: ENTITY_ID}, True
     )
-    assert "Could not establish connection" in caplog.text
-
-
-async def test_volume_up(hass, remote):
-    """Test for volume_up."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_VOLUP")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
-
-
-async def test_volume_down(hass, remote):
-    """Test for volume_down."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_VOLUME_DOWN, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_VOLDOWN")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
-
-
-async def test_mute_volume(hass, remote):
-    """Test for mute_volume."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: True},
+    assert "TV is powering off, not sending keys: ['KEY_VOLUP']" in caplog.text
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "Deezer"},
         True,
     )
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_MUTE")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
+    assert "TV is powering off, not sending launch_app command" in caplog.text
+    remote_websocket.send_commands.assert_not_called()
 
 
-async def test_media_play(hass, remote):
+async def test_turn_off_websocket_frame(
+    hass: HomeAssistant, remote_websocket: Mock, rest_api: Mock
+) -> None:
+    """Test for turn_off."""
+    rest_api.rest_device_info.return_value = await async_load_json_object_fixture(
+        hass, "device_info_UE43LS003.json", DOMAIN
+    )
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote.open",
+        side_effect=[ConnectionFailure("Boom"), DEFAULT_MOCK],
+    ):
+        await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+
+    remote_websocket.send_commands.reset_mock()
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    # key called
+    assert remote_websocket.send_commands.call_count == 1
+    call_args = remote_websocket.send_commands.call_args_list[0]
+    commands = call_args.args[0]
+    # Repeated presses must not be slowed down by the default key delay
+    assert call_args.kwargs["key_press_delay"] == 0
+    assert len(commands) == 81
+    presses = commands[0:-1:2]
+    sleeps = commands[1:-1:2]
+    assert all(isinstance(command, SendRemoteKey) for command in presses)
+    assert {command.params["Cmd"] for command in presses} == {"Press"}
+    assert {command.params["DataOfCmd"] for command in presses} == {"KEY_POWER"}
+    assert all(isinstance(command, SamsungTVSleepCommand) for command in sleeps)
+    assert {command.delay for command in sleeps} == {0.1}
+    assert isinstance(commands[-1], SendRemoteKey)
+    assert commands[-1].params["Cmd"] == "Release"
+    assert commands[-1].params["DataOfCmd"] == "KEY_POWER"
+
+
+async def test_turn_off_encrypted_websocket(
+    hass: HomeAssistant,
+    remote_encrypted_websocket: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test for turn_off."""
+    entry_data = deepcopy(ENTRYDATA_ENCRYPTED_WEBSOCKET)
+    entry_data[CONF_MODEL] = "UE48UNKNOWN"
+    await setup_samsungtv_entry(hass, entry_data)
+
+    remote_encrypted_websocket.send_commands.reset_mock()
+
+    caplog.clear()
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    # key called
+    assert remote_encrypted_websocket.send_commands.call_count == 1
+    commands = remote_encrypted_websocket.send_commands.call_args_list[0].args[0]
+    assert len(commands) == 2
+    assert isinstance(command := commands[0], SamsungTVEncryptedCommand)
+    assert command.body["param3"] == "KEY_POWEROFF"
+    assert isinstance(command := commands[1], SamsungTVEncryptedCommand)
+    assert command.body["param3"] == "KEY_POWER"
+    assert "Unknown power_off command for UE48UNKNOWN (10.10.12.34)" in caplog.text
+
+    # commands not sent : power off in progress
+    remote_encrypted_websocket.send_commands.reset_mock()
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.VOLUME_UP, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert "TV is powering off, not sending keys: ['KEY_VOLUP']" in caplog.text
+    remote_encrypted_websocket.send_commands.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_key_type"),
+    [("UE50H6400", "KEY_POWEROFF"), ("UN75JU641D", "KEY_POWER")],
+)
+async def test_turn_off_encrypted_websocket_key_type(
+    hass: HomeAssistant,
+    remote_encrypted_websocket: Mock,
+    caplog: pytest.LogCaptureFixture,
+    model: str,
+    expected_key_type: str,
+) -> None:
+    """Test for turn_off."""
+    entry_data = deepcopy(ENTRYDATA_ENCRYPTED_WEBSOCKET)
+    entry_data[CONF_MODEL] = model
+    await setup_samsungtv_entry(hass, entry_data)
+
+    remote_encrypted_websocket.send_commands.reset_mock()
+
+    caplog.clear()
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    # key called
+    assert remote_encrypted_websocket.send_commands.call_count == 1
+    commands = remote_encrypted_websocket.send_commands.call_args_list[0].args[0]
+    assert len(commands) == 1
+    assert isinstance(command := commands[0], SamsungTVEncryptedCommand)
+    assert command.body["param3"] == expected_key_type
+    assert "Unknown power_off command for" not in caplog.text
+
+
+async def test_turn_off_legacy(hass: HomeAssistant, remote_legacy: Mock) -> None:
+    """Test for turn_off."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_POWEROFF")]
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_ws_os_error(
+    hass: HomeAssistant, remote_websocket: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test for turn_off with OSError."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    remote_websocket.close = Mock(side_effect=OSError("BOOM"))
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert "Error closing connection" in caplog.text
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_encryptedws_os_error(
+    hass: HomeAssistant,
+    remote_encrypted_websocket: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test for turn_off with OSError."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_ENCRYPTED_WEBSOCKET)
+    remote_encrypted_websocket.close = Mock(side_effect=OSError("BOOM"))
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert "Error closing connection" in caplog.text
+
+
+async def test_volume_up(hass: HomeAssistant, remote_legacy: Mock) -> None:
+    """Test for volume_up."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.VOLUME_UP, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_VOLUP")]
+
+
+async def test_volume_down(hass: HomeAssistant, remote_legacy: Mock) -> None:
+    """Test for volume_down."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.VOLUME_DOWN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        True,
+    )
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_VOLDOWN")]
+
+
+async def test_mute_volume(hass: HomeAssistant, remote_legacy: Mock) -> None:
+    """Test for mute_volume."""
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
+        True,
+    )
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_MUTE")]
+
+
+async def test_media_play(hass: HomeAssistant, remote_legacy: Mock) -> None:
     """Test for media_play."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_MEDIA_PLAY, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.MEDIA_PLAY, {TargetKey.ENTITY_ID: ENTITY_ID}, True
     )
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_PLAY")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_PLAY")]
 
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_MEDIA_PLAY_PAUSE, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.MEDIA_PLAY_PAUSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        True,
     )
-    # key and update called
-    assert remote.control.call_count == 2
-    assert remote.control.call_args_list == [call("KEY_PLAY"), call("KEY_PAUSE")]
-    assert remote.close.call_count == 2
-    assert remote.close.call_args_list == [call(), call()]
+    # key called
+    assert remote_legacy.control.call_count == 2
+    assert remote_legacy.control.call_args_list == [call("KEY_PLAY"), call("KEY_PAUSE")]
 
 
-async def test_media_pause(hass, remote):
+async def test_media_pause(hass: HomeAssistant, remote_legacy: Mock) -> None:
     """Test for media_pause."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_MEDIA_PAUSE, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.MEDIA_PAUSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        True,
     )
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_PAUSE")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_PAUSE")]
 
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_MEDIA_PLAY_PAUSE, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.MEDIA_PLAY_PAUSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        True,
     )
-    # key and update called
-    assert remote.control.call_count == 2
-    assert remote.control.call_args_list == [call("KEY_PAUSE"), call("KEY_PLAY")]
-    assert remote.close.call_count == 2
-    assert remote.close.call_args_list == [call(), call()]
+    # key called
+    assert remote_legacy.control.call_count == 2
+    assert remote_legacy.control.call_args_list == [call("KEY_PAUSE"), call("KEY_PLAY")]
 
 
-async def test_media_next_track(hass, remote):
+async def test_media_next_track(hass: HomeAssistant, remote_legacy: Mock) -> None:
     """Test for media_next_track."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_MEDIA_NEXT_TRACK, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.MEDIA_NEXT_TRACK,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        True,
     )
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_CHUP")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
+    # key  called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_CHUP")]
 
 
-async def test_media_previous_track(hass, remote):
+async def test_media_previous_track(hass: HomeAssistant, remote_legacy: Mock) -> None:
     """Test for media_previous_track."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_MEDIA_PREVIOUS_TRACK, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        True,
     )
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_CHDOWN")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_CHDOWN")]
 
 
-async def test_turn_on_with_turnon(hass, remote, delay):
-    """Test turn on."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, True
-    )
-    assert delay.call_count == 1
-
-
-async def test_turn_on_wol(hass, remotews):
-    """Test turn on."""
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_turn_on_without_turnon_with_mac(hass: HomeAssistant) -> None:
+    """Test turn on is not supported even when a MAC address is configured."""
+    await async_setup_component(hass, "homeassistant", {})
     entry = MockConfigEntry(
-        domain=SAMSUNGTV_DOMAIN,
-        data=MOCK_ENTRY_WS_WITH_MAC,
-        unique_id="any",
+        domain=DOMAIN,
+        data=ENTRYDATA_WEBSOCKET,
+        unique_id="be9554b9-c9fb-41f4-8920-22da015376a4",
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, SAMSUNGTV_DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    with patch(
-        "homeassistant.components.samsungtv.media_player.send_magic_packet"
-    ) as mock_send_magic_packet:
-        assert await hass.services.async_call(
-            DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, True
+    with pytest.raises(ServiceNotSupported, match="does not support action"):
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
         )
-        await hass.async_block_till_done()
-    assert mock_send_magic_packet.called
 
 
-async def test_turn_on_without_turnon(hass, remote):
+async def test_turn_on_without_turnon(hass: HomeAssistant, remote_legacy: Mock) -> None:
     """Test turn on."""
-    await setup_samsungtv(hass, MOCK_CONFIG_NOTURNON)
-    assert await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID_NOTURNON}, True
-    )
+    await async_setup_component(hass, "homeassistant", {})
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    with pytest.raises(ServiceNotSupported, match="does not support action"):
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
     # nothing called as not supported feature
-    assert remote.control.call_count == 0
+    assert remote_legacy.control.call_count == 0
 
 
-async def test_play_media(hass, remote):
+async def test_play_media(hass: HomeAssistant, remote_legacy: Mock) -> None:
     """Test for play_media."""
-    asyncio_sleep = asyncio.sleep
-    sleeps = []
-
-    async def sleep(duration, loop):
-        sleeps.append(duration)
-        await asyncio_sleep(0, loop=loop)
-
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    with patch("asyncio.sleep", new=sleep):
-        assert await hass.services.async_call(
-            DOMAIN,
-            SERVICE_PLAY_MEDIA,
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    with patch("homeassistant.components.samsungtv.bridge.asyncio.sleep") as sleep:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_CHANNEL,
-                ATTR_MEDIA_CONTENT_ID: "576",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "576",
             },
             True,
         )
-        # keys and update called
-        assert remote.control.call_count == 4
-        assert remote.control.call_args_list == [
-            call("KEY_5"),
-            call("KEY_7"),
-            call("KEY_6"),
-            call("KEY_ENTER"),
-        ]
-        assert remote.close.call_count == 1
-        assert remote.close.call_args_list == [call()]
-        assert len(sleeps) == 3
+    # keys and update called
+    assert remote_legacy.control.call_count == 4
+    assert remote_legacy.control.call_args_list == [
+        call("KEY_5"),
+        call("KEY_7"),
+        call("KEY_6"),
+        call("KEY_ENTER"),
+    ]
+    assert sleep.call_count == 3
 
 
-async def test_play_media_invalid_type(hass, remote):
+async def test_play_media_invalid_type(hass: HomeAssistant) -> None:
     """Test for play_media with invalid media type."""
-    with patch("homeassistant.components.samsungtv.bridge.Remote") as remote:
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote",
+        autospec=True,
+    ) as remote:
         url = "https://example.com"
-        await setup_samsungtv(hass, MOCK_CONFIG)
+        await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
         remote.reset_mock()
-        assert await hass.services.async_call(
-            DOMAIN,
-            SERVICE_PLAY_MEDIA,
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_URL,
-                ATTR_MEDIA_CONTENT_ID: url,
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.URL,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: url,
             },
             True,
         )
-        # only update called
-        assert remote.control.call_count == 0
-        assert remote.close.call_count == 0
-        assert remote.call_count == 1
+        # control not called
+        assert remote.return_value.control.call_count == 0
 
 
-async def test_play_media_channel_as_string(hass, remote):
+@pytest.mark.parametrize(
+    ("content_id"),
+    [
+        "https://example.com",
+        "-4",
+    ],
+)
+async def test_play_media_content_invalid_id(
+    hass: HomeAssistant, content_id: str
+) -> None:
     """Test for play_media with invalid channel as string."""
-    with patch("homeassistant.components.samsungtv.bridge.Remote") as remote:
-        url = "https://example.com"
-        await setup_samsungtv(hass, MOCK_CONFIG)
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote",
+        autospec=True,
+    ) as remote:
+        await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
         remote.reset_mock()
-        assert await hass.services.async_call(
-            DOMAIN,
-            SERVICE_PLAY_MEDIA,
-            {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_CHANNEL,
-                ATTR_MEDIA_CONTENT_ID: url,
-            },
-            True,
-        )
-        # only update called
-        assert remote.control.call_count == 0
-        assert remote.close.call_count == 0
-        assert remote.call_count == 1
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                MP_DOMAIN,
+                MediaPlayerService.PLAY_MEDIA,
+                {
+                    TargetKey.ENTITY_ID: ENTITY_ID,
+                    MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+                    MediaPlayerServiceArgument.MEDIA_CONTENT_ID: content_id,
+                },
+                True,
+            )
+        # control not called
+        assert remote.return_value.control.call_count == 0
+        assert err.value.translation_domain == DOMAIN
+        assert err.value.translation_key == "media_id_invalid"
 
 
-async def test_play_media_channel_as_non_positive(hass, remote):
-    """Test for play_media with invalid channel as non positive integer."""
-    with patch("homeassistant.components.samsungtv.bridge.Remote") as remote:
-        await setup_samsungtv(hass, MOCK_CONFIG)
-        remote.reset_mock()
-        assert await hass.services.async_call(
-            DOMAIN,
-            SERVICE_PLAY_MEDIA,
-            {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_CHANNEL,
-                ATTR_MEDIA_CONTENT_ID: "-4",
-            },
-            True,
-        )
-        # only update called
-        assert remote.control.call_count == 0
-        assert remote.close.call_count == 0
-        assert remote.call_count == 1
-
-
-async def test_select_source(hass, remote):
+async def test_select_source(hass: HomeAssistant, remote_legacy: Mock) -> None:
     """Test for select_source."""
-    await setup_samsungtv(hass, MOCK_CONFIG)
-    assert await hass.services.async_call(
-        DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "HDMI"},
+    await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "HDMI"},
         True,
     )
-    # key and update called
-    assert remote.control.call_count == 1
-    assert remote.control.call_args_list == [call("KEY_HDMI")]
-    assert remote.close.call_count == 1
-    assert remote.close.call_args_list == [call()]
+    # key called
+    assert remote_legacy.control.call_count == 1
+    assert remote_legacy.control.call_args_list == [call("KEY_HDMI")]
 
 
-async def test_select_source_invalid_source(hass, remote):
+async def test_select_source_invalid_source(hass: HomeAssistant) -> None:
     """Test for select_source with invalid source."""
-    with patch("homeassistant.components.samsungtv.bridge.Remote") as remote:
-        await setup_samsungtv(hass, MOCK_CONFIG)
+
+    source = "INVALID"
+
+    with patch(
+        "homeassistant.components.samsungtv.bridge.SamsungTVLegacyAsyncRemote",
+        autospec=True,
+    ) as remote:
+        await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
         remote.reset_mock()
-        assert await hass.services.async_call(
-            DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "INVALID"},
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                MP_DOMAIN,
+                MediaPlayerService.SELECT_SOURCE,
+                {
+                    TargetKey.ENTITY_ID: ENTITY_ID,
+                    MediaPlayerServiceArgument.SOURCE: source,
+                },
+                True,
+            )
+        # control not called
+        assert remote.return_value.control.call_count == 0
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "source_unsupported"
+        assert exc_info.value.translation_placeholders == {
+            "entity": ENTITY_ID,
+            "source": source,
+        }
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_play_media_app(hass: HomeAssistant, remote_websocket: Mock) -> None:
+    """Test for play_media."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    remote_websocket.send_commands.reset_mock()
+
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.PLAY_MEDIA,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.APP,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "3201608010191",
+        },
+        True,
+    )
+    assert remote_websocket.send_commands.call_count == 1
+    commands = remote_websocket.send_commands.call_args_list[0].args[0]
+    assert len(commands) == 1
+    assert isinstance(commands[0], ChannelEmitCommand)
+    assert commands[0].params["data"]["appId"] == "3201608010191"
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_select_source_app(hass: HomeAssistant, remote_websocket: Mock) -> None:
+    """Test for select_source."""
+    remote_websocket.app_list_data = await async_load_json_object_fixture(
+        hass, "ws_installed_app_event.json", DOMAIN
+    )
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    remote_websocket.send_commands.reset_mock()
+
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "Deezer"},
+        True,
+    )
+    assert remote_websocket.send_commands.call_count == 1
+    commands = remote_websocket.send_commands.call_args_list[0].args[0]
+    assert len(commands) == 1
+    assert isinstance(commands[0], ChannelEmitCommand)
+    assert commands[0].params["data"]["appId"] == "3201608010191"
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_websocket_unsupported_remote_control(
+    hass: HomeAssistant,
+    remote_websocket: Mock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test for turn_off."""
+    entry = await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+
+    assert entry.data[CONF_METHOD] == METHOD_WEBSOCKET
+    assert entry.data[CONF_PORT] == 8001
+
+    remote_websocket.send_commands.reset_mock()
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    remote_websocket.raise_mock_ws_event_callback(
+        "ms.error",
+        {
+            "event": "ms.error",
+            "data": {"message": "unrecognized method value : ms.remote.control"},
+        },
+    )
+
+    # key called
+    assert remote_websocket.send_commands.call_count == 1
+    commands = remote_websocket.send_commands.call_args_list[0].args[0]
+    assert len(commands) == 1
+    assert isinstance(commands[0], SendRemoteKey)
+    assert commands[0].params["DataOfCmd"] == "KEY_POWER"
+
+    # error logged
+    assert (
+        "Your TV seems to be unsupported by SamsungTVWSBridge and needs a PIN: "
+        "'unrecognized method value : ms.remote.control'" in caplog.text
+    )
+
+    # Wait config_entry reload
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # ensure reauth triggered, and method/port updated
+    assert [
+        flow
+        for flow in hass.config_entries.flow.async_progress()
+        if flow["context"]["source"] == "reauth"
+    ]
+    assert entry.data[CONF_METHOD] == METHOD_ENCRYPTED_WEBSOCKET
+    assert entry.data[CONF_PORT] == ENCRYPTED_WEBSOCKET_PORT
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api", "upnp_notify_server")
+async def test_volume_control_upnp(hass: HomeAssistant, dmr_device: Mock) -> None:
+    """Test for Upnp volume control."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.44
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
+
+    # Upnp action succeeds
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.VOLUME_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
+        True,
+    )
+    dmr_device.async_set_volume_level.assert_called_once_with(0.5)
+
+    # Upnp action failed
+    dmr_device.async_set_volume_level.reset_mock()
+    dmr_device.async_set_volume_level.side_effect = UpnpActionResponseError(
+        status=500, error_code=501, error_desc="Action Failed"
+    )
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.VOLUME_SET,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.6,
+            },
             True,
         )
-        # only update called
-        assert remote.control.call_count == 0
-        assert remote.close.call_count == 0
-        assert remote.call_count == 1
+    assert err.value.translation_key == "error_set_volume"
+    dmr_device.async_set_volume_level.assert_called_once_with(0.6)
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_upnp_not_available(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test for volume control when Upnp is not available."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+    assert "Unable to create Upnp DMR device" in caplog.text
+
+    # Upnp action fails
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.VOLUME_SET,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.6,
+            },
+            True,
+        )
+    assert err.value.translation_key == "upnp_not_available"
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_upnp_missing_service(hass: HomeAssistant) -> None:
+    """Test for volume control when the TV has no Upnp rendering control."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+
+    # Upnp action fails
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.VOLUME_SET,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.6,
+            },
+            True,
+        )
+    assert err.value.translation_key == "upnp_not_available"
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_upnp_shutdown(
+    hass: HomeAssistant,
+    dmr_device: Mock,
+    upnp_notify_server: Mock,
+) -> None:
+    """Ensure that Upnp cleanup takes effect."""
+    entry = await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_UNAVAILABLE
+
+    dmr_device.async_unsubscribe_services.assert_called_once()
+    upnp_notify_server.async_stop_server.assert_called_once()
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api", "upnp_notify_server")
+async def test_upnp_subscribe_events(hass: HomeAssistant, dmr_device: Mock) -> None:
+    """Test for Upnp event feedback."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.44
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
+
+    # DMR Devices gets updated, and raise event
+    dmr_device.volume_level = 0
+    dmr_device.is_volume_muted = True
+    dmr_device.raise_event(None, None)
+
+    # State gets updated without the need to wait for next update
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_upnp_subscribe_events_upnperror(
+    hass: HomeAssistant,
+    dmr_device: Mock,
+    upnp_notify_server: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test for failure to subscribe Upnp services."""
+    with patch.object(dmr_device, "async_subscribe_services", side_effect=UpnpError):
+        await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+
+    upnp_notify_server.async_stop_server.assert_called_once()
+    assert "Error while subscribing during device connect" in caplog.text
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_upnp_subscribe_events_upnpresponseerror(
+    hass: HomeAssistant,
+    dmr_device: Mock,
+    upnp_notify_server: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test for failure to subscribe Upnp services."""
+    with patch.object(
+        dmr_device,
+        "async_subscribe_services",
+        side_effect=UpnpResponseError(status=501),
+    ):
+        await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+
+    upnp_notify_server.async_stop_server.assert_not_called()
+    assert "Device rejected subscription" in caplog.text
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api", "upnp_notify_server")
+async def test_upnp_keeps_existing_subscription(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    dmr_device: Mock,
+) -> None:
+    """Test an active Upnp subscription is not renewed on update."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+    assert dmr_device.async_subscribe_services.call_count == 1
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+    assert dmr_device.async_subscribe_services.call_count == 1
+
+
+@pytest.mark.usefixtures("rest_api", "upnp_notify_server")
+async def test_upnp_re_subscribe_events(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    dmr_device: Mock,
+) -> None:
+    """Test for Upnp event feedback."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert dmr_device.async_subscribe_services.call_count == 1
+    assert dmr_device.async_unsubscribe_services.call_count == 0
+
+    with (
+        patch.object(
+            remote_websocket, "start_listening", side_effect=WebSocketException("Boom")
+        ),
+        patch.object(remote_websocket, "is_alive", return_value=False),
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_OFF
+    assert dmr_device.async_subscribe_services.call_count == 1
+    assert dmr_device.async_unsubscribe_services.call_count == 1
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert dmr_device.async_subscribe_services.call_count == 2
+    assert dmr_device.async_unsubscribe_services.call_count == 1
+
+
+@pytest.mark.usefixtures("rest_api", "upnp_notify_server")
+@pytest.mark.parametrize(
+    "error",
+    {UpnpConnectionError(), UpnpCommunicationError(), UpnpResponseError(status=400)},
+)
+async def test_upnp_failed_re_subscribe_events(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    dmr_device: Mock,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Test for Upnp event feedback."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert dmr_device.async_subscribe_services.call_count == 1
+    assert dmr_device.async_unsubscribe_services.call_count == 0
+
+    with (
+        patch.object(
+            remote_websocket, "start_listening", side_effect=WebSocketException("Boom")
+        ),
+        patch.object(remote_websocket, "is_alive", return_value=False),
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_OFF
+    assert dmr_device.async_subscribe_services.call_count == 1
+    assert dmr_device.async_unsubscribe_services.call_count == 1
+
+    with patch.object(dmr_device, "async_subscribe_services", side_effect=error):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert "Device rejected re-subscription" in caplog.text

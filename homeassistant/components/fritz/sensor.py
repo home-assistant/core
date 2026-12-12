@@ -1,74 +1,86 @@
 """AVM FRITZ!Box binary sensors."""
-from __future__ import annotations
 
 from collections.abc import Callable
-import datetime
-import logging
-from typing import TypedDict
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import override
 
-from fritzconnection.core.exceptions import (
-    FritzActionError,
-    FritzActionFailedError,
-    FritzConnectionException,
-    FritzInternalError,
-    FritzServiceError,
-)
+from fritzconnection.core.exceptions import FritzConnectionException
 from fritzconnection.lib.fritzstatus import FritzStatus
+from requests.exceptions import RequestException
 
 from homeassistant.components.sensor import (
-    STATE_CLASS_MEASUREMENT,
-    STATE_CLASS_TOTAL_INCREASING,
+    DOMAIN as SENSOR_DOMAIN,
+    SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    DATA_GIGABYTES,
-    DATA_RATE_KILOBITS_PER_SECOND,
-    DATA_RATE_KILOBYTES_PER_SECOND,
-    DEVICE_CLASS_TIMESTAMP,
     SIGNAL_STRENGTH_DECIBELS,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    UnitOfDataRate,
+    UnitOfInformation,
+    UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import utcnow
 
-from .common import FritzBoxBaseEntity, FritzBoxTools
-from .const import DOMAIN, DSL_CONNECTION, UPTIME_DEVIATION
+from .const import CONNECTION_TYPE_WLAN, DOMAIN, DSL_CONNECTION, LOGGER
+from .coordinator import FRITZ_DATA_KEY, AvmWrapper, FritzConfigEntry, FritzData
+from .entity import (
+    FritzBoxBaseCoordinatorEntity,
+    FritzDeviceBase,
+    FritzEntityDescription,
+)
+from .helpers import _is_tracked
+from .models import ConnectionInfo, FritzDevice, LinkInfo
 
-_LOGGER = logging.getLogger(__name__)
-
-
-def _uptime_calculation(seconds_uptime: float, last_value: str | None) -> str:
-    """Calculate uptime with deviation."""
-    delta_uptime = utcnow() - datetime.timedelta(seconds=seconds_uptime)
-
-    if (
-        not last_value
-        or abs(
-            (delta_uptime - datetime.datetime.fromisoformat(last_value)).total_seconds()
-        )
-        > UPTIME_DEVIATION
-    ):
-        return delta_uptime.replace(microsecond=0).isoformat()
-
-    return last_value
+# Coordinator is used to centralize the data updates
+PARALLEL_UPDATES = 0
 
 
-def _retrieve_device_uptime_state(status: FritzStatus, last_value: str) -> str:
+def _retrieve_device_uptime_state(
+    status: FritzStatus, last_value: datetime | None
+) -> datetime:
     """Return uptime from device."""
-    return _uptime_calculation(status.device_uptime, last_value)
+    return utcnow() - timedelta(seconds=status.device_uptime)
 
 
 def _retrieve_connection_uptime_state(
-    status: FritzStatus, last_value: str | None
-) -> str:
+    status: FritzStatus, last_value: datetime | None
+) -> datetime:
     """Return uptime from connection."""
-    return _uptime_calculation(status.connection_uptime, last_value)
+    return utcnow() - timedelta(seconds=status.connection_uptime)
+
+
+def _retrieve_connection_type(
+    status: FritzStatus, last_value: datetime | None
+) -> str | None:
+    """Return connection type."""
+    addon_info = status.fc.call_action("WANCommonIFC1", "GetCommonLinkProperties")
+    if (wan_type := addon_info.get("NewWANAccessType")) is None:
+        return wan_type
+    # values can be prefixed with X_AVM-DE_ eq. X_AVM-DE_Fiber or  X_AVM-DE_Cable
+    return wan_type.replace("X_AVM-DE_", "")  # type: ignore[no-any-return]
 
 
 def _retrieve_external_ip_state(status: FritzStatus, last_value: str) -> str:
     """Return external ip from device."""
     return status.external_ip  # type: ignore[no-any-return]
+
+
+def _retrieve_external_ipv6_state(
+    status: FritzStatus, last_value: str | None
+) -> str | None:
+    """Return external ipv6 from device."""
+    return str(status.external_ipv6) or None
 
 
 def _retrieve_kb_s_sent_state(status: FritzStatus, last_value: str) -> float:
@@ -139,196 +151,420 @@ def _retrieve_link_attenuation_received_state(
     return status.attenuation[1] / 10  # type: ignore[no-any-return]
 
 
-class SensorData(TypedDict, total=False):
-    """Sensor data class."""
+def _retrieve_cpu_temperature_state(
+    status: FritzStatus, last_value: float | None
+) -> float | None:
+    """Return the first CPU temperature value."""
+    try:
+        cpu_temp: float = status.get_cpu_temperatures()[0]
+    except RequestException, IndexError, FritzConnectionException:
+        return None
+    # Reported while the device is still booting
+    if cpu_temp == 0:
+        return None
+    return cpu_temp
 
-    name: str
-    device_class: str | None
-    state_class: str | None
-    unit_of_measurement: str | None
-    icon: str | None
-    state_provider: Callable
-    connection_type: str | None
+
+def _is_suitable_cpu_temperature(status: FritzStatus) -> bool:
+    """Return whether the CPU temperature sensor is suitable."""
+    try:
+        cpu_temp = status.get_cpu_temperatures()[0]
+    except RequestException, IndexError, FritzConnectionException:
+        LOGGER.debug("CPU temperature not supported by the device")
+        return False
+    if cpu_temp == 0:
+        LOGGER.debug("CPU temperature returns 0°C, treating as not supported")
+        return False
+    return True
 
 
-SENSOR_DATA = {
-    "external_ip": SensorData(
-        name="External IP",
-        icon="mdi:earth",
-        state_provider=_retrieve_external_ip_state,
+@dataclass(frozen=True, kw_only=True)
+class FritzConnectionSensorEntityDescription(
+    SensorEntityDescription, FritzEntityDescription
+):
+    """Describes Fritz connection sensor entity."""
+
+    is_suitable: Callable[[ConnectionInfo], bool] = lambda info: info.wan_enabled
+    keep_if_registered: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class FritzDeviceSensorEntityDescription(
+    SensorEntityDescription, FritzEntityDescription
+):
+    """Describes Fritz device sensor entity."""
+
+    is_suitable: Callable[[FritzStatus], bool] = lambda status: True
+    keep_if_registered: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class FritzLinkSensorEntityDescription(SensorEntityDescription):
+    """Describes Fritz connected device link sensor entity."""
+
+    value_fn: Callable[[LinkInfo], StateType]
+    is_suitable: Callable[[FritzDevice], bool] = lambda device: True
+    entity_category = EntityCategory.DIAGNOSTIC
+    entity_registry_enabled_default = False
+
+
+CONNECTION_SENSOR_TYPES: tuple[FritzConnectionSensorEntityDescription, ...] = (
+    FritzConnectionSensorEntityDescription(
+        key="external_ip",
+        translation_key="external_ip",
+        value_fn=_retrieve_external_ip_state,
     ),
-    "device_uptime": SensorData(
-        name="Device Uptime",
-        device_class=DEVICE_CLASS_TIMESTAMP,
-        state_provider=_retrieve_device_uptime_state,
+    FritzConnectionSensorEntityDescription(
+        key="external_ipv6",
+        translation_key="external_ipv6",
+        value_fn=_retrieve_external_ipv6_state,
+        is_suitable=lambda info: info.ipv6_active,
+        keep_if_registered=True,
     ),
-    "connection_uptime": SensorData(
-        name="Connection Uptime",
-        device_class=DEVICE_CLASS_TIMESTAMP,
-        state_provider=_retrieve_connection_uptime_state,
+    FritzConnectionSensorEntityDescription(
+        key="connection_uptime",
+        translation_key="connection_uptime",
+        device_class=SensorDeviceClass.UPTIME,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_retrieve_connection_uptime_state,
     ),
-    "kb_s_sent": SensorData(
-        name="Upload Throughput",
-        state_class=STATE_CLASS_MEASUREMENT,
-        unit_of_measurement=DATA_RATE_KILOBYTES_PER_SECOND,
-        icon="mdi:upload",
-        state_provider=_retrieve_kb_s_sent_state,
+    FritzConnectionSensorEntityDescription(
+        key="connection_type",
+        translation_key="connection_type",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_retrieve_connection_type,
     ),
-    "kb_s_received": SensorData(
-        name="Download Throughput",
-        state_class=STATE_CLASS_MEASUREMENT,
-        unit_of_measurement=DATA_RATE_KILOBYTES_PER_SECOND,
-        icon="mdi:download",
-        state_provider=_retrieve_kb_s_received_state,
+    FritzConnectionSensorEntityDescription(
+        key="kb_s_sent",
+        translation_key="kb_s_sent",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.KILOBYTES_PER_SECOND,
+        device_class=SensorDeviceClass.DATA_RATE,
+        value_fn=_retrieve_kb_s_sent_state,
+        is_suitable=lambda info: info.addon_infos_supported,
     ),
-    "max_kb_s_sent": SensorData(
-        name="Max Connection Upload Throughput",
-        unit_of_measurement=DATA_RATE_KILOBITS_PER_SECOND,
-        icon="mdi:upload",
-        state_provider=_retrieve_max_kb_s_sent_state,
+    FritzConnectionSensorEntityDescription(
+        key="kb_s_received",
+        translation_key="kb_s_received",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.KILOBYTES_PER_SECOND,
+        device_class=SensorDeviceClass.DATA_RATE,
+        value_fn=_retrieve_kb_s_received_state,
+        is_suitable=lambda info: info.addon_infos_supported,
     ),
-    "max_kb_s_received": SensorData(
-        name="Max Connection Download Throughput",
-        unit_of_measurement=DATA_RATE_KILOBITS_PER_SECOND,
-        icon="mdi:download",
-        state_provider=_retrieve_max_kb_s_received_state,
+    FritzConnectionSensorEntityDescription(
+        key="max_kb_s_sent",
+        translation_key="max_kb_s_sent",
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        device_class=SensorDeviceClass.DATA_RATE,
+        value_fn=_retrieve_max_kb_s_sent_state,
     ),
-    "gb_sent": SensorData(
-        name="GB sent",
-        state_class=STATE_CLASS_TOTAL_INCREASING,
-        unit_of_measurement=DATA_GIGABYTES,
-        icon="mdi:upload",
-        state_provider=_retrieve_gb_sent_state,
+    FritzConnectionSensorEntityDescription(
+        key="max_kb_s_received",
+        translation_key="max_kb_s_received",
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        device_class=SensorDeviceClass.DATA_RATE,
+        value_fn=_retrieve_max_kb_s_received_state,
     ),
-    "gb_received": SensorData(
-        name="GB received",
-        state_class=STATE_CLASS_TOTAL_INCREASING,
-        unit_of_measurement=DATA_GIGABYTES,
-        icon="mdi:download",
-        state_provider=_retrieve_gb_received_state,
+    FritzConnectionSensorEntityDescription(
+        key="gb_sent",
+        translation_key="gb_sent",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        value_fn=_retrieve_gb_sent_state,
+        is_suitable=lambda info: info.addon_infos_supported,
     ),
-    "link_kb_s_sent": SensorData(
-        name="Link Upload Throughput",
-        unit_of_measurement=DATA_RATE_KILOBITS_PER_SECOND,
-        icon="mdi:upload",
-        state_provider=_retrieve_link_kb_s_sent_state,
-        connection_type=DSL_CONNECTION,
+    FritzConnectionSensorEntityDescription(
+        key="gb_received",
+        translation_key="gb_received",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        value_fn=_retrieve_gb_received_state,
+        is_suitable=lambda info: info.addon_infos_supported,
     ),
-    "link_kb_s_received": SensorData(
-        name="Link Download Throughput",
-        unit_of_measurement=DATA_RATE_KILOBITS_PER_SECOND,
-        icon="mdi:download",
-        state_provider=_retrieve_link_kb_s_received_state,
-        connection_type=DSL_CONNECTION,
+    FritzConnectionSensorEntityDescription(
+        key="link_kb_s_sent",
+        translation_key="link_kb_s_sent",
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        device_class=SensorDeviceClass.DATA_RATE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_retrieve_link_kb_s_sent_state,
     ),
-    "link_noise_margin_sent": SensorData(
-        name="Link Upload Noise Margin",
-        unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
-        icon="mdi:upload",
-        state_provider=_retrieve_link_noise_margin_sent_state,
-        connection_type=DSL_CONNECTION,
+    FritzConnectionSensorEntityDescription(
+        key="link_kb_s_received",
+        translation_key="link_kb_s_received",
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        device_class=SensorDeviceClass.DATA_RATE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_retrieve_link_kb_s_received_state,
     ),
-    "link_noise_margin_received": SensorData(
-        name="Link Download Noise Margin",
-        unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
-        icon="mdi:download",
-        state_provider=_retrieve_link_noise_margin_received_state,
-        connection_type=DSL_CONNECTION,
+    FritzConnectionSensorEntityDescription(
+        key="link_noise_margin_sent",
+        translation_key="link_noise_margin_sent",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_retrieve_link_noise_margin_sent_state,
+        is_suitable=lambda info: info.wan_enabled and info.connection == DSL_CONNECTION,
     ),
-    "link_attenuation_sent": SensorData(
-        name="Link Upload Power Attenuation",
-        unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
-        icon="mdi:upload",
-        state_provider=_retrieve_link_attenuation_sent_state,
-        connection_type=DSL_CONNECTION,
+    FritzConnectionSensorEntityDescription(
+        key="link_noise_margin_received",
+        translation_key="link_noise_margin_received",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_retrieve_link_noise_margin_received_state,
+        is_suitable=lambda info: info.wan_enabled and info.connection == DSL_CONNECTION,
     ),
-    "link_attenuation_received": SensorData(
-        name="Link Download Power Attenuation",
-        unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
-        icon="mdi:download",
-        state_provider=_retrieve_link_attenuation_received_state,
-        connection_type=DSL_CONNECTION,
+    FritzConnectionSensorEntityDescription(
+        key="link_attenuation_sent",
+        translation_key="link_attenuation_sent",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_retrieve_link_attenuation_sent_state,
+        is_suitable=lambda info: info.wan_enabled and info.connection == DSL_CONNECTION,
     ),
-}
+    FritzConnectionSensorEntityDescription(
+        key="link_attenuation_received",
+        translation_key="link_attenuation_received",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_retrieve_link_attenuation_received_state,
+        is_suitable=lambda info: info.wan_enabled and info.connection == DSL_CONNECTION,
+    ),
+)
+
+DEVICE_SENSOR_TYPES: tuple[FritzDeviceSensorEntityDescription, ...] = (
+    FritzDeviceSensorEntityDescription(
+        key="device_uptime",
+        device_class=SensorDeviceClass.UPTIME,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_retrieve_device_uptime_state,
+    ),
+    FritzDeviceSensorEntityDescription(
+        key="cpu_temperature",
+        translation_key="cpu_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_retrieve_cpu_temperature_state,
+        is_suitable=_is_suitable_cpu_temperature,
+        keep_if_registered=True,
+    ),
+)
+
+LINK_SENSOR_TYPES: tuple[FritzLinkSensorEntityDescription, ...] = (
+    FritzLinkSensorEntityDescription(
+        key="signal_strength",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda link_info: link_info.signal_strength,
+        is_suitable=lambda device: device.connection_type == CONNECTION_TYPE_WLAN,
+    ),
+    FritzLinkSensorEntityDescription(
+        key="link_download_rate",
+        translation_key="link_download_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=1,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda link_info: link_info.download_rate,
+        is_suitable=lambda device: device.connection_type == CONNECTION_TYPE_WLAN,
+    ),
+    FritzLinkSensorEntityDescription(
+        key="link_upload_rate",
+        translation_key="link_upload_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=1,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda link_info: link_info.upload_rate,
+        is_suitable=lambda device: device.connection_type == CONNECTION_TYPE_WLAN,
+    ),
+    FritzLinkSensorEntityDescription(
+        key="link_max_download_rate",
+        translation_key="link_max_download_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=1,
+        value_fn=lambda link_info: link_info.max_download_rate,
+    ),
+    FritzLinkSensorEntityDescription(
+        key="link_max_upload_rate",
+        translation_key="link_max_upload_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=1,
+        value_fn=lambda link_info: link_info.max_upload_rate,
+    ),
+)
+
+
+@callback
+def _async_registered_keys(avm_wrapper: AvmWrapper) -> set[str]:
+    """Return keys of sensors already registered, kept while the device boots."""
+    entity_registry = er.async_get(avm_wrapper.hass)
+    descriptions: tuple[
+        FritzConnectionSensorEntityDescription | FritzDeviceSensorEntityDescription,
+        ...,
+    ] = (*CONNECTION_SENSOR_TYPES, *DEVICE_SENSOR_TYPES)
+    return {
+        description.key
+        for description in descriptions
+        if description.keep_if_registered
+        and entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN, DOMAIN, f"{avm_wrapper.unique_id}-{description.key}"
+        )
+    }
+
+
+async def _async_connection_sensors(
+    avm_wrapper: AvmWrapper, device_friendly_name: str, registered_keys: set[str]
+) -> list[FritzBoxSensor]:
+    connection_info = await avm_wrapper.async_get_connection_info()
+    return [
+        FritzBoxSensor(avm_wrapper, device_friendly_name, description)
+        for description in CONNECTION_SENSOR_TYPES
+        if description.key in registered_keys
+        or description.is_suitable(connection_info)
+    ]
+
+
+async def _async_device_sensors(
+    avm_wrapper: AvmWrapper, device_friendly_name: str, registered_keys: set[str]
+) -> list[FritzBoxSensor]:
+    def _generate_device_sensors() -> list[FritzBoxSensor]:
+        return [
+            FritzBoxSensor(avm_wrapper, device_friendly_name, description)
+            for description in DEVICE_SENSOR_TYPES
+            if description.key in registered_keys
+            or description.is_suitable(avm_wrapper.fritz_status)
+        ]
+
+    return await avm_wrapper.hass.async_add_executor_job(_generate_device_sensors)
+
+
+@callback
+def _async_link_sensors(
+    avm_wrapper: AvmWrapper,
+    data_fritz: FritzData,
+) -> list[FritzBoxLinkSensor]:
+    """Add link sensors for connected devices once their link is known."""
+    new_link_sensors: list[FritzBoxLinkSensor] = []
+
+    known_link_sensors = data_fritz.link_sensors[avm_wrapper.unique_id]
+
+    for mac, device in avm_wrapper.devices.items():
+        if device.link_info is None:
+            continue
+        # Link sensor unique IDs don't include the FRITZ!Box, so only one box
+        # may provide them
+        if mac not in known_link_sensors and _is_tracked(
+            mac, data_fritz.link_sensors.values()
+        ):
+            continue
+
+        known_keys = known_link_sensors.setdefault(mac, set())
+        for description in LINK_SENSOR_TYPES:
+            if description.key in known_keys or not description.is_suitable(device):
+                continue
+            known_keys.add(description.key)
+            new_link_sensors.append(
+                FritzBoxLinkSensor(avm_wrapper, device, description)
+            )
+
+    return new_link_sensors
+
+
+async def async_all_entities_list(
+    avm_wrapper: AvmWrapper,
+    device_friendly_name: str,
+    data_fritz: FritzData,
+) -> list[Entity]:
+    """Get a list of all entities."""
+    registered_keys = _async_registered_keys(avm_wrapper)
+
+    return [
+        *await _async_connection_sensors(
+            avm_wrapper, device_friendly_name, registered_keys
+        ),
+        *await _async_device_sensors(
+            avm_wrapper, device_friendly_name, registered_keys
+        ),
+        *_async_link_sensors(avm_wrapper, data_fritz),
+    ]
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: FritzConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up entry."""
-    _LOGGER.debug("Setting up FRITZ!Box sensors")
-    fritzbox_tools: FritzBoxTools = hass.data[DOMAIN][entry.entry_id]
+    LOGGER.debug("Setting up FRITZ!Box sensors")
+    avm_wrapper = entry.runtime_data
+    data_fritz = hass.data[FRITZ_DATA_KEY]
 
-    if (
-        not fritzbox_tools.connection
-        or "WANIPConn1" not in fritzbox_tools.connection.services
-    ):
-        # Only routers are supported at the moment
-        return
+    entities_list = await async_all_entities_list(avm_wrapper, entry.title, data_fritz)
+    async_add_entities(entities_list)
 
-    entities = []
-    dsl: bool = False
-    try:
-        dslinterface = await hass.async_add_executor_job(
-            fritzbox_tools.connection.call_action,
-            "WANDSLInterfaceConfig:1",
-            "GetInfo",
+    @callback
+    def async_update_avm_device() -> None:
+        """Add link sensors that became available with the latest scan."""
+        if new_link_sensors := _async_link_sensors(avm_wrapper, data_fritz):
+            async_add_entities(new_link_sensors)
+
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, avm_wrapper.signal_device_update, async_update_avm_device
         )
-        dsl = dslinterface["NewEnable"]
-    except (
-        FritzInternalError,
-        FritzActionError,
-        FritzActionFailedError,
-        FritzServiceError,
-    ):
-        pass
-
-    for sensor_type, sensor_data in SENSOR_DATA.items():
-        if not dsl and sensor_data.get("connection_type") == DSL_CONNECTION:
-            continue
-        entities.append(FritzBoxSensor(fritzbox_tools, entry.title, sensor_type))
-
-    if entities:
-        async_add_entities(entities, True)
+    )
 
 
-class FritzBoxSensor(FritzBoxBaseEntity, SensorEntity):
+class FritzBoxSensor(FritzBoxBaseCoordinatorEntity, SensorEntity):
     """Define FRITZ!Box connectivity class."""
 
-    def __init__(
-        self, fritzbox_tools: FritzBoxTools, device_friendly_name: str, sensor_type: str
-    ) -> None:
-        """Init FRITZ!Box connectivity class."""
-        self._sensor_data: SensorData = SENSOR_DATA[sensor_type]
-        self._last_device_value: str | None = None
-        self._attr_available = True
-        self._attr_device_class = self._sensor_data.get("device_class")
-        self._attr_icon = self._sensor_data.get("icon")
-        self._attr_name = f"{device_friendly_name} {self._sensor_data['name']}"
-        self._attr_state_class = self._sensor_data.get("state_class")
-        self._attr_native_unit_of_measurement = self._sensor_data.get(
-            "unit_of_measurement"
-        )
-        self._attr_unique_id = f"{fritzbox_tools.unique_id}-{sensor_type}"
-        super().__init__(fritzbox_tools, device_friendly_name)
+    entity_description: (
+        FritzConnectionSensorEntityDescription | FritzDeviceSensorEntityDescription
+    )
 
     @property
-    def _state_provider(self) -> Callable:
-        """Return the state provider for the binary sensor."""
-        return self._sensor_data["state_provider"]
+    @override
+    def native_value(self) -> StateType:
+        """Return the value reported by the sensor."""
+        return self.coordinator.data["entity_states"].get(self.entity_description.key)
 
-    def update(self) -> None:
-        """Update data."""
-        _LOGGER.debug("Updating FRITZ!Box sensors")
 
-        try:
-            status: FritzStatus = self._fritzbox_tools.fritz_status
-            self._attr_available = True
-        except FritzConnectionException:
-            _LOGGER.error("Error getting the state from the FRITZ!Box", exc_info=True)
-            self._attr_available = False
-            return
+class FritzBoxLinkSensor(FritzDeviceBase, SensorEntity):
+    """Define FRITZ!Box connected device link sensor."""
 
-        self._attr_native_value = self._last_device_value = self._state_provider(
-            status, self._last_device_value
-        )
+    entity_description: FritzLinkSensorEntityDescription
+
+    def __init__(
+        self,
+        avm_wrapper: AvmWrapper,
+        device: FritzDevice,
+        description: FritzLinkSensorEntityDescription,
+    ) -> None:
+        """Initialize the link sensor."""
+        super().__init__(avm_wrapper, device)
+        self.entity_description = description
+        self._attr_unique_id = f"{self._mac}_{description.key}"
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the value reported by the sensor."""
+        if (link_info := self.coordinator.devices[self._mac].link_info) is None:
+            return None
+        return self.entity_description.value_fn(link_info)

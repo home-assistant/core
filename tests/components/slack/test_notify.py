@@ -1,169 +1,195 @@
 """Test slack notifications."""
-from __future__ import annotations
 
-import copy
-import logging
-from unittest.mock import AsyncMock, Mock, patch
+import errno
+import os
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
-from _pytest.logging import LogCaptureFixture
-import aiohttp
-from slack.errors import SlackApiError
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components import notify
+from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.components.slack import DOMAIN
-from homeassistant.components.slack.notify import (
-    CONF_DEFAULT_CHANNEL,
-    SlackNotificationService,
-)
-from homeassistant.const import (
-    CONF_API_KEY,
-    CONF_ICON,
-    CONF_NAME,
-    CONF_PLATFORM,
-    CONF_USERNAME,
-)
+from homeassistant.components.slack.const import ATTR_FILE, ATTR_PATH
+from homeassistant.components.slack.notify import ATTR_ICON, ATTR_THREAD_TS
+from homeassistant.const import CONF_ICON
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-MODULE_PATH = "homeassistant.components.slack.notify"
-SERVICE_NAME = f"notify_{DOMAIN}"
+from . import CONF_DATA, TEAM_ID, mock_connection
 
-DEFAULT_CONFIG = {
-    notify.DOMAIN: [
+SERVICE_NAME = "test_team"
+
+
+async def _async_setup_notify_service(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entry_data: dict[str, str],
+) -> AsyncMock:
+    """Set up the slack integration and mock the message client."""
+    entry = MockConfigEntry(domain=DOMAIN, data=entry_data, unique_id=TEAM_ID)
+    entry.add_to_hass(hass)
+    mock_connection(aioclient_mock)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.services.has_service(notify.DOMAIN, SERVICE_NAME)
+    mock_fn = AsyncMock()
+    entry.runtime_data.client.chat_postMessage = mock_fn
+    return mock_fn
+
+
+@pytest.mark.parametrize(
+    ("entry_icon", "service_data", "expected_key", "expected_icon"),
+    [
+        pytest.param(
+            ":robot_face:",
+            {NotifyServiceArgument.MESSAGE: "test"},
+            "icon_emoji",
+            ":robot_face:",
+            id="default_emoji",
+        ),
+        pytest.param(
+            "default_icon",
+            {
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_ICON: ":new:"},
+            },
+            "icon_emoji",
+            ":new:",
+            id="emoji_overrides_default",
+        ),
+        pytest.param(
+            "https://example.com/hass.png",
+            {NotifyServiceArgument.MESSAGE: "test"},
+            "icon_url",
+            "https://example.com/hass.png",
+            id="default_icon_url",
+        ),
+        pytest.param(
+            "default_icon",
+            {
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_ICON: "https://example.com/hass.png"},
+            },
+            "icon_url",
+            "https://example.com/hass.png",
+            id="icon_url_overrides_default",
+        ),
+    ],
+)
+async def test_message_icon(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entry_icon: str,
+    service_data: dict[str, str],
+    expected_key: str,
+    expected_icon: str,
+) -> None:
+    """Test that the message icon comes from the entry data or the service data."""
+    mock_fn = await _async_setup_notify_service(
+        hass, aioclient_mock, CONF_DATA | {CONF_ICON: entry_icon}
+    )
+
+    await hass.services.async_call(
+        notify.DOMAIN, SERVICE_NAME, service_data, blocking=True
+    )
+
+    mock_fn.assert_called_once()
+    _, kwargs = mock_fn.call_args
+    assert kwargs[expected_key] == expected_icon
+
+
+async def test_message_as_reply(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Tests that a message pointer will be passed to Slack if specified."""
+    mock_fn = await _async_setup_notify_service(hass, aioclient_mock, CONF_DATA)
+
+    expected_ts = "1624146685.064129"
+    await hass.services.async_call(
+        notify.DOMAIN,
+        SERVICE_NAME,
         {
-            CONF_PLATFORM: DOMAIN,
-            CONF_NAME: SERVICE_NAME,
-            CONF_API_KEY: "12345",
-            CONF_DEFAULT_CHANNEL: "channel",
-        }
-    ]
-}
+            NotifyServiceArgument.MESSAGE: "test",
+            NotifyServiceArgument.DATA: {ATTR_THREAD_TS: expected_ts},
+        },
+        blocking=True,
+    )
 
-
-def filter_log_records(caplog: LogCaptureFixture) -> list[logging.LogRecord]:
-    """Filter all unrelated log records."""
-    return [
-        rec for rec in caplog.records if rec.name.endswith(f"{DOMAIN}.{notify.DOMAIN}")
-    ]
-
-
-async def test_setup(hass: HomeAssistant, caplog: LogCaptureFixture):
-    """Test setup slack notify."""
-    config = DEFAULT_CONFIG
-
-    with patch(
-        MODULE_PATH + ".aiohttp_client",
-        **{"async_get_clientsession.return_value": (session := Mock())},
-    ), patch(
-        MODULE_PATH + ".WebClient",
-        return_value=(client := AsyncMock()),
-    ) as mock_client:
-
-        await async_setup_component(hass, notify.DOMAIN, config)
-        await hass.async_block_till_done()
-        assert hass.services.has_service(notify.DOMAIN, SERVICE_NAME)
-        caplog_records_slack = filter_log_records(caplog)
-        assert len(caplog_records_slack) == 0
-        mock_client.assert_called_with(token="12345", run_async=True, session=session)
-        client.auth_test.assert_called_once_with()
-
-
-async def test_setup_clientError(hass: HomeAssistant, caplog: LogCaptureFixture):
-    """Test setup slack notify with aiohttp.ClientError exception."""
-    config = copy.deepcopy(DEFAULT_CONFIG)
-    config[notify.DOMAIN][0].update({CONF_USERNAME: "user", CONF_ICON: "icon"})
-
-    with patch(
-        MODULE_PATH + ".aiohttp_client",
-        **{"async_get_clientsession.return_value": Mock()},
-    ), patch(MODULE_PATH + ".WebClient", return_value=(client := AsyncMock())):
-
-        client.auth_test.side_effect = [aiohttp.ClientError]
-        await async_setup_component(hass, notify.DOMAIN, config)
-        await hass.async_block_till_done()
-        assert hass.services.has_service(notify.DOMAIN, SERVICE_NAME)
-        caplog_records_slack = filter_log_records(caplog)
-        assert len(caplog_records_slack) == 1
-        record = caplog_records_slack[0]
-        assert record.levelno == logging.WARNING
-        assert aiohttp.ClientError.__qualname__ in record.message
-
-
-async def test_setup_slackApiError(hass: HomeAssistant, caplog: LogCaptureFixture):
-    """Test setup slack notify with SlackApiError exception."""
-    config = DEFAULT_CONFIG
-
-    with patch(
-        MODULE_PATH + ".aiohttp_client",
-        **{"async_get_clientsession.return_value": Mock()},
-    ), patch(MODULE_PATH + ".WebClient", return_value=(client := AsyncMock())):
-
-        client.auth_test.side_effect = [err := SlackApiError("msg", "resp")]
-        await async_setup_component(hass, notify.DOMAIN, config)
-        await hass.async_block_till_done()
-        assert hass.services.has_service(notify.DOMAIN, SERVICE_NAME) is False
-        caplog_records_slack = filter_log_records(caplog)
-        assert len(caplog_records_slack) == 1
-        record = caplog_records_slack[0]
-        assert record.levelno == logging.ERROR
-        assert err.__class__.__qualname__ in record.message
-
-
-async def test_message_includes_default_emoji():
-    """Tests that default icon is used when no message icon is given."""
-    mock_client = Mock()
-    mock_client.chat_postMessage = AsyncMock()
-    expected_icon = ":robot_face:"
-    service = SlackNotificationService(None, mock_client, "_", "_", expected_icon)
-
-    await service.async_send_message("test")
-
-    mock_fn = mock_client.chat_postMessage
     mock_fn.assert_called_once()
     _, kwargs = mock_fn.call_args
-    assert kwargs["icon_emoji"] == expected_icon
+    assert kwargs["thread_ts"] == expected_ts
 
 
-async def test_message_emoji_overrides_default():
-    """Tests that overriding the default icon emoji when sending a message works."""
-    mock_client = Mock()
-    mock_client.chat_postMessage = AsyncMock()
-    service = SlackNotificationService(None, mock_client, "_", "_", "default_icon")
+async def test_invalid_message_data(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Tests that invalid message data raises an error and sends no message."""
+    mock_fn = await _async_setup_notify_service(hass, aioclient_mock, CONF_DATA)
 
-    expected_icon = ":new:"
-    await service.async_send_message("test", data={"icon": expected_icon})
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            notify.DOMAIN,
+            SERVICE_NAME,
+            {
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {"not_a_valid_key": "value"},
+            },
+            blocking=True,
+        )
 
-    mock_fn = mock_client.chat_postMessage
-    mock_fn.assert_called_once()
-    _, kwargs = mock_fn.call_args
-    assert kwargs["icon_emoji"] == expected_icon
-
-
-async def test_message_includes_default_icon_url():
-    """Tests that overriding the default icon url when sending a message works."""
-    mock_client = Mock()
-    mock_client.chat_postMessage = AsyncMock()
-    expected_icon = "https://example.com/hass.png"
-    service = SlackNotificationService(None, mock_client, "_", "_", expected_icon)
-
-    await service.async_send_message("test")
-
-    mock_fn = mock_client.chat_postMessage
-    mock_fn.assert_called_once()
-    _, kwargs = mock_fn.call_args
-    assert kwargs["icon_url"] == expected_icon
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "invalid_message_data"
+    mock_fn.assert_not_called()
 
 
-async def test_message_icon_url_overrides_default():
-    """Tests that overriding the default icon url when sending a message works."""
-    mock_client = Mock()
-    mock_client.chat_postMessage = AsyncMock()
-    service = SlackNotificationService(None, mock_client, "_", "_", "default_icon")
+@pytest.mark.parametrize(
+    ("error_no", "translation_key"),
+    [
+        pytest.param(errno.ENOENT, "os_read_not_found", id="not_found"),
+        pytest.param(errno.EACCES, "os_read_permission_denied", id="permission"),
+        pytest.param(errno.EISDIR, "os_read_is_directory", id="is_directory"),
+        pytest.param(errno.EIO, "os_read_error", id="fallback"),
+    ],
+)
+async def test_local_file_read_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    tmp_path: Path,
+    error_no: int,
+    translation_key: str,
+) -> None:
+    """Tests that a local file read error raises and uploads nothing."""
+    await _async_setup_notify_service(hass, aioclient_mock, CONF_DATA)
+    client = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.client
+    client.conversations_list = AsyncMock(
+        return_value={"channels": [{"name": "test_channel", "id": "C1"}]}
+    )
+    client.files_upload_v2 = AsyncMock()
+    hass.config.allowlist_external_dirs = {str(tmp_path)}
+    file_path = str(tmp_path / "file.jpg")
+    Path(file_path).write_bytes(b"jpg")
 
-    expected_icon = "https://example.com/hass.png"
-    await service.async_send_message("test", data={"icon": expected_icon})
+    with (
+        patch(
+            "homeassistant.components.slack.utils.aiofiles.open",
+            side_effect=OSError(error_no, os.strerror(error_no)),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            notify.DOMAIN,
+            SERVICE_NAME,
+            {
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_FILE: {ATTR_PATH: file_path}},
+            },
+            blocking=True,
+        )
 
-    mock_fn = mock_client.chat_postMessage
-    mock_fn.assert_called_once()
-    _, kwargs = mock_fn.call_args
-    assert kwargs["icon_url"] == expected_icon
+    assert exc_info.value.translation_domain == "homeassistant"
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"path": file_path}
+    client.files_upload_v2.assert_not_called()

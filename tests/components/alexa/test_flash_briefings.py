@@ -1,27 +1,31 @@
 """The tests for the Alexa component."""
-# pylint: disable=protected-access
-import datetime
 
+import datetime as dt
+from http import HTTPStatus
+
+from aiohttp.test_utils import TestClient
 import pytest
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import alexa
 from homeassistant.components.alexa import const
-from homeassistant.const import HTTP_NOT_FOUND, HTTP_UNAUTHORIZED
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.setup import async_setup_component
 
 SESSION_ID = "amzn1.echo-api.session.0000000-0000-0000-0000-00000000000"
 APPLICATION_ID = "amzn1.echo-sdk-ams.app.000000-d0ed-0000-ad00-000000d00ebe"
 REQUEST_ID = "amzn1.echo-api.request.0000000-0000-0000-0000-00000000000"
 
-# pylint: disable=invalid-name
 calls = []
 
 NPR_NEWS_MP3_URL = "https://pd.npr.org/anon.npr-mp3/npr/news/newscast.mp3"
 
 
 @pytest.fixture
-def alexa_client(loop, hass, hass_client):
+async def alexa_client(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+) -> TestClient:
     """Initialize a Home Assistant server for testing this module."""
 
     @callback
@@ -30,38 +34,36 @@ def alexa_client(loop, hass, hass_client):
 
     hass.services.async_register("test", "alexa", mock_service)
 
-    assert loop.run_until_complete(
-        async_setup_component(
-            hass,
-            alexa.DOMAIN,
-            {
-                # Key is here to verify we allow other keys in config too
-                "homeassistant": {},
-                "alexa": {
-                    "flash_briefings": {
-                        "password": "pass/abc",
-                        "weather": [
-                            {
-                                "title": "Weekly forecast",
-                                "text": "This week it will be sunny.",
-                            },
-                            {
-                                "title": "Current conditions",
-                                "text": "Currently it is 80 degrees fahrenheit.",
-                            },
-                        ],
-                        "news_audio": {
-                            "title": "NPR",
-                            "audio": NPR_NEWS_MP3_URL,
-                            "display_url": "https://npr.org",
-                            "uid": "uuid",
+    assert await async_setup_component(
+        hass,
+        alexa.DOMAIN,
+        {
+            # Key is here to verify we allow other keys in config too
+            "homeassistant": {},
+            "alexa": {
+                "flash_briefings": {
+                    "password": "pass/abc",
+                    "weather": [
+                        {
+                            "title": "Weekly forecast",
+                            "text": "This week it will be sunny.",
                         },
-                    }
-                },
+                        {
+                            "title": "Current conditions",
+                            "text": "Currently it is 80 degrees fahrenheit.",
+                        },
+                    ],
+                    "news_audio": {
+                        "title": "NPR",
+                        "audio": NPR_NEWS_MP3_URL,
+                        "display_url": "https://npr.org",
+                        "uid": "uuid",
+                    },
+                }
             },
-        )
+        },
     )
-    return loop.run_until_complete(hass_client())
+    return await hass_client()
 
 
 def _flash_briefing_req(client, briefing_id, password="pass%2Fabc"):
@@ -71,52 +73,50 @@ def _flash_briefing_req(client, briefing_id, password="pass%2Fabc"):
     return client.get(f"/api/alexa/flash_briefings/{briefing_id}?password={password}")
 
 
-async def test_flash_briefing_invalid_id(alexa_client):
+async def test_flash_briefing_invalid_id(alexa_client) -> None:
     """Test an invalid Flash Briefing ID."""
     req = await _flash_briefing_req(alexa_client, 10000)
-    assert req.status == HTTP_NOT_FOUND
+    assert req.status == HTTPStatus.NOT_FOUND
     text = await req.text()
     assert text == ""
 
 
-async def test_flash_briefing_no_password(alexa_client):
+async def test_flash_briefing_no_password(alexa_client) -> None:
     """Test for no Flash Briefing password."""
     req = await _flash_briefing_req(alexa_client, "weather", password=None)
-    assert req.status == HTTP_UNAUTHORIZED
+    assert req.status == HTTPStatus.UNAUTHORIZED
     text = await req.text()
     assert text == ""
 
 
-async def test_flash_briefing_invalid_password(alexa_client):
+async def test_flash_briefing_invalid_password(alexa_client) -> None:
     """Test an invalid Flash Briefing password."""
     req = await _flash_briefing_req(alexa_client, "weather", password="wrongpass")
-    assert req.status == HTTP_UNAUTHORIZED
+    assert req.status == HTTPStatus.UNAUTHORIZED
     text = await req.text()
     assert text == ""
 
 
-async def test_flash_briefing_request_for_password(alexa_client):
+async def test_flash_briefing_request_for_password(alexa_client) -> None:
     """Test for "password" Flash Briefing."""
     req = await _flash_briefing_req(alexa_client, "password")
-    assert req.status == HTTP_NOT_FOUND
+    assert req.status == HTTPStatus.NOT_FOUND
     text = await req.text()
     assert text == ""
 
 
-async def test_flash_briefing_date_from_str(alexa_client):
+async def test_flash_briefing_date_from_str(alexa_client) -> None:
     """Test the response has a valid date parsed from string."""
     req = await _flash_briefing_req(alexa_client, "weather")
-    assert req.status == 200
+    assert req.status == HTTPStatus.OK
     data = await req.json()
     assert isinstance(
-        datetime.datetime.strptime(
-            data[0].get(const.ATTR_UPDATE_DATE), const.DATE_FORMAT
-        ),
-        datetime.datetime,
+        dt.datetime.strptime(data[0].get(const.ATTR_UPDATE_DATE), const.DATE_FORMAT),
+        dt.datetime,
     )
 
 
-async def test_flash_briefing_valid(alexa_client):
+async def test_flash_briefing_valid(alexa_client) -> None:
     """Test the response is valid."""
     data = [
         {
@@ -130,13 +130,11 @@ async def test_flash_briefing_valid(alexa_client):
     ]
 
     req = await _flash_briefing_req(alexa_client, "news_audio")
-    assert req.status == 200
+    assert req.status == HTTPStatus.OK
     json = await req.json()
     assert isinstance(
-        datetime.datetime.strptime(
-            json[0].get(const.ATTR_UPDATE_DATE), const.DATE_FORMAT
-        ),
-        datetime.datetime,
+        dt.datetime.strptime(json[0].get(const.ATTR_UPDATE_DATE), const.DATE_FORMAT),
+        dt.datetime,
     )
     json[0].pop(const.ATTR_UPDATE_DATE)
     data[0].pop(const.ATTR_UPDATE_DATE)

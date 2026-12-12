@@ -1,414 +1,498 @@
 """Support for Template vacuums."""
-import logging
 
-import voluptuous as vol
+from collections.abc import Callable
+from dataclasses import dataclass
+import logging
+from typing import TYPE_CHECKING, Any, Self, override
+
+import probatio
 
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_CLEAN_SPOT,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
-    SERVICE_STOP,
-    STATE_CLEANING,
-    STATE_DOCKED,
-    STATE_ERROR,
-    STATE_IDLE,
-    STATE_PAUSED,
-    STATE_RETURNING,
-    SUPPORT_BATTERY,
-    SUPPORT_CLEAN_SPOT,
-    SUPPORT_FAN_SPEED,
-    SUPPORT_LOCATE,
-    SUPPORT_PAUSE,
-    SUPPORT_RETURN_HOME,
-    SUPPORT_START,
-    SUPPORT_STATE,
-    SUPPORT_STOP,
+    Segment,
     StateVacuumEntity,
+    VacuumActivity,
+    VacuumEntityCapabilityAttribute,
+    VacuumEntityFeature,
+    VacuumEntityStateAttribute,
 )
-from homeassistant.const import (
-    CONF_ENTITY_ID,
-    CONF_FRIENDLY_NAME,
-    CONF_UNIQUE_ID,
-    CONF_VALUE_TEMPLATE,
-    STATE_UNKNOWN,
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_NAME, CONF_STATE, CONF_UNIQUE_ID, Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
 )
-from homeassistant.core import callback
-from homeassistant.exceptions import TemplateError
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.entity import async_generate_entity_id
-from homeassistant.helpers.script import Script
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import CONF_AVAILABILITY_TEMPLATE
+from . import validators as tcv
+from .const import DEFAULT_NAMES, DOMAIN, VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS
+from .coordinator import TriggerUpdateCoordinator
+from .entity import AbstractTemplateEntity
+from .helpers import (
+    async_setup_template_entry,
+    async_setup_template_platform,
+    async_setup_template_preview,
+)
+from .repairs import format_deprecated_options
+from .schemas import (
+    TEMPLATE_ENTITY_COMMON_CONFIG_ENTRY_SCHEMA,
+    TEMPLATE_ENTITY_OPTIMISTIC_SCHEMA,
+    make_template_entity_common_schema,
+)
 from .template_entity import TemplateEntity
+from .trigger_entity import TriggerEntity
 
 _LOGGER = logging.getLogger(__name__)
 
-CONF_VACUUMS = "vacuums"
-CONF_BATTERY_LEVEL_TEMPLATE = "battery_level_template"
+CONF_CLEAN_SEGMENTS = "clean_segments"
+CONF_FAN_SPEED = "fan_speed"
 CONF_FAN_SPEED_LIST = "fan_speeds"
-CONF_FAN_SPEED_TEMPLATE = "fan_speed_template"
-CONF_ATTRIBUTE_TEMPLATES = "attribute_templates"
+CONF_SEGMENTS = "segments"
+CONF_VACUUMS = "vacuums"
+
+CONF_CLEAN_SPOT_ACTION = "clean_spot"
+CONF_LOCATE_ACTION = "locate"
+CONF_PAUSE_ACTION = "pause"
+CONF_RETURN_TO_BASE_ACTION = "return_to_base"
+CONF_SET_FAN_SPEED_ACTION = "set_fan_speed"
+CONF_START_ACTION = "start"
+CONF_STOP_ACTION = "stop"
+
+DEFAULT_NAME = DEFAULT_NAMES[Platform.VACUUM]
 
 ENTITY_ID_FORMAT = VACUUM_DOMAIN + ".{}"
-_VALID_STATES = [
-    STATE_CLEANING,
-    STATE_DOCKED,
-    STATE_PAUSED,
-    STATE_IDLE,
-    STATE_RETURNING,
-    STATE_ERROR,
-]
 
-VACUUM_SCHEMA = vol.All(
-    cv.deprecated(CONF_ENTITY_ID),
-    vol.Schema(
-        {
-            vol.Optional(CONF_FRIENDLY_NAME): cv.string,
-            vol.Optional(CONF_VALUE_TEMPLATE): cv.template,
-            vol.Optional(CONF_BATTERY_LEVEL_TEMPLATE): cv.template,
-            vol.Optional(CONF_FAN_SPEED_TEMPLATE): cv.template,
-            vol.Optional(CONF_AVAILABILITY_TEMPLATE): cv.template,
-            vol.Optional(CONF_ATTRIBUTE_TEMPLATES, default={}): vol.Schema(
-                {cv.string: cv.template}
-            ),
-            vol.Required(SERVICE_START): cv.SCRIPT_SCHEMA,
-            vol.Optional(SERVICE_PAUSE): cv.SCRIPT_SCHEMA,
-            vol.Optional(SERVICE_STOP): cv.SCRIPT_SCHEMA,
-            vol.Optional(SERVICE_RETURN_TO_BASE): cv.SCRIPT_SCHEMA,
-            vol.Optional(SERVICE_CLEAN_SPOT): cv.SCRIPT_SCHEMA,
-            vol.Optional(SERVICE_LOCATE): cv.SCRIPT_SCHEMA,
-            vol.Optional(SERVICE_SET_FAN_SPEED): cv.SCRIPT_SCHEMA,
-            vol.Optional(CONF_FAN_SPEED_LIST, default=[]): cv.ensure_list,
-            vol.Optional(CONF_ENTITY_ID): cv.entity_ids,
-            vol.Optional(CONF_UNIQUE_ID): cv.string,
-        }
+SCRIPT_FIELDS = (
+    CONF_CLEAN_SEGMENTS,
+    CONF_CLEAN_SPOT_ACTION,
+    CONF_LOCATE_ACTION,
+    CONF_PAUSE_ACTION,
+    CONF_RETURN_TO_BASE_ACTION,
+    CONF_SET_FAN_SPEED_ACTION,
+    CONF_START_ACTION,
+    CONF_STOP_ACTION,
+)
+
+CLEAN_AREA_GROUP = "clean_area_group"
+
+DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID = (
+    "deprecated_vacuum_helper_incomplete_fan_speed_options"
+)
+
+VACUUM_COMMON_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(CONF_FAN_SPEED_LIST): probatio.EnsureList(),
+        probatio.Optional(CONF_FAN_SPEED): cv.template,
+        probatio.Optional(CONF_STATE): cv.template,
+        probatio.Inclusive(
+            CONF_SEGMENTS,
+            CLEAN_AREA_GROUP,
+            f"Options `{CONF_SEGMENTS}` and `{CONF_CLEAN_SEGMENTS}` must both exist",
+        ): cv.template,
+        probatio.Optional(CONF_CLEAN_SPOT_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_LOCATE_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_PAUSE_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_RETURN_TO_BASE_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_SET_FAN_SPEED_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Required(CONF_START_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_STOP_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Inclusive(
+            CONF_CLEAN_SEGMENTS,
+            CLEAN_AREA_GROUP,
+            f"Options `{CONF_SEGMENTS}` and `{CONF_CLEAN_SEGMENTS}` must both exist",
+        ): cv.SCRIPT_SCHEMA,
+    }
+)
+
+_BLOCKED_ATTRIBUTES = tcv.BlockedTemplateAttributes(
+    attributes=(VacuumEntityCapabilityAttribute, VacuumEntityStateAttribute)
+)
+
+VACUUM_YAML_SCHEMA = probatio.All(
+    VACUUM_COMMON_SCHEMA.extend(TEMPLATE_ENTITY_OPTIMISTIC_SCHEMA).extend(
+        make_template_entity_common_schema(VACUUM_DOMAIN, DEFAULT_NAME).schema
     ),
+    cv.key_dependency(CONF_SEGMENTS, CONF_UNIQUE_ID),
+    cv.key_dependency(CONF_CLEAN_SEGMENTS, CONF_UNIQUE_ID),
 )
 
-PLATFORM_SCHEMA = cv.PLATFORM_SCHEMA.extend(
-    {vol.Required(CONF_VACUUMS): vol.Schema({cv.slug: VACUUM_SCHEMA})}
+VACUUM_CONFIG_ENTRY_SCHEMA = VACUUM_COMMON_SCHEMA.extend(
+    TEMPLATE_ENTITY_COMMON_CONFIG_ENTRY_SCHEMA.schema
 )
 
 
-async def _async_create_entities(hass, config):
-    """Create the Template Vacuums."""
-    vacuums = []
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
+    """Set up the Template vacuum."""
+    await async_setup_template_platform(
+        hass,
+        VACUUM_DOMAIN,
+        config,
+        TemplateStateVacuumEntity,
+        TriggerVacuumEntity,
+        async_add_entities,
+        discovery_info,
+        script_options=SCRIPT_FIELDS,
+    )
 
-    for device, device_config in config[CONF_VACUUMS].items():
-        friendly_name = device_config.get(CONF_FRIENDLY_NAME, device)
 
-        state_template = device_config.get(CONF_VALUE_TEMPLATE)
-        battery_level_template = device_config.get(CONF_BATTERY_LEVEL_TEMPLATE)
-        fan_speed_template = device_config.get(CONF_FAN_SPEED_TEMPLATE)
-        availability_template = device_config.get(CONF_AVAILABILITY_TEMPLATE)
-        attribute_templates = device_config.get(CONF_ATTRIBUTE_TEMPLATES)
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Initialize config entry."""
+    issue_id = (
+        f"{DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID}_{config_entry.entry_id}"
+    )
+    if incomplete := VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS.deprecated_options(
+        config_entry.options
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            breaks_in_ha_version=VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS.breaks_in_ha_version,
+            config_entry_id=config_entry.entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
+            translation_placeholders={
+                "name": config_entry.title,
+                "breaks_in_ha_version": (
+                    VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS.breaks_in_ha_version
+                ),
+                "options": format_deprecated_options(
+                    hass, VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS, incomplete, {}
+                ),
+            },
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
 
-        start_action = device_config[SERVICE_START]
-        pause_action = device_config.get(SERVICE_PAUSE)
-        stop_action = device_config.get(SERVICE_STOP)
-        return_to_base_action = device_config.get(SERVICE_RETURN_TO_BASE)
-        clean_spot_action = device_config.get(SERVICE_CLEAN_SPOT)
-        locate_action = device_config.get(SERVICE_LOCATE)
-        set_fan_speed_action = device_config.get(SERVICE_SET_FAN_SPEED)
+    await async_setup_template_entry(
+        hass,
+        config_entry,
+        async_add_entities,
+        TemplateStateVacuumEntity,
+        VACUUM_CONFIG_ENTRY_SCHEMA,
+        script_options=SCRIPT_FIELDS,
+    )
 
-        fan_speed_list = device_config[CONF_FAN_SPEED_LIST]
-        unique_id = device_config.get(CONF_UNIQUE_ID)
 
-        vacuums.append(
-            TemplateVacuum(
-                hass,
-                device,
-                friendly_name,
-                state_template,
-                battery_level_template,
-                fan_speed_template,
-                availability_template,
-                start_action,
-                pause_action,
-                stop_action,
-                return_to_base_action,
-                clean_spot_action,
-                locate_action,
-                set_fan_speed_action,
-                fan_speed_list,
-                attribute_templates,
-                unique_id,
+@callback
+def async_create_preview_vacuum(
+    hass: HomeAssistant, name: str, config: dict[str, Any]
+) -> TemplateStateVacuumEntity:
+    """Create a preview."""
+    return async_setup_template_preview(
+        hass,
+        name,
+        config,
+        TemplateStateVacuumEntity,
+        VACUUM_CONFIG_ENTRY_SCHEMA,
+    )
+
+
+def validate_segments(
+    entity: AbstractTemplateVacuum,
+    option: str,
+) -> Callable[[Any], list[Segment] | None]:
+    """Parse segment template to list of segments."""
+
+    def parse(result: Any) -> list[Segment] | None:
+        if tcv.check_result_for_none(result):
+            return None
+
+        segments: list[Segment] = []
+
+        if not isinstance(result, list):
+            tcv.log_validation_result_error(
+                entity,
+                option,
+                result,
+                "expected a list of dictionaries",
             )
+            return None
+
+        for item in result:
+            if not isinstance(item, dict):
+                tcv.log_validation_result_error(
+                    entity,
+                    option,
+                    item,
+                    "expected dictionary with keys id, name and optional group"
+                    " and string values",
+                )
+                return None
+
+            if (
+                not isinstance(item.get("id"), str)
+                or not isinstance(item.get("name"), str)
+                or ("group" in item and not isinstance(item["group"], str))
+                or not set(item).issubset({"id", "name", "group"})
+            ):
+                tcv.log_validation_result_error(
+                    entity,
+                    option,
+                    item,
+                    "expected dictionary with keys id, name and optional group"
+                    " and string values",
+                )
+                return None
+
+            segments.append(Segment(**item))
+        return segments
+
+    return parse
+
+
+@dataclass(kw_only=True)
+class VacuumExtraStoredData(ExtraStoredData):
+    """Holds extra stored data for template vacuum entities."""
+
+    activity: VacuumActivity | None
+    fan_speed: str | None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the vacuum data."""
+        return {
+            "activity": self.activity.value if self.activity else None,
+            "fan_speed": self.fan_speed,
+        }
+
+    @classmethod
+    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
+        """Initialize a stored vacuum state from a dict."""
+        try:
+            activity: VacuumActivity | None = None
+            if _activity := restored["activity"]:
+                activity = VacuumActivity(_activity)
+
+            return cls(
+                activity=activity,
+                fan_speed=restored["fan_speed"],
+            )
+        except KeyError, ValueError:
+            return None
+
+
+class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreEntity):
+    """Representation of a template vacuum features."""
+
+    _entity_id_format = ENTITY_ID_FORMAT
+    _optimistic_entity = True
+    _state_option = CONF_STATE
+    _restore_state_extra_data = VacuumExtraStoredData
+    _restore_state_properties = ("_attr_activity",)
+    _blocked_attributes = _BLOCKED_ATTRIBUTES
+
+    # The super init is not called because TemplateEntity
+    # and TriggerEntity will call
+    # AbstractTemplateEntity.__init__. This ensures that
+    # the __init__ on AbstractTemplateEntity is not
+    # called twice.
+    def __init__(self, name: str, config: dict[str, Any]) -> None:  # pylint: disable=super-init-not-called
+        """Initialize the features."""
+
+        # List of valid fan speeds
+        self._attr_fan_speed_list = config.get(CONF_FAN_SPEED_LIST, [])
+        self._segments: list[Segment] = []
+        self.setup_state_template(
+            "_attr_activity",
+            tcv.strenum(self, CONF_STATE, VacuumActivity),
+        )
+        self.setup_template(
+            CONF_FAN_SPEED,
+            "_attr_fan_speed",
+            tcv.item_in_list(self, CONF_FAN_SPEED, self._attr_fan_speed_list),
+        )
+        self.add_assumed_attribute(
+            "_attr_fan_speed", CONF_FAN_SPEED, CONF_SET_FAN_SPEED_ACTION
         )
 
-    return vacuums
+        self.setup_template(
+            CONF_SEGMENTS,
+            "_segments",
+            validate_segments(self, CONF_SEGMENTS),
+            self._update_segments,
+        )
+
+        self._attr_supported_features = (
+            VacuumEntityFeature.START | VacuumEntityFeature.STATE
+        )
+
+        for action_id, supported_feature in (
+            (CONF_START_ACTION, 0),
+            (CONF_PAUSE_ACTION, VacuumEntityFeature.PAUSE),
+            (CONF_STOP_ACTION, VacuumEntityFeature.STOP),
+            (CONF_RETURN_TO_BASE_ACTION, VacuumEntityFeature.RETURN_HOME),
+            (CONF_CLEAN_SPOT_ACTION, VacuumEntityFeature.CLEAN_SPOT),
+            (CONF_LOCATE_ACTION, VacuumEntityFeature.LOCATE),
+            (CONF_SET_FAN_SPEED_ACTION, VacuumEntityFeature.FAN_SPEED),
+            (CONF_CLEAN_SEGMENTS, VacuumEntityFeature.CLEAN_AREA),
+        ):
+            if (action_config := config.get(action_id)) is not None:
+                self.add_script(action_id, action_config, name, DOMAIN)
+                self._attr_supported_features |= supported_feature
+
+    @callback
+    def _update_segments(self, result: list[Segment] | None) -> None:
+        """Save segment templates and create issue when segments changed."""
+        if result is None:
+            return
+
+        self._segments = result
+
+        if (last_seen := self.last_seen_segments) is not None and {
+            s.id: s for s in last_seen
+        } != {s.id: s for s in self._segments}:
+            self.async_create_segments_issue()
+
+    @override
+    async def async_get_segments(self) -> list[Segment]:
+        """Return the available segments."""
+        return self._segments
+
+    @override
+    async def async_clean_segments(self, segment_ids: list[str], **kwargs: Any) -> None:
+        """Perform an area clean."""
+        if self._attr_assumed_state:
+            self._attr_activity = VacuumActivity.CLEANING
+            self.async_write_ha_state()
+        if script := self._action_scripts.get(CONF_CLEAN_SEGMENTS):
+            await self.async_run_script(
+                script,
+                run_variables={"segment_ids": segment_ids},
+                context=self._context,
+            )
+
+    @override
+    async def async_start(self) -> None:
+        """Start or resume the cleaning task."""
+        if self._attr_assumed_state:
+            self._attr_activity = VacuumActivity.CLEANING
+            self.async_write_ha_state()
+        await self.async_run_script(
+            self._action_scripts[CONF_START_ACTION], context=self._context
+        )
+
+    @override
+    async def async_pause(self) -> None:
+        """Pause the cleaning task."""
+        if self._attr_assumed_state:
+            self._attr_activity = VacuumActivity.PAUSED
+            self.async_write_ha_state()
+        if script := self._action_scripts.get(CONF_PAUSE_ACTION):
+            await self.async_run_script(script, context=self._context)
+
+    @override
+    async def async_stop(self, **kwargs: Any) -> None:
+        """Stop the cleaning task."""
+        if self._attr_assumed_state:
+            self._attr_activity = VacuumActivity.IDLE
+            self.async_write_ha_state()
+        if script := self._action_scripts.get(CONF_STOP_ACTION):
+            await self.async_run_script(script, context=self._context)
+
+    @override
+    async def async_return_to_base(self, **kwargs: Any) -> None:
+        """Set the vacuum cleaner to return to the dock."""
+        if self._attr_assumed_state:
+            self._attr_activity = VacuumActivity.RETURNING
+            self.async_write_ha_state()
+        if script := self._action_scripts.get(CONF_RETURN_TO_BASE_ACTION):
+            await self.async_run_script(script, context=self._context)
+
+    @override
+    async def async_clean_spot(self, **kwargs: Any) -> None:
+        """Perform a spot clean-up."""
+        if self._attr_assumed_state:
+            self._attr_activity = VacuumActivity.CLEANING
+            self.async_write_ha_state()
+        if script := self._action_scripts.get(CONF_CLEAN_SPOT_ACTION):
+            await self.async_run_script(script, context=self._context)
+
+    @override
+    async def async_locate(self, **kwargs: Any) -> None:
+        """Locate the vacuum cleaner."""
+        if script := self._action_scripts.get(CONF_LOCATE_ACTION):
+            await self.async_run_script(script, context=self._context)
+
+    @override
+    async def async_set_fan_speed(self, fan_speed: str, **kwargs: Any) -> None:
+        """Set fan speed."""
+        if fan_speed not in self._attr_fan_speed_list:
+            _LOGGER.error(
+                "Received invalid fan speed: %s for entity %s. Expected: %s",
+                fan_speed,
+                self.entity_id,
+                self._attr_fan_speed_list,
+            )
+            return
+
+        if script := self._action_scripts.get(CONF_SET_FAN_SPEED_ACTION):
+            await self.async_run_script(
+                script, run_variables={"fan_speed": fan_speed}, context=self._context
+            )
+
+        self.write_assumed_attribute(CONF_FAN_SPEED, fan_speed)
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> VacuumExtraStoredData:
+        """Return vacuum specific state data to be restored."""
+        return VacuumExtraStoredData(
+            activity=self._attr_activity,
+            fan_speed=self._attr_fan_speed,
+        )
+
+    @override
+    def restore_extra_data(self, extra_data: VacuumExtraStoredData) -> None:
+        """Restore the extra data."""
+        self._attr_activity = extra_data.activity
+        self._attr_fan_speed = extra_data.fan_speed
 
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Set up the template vacuums."""
-    async_add_entities(await _async_create_entities(hass, config))
-
-
-class TemplateVacuum(TemplateEntity, StateVacuumEntity):
+class TemplateStateVacuumEntity(TemplateEntity, AbstractTemplateVacuum):
     """A template vacuum component."""
+
+    _attr_should_poll = False
 
     def __init__(
         self,
-        hass,
-        device_id,
-        friendly_name,
-        state_template,
-        battery_level_template,
-        fan_speed_template,
-        availability_template,
-        start_action,
-        pause_action,
-        stop_action,
-        return_to_base_action,
-        clean_spot_action,
-        locate_action,
-        set_fan_speed_action,
-        fan_speed_list,
-        attribute_templates,
+        hass: HomeAssistant,
+        config: ConfigType,
         unique_id,
-    ):
+    ) -> None:
         """Initialize the vacuum."""
-        super().__init__(
-            attribute_templates=attribute_templates,
-            availability_template=availability_template,
-        )
-        self.entity_id = async_generate_entity_id(
-            ENTITY_ID_FORMAT, device_id, hass=hass
-        )
-        self._name = friendly_name
+        TemplateEntity.__init__(self, hass, config, unique_id)
+        name = self._attr_name
+        if TYPE_CHECKING:
+            assert name is not None
+        AbstractTemplateVacuum.__init__(self, name, config)
 
-        self._template = state_template
-        self._battery_level_template = battery_level_template
-        self._fan_speed_template = fan_speed_template
-        self._supported_features = SUPPORT_START
 
-        domain = __name__.split(".")[-2]
+class TriggerVacuumEntity(TriggerEntity, AbstractTemplateVacuum):
+    """Vacuum entity based on trigger data."""
 
-        self._start_script = Script(hass, start_action, friendly_name, domain)
+    domain = VACUUM_DOMAIN
 
-        self._pause_script = None
-        if pause_action:
-            self._pause_script = Script(hass, pause_action, friendly_name, domain)
-            self._supported_features |= SUPPORT_PAUSE
-
-        self._stop_script = None
-        if stop_action:
-            self._stop_script = Script(hass, stop_action, friendly_name, domain)
-            self._supported_features |= SUPPORT_STOP
-
-        self._return_to_base_script = None
-        if return_to_base_action:
-            self._return_to_base_script = Script(
-                hass, return_to_base_action, friendly_name, domain
-            )
-            self._supported_features |= SUPPORT_RETURN_HOME
-
-        self._clean_spot_script = None
-        if clean_spot_action:
-            self._clean_spot_script = Script(
-                hass, clean_spot_action, friendly_name, domain
-            )
-            self._supported_features |= SUPPORT_CLEAN_SPOT
-
-        self._locate_script = None
-        if locate_action:
-            self._locate_script = Script(hass, locate_action, friendly_name, domain)
-            self._supported_features |= SUPPORT_LOCATE
-
-        self._set_fan_speed_script = None
-        if set_fan_speed_action:
-            self._set_fan_speed_script = Script(
-                hass, set_fan_speed_action, friendly_name, domain
-            )
-            self._supported_features |= SUPPORT_FAN_SPEED
-
-        self._state = None
-        self._battery_level = None
-        self._fan_speed = None
-
-        if self._template:
-            self._supported_features |= SUPPORT_STATE
-        if self._battery_level_template:
-            self._supported_features |= SUPPORT_BATTERY
-
-        self._unique_id = unique_id
-
-        # List of valid fan speeds
-        self._fan_speed_list = fan_speed_list
-
-    @property
-    def name(self):
-        """Return the display name of this vacuum."""
-        return self._name
-
-    @property
-    def unique_id(self):
-        """Return the unique id of this vacuum."""
-        return self._unique_id
-
-    @property
-    def supported_features(self) -> int:
-        """Flag supported features."""
-        return self._supported_features
-
-    @property
-    def state(self):
-        """Return the status of the vacuum cleaner."""
-        return self._state
-
-    @property
-    def battery_level(self):
-        """Return the battery level of the vacuum cleaner."""
-        return self._battery_level
-
-    @property
-    def fan_speed(self):
-        """Return the fan speed of the vacuum cleaner."""
-        return self._fan_speed
-
-    @property
-    def fan_speed_list(self) -> list:
-        """Get the list of available fan speeds."""
-        return self._fan_speed_list
-
-    async def async_start(self):
-        """Start or resume the cleaning task."""
-        await self._start_script.async_run(context=self._context)
-
-    async def async_pause(self):
-        """Pause the cleaning task."""
-        if self._pause_script is None:
-            return
-
-        await self._pause_script.async_run(context=self._context)
-
-    async def async_stop(self, **kwargs):
-        """Stop the cleaning task."""
-        if self._stop_script is None:
-            return
-
-        await self._stop_script.async_run(context=self._context)
-
-    async def async_return_to_base(self, **kwargs):
-        """Set the vacuum cleaner to return to the dock."""
-        if self._return_to_base_script is None:
-            return
-
-        await self._return_to_base_script.async_run(context=self._context)
-
-    async def async_clean_spot(self, **kwargs):
-        """Perform a spot clean-up."""
-        if self._clean_spot_script is None:
-            return
-
-        await self._clean_spot_script.async_run(context=self._context)
-
-    async def async_locate(self, **kwargs):
-        """Locate the vacuum cleaner."""
-        if self._locate_script is None:
-            return
-
-        await self._locate_script.async_run(context=self._context)
-
-    async def async_set_fan_speed(self, fan_speed, **kwargs):
-        """Set fan speed."""
-        if self._set_fan_speed_script is None:
-            return
-
-        if fan_speed in self._fan_speed_list:
-            self._fan_speed = fan_speed
-            await self._set_fan_speed_script.async_run(
-                {ATTR_FAN_SPEED: fan_speed}, context=self._context
-            )
-        else:
-            _LOGGER.error(
-                "Received invalid fan speed: %s. Expected: %s",
-                fan_speed,
-                self._fan_speed_list,
-            )
-
-    async def async_added_to_hass(self):
-        """Register callbacks."""
-        if self._template is not None:
-            self.add_template_attribute(
-                "_state", self._template, None, self._update_state
-            )
-        if self._fan_speed_template is not None:
-            self.add_template_attribute(
-                "_fan_speed",
-                self._fan_speed_template,
-                None,
-                self._update_fan_speed,
-            )
-        if self._battery_level_template is not None:
-            self.add_template_attribute(
-                "_battery_level",
-                self._battery_level_template,
-                None,
-                self._update_battery_level,
-                none_on_template_error=True,
-            )
-        await super().async_added_to_hass()
-
-    @callback
-    def _update_state(self, result):
-        super()._update_state(result)
-        if isinstance(result, TemplateError):
-            # This is legacy behavior
-            self._state = STATE_UNKNOWN
-            if not self._availability_template:
-                self._attr_available = True
-            return
-
-        # Validate state
-        if result in _VALID_STATES:
-            self._state = result
-        elif result == STATE_UNKNOWN:
-            self._state = None
-        else:
-            _LOGGER.error(
-                "Received invalid vacuum state: %s. Expected: %s",
-                result,
-                ", ".join(_VALID_STATES),
-            )
-            self._state = None
-
-    @callback
-    def _update_battery_level(self, battery_level):
-        try:
-            battery_level_int = int(battery_level)
-            if not 0 <= battery_level_int <= 100:
-                raise ValueError
-        except ValueError:
-            _LOGGER.error(
-                "Received invalid battery level: %s. Expected: 0-100", battery_level
-            )
-            self._battery_level = None
-            return
-
-        self._battery_level = battery_level_int
-
-    @callback
-    def _update_fan_speed(self, fan_speed):
-        if isinstance(fan_speed, TemplateError):
-            # This is legacy behavior
-            self._fan_speed = None
-            self._state = None
-            return
-
-        if fan_speed in self._fan_speed_list:
-            self._fan_speed = fan_speed
-        elif fan_speed == STATE_UNKNOWN:
-            self._fan_speed = None
-        else:
-            _LOGGER.error(
-                "Received invalid fan speed: %s. Expected: %s",
-                fan_speed,
-                self._fan_speed_list,
-            )
-            self._fan_speed = None
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: TriggerUpdateCoordinator,
+        config: ConfigType,
+    ) -> None:
+        """Initialize the entity."""
+        TriggerEntity.__init__(self, hass, coordinator, config)
+        self._attr_name = name = self._rendered.get(CONF_NAME, DEFAULT_NAME)
+        AbstractTemplateVacuum.__init__(self, name, config)

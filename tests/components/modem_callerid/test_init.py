@@ -1,57 +1,52 @@
 """Test Modem Caller ID integration."""
-from unittest.mock import AsyncMock, patch
 
 from phone_modem import exceptions
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.modem_callerid.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 
-from . import CONF_DATA, _patch_init_modem
-
-from tests.common import MockConfigEntry
+from . import com_port, patch_init_modem
 
 
-async def test_setup_config(hass: HomeAssistant):
-    """Test Modem Caller ID setup."""
+async def test_setup_entry(hass: HomeAssistant) -> None:
+    """Test Modem Caller ID entry setup."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data=CONF_DATA,
+        data={CONF_DEVICE: com_port().device},
     )
     entry.add_to_hass(hass)
-    mocked_modem = AsyncMock()
-    with _patch_init_modem(mocked_modem):
+    with patch_init_modem():
         await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state == ConfigEntryState.LOADED
+    assert entry.state is ConfigEntryState.LOADED
 
 
-async def test_async_setup_entry_not_ready(hass: HomeAssistant):
+async def test_async_setup_entry_not_ready(hass: HomeAssistant) -> None:
     """Test that it throws ConfigEntryNotReady when exception occurs during setup."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data=CONF_DATA,
+        data={CONF_DEVICE: com_port().device},
     )
     entry.add_to_hass(hass)
 
-    with patch(
-        "homeassistant.components.modem_callerid.PhoneModem",
-        side_effect=exceptions.SerialError(),
-    ):
+    with patch_init_modem() as modemmock:
+        modemmock.side_effect = exceptions.SerialError
         await hass.config_entries.async_setup(entry.entry_id)
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-    assert entry.state == ConfigEntryState.SETUP_ERROR
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert not hass.data.get(DOMAIN)
 
 
-async def test_unload_config_entry(hass: HomeAssistant):
+async def test_unload_entry(hass: HomeAssistant) -> None:
     """Test unload."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data=CONF_DATA,
+        data={CONF_DEVICE: com_port().device},
     )
     entry.add_to_hass(hass)
-    mocked_modem = AsyncMock()
-    with _patch_init_modem(mocked_modem):
+    with patch_init_modem():
         await hass.config_entries.async_setup(entry.entry_id)
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert entry.state is ConfigEntryState.LOADED

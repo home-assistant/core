@@ -1,76 +1,220 @@
 """Group platform for notify component."""
+
 import asyncio
 from collections.abc import Mapping
 from copy import deepcopy
+import logging
+from typing import Any, override
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_MESSAGE,
-    DOMAIN,
-    PLATFORM_SCHEMA,
+    DOMAIN as NOTIFY_DOMAIN,
+    PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyEntity,
+    NotifyEntityFeature,
+    NotifyService,
+    NotifyServiceArgument,
 )
-from homeassistant.const import ATTR_SERVICE
-import homeassistant.helpers.config_validation as cv
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    CONF_ACTION,
+    CONF_ENTITIES,
+    CONF_SERVICE,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-# mypy: allow-untyped-calls, allow-untyped-defs, no-check-untyped-defs
+from .const import GroupEntityStateAttribute
+from .entity import GroupEntity
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_SERVICES = "services"
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
+
+PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_SERVICES): vol.All(
-            cv.ensure_list,
-            [{vol.Required(ATTR_SERVICE): cv.slug, vol.Optional(ATTR_DATA): dict}],
+        probatio.Required(CONF_SERVICES): probatio.All(
+            probatio.EnsureList(),
+            [
+                probatio.All(
+                    cv.renamed(CONF_SERVICE, CONF_ACTION),
+                    {
+                        probatio.Required(CONF_ACTION): cv.slug,
+                        probatio.Optional(NotifyServiceArgument.DATA): dict,
+                    },
+                )
+            ],
         )
     }
 )
 
 
-def update(input_dict, update_source):
-    """Deep update a dictionary.
-
-    Async friendly.
-    """
-    for key, val in update_source.items():
+def add_defaults(
+    input_data: dict[str, Any], default_data: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Deep update a dictionary with default values."""
+    for key, val in default_data.items():
         if isinstance(val, Mapping):
-            recurse = update(input_dict.get(key, {}), val)
-            input_dict[key] = recurse
-        else:
-            input_dict[key] = update_source[key]
-    return input_dict
+            input_data[key] = add_defaults(input_data.get(key, {}), val)
+        elif key not in input_data:
+            input_data[key] = val
+    return input_data
 
 
-async def async_get_service(hass, config, discovery_info=None):
+async def async_get_service(
+    hass: HomeAssistant,
+    config: ConfigType,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> GroupNotifyPlatform:
     """Get the Group notification service."""
-    return GroupNotifyPlatform(hass, config.get(CONF_SERVICES))
+    return GroupNotifyPlatform(hass, config[CONF_SERVICES])
 
 
 class GroupNotifyPlatform(BaseNotificationService):
     """Implement the notification service for the group notify platform."""
 
-    def __init__(self, hass, entities):
+    def __init__(self, hass: HomeAssistant, entities: list[dict[str, Any]]) -> None:
         """Initialize the service."""
         self.hass = hass
         self.entities = entities
 
-    async def async_send_message(self, message="", **kwargs):
+    @override
+    async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send message to all entities in the group."""
-        payload = {ATTR_MESSAGE: message}
+        payload: dict[str, Any] = {NotifyServiceArgument.MESSAGE: message}
         payload.update({key: val for key, val in kwargs.items() if val})
 
-        tasks = []
+        tasks: list[asyncio.Task[Any]] = []
         for entity in self.entities:
             sending_payload = deepcopy(payload.copy())
-            if entity.get(ATTR_DATA) is not None:
-                update(sending_payload, entity.get(ATTR_DATA))
+            if (default_data := entity.get(NotifyServiceArgument.DATA)) is not None:
+                add_defaults(sending_payload, default_data)
             tasks.append(
-                self.hass.services.async_call(
-                    DOMAIN, entity.get(ATTR_SERVICE), sending_payload
+                asyncio.create_task(
+                    self.hass.services.async_call(
+                        NOTIFY_DOMAIN,
+                        entity[CONF_ACTION],
+                        sending_payload,
+                        blocking=True,
+                    )
                 )
             )
 
-        if tasks:
-            await asyncio.wait(tasks)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for entity, result in zip(self.entities, results, strict=True):
+            if isinstance(result, Exception):
+                _LOGGER.error(
+                    "Failed to send notification to notify.%s"
+                    " from notify group notify.%s: %s",
+                    entity[CONF_ACTION],
+                    self._service_name,
+                    result,
+                    # Keep the traceback only for unexpected errors
+                    exc_info=None
+                    if isinstance(result, (HomeAssistantError, probatio.Invalid))
+                    else result,
+                )
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Initialize Notify Group config entry."""
+    registry = er.async_get(hass)
+    entities = er.async_validate_entity_ids(
+        registry, config_entry.options[CONF_ENTITIES]
+    )
+
+    async_add_entities(
+        [NotifyGroup(config_entry.entry_id, config_entry.title, entities)]
+    )
+
+
+@callback
+def async_create_preview_notify(
+    hass: HomeAssistant, name: str, validated_config: dict[str, Any]
+) -> NotifyGroup:
+    """Create a preview notify group."""
+    return NotifyGroup(
+        None,
+        name,
+        validated_config[CONF_ENTITIES],
+    )
+
+
+class NotifyGroup(GroupEntity, NotifyEntity):
+    """Representation of a NotifyGroup."""
+
+    _attr_available: bool = False
+
+    def __init__(
+        self,
+        unique_id: str | None,
+        name: str,
+        entity_ids: list[str],
+    ) -> None:
+        """Initialize a NotifyGroup."""
+        self._entity_ids = entity_ids
+        self._attr_name = name
+        self._attr_extra_state_attributes = {
+            GroupEntityStateAttribute.ENTITY_ID: entity_ids
+        }
+        self._attr_unique_id = unique_id
+
+    @override
+    async def async_send_message(self, message: str, title: str | None = None) -> None:
+        """Send a message to all members of the group."""
+
+        data: dict[str, Any] = {
+            NotifyServiceArgument.MESSAGE: message,
+            TargetKey.ENTITY_ID: self._entity_ids,
+        }
+
+        # add title only if supported and provided
+        if (
+            title is not None
+            and self._attr_supported_features & NotifyEntityFeature.TITLE
+        ):
+            data[NotifyServiceArgument.TITLE] = title
+
+        await self.hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            data,
+            blocking=True,
+            context=self._context,
+        )
+
+    @callback
+    @override
+    def async_update_group_state(self) -> None:
+        """Query all members and determine the notify group state."""
+        # Set group as unavailable if all members are unavailable or missing
+        self._attr_available = any(
+            state.state != STATE_UNAVAILABLE
+            for entity_id in self._entity_ids
+            if (state := self.hass.states.get(entity_id)) is not None
+        )
+
+        # Support title if all members support it
+        self._attr_supported_features |= NotifyEntityFeature.TITLE
+        for entity_id in self._entity_ids:
+            state = self.hass.states.get(entity_id)
+            if (
+                state is None
+                or not state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
+                & NotifyEntityFeature.TITLE
+            ):
+                self._attr_supported_features &= ~NotifyEntityFeature.TITLE
+                break

@@ -1,31 +1,38 @@
 """Facebook platform for notify component."""
+
+from http import HTTPStatus
 import json
 import logging
+from typing import Any, override
 
-from aiohttp.hdrs import CONTENT_TYPE
+import probatio
 import requests
-import voluptuous as vol
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    PLATFORM_SCHEMA,
+    PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
-from homeassistant.const import CONTENT_TYPE_JSON, HTTP_OK
-import homeassistant.helpers.config_validation as cv
+from homeassistant.const import CONTENT_TYPE_JSON
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 _LOGGER = logging.getLogger(__name__)
 
 CONF_PAGE_ACCESS_TOKEN = "page_access_token"
 BASE_URL = "https://graph.facebook.com/v2.6/me/messages"
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {vol.Required(CONF_PAGE_ACCESS_TOKEN): cv.string}
+PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
+    {probatio.Required(probatio.Secret(CONF_PAGE_ACCESS_TOKEN)): cv.string}
 )
 
 
-def get_service(hass, config, discovery_info=None):
+def get_service(
+    hass: HomeAssistant,
+    config: ConfigType,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> FacebookNotificationService:
     """Get the Facebook notification service."""
     return FacebookNotificationService(config[CONF_PAGE_ACCESS_TOKEN])
 
@@ -37,11 +44,12 @@ class FacebookNotificationService(BaseNotificationService):
         """Initialize the service."""
         self.page_access_token = access_token
 
-    def send_message(self, message="", **kwargs):
+    @override
+    def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send some message."""
         payload = {"access_token": self.page_access_token}
-        targets = kwargs.get(ATTR_TARGET)
-        data = kwargs.get(ATTR_DATA)
+        targets = kwargs.get(NotifyServiceArgument.TARGET)
+        data = kwargs.get(NotifyServiceArgument.DATA)
 
         body_message = {"text": message}
 
@@ -67,16 +75,16 @@ class FacebookNotificationService(BaseNotificationService):
                 "recipient": recipient,
                 "message": body_message,
                 "messaging_type": "MESSAGE_TAG",
-                "tag": "ACCOUNT_UPDATE",
+                "tag": "HUMAN_AGENT",
             }
             resp = requests.post(
                 BASE_URL,
                 data=json.dumps(body),
                 params=payload,
-                headers={CONTENT_TYPE: CONTENT_TYPE_JSON},
+                headers={"Content-Type": CONTENT_TYPE_JSON},
                 timeout=10,
             )
-            if resp.status_code != HTTP_OK:
+            if resp.status_code != HTTPStatus.OK:
                 log_error(resp)
 
 

@@ -1,34 +1,35 @@
 """Platform for light integration."""
-import logging
+
+from typing import Any, override
 
 from smarttub import SpaLight
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
     EFFECT_COLORLOOP,
-    SUPPORT_BRIGHTNESS,
-    SUPPORT_EFFECT,
+    ColorMode,
     LightEntity,
+    LightEntityFeature,
+    LightServiceArgument,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import (
-    ATTR_LIGHTS,
-    DEFAULT_LIGHT_BRIGHTNESS,
-    DEFAULT_LIGHT_EFFECT,
-    DOMAIN,
-    SMARTTUB_CONTROLLER,
-)
+from .const import ATTR_LIGHTS, DEFAULT_LIGHT_BRIGHTNESS, DEFAULT_LIGHT_EFFECT
+from .controller import SmartTubConfigEntry
 from .entity import SmartTubEntity
-from .helpers import get_spa_name
 
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: SmartTubConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up entities for any lights in the tub."""
 
-    controller = hass.data[DOMAIN][entry.entry_id][SMARTTUB_CONTROLLER]
+    controller = entry.runtime_data
 
     entities = [
         SmartTubLight(controller.coordinator, light)
@@ -42,10 +43,19 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class SmartTubLight(SmartTubEntity, LightEntity):
     """A light on a spa."""
 
-    def __init__(self, coordinator, light):
+    _attr_color_mode = ColorMode.BRIGHTNESS
+    _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+    _attr_supported_features = LightEntityFeature.EFFECT
+
+    def __init__(
+        self, coordinator: DataUpdateCoordinator[dict[str, Any]], light: SpaLight
+    ) -> None:
         """Initialize the entity."""
         super().__init__(coordinator, light.spa, "light")
         self.light_zone = light.zone
+        self._attr_unique_id = f"{super().unique_id}-{light.zone}"
+        self._attr_translation_key = "light_zone"
+        self._attr_translation_placeholders = {"zone": str(light.zone)}
 
     @property
     def light(self) -> SpaLight:
@@ -53,18 +63,8 @@ class SmartTubLight(SmartTubEntity, LightEntity):
         return self.coordinator.data[self.spa.id][ATTR_LIGHTS][self.light_zone]
 
     @property
-    def unique_id(self) -> str:
-        """Return a unique ID for this light entity."""
-        return f"{super().unique_id}-{self.light_zone}"
-
-    @property
-    def name(self) -> str:
-        """Return a name for this light entity."""
-        spa_name = get_spa_name(self.spa)
-        return f"{spa_name} Light {self.light_zone}"
-
-    @property
-    def brightness(self):
+    @override
+    def brightness(self) -> int:
         """Return the brightness of this light between 0..255."""
 
         # SmartTub intensity is 0..100
@@ -81,17 +81,14 @@ class SmartTubLight(SmartTubEntity, LightEntity):
         return round(brightness * 100 / 255)
 
     @property
-    def is_on(self):
+    @override
+    def is_on(self) -> bool:
         """Return true if the light is on."""
         return self.light.mode != SpaLight.LightMode.OFF
 
     @property
-    def supported_features(self):
-        """Flag supported features."""
-        return SUPPORT_BRIGHTNESS | SUPPORT_EFFECT
-
-    @property
-    def effect(self):
+    @override
+    def effect(self) -> str | None:
         """Return the current effect."""
         mode = self.light.mode.name.lower()
         if mode in self.effect_list:
@@ -99,15 +96,14 @@ class SmartTubLight(SmartTubEntity, LightEntity):
         return None
 
     @property
-    def effect_list(self):
+    @override
+    def effect_list(self) -> list[str]:
         """Return the list of supported effects."""
-        effects = [
+        return [
             effect
             for effect in map(self._light_mode_to_effect, SpaLight.LightMode)
             if effect is not None
         ]
-
-        return effects
 
     @staticmethod
     def _light_mode_to_effect(light_mode: SpaLight.LightMode):
@@ -125,18 +121,22 @@ class SmartTubLight(SmartTubEntity, LightEntity):
 
         return SpaLight.LightMode[effect.upper()]
 
-    async def async_turn_on(self, **kwargs):
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
 
-        mode = self._effect_to_light_mode(kwargs.get(ATTR_EFFECT, DEFAULT_LIGHT_EFFECT))
+        mode = self._effect_to_light_mode(
+            kwargs.get(LightServiceArgument.EFFECT, DEFAULT_LIGHT_EFFECT)
+        )
         intensity = self._hass_to_smarttub_brightness(
-            kwargs.get(ATTR_BRIGHTNESS, DEFAULT_LIGHT_BRIGHTNESS)
+            kwargs.get(LightServiceArgument.BRIGHTNESS, DEFAULT_LIGHT_BRIGHTNESS)
         )
 
         await self.light.set_mode(mode, intensity)
         await self.coordinator.async_request_refresh()
 
-    async def async_turn_off(self, **kwargs):
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         await self.light.set_mode(SpaLight.LightMode.OFF, 0)
         await self.coordinator.async_request_refresh()

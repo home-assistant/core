@@ -1,16 +1,22 @@
 """Component to interact with Hassbian tools."""
 
-import voluptuous as vol
+from typing import Any
+
+from aiohttp import web
+import probatio
 
 from homeassistant.components import websocket_api
-from homeassistant.components.http import HomeAssistantView
-from homeassistant.config import async_check_ha_config_file
-from homeassistant.const import CONF_UNIT_SYSTEM_IMPERIAL, CONF_UNIT_SYSTEM_METRIC
-from homeassistant.helpers import config_validation as cv
-from homeassistant.util import location
+from homeassistant.components.http import KEY_HASS, HomeAssistantView, require_admin
+from homeassistant.components.sensor import async_update_suggested_units
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import check_config, config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import VolDictType
+from homeassistant.util import location as location_util, unit_system
 
 
-async def async_setup(hass):
+@callback
+def async_setup(hass: HomeAssistant) -> bool:
     """Set up the Hassbian config."""
     hass.http.register_view(CheckConfigView)
     websocket_api.async_register_command(hass, websocket_update_config)
@@ -24,62 +30,96 @@ class CheckConfigView(HomeAssistantView):
     url = "/api/config/core/check_config"
     name = "api:config:core:check_config"
 
-    async def post(self, request):
+    @require_admin
+    async def post(self, request: web.Request) -> web.Response:
         """Validate configuration and return results."""
-        errors = await async_check_ha_config_file(request.app["hass"])
 
-        state = "invalid" if errors else "valid"
+        res = await check_config.async_check_ha_config_file(request.app[KEY_HASS])
 
-        return self.json({"result": state, "errors": errors})
+        state = "invalid" if res.errors else "valid"
+
+        return self.json(
+            {
+                "result": state,
+                "errors": res.error_str or None,
+                "warnings": res.warning_str or None,
+            }
+        )
+
+
+UPDATE_CONFIG_SCHEMA: VolDictType = {
+    probatio.Optional("country"): cv.country,
+    probatio.Optional("currency"): cv.currency,
+    probatio.Optional("elevation"): probatio.Coerce(int),
+    probatio.Optional("external_url"): probatio.Any(cv.url_no_path, None),
+    probatio.Optional("internal_url"): probatio.Any(cv.url_no_path, None),
+    probatio.Optional("language"): cv.language,
+    probatio.Optional("latitude"): cv.latitude,
+    probatio.Optional("location_name"): str,
+    probatio.Optional("longitude"): cv.longitude,
+    probatio.Optional("radius"): cv.positive_int,
+    probatio.Optional("time_zone"): str,
+    probatio.Optional("update_units"): bool,
+    probatio.Optional("unit_system"): unit_system.validate_unit_system,
+}
+
+
+async def async_update_config(hass: HomeAssistant, data: dict[str, Any]) -> None:
+    """Update the core config with data validated by UPDATE_CONFIG_SCHEMA.
+
+    Raises ValueError if a value is not valid.
+    """
+    data = dict(data)
+    update_units = data.pop("update_units", False)
+    await hass.config.async_update(**data)
+    if update_units:
+        async_update_suggested_units(hass)
 
 
 @websocket_api.require_admin
+@websocket_api.websocket_command({"type": "config/core/update", **UPDATE_CONFIG_SCHEMA})
 @websocket_api.async_response
-@websocket_api.websocket_command(
-    {
-        "type": "config/core/update",
-        vol.Optional("latitude"): cv.latitude,
-        vol.Optional("longitude"): cv.longitude,
-        vol.Optional("elevation"): int,
-        vol.Optional("unit_system"): cv.unit_system,
-        vol.Optional("location_name"): str,
-        vol.Optional("time_zone"): cv.time_zone,
-        vol.Optional("external_url"): vol.Any(cv.url_no_path, None),
-        vol.Optional("internal_url"): vol.Any(cv.url_no_path, None),
-        vol.Optional("currency"): cv.currency,
-    }
-)
-async def websocket_update_config(hass, connection, msg):
+async def websocket_update_config(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
     """Handle update core config command."""
     data = dict(msg)
     data.pop("id")
     data.pop("type")
 
     try:
-        await hass.config.async_update(**data)
+        await async_update_config(hass, data)
         connection.send_result(msg["id"])
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_info", str(err))
 
 
 @websocket_api.require_admin
-@websocket_api.async_response
 @websocket_api.websocket_command({"type": "config/core/detect"})
-async def websocket_detect_config(hass, connection, msg):
+@websocket_api.async_response
+async def websocket_detect_config(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
     """Detect core config."""
-    session = hass.helpers.aiohttp_client.async_get_clientsession()
-    location_info = await location.async_detect_location_info(session)
+    session = async_get_clientsession(hass)
+    location_info = await location_util.async_detect_location_info(session)
 
-    info = {}
+    info: dict[str, Any] = {}
 
     if location_info is None:
         connection.send_result(msg["id"], info)
         return
 
+    # We don't want any integrations to use the name of the unit system
+    # so we are using the private attribute here
     if location_info.use_metric:
-        info["unit_system"] = CONF_UNIT_SYSTEM_METRIC
+        info["unit_system"] = unit_system._CONF_UNIT_SYSTEM_METRIC  # noqa: SLF001
     else:
-        info["unit_system"] = CONF_UNIT_SYSTEM_IMPERIAL
+        info["unit_system"] = unit_system._CONF_UNIT_SYSTEM_US_CUSTOMARY  # noqa: SLF001
 
     if location_info.latitude:
         info["latitude"] = location_info.latitude
@@ -92,5 +132,8 @@ async def websocket_detect_config(hass, connection, msg):
 
     if location_info.currency:
         info["currency"] = location_info.currency
+
+    if location_info.country_code:
+        info["country"] = location_info.country_code
 
     connection.send_result(msg["id"], info)

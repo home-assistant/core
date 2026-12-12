@@ -1,158 +1,206 @@
 """Support for Tractive sensors."""
-from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import override
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
-from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    DEVICE_CLASS_BATTERY,
-    PERCENTAGE,
-    TIME_MINUTES,
-)
-from homeassistant.core import callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from aiotractive import Trackable
 
-from .const import (
-    ATTR_DAILY_GOAL,
-    ATTR_MINUTES_ACTIVE,
-    CLIENT,
-    DOMAIN,
-    SERVER_UNAVAILABLE,
-    TRACKABLES,
-    TRACKER_ACTIVITY_STATUS_UPDATED,
-    TRACKER_HARDWARE_STATUS_UPDATED,
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
 )
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfMass, UnitOfTime
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
+
+from .coordinator import TractiveConfigEntry, TractiveCoordinator
 from .entity import TractiveEntity
 
+PARALLEL_UPDATES = 0
 
-@dataclass
+# Statuses Tractive reports while it has no value for a health metric
+HEALTH_STATUSES_WITHOUT_VALUE = frozenset(
+    {"calculating_baseline", "not_enough_data_today", "not_synced_yet"}
+)
+
+
+@dataclass(frozen=True, kw_only=True)
 class TractiveSensorEntityDescription(SensorEntityDescription):
     """Class describing Tractive sensor entities."""
 
-    entity_class: type[TractiveSensor] | None = None
+    hardware_sensor: bool = False
+    health_sensor: bool = False
 
 
 class TractiveSensor(TractiveEntity, SensorEntity):
     """Tractive sensor."""
 
-    def __init__(self, user_id, trackable, tracker_details, unique_id, description):
-        """Initialize sensor entity."""
-        super().__init__(user_id, trackable, tracker_details)
+    entity_description: TractiveSensorEntityDescription
 
-        self._attr_name = f"{trackable['details']['name']} {description.name}"
-        self._attr_unique_id = unique_id
+    def __init__(
+        self,
+        coordinator: TractiveCoordinator,
+        trackable: Trackable,
+        description: TractiveSensorEntityDescription,
+    ) -> None:
+        """Initialize sensor entity."""
+        super().__init__(coordinator, trackable, description.hardware_sensor)
+
+        self._attr_unique_id = f"{trackable.pet_id}_{description.key}"
         self.entity_description = description
 
-    @callback
-    def handle_server_unavailable(self):
-        """Handle server unavailable."""
-        self._attr_available = False
-        self.async_write_ha_state()
-
-
-class TractiveHardwareSensor(TractiveSensor):
-    """Tractive hardware sensor."""
-
-    @callback
-    def handle_hardware_status_update(self, event):
-        """Handle hardware status update."""
-        self._attr_native_value = event[self.entity_description.key]
-        self._attr_available = True
-        self.async_write_ha_state()
-
-    async def async_added_to_hass(self):
-        """Handle entity which will be added."""
-
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{TRACKER_HARDWARE_STATUS_UPDATED}-{self._tracker_id}",
-                self.handle_hardware_status_update,
-            )
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the state of the sensor."""
+        status = (
+            self._tracker_status
+            if self.entity_description.hardware_sensor
+            else self._pet_status
         )
-
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{SERVER_UNAVAILABLE}-{self._user_id}",
-                self.handle_server_unavailable,
-            )
-        )
+        value: StateType = getattr(status, self.entity_description.key)
+        if value in HEALTH_STATUSES_WITHOUT_VALUE:
+            return None
+        return value
 
 
-class TractiveActivitySensor(TractiveSensor):
-    """Tractive active sensor."""
-
-    @callback
-    def handle_activity_status_update(self, event):
-        """Handle activity status update."""
-        self._attr_native_value = event[self.entity_description.key]
-        self._attr_available = True
-        self.async_write_ha_state()
-
-    async def async_added_to_hass(self):
-        """Handle entity which will be added."""
-
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{TRACKER_ACTIVITY_STATUS_UPDATED}-{self._trackable['_id']}",
-                self.handle_activity_status_update,
-            )
-        )
-
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{SERVER_UNAVAILABLE}-{self._user_id}",
-                self.handle_server_unavailable,
-            )
-        )
-
-
-SENSOR_TYPES = (
+SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
     TractiveSensorEntityDescription(
-        key=ATTR_BATTERY_LEVEL,
-        name="Battery Level",
+        key="battery_level",
         native_unit_of_measurement=PERCENTAGE,
-        device_class=DEVICE_CLASS_BATTERY,
-        entity_class=TractiveHardwareSensor,
+        device_class=SensorDeviceClass.BATTERY,
+        hardware_sensor=True,
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_ACTIVE,
-        name="Minutes Active",
-        icon="mdi:clock-time-eight-outline",
-        native_unit_of_measurement=TIME_MINUTES,
-        entity_class=TractiveActivitySensor,
+        key="tracker_state",
+        translation_key="tracker_state",
+        hardware_sensor=True,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "inaccurate_position",
+            "not_reporting",
+            "operational",
+            "system_shutdown_user",
+            "system_startup",
+        ],
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_DAILY_GOAL,
-        name="Daily Goal",
-        icon="mdi:flag-checkered",
-        native_unit_of_measurement=TIME_MINUTES,
-        entity_class=TractiveActivitySensor,
+        key="minutes_active",
+        translation_key="activity_time",
+        health_sensor=True,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL,
+    ),
+    TractiveSensorEntityDescription(
+        key="minutes_rest",
+        translation_key="rest_time",
+        health_sensor=True,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL,
+    ),
+    TractiveSensorEntityDescription(
+        key="daily_goal",
+        translation_key="daily_goal",
+        health_sensor=True,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+    ),
+    TractiveSensorEntityDescription(
+        key="minutes_day_sleep",
+        translation_key="minutes_day_sleep",
+        health_sensor=True,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL,
+    ),
+    TractiveSensorEntityDescription(
+        key="minutes_night_sleep",
+        translation_key="minutes_night_sleep",
+        health_sensor=True,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL,
+    ),
+    TractiveSensorEntityDescription(
+        key="weight",
+        native_unit_of_measurement=UnitOfMass.GRAMS,
+        suggested_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        suggested_display_precision=1,
+        device_class=SensorDeviceClass.WEIGHT,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    TractiveSensorEntityDescription(
+        key="resting_heart_rate_status",
+        translation_key="resting_heart_rate_status",
+        health_sensor=True,
+        device_class=SensorDeviceClass.ENUM,
+        options=["elevated", "normal"],
+    ),
+    TractiveSensorEntityDescription(
+        key="resting_respiratory_rate_status",
+        translation_key="resting_respiratory_rate_status",
+        health_sensor=True,
+        device_class=SensorDeviceClass.ENUM,
+        options=["elevated", "normal"],
+    ),
+    TractiveSensorEntityDescription(
+        key="scratch_status",
+        translation_key="scratch_status",
+        health_sensor=True,
+        device_class=SensorDeviceClass.ENUM,
+        options=["infrequent", "normal"],
     ),
 )
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
-    """Set up Tractive device trackers."""
-    client = hass.data[DOMAIN][entry.entry_id][CLIENT]
-    trackables = hass.data[DOMAIN][entry.entry_id][TRACKABLES]
+def _is_supported(
+    coordinator: TractiveCoordinator,
+    trackable: Trackable,
+    description: TractiveSensorEntityDescription,
+) -> bool:
+    """Return if the sensor is supported, health sensors once health data arrives."""
+    if not description.health_sensor or trackable.health_available:
+        return True
+    pet_status = coordinator.data.pets.get(trackable.pet_id)
+    return getattr(pet_status, description.key, None) is not None
 
-    entities = []
 
-    for item in trackables:
-        for description in SENSOR_TYPES:
-            entities.append(
-                description.entity_class(
-                    client.user_id,
-                    item.trackable,
-                    item.tracker_details,
-                    f"{item.trackable['_id']}_{description.key}",
-                    description,
-                )
-            )
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: TractiveConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Tractive sensors."""
+    coordinator = entry.runtime_data
 
-    async_add_entities(entities)
+    known_sensors: set[tuple[str, str]] = set()
+
+    @callback
+    def _async_add_new_sensors() -> None:
+        new_sensors = [
+            (trackable, description)
+            for trackable in coordinator.trackables
+            for description in SENSOR_TYPES
+            if (trackable.pet_id, description.key) not in known_sensors
+            and _is_supported(coordinator, trackable, description)
+        ]
+        if not new_sensors:
+            return
+        known_sensors.update(
+            (trackable.pet_id, description.key)
+            for trackable, description in new_sensors
+        )
+        async_add_entities(
+            TractiveSensor(coordinator, trackable, description)
+            for trackable, description in new_sensors
+        )
+
+    _async_add_new_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_sensors))

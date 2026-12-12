@@ -1,132 +1,152 @@
-"""Support for Ruckus Unleashed devices."""
-from __future__ import annotations
+"""Support for Ruckus devices."""
 
-from homeassistant.components.device_tracker import SOURCE_TYPE_ROUTER
-from homeassistant.components.device_tracker.config_entry import ScannerEntity
-from homeassistant.config_entries import ConfigEntry
+import logging
+from typing import override
+
+from homeassistant.components.device_tracker import ScannerEntity
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import (
-    API_ACCESS_POINT,
-    API_CLIENTS,
-    API_NAME,
-    COORDINATOR,
-    DOMAIN,
-    MANUFACTURER,
-    UNDO_UPDATE_LISTENERS,
-)
+from .const import API_CLIENT_HOSTNAME, API_CLIENT_IP, CONF_MAC_FILTER, KEY_SYS_CLIENTS
+from .coordinator import RuckusDataUpdateCoordinator, RuckusUnleashedConfigEntry
+
+_LOGGER = logging.getLogger(__package__)
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant,
+    entry: RuckusUnleashedConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up device tracker for Ruckus Unleashed component."""
-    coordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR]
+    """Set up device tracker for Ruckus component."""
+    coordinator = entry.runtime_data
 
-    tracked = set()
+    tracked: set[str] = set()
+
+    mac_filter: set[str] = set(entry.options.get(CONF_MAC_FILTER, []))
 
     @callback
     def router_update():
         """Update the values of the router."""
-        add_new_entities(coordinator, async_add_entities, tracked)
+        add_new_entities(coordinator, async_add_entities, tracked, mac_filter)
 
     router_update()
 
-    hass.data[DOMAIN][entry.entry_id][UNDO_UPDATE_LISTENERS].append(
-        coordinator.async_add_listener(router_update)
-    )
+    entry.async_on_unload(coordinator.async_add_listener(router_update))
 
-    registry = await entity_registry.async_get_registry(hass)
-    restore_entities(registry, coordinator, entry, async_add_entities, tracked)
+    restore_entities(
+        er.async_get(hass),
+        dr.async_get(hass),
+        coordinator,
+        entry,
+        async_add_entities,
+        tracked,
+        mac_filter,
+    )
 
 
 @callback
-def add_new_entities(coordinator, async_add_entities, tracked):
+def add_new_entities(coordinator, async_add_entities, tracked, mac_filter):
     """Add new tracker entities from the router."""
     new_tracked = []
 
-    for mac in coordinator.data[API_CLIENTS]:
+    for mac in coordinator.data[KEY_SYS_CLIENTS]:
         if mac in tracked:
             continue
 
-        device = coordinator.data[API_CLIENTS][mac]
-        new_tracked.append(RuckusUnleashedDevice(coordinator, mac, device[API_NAME]))
+        if mac_filter and mac not in mac_filter:
+            continue
+
+        device = coordinator.data[KEY_SYS_CLIENTS][mac]
+        _LOGGER.debug("adding new device: [%s] %s", mac, device[API_CLIENT_HOSTNAME])
+        new_tracked.append(RuckusDevice(coordinator, mac, device[API_CLIENT_HOSTNAME]))
         tracked.add(mac)
 
-    if new_tracked:
-        async_add_entities(new_tracked)
+    async_add_entities(new_tracked)
 
 
 @callback
-def restore_entities(registry, coordinator, entry, async_add_entities, tracked):
+def restore_entities(
+    registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    coordinator: RuckusDataUpdateCoordinator,
+    entry: RuckusUnleashedConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    tracked: set[str],
+    mac_filter: set[str],
+) -> None:
     """Restore clients that are not a part of active clients list."""
-    missing = []
+    missing: list[RuckusDevice] = []
 
-    for entity in registry.entities.values():
+    for entity in registry.entities.get_entries_for_config_entry_id(entry.entry_id):
         if (
-            entity.config_entry_id == entry.entry_id
-            and entity.platform == DOMAIN
-            and entity.unique_id not in coordinator.data[API_CLIENTS]
+            entity.platform == entry.domain
+            and entity.unique_id not in coordinator.data[KEY_SYS_CLIENTS]
+            and (not mac_filter or entity.unique_id in mac_filter)
         ):
-            missing.append(
-                RuckusUnleashedDevice(
-                    coordinator, entity.unique_id, entity.original_name
-                )
-            )
+            # Only set for trackers not added since their device carries the
+            # client name, can be removed in HA Core 2027.5
+            name = entity.original_name
+            if (
+                name is None
+                and entity.device_id
+                and (device := device_registry.async_get(entity.device_id))
+            ):
+                name = device.name
+            missing.append(RuckusDevice(coordinator, entity.unique_id, name))
             tracked.add(entity.unique_id)
 
-    if missing:
-        async_add_entities(missing)
+    _LOGGER.debug("added %d missing devices", len(missing))
+    async_add_entities(missing)
 
 
-class RuckusUnleashedDevice(CoordinatorEntity, ScannerEntity):
-    """Representation of a Ruckus Unleashed client."""
+class RuckusDevice(CoordinatorEntity[RuckusDataUpdateCoordinator], ScannerEntity):
+    """Representation of a Ruckus client."""
 
-    def __init__(self, coordinator, mac, name) -> None:
-        """Initialize a Ruckus Unleashed client."""
+    def __init__(self, coordinator, mac, name: str | None) -> None:
+        """Initialize a Ruckus client."""
         super().__init__(coordinator)
         self._mac = mac
-        self._name = name
+        self._attr_device_info = DeviceInfo(
+            connections={(dr.CONNECTION_NETWORK_MAC, mac)}, name=name or mac
+        )
 
     @property
-    def unique_id(self) -> str:
-        """Return a unique ID."""
+    @override
+    def mac_address(self) -> str:
+        """Return a mac address."""
         return self._mac
 
     @property
-    def name(self) -> str:
-        """Return the name."""
-        if self.is_connected:
-            return (
-                self.coordinator.data[API_CLIENTS][self._mac][API_NAME]
-                or f"{MANUFACTURER} {self._mac}"
-            )
-        return self._name
+    @override
+    def ip_address(self) -> str | None:
+        """Return the ip address."""
+        if not self.is_connected:
+            return None
+        return self.coordinator.data[KEY_SYS_CLIENTS][self._mac][API_CLIENT_IP]
 
     @property
+    @override
     def is_connected(self) -> bool:
         """Return true if the device is connected to the network."""
-        return self._mac in self.coordinator.data[API_CLIENTS]
+        return self._mac in self.coordinator.data[KEY_SYS_CLIENTS]
 
-    @property
-    def source_type(self) -> str:
-        """Return the source type."""
-        return SOURCE_TYPE_ROUTER
-
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Return the device information."""
-        if self.is_connected:
-            return {
-                "name": self.name,
-                "connections": {(CONNECTION_NETWORK_MAC, self._mac)},
-                "via_device": (
-                    CONNECTION_NETWORK_MAC,
-                    self.coordinator.data[API_CLIENTS][self._mac][API_ACCESS_POINT],
-                ),
-            }
-        return None
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Rename the device when the hostname of a connected client changes."""
+        if (
+            self.is_connected
+            and (
+                hostname := self.coordinator.data[KEY_SYS_CLIENTS][self._mac][
+                    API_CLIENT_HOSTNAME
+                ]
+            )
+            and (device := self.device_entry)
+            and device.name != hostname
+        ):
+            dr.async_get(self.hass).async_update_device(device.id, name=hostname)
+        super()._handle_coordinator_update()

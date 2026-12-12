@@ -3,17 +3,17 @@
 All containing methods are legacy helpers that should not be used by new
 components. Instead call the service directly.
 """
-from homeassistant.components.scene import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, ENTITY_MATCH_ALL, SERVICE_TURN_ON
-from homeassistant.loader import bind_hass
+
+from homeassistant.components.scene import DOMAIN, SceneService
+from homeassistant.const import ENTITY_MATCH_ALL, TargetKey
+from homeassistant.core import HomeAssistant
 
 
-@bind_hass
-def activate(hass, entity_id=ENTITY_MATCH_ALL):
+def activate(hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL) -> None:
     """Activate a scene."""
     data = {}
 
     if entity_id:
-        data[ATTR_ENTITY_ID] = entity_id
+        data[TargetKey.ENTITY_ID] = entity_id
 
-    hass.services.call(DOMAIN, SERVICE_TURN_ON, data)
+    hass.services.call(DOMAIN, SceneService.TURN_ON, data)

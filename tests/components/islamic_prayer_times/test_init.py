@@ -1,145 +1,177 @@
 """Tests for Islamic Prayer Times init."""
 
-from datetime import timedelta
 from unittest.mock import patch
 
-from prayer_times_calculator.exceptions import InvalidResponseError
+from freezegun import freeze_time
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant import config_entries
-from homeassistant.components import islamic_prayer_times
-from homeassistant.setup import async_setup_component
+from homeassistant.components.islamic_prayer_times.const import CONF_CALC_METHOD, DOMAIN
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from . import (
-    NEW_PRAYER_TIMES,
-    NEW_PRAYER_TIMES_TIMESTAMPS,
-    NOW,
-    PRAYER_TIMES,
-    PRAYER_TIMES_TIMESTAMPS,
-)
-
-from tests.common import MockConfigEntry, async_fire_time_changed
+from . import NOW, PRAYER_TIMES
 
 
-async def test_setup_with_config(hass, legacy_patchable_time):
-    """Test that we import the config and setup the client."""
-    config = {
-        islamic_prayer_times.DOMAIN: {islamic_prayer_times.CONF_CALC_METHOD: "isna"}
-    }
-    with patch(
-        "prayer_times_calculator.PrayerTimesCalculator.fetch_prayer_times",
-        return_value=PRAYER_TIMES,
-    ):
-        assert (
-            await async_setup_component(hass, islamic_prayer_times.DOMAIN, config)
-            is True
-        )
-        await hass.async_block_till_done()
+@pytest.fixture(autouse=True)
+async def set_utc(hass: HomeAssistant) -> None:
+    """Set timezone to UTC."""
+    await hass.config.async_set_time_zone("UTC")
 
 
-async def test_successful_config_entry(hass, legacy_patchable_time):
+async def test_successful_config_entry(hass: HomeAssistant) -> None:
     """Test that Islamic Prayer Times is configured successfully."""
 
     entry = MockConfigEntry(
-        domain=islamic_prayer_times.DOMAIN,
+        domain=DOMAIN,
         data={},
     )
     entry.add_to_hass(hass)
 
     with patch(
-        "prayer_times_calculator.PrayerTimesCalculator.fetch_prayer_times",
+        "prayer_times_calculator_offline.PrayerTimesCalculator.fetch_prayer_times",
         return_value=PRAYER_TIMES,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-        assert entry.state is config_entries.ConfigEntryState.LOADED
-        assert entry.options == {
-            islamic_prayer_times.CONF_CALC_METHOD: islamic_prayer_times.DEFAULT_CALC_METHOD
-        }
+        assert entry.state is ConfigEntryState.LOADED
 
 
-async def test_setup_failed(hass, legacy_patchable_time):
-    """Test Islamic Prayer Times failed due to an error."""
-
-    entry = MockConfigEntry(
-        domain=islamic_prayer_times.DOMAIN,
-        data={},
-    )
-    entry.add_to_hass(hass)
-
-    # test request error raising ConfigEntryNotReady
-    with patch(
-        "prayer_times_calculator.PrayerTimesCalculator.fetch_prayer_times",
-        side_effect=InvalidResponseError(),
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
-
-
-async def test_unload_entry(hass, legacy_patchable_time):
+async def test_unload_entry(hass: HomeAssistant) -> None:
     """Test removing Islamic Prayer Times."""
     entry = MockConfigEntry(
-        domain=islamic_prayer_times.DOMAIN,
+        domain=DOMAIN,
         data={},
     )
     entry.add_to_hass(hass)
 
     with patch(
-        "prayer_times_calculator.PrayerTimesCalculator.fetch_prayer_times",
+        "prayer_times_calculator_offline.PrayerTimesCalculator.fetch_prayer_times",
         return_value=PRAYER_TIMES,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
-        assert entry.state is config_entries.ConfigEntryState.NOT_LOADED
-        assert islamic_prayer_times.DOMAIN not in hass.data
+        assert entry.state is ConfigEntryState.NOT_LOADED
 
 
-async def test_islamic_prayer_times_timestamp_format(hass, legacy_patchable_time):
-    """Test Islamic prayer times timestamp format."""
-    entry = MockConfigEntry(domain=islamic_prayer_times.DOMAIN, data={})
+async def test_options_listener(
+    hass: HomeAssistant,
+    prayer_entry: MockConfigEntry,
+    schedules: dict[str, dict[str, str | int | None]],
+) -> None:
+    """Ensure updating options triggers a coordinator refresh."""
+    assert (
+        hass.states.get("sensor.islamic_prayer_times_isha_prayer").state
+        == "2019-12-31T18:52:00+00:00"
+    )
+    schedules["2019-12-31"]["Isha"] = "2019-12-31T19:00:00+00:00"
+
+    hass.config_entries.async_update_entry(
+        prayer_entry, options={CONF_CALC_METHOD: "makkah"}
+    )
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get("sensor.islamic_prayer_times_isha_prayer").state
+        == "2019-12-31T19:00:00+00:00"
+    )
+
+
+@pytest.mark.parametrize(
+    ("object_id", "old_unique_id"),
+    [
+        (
+            "fajer_prayer",
+            "Fajr",
+        ),
+        (
+            "dhuhr_prayer",
+            "Dhuhr",
+        ),
+    ],
+)
+async def test_migrate_unique_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    object_id: str,
+    old_unique_id: str,
+) -> None:
+    """Test unique id migration."""
+    entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
 
-    with patch(
-        "prayer_times_calculator.PrayerTimesCalculator.fetch_prayer_times",
-        return_value=PRAYER_TIMES,
-    ), patch("homeassistant.util.dt.now", return_value=NOW):
+    entity: er.RegistryEntry = entity_registry.async_get_or_create(
+        suggested_object_id=object_id,
+        domain=SENSOR_DOMAIN,
+        platform=DOMAIN,
+        unique_id=old_unique_id,
+        config_entry=entry,
+    )
+    assert entity.unique_id == old_unique_id
+
+    with (
+        patch(
+            "prayer_times_calculator_offline.PrayerTimesCalculator.fetch_prayer_times",
+            return_value=PRAYER_TIMES,
+        ),
+        freeze_time(NOW),
+    ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-        assert (
-            hass.data[islamic_prayer_times.DOMAIN].prayer_times_info
-            == PRAYER_TIMES_TIMESTAMPS
-        )
+    entity_migrated = entity_registry.async_get(entity.entity_id)
+    assert entity_migrated
+    assert entity_migrated.unique_id == f"{entry.entry_id}-{old_unique_id}"
 
 
-async def test_update(hass, legacy_patchable_time):
-    """Test sensors are updated with new prayer times."""
-    entry = MockConfigEntry(domain=islamic_prayer_times.DOMAIN, data={})
+async def test_migration_from_1_1_to_1_2(hass: HomeAssistant) -> None:
+    """Test migrating from version 1.1 to 1.2."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+    )
     entry.add_to_hass(hass)
 
-    with patch(
-        "prayer_times_calculator.PrayerTimesCalculator.fetch_prayer_times"
-    ) as FetchPrayerTimes, patch("homeassistant.util.dt.now", return_value=NOW):
-        FetchPrayerTimes.side_effect = [
-            PRAYER_TIMES,
-            PRAYER_TIMES,
-            NEW_PRAYER_TIMES,
-        ]
-
+    with (
+        patch(
+            "prayer_times_calculator_offline.PrayerTimesCalculator.fetch_prayer_times",
+            return_value=PRAYER_TIMES,
+        ),
+        freeze_time(NOW),
+    ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-        pt_data = hass.data[islamic_prayer_times.DOMAIN]
-        assert pt_data.prayer_times_info == PRAYER_TIMES_TIMESTAMPS
+    assert entry.data == {
+        CONF_LATITUDE: hass.config.latitude,
+        CONF_LONGITUDE: hass.config.longitude,
+    }
+    assert entry.minor_version == 2
 
-        future = pt_data.prayer_times_info["Midnight"] + timedelta(days=1, minutes=1)
 
-        async_fire_time_changed(hass, future)
-        await hass.async_block_till_done()
-        assert (
-            hass.data[islamic_prayer_times.DOMAIN].prayer_times_info
-            == NEW_PRAYER_TIMES_TIMESTAMPS
-        )
+@pytest.mark.usefixtures("prayer_entry")
+async def test_update_scheduling(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that integration schedules update immediately after Islamic midnight."""
+    freezer.move_to("2020-01-01T00:44:00Z")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get("sensor.islamic_prayer_times_fajr_prayer").state
+        == "2019-12-31T06:09:00+00:00"
+    )
+
+    freezer.move_to("2020-01-01T00:44:01Z")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get("sensor.islamic_prayer_times_fajr_prayer").state
+        == "2020-01-01T06:10:00+00:00"
+    )

@@ -1,17 +1,15 @@
 {
   "domain": "motioneye",
   "name": "motionEye",
-  "documentation": "https://www.home-assistant.io/integrations/motioneye",
+  "after_dependencies": ["media_source"],
+  "categories": ["security_safety.cameras"],
+  "codeowners": ["@dermotduffy", "@mkrawcz1"],
   "config_flow": true,
-  "dependencies": [
-    "http",
-    "webhook"
-  ],
-  "requirements": [
-    "motioneye-client==0.3.11"
-  ],
-  "codeowners": [
-    "@dermotduffy"
-  ],
-  "iot_class": "local_polling"
+  "connectivity": ["network"],
+  "dependencies": ["http", "webhook"],
+  "documentation": "https://www.home-assistant.io/integrations/motioneye",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "loggers": ["motioneye_client"],
+  "requirements": ["motioneye-client==0.4.2"]
 }

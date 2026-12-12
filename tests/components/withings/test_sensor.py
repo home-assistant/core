@@ -1,385 +1,850 @@
 """Tests for the Withings component."""
-from typing import Any
-from unittest.mock import patch
 
-import arrow
-from withings_api.common import (
-    GetSleepSummaryData,
-    GetSleepSummarySerie,
-    MeasureGetMeasGroup,
-    MeasureGetMeasGroupAttrib,
-    MeasureGetMeasGroupCategory,
-    MeasureGetMeasMeasure,
-    MeasureGetMeasResponse,
-    MeasureType,
-    NotifyAppli,
-    SleepGetSummaryResponse,
-    SleepModel,
+from dataclasses import replace
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+
+from aiohttp import ClientError
+from aiowithings import (
+    DeviceModel,
+    DeviceType,
+    Goals,
+    MeasurementGroup,
+    MeasurementType,
+    NotificationCategory,
+    WithingsError,
 )
-
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.components.withings.common import (
-    WITHINGS_MEASUREMENTS_MAP,
-    WithingsAttribute,
-    async_get_entity_id,
-    get_platform_attributes,
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_array_fixture,
+    snapshot_platform,
 )
-from homeassistant.components.withings.const import Measurement
-from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity_registry import EntityRegistry
-from homeassistant.util import dt as dt_util
+from pytest_homeassistant.typing import ClientSessionGenerator
+from syrupy.assertion import SnapshotAssertion
 
-from .common import ComponentFactory, new_profile_config
-
-PERSON0 = new_profile_config(
-    "person0",
-    0,
-    api_response_measure_get_meas=MeasureGetMeasResponse(
-        measuregrps=(
-            MeasureGetMeasGroup(
-                attrib=MeasureGetMeasGroupAttrib.DEVICE_ENTRY_FOR_USER,
-                category=MeasureGetMeasGroupCategory.REAL,
-                created=arrow.utcnow().shift(hours=-1),
-                date=arrow.utcnow().shift(hours=-1),
-                deviceid="DEV_ID",
-                grpid=1,
-                measures=(
-                    MeasureGetMeasMeasure(type=MeasureType.WEIGHT, unit=0, value=70),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_MASS_WEIGHT, unit=0, value=5
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_FREE_MASS, unit=0, value=60
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.MUSCLE_MASS, unit=0, value=50
-                    ),
-                    MeasureGetMeasMeasure(type=MeasureType.BONE_MASS, unit=0, value=10),
-                    MeasureGetMeasMeasure(type=MeasureType.HEIGHT, unit=0, value=2),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.TEMPERATURE, unit=0, value=40
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.BODY_TEMPERATURE, unit=0, value=40
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.SKIN_TEMPERATURE, unit=0, value=20
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_RATIO, unit=-3, value=70
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.DIASTOLIC_BLOOD_PRESSURE, unit=0, value=70
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.SYSTOLIC_BLOOD_PRESSURE, unit=0, value=100
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.HEART_RATE, unit=0, value=60
-                    ),
-                    MeasureGetMeasMeasure(type=MeasureType.SP02, unit=-2, value=95),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.HYDRATION, unit=-2, value=95
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.PULSE_WAVE_VELOCITY, unit=0, value=100
-                    ),
-                ),
-            ),
-            MeasureGetMeasGroup(
-                attrib=MeasureGetMeasGroupAttrib.DEVICE_ENTRY_FOR_USER,
-                category=MeasureGetMeasGroupCategory.REAL,
-                created=arrow.utcnow().shift(hours=-2),
-                date=arrow.utcnow().shift(hours=-2),
-                deviceid="DEV_ID",
-                grpid=1,
-                measures=(
-                    MeasureGetMeasMeasure(type=MeasureType.WEIGHT, unit=0, value=71),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_MASS_WEIGHT, unit=0, value=51
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_FREE_MASS, unit=0, value=61
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.MUSCLE_MASS, unit=0, value=51
-                    ),
-                    MeasureGetMeasMeasure(type=MeasureType.BONE_MASS, unit=0, value=11),
-                    MeasureGetMeasMeasure(type=MeasureType.HEIGHT, unit=0, value=21),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.TEMPERATURE, unit=0, value=41
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.BODY_TEMPERATURE, unit=0, value=41
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.SKIN_TEMPERATURE, unit=0, value=21
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_RATIO, unit=-3, value=71
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.DIASTOLIC_BLOOD_PRESSURE, unit=0, value=71
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.SYSTOLIC_BLOOD_PRESSURE, unit=0, value=101
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.HEART_RATE, unit=0, value=61
-                    ),
-                    MeasureGetMeasMeasure(type=MeasureType.SP02, unit=-2, value=96),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.HYDRATION, unit=-2, value=96
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.PULSE_WAVE_VELOCITY, unit=0, value=101
-                    ),
-                ),
-            ),
-            MeasureGetMeasGroup(
-                attrib=MeasureGetMeasGroupAttrib.DEVICE_ENTRY_FOR_USER_AMBIGUOUS,
-                category=MeasureGetMeasGroupCategory.REAL,
-                created=arrow.utcnow(),
-                date=arrow.utcnow(),
-                deviceid="DEV_ID",
-                grpid=1,
-                measures=(
-                    MeasureGetMeasMeasure(type=MeasureType.WEIGHT, unit=0, value=71),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_MASS_WEIGHT, unit=0, value=4
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_FREE_MASS, unit=0, value=40
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.MUSCLE_MASS, unit=0, value=51
-                    ),
-                    MeasureGetMeasMeasure(type=MeasureType.BONE_MASS, unit=0, value=11),
-                    MeasureGetMeasMeasure(type=MeasureType.HEIGHT, unit=0, value=201),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.TEMPERATURE, unit=0, value=41
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.BODY_TEMPERATURE, unit=0, value=34
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.SKIN_TEMPERATURE, unit=0, value=21
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.FAT_RATIO, unit=-3, value=71
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.DIASTOLIC_BLOOD_PRESSURE, unit=0, value=71
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.SYSTOLIC_BLOOD_PRESSURE, unit=0, value=101
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.HEART_RATE, unit=0, value=61
-                    ),
-                    MeasureGetMeasMeasure(type=MeasureType.SP02, unit=-2, value=98),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.HYDRATION, unit=-2, value=96
-                    ),
-                    MeasureGetMeasMeasure(
-                        type=MeasureType.PULSE_WAVE_VELOCITY, unit=0, value=102
-                    ),
-                ),
-            ),
-        ),
-        more=False,
-        timezone=dt_util.UTC,
-        updatetime=arrow.get("2019-08-01"),
-        offset=0,
-    ),
-    api_response_sleep_get_summary=SleepGetSummaryResponse(
-        more=False,
-        offset=0,
-        series=(
-            GetSleepSummarySerie(
-                timezone=dt_util.UTC,
-                model=SleepModel.SLEEP_MONITOR,
-                startdate=arrow.get("2019-02-01"),
-                enddate=arrow.get("2019-02-01"),
-                date=arrow.get("2019-02-01"),
-                modified=arrow.get(12345),
-                data=GetSleepSummaryData(
-                    breathing_disturbances_intensity=110,
-                    deepsleepduration=111,
-                    durationtosleep=112,
-                    durationtowakeup=113,
-                    hr_average=114,
-                    hr_max=115,
-                    hr_min=116,
-                    lightsleepduration=117,
-                    remsleepduration=118,
-                    rr_average=119,
-                    rr_max=120,
-                    rr_min=121,
-                    sleep_score=122,
-                    snoring=123,
-                    snoringepisodecount=124,
-                    wakeupcount=125,
-                    wakeupduration=126,
-                ),
-            ),
-            GetSleepSummarySerie(
-                timezone=dt_util.UTC,
-                model=SleepModel.SLEEP_MONITOR,
-                startdate=arrow.get("2019-02-01"),
-                enddate=arrow.get("2019-02-01"),
-                date=arrow.get("2019-02-01"),
-                modified=arrow.get(12345),
-                data=GetSleepSummaryData(
-                    breathing_disturbances_intensity=210,
-                    deepsleepduration=211,
-                    durationtosleep=212,
-                    durationtowakeup=213,
-                    hr_average=214,
-                    hr_max=215,
-                    hr_min=216,
-                    lightsleepduration=217,
-                    remsleepduration=218,
-                    rr_average=219,
-                    rr_max=220,
-                    rr_min=221,
-                    sleep_score=222,
-                    snoring=223,
-                    snoringepisodecount=224,
-                    wakeupcount=225,
-                    wakeupduration=226,
-                ),
-            ),
-        ),
-    ),
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
 )
-
-EXPECTED_DATA = (
-    (PERSON0, Measurement.WEIGHT_KG, 70.0),
-    (PERSON0, Measurement.FAT_MASS_KG, 5.0),
-    (PERSON0, Measurement.FAT_FREE_MASS_KG, 60.0),
-    (PERSON0, Measurement.MUSCLE_MASS_KG, 50.0),
-    (PERSON0, Measurement.BONE_MASS_KG, 10.0),
-    (PERSON0, Measurement.HEIGHT_M, 2.0),
-    (PERSON0, Measurement.FAT_RATIO_PCT, 0.07),
-    (PERSON0, Measurement.DIASTOLIC_MMHG, 70.0),
-    (PERSON0, Measurement.SYSTOLIC_MMGH, 100.0),
-    (PERSON0, Measurement.HEART_PULSE_BPM, 60.0),
-    (PERSON0, Measurement.SPO2_PCT, 0.95),
-    (PERSON0, Measurement.HYDRATION, 0.95),
-    (PERSON0, Measurement.PWV, 100.0),
-    (PERSON0, Measurement.SLEEP_BREATHING_DISTURBANCES_INTENSITY, 160.0),
-    (PERSON0, Measurement.SLEEP_DEEP_DURATION_SECONDS, 322),
-    (PERSON0, Measurement.SLEEP_HEART_RATE_AVERAGE, 164.0),
-    (PERSON0, Measurement.SLEEP_HEART_RATE_MAX, 165.0),
-    (PERSON0, Measurement.SLEEP_HEART_RATE_MIN, 166.0),
-    (PERSON0, Measurement.SLEEP_LIGHT_DURATION_SECONDS, 334),
-    (PERSON0, Measurement.SLEEP_REM_DURATION_SECONDS, 336),
-    (PERSON0, Measurement.SLEEP_RESPIRATORY_RATE_AVERAGE, 169.0),
-    (PERSON0, Measurement.SLEEP_RESPIRATORY_RATE_MAX, 170.0),
-    (PERSON0, Measurement.SLEEP_RESPIRATORY_RATE_MIN, 171.0),
-    (PERSON0, Measurement.SLEEP_SCORE, 222),
-    (PERSON0, Measurement.SLEEP_SNORING, 173.0),
-    (PERSON0, Measurement.SLEEP_SNORING_EPISODE_COUNT, 348),
-    (PERSON0, Measurement.SLEEP_TOSLEEP_DURATION_SECONDS, 162.0),
-    (PERSON0, Measurement.SLEEP_TOWAKEUP_DURATION_SECONDS, 163.0),
-    (PERSON0, Measurement.SLEEP_WAKEUP_COUNT, 350),
-    (PERSON0, Measurement.SLEEP_WAKEUP_DURATION_SECONDS, 176.0),
+from homeassistant.components.withings import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+    Platform,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from . import (
+    call_webhook,
+    load_activity_fixture,
+    load_device_fixture,
+    load_goals_fixture,
+    load_measurements_fixture,
+    load_sleep_fixture,
+    load_workout_fixture,
+    prepare_webhook_setup,
+    setup_integration,
+)
+from .conftest import USER_ID, WEBHOOK_ID
+
+BMR_ENTITY_ID = "sensor.henk_basal_metabolic_rate"
 
 
-def async_assert_state_equals(
-    entity_id: str, state_obj: State, expected: Any, attribute: WithingsAttribute
+@pytest.mark.freeze_time("2023-10-21 12:00:00")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_all_entities(
+    hass: HomeAssistant,
+    snapshot: SnapshotAssertion,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Assert at given state matches what is expected."""
-    assert state_obj, f"Expected entity {entity_id} to exist but it did not"
+    """Test all entities."""
+    with patch("homeassistant.components.withings.PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, polling_config_entry)
 
-    assert state_obj.state == str(expected), (
-        f"Expected {expected} but was {state_obj.state} "
-        f"for measure {attribute.measurement}, {entity_id}"
+    await snapshot_platform(
+        hass, entity_registry, snapshot, polling_config_entry.entry_id
     )
 
 
-async def test_sensor_default_enabled_entities(
-    hass: HomeAssistant, component_factory: ComponentFactory, current_request_with_host
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("value", "unit", "expected_state"),
+    [
+        pytest.param(2252, 0, "2252", id="whole-number"),
+        pytest.param(22525, -1, "2252.5", id="negative-exponent"),
+        pytest.param(225, 1, "2250", id="positive-exponent"),
+    ],
+)
+async def test_basal_metabolic_rate(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    value: int,
+    unit: int,
+    expected_state: str,
 ) -> None:
-    """Test entities enabled by default."""
-    entity_registry: EntityRegistry = er.async_get(hass)
+    """Test BMR uses the library-scaled value in kcal per day."""
+    measurements = await async_load_json_array_fixture(
+        hass, "withings/measurements_bmr.json"
+    )
+    measurements[0]["measures"][0].update(value=value, unit=unit)
+    withings.get_measurement_in_period.return_value = [
+        MeasurementGroup.from_dict(group) for group in measurements
+    ]
 
-    await component_factory.configure_component(profile_configs=(PERSON0,))
+    await setup_integration(hass, polling_config_entry, False)
 
-    # Assert entities should not exist yet.
-    for attribute in get_platform_attributes(SENSOR_DOMAIN):
-        assert not await async_get_entity_id(hass, attribute, PERSON0.user_id)
-
-    # person 0
-    await component_factory.setup_profile(PERSON0.user_id)
-
-    # Assert entities should exist.
-    for attribute in get_platform_attributes(SENSOR_DOMAIN):
-        entity_id = await async_get_entity_id(hass, attribute, PERSON0.user_id)
-        assert entity_id
-        assert entity_registry.async_is_registered(entity_id)
-
-    resp = await component_factory.call_webhook(PERSON0.user_id, NotifyAppli.SLEEP)
-    assert resp.message_code == 0
-
-    resp = await component_factory.call_webhook(PERSON0.user_id, NotifyAppli.WEIGHT)
-    assert resp.message_code == 0
-
-    for person, measurement, expected in EXPECTED_DATA:
-        attribute = WITHINGS_MEASUREMENTS_MAP[measurement]
-        entity_id = await async_get_entity_id(hass, attribute, person.user_id)
-        state_obj = hass.states.get(entity_id)
-
-        if attribute.enabled_by_default:
-            async_assert_state_equals(entity_id, state_obj, expected, attribute)
-        else:
-            assert state_obj is None
-
-    # Unload
-    await component_factory.unload(PERSON0)
+    state = hass.states.get(BMR_ENTITY_ID)
+    assert state is not None
+    assert state.state == expected_state
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "kcal/day"
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
-async def test_all_entities(
-    hass: HomeAssistant, component_factory: ComponentFactory, current_request_with_host
+async def test_basal_metabolic_rate_disabled_by_default(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the additional metabolic measurement is disabled by default."""
+    withings.get_measurement_in_period.return_value = load_measurements_fixture(
+        "withings/measurements_bmr.json"
+    )
+
+    await setup_integration(hass, polling_config_entry, False)
+
+    entry = entity_registry.async_get(BMR_ENTITY_ID)
+    assert entry is not None
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get(BMR_ENTITY_ID) is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_basal_metabolic_rate_added_and_updated_on_refresh(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test BMR appears only when returned and then follows new readings."""
+    withings.get_measurement_in_period.return_value = load_measurements_fixture(
+        "withings/measurements_1.json"
+    )
+    await setup_integration(hass, polling_config_entry, False)
+    assert entity_registry.async_get(BMR_ENTITY_ID) is None
+    weight = hass.states.get("sensor.henk_weight")
+    assert weight is not None
+
+    withings.get_measurement_since.return_value = load_measurements_fixture(
+        "withings/measurements_bmr.json"
+    )
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(BMR_ENTITY_ID)
+    assert state is not None
+    assert state.state == "2252"
+    assert hass.states.get("sensor.henk_weight").state == weight.state
+
+    measurements = await async_load_json_array_fixture(
+        hass, "withings/measurements_bmr.json"
+    )
+    measurements[0]["date"] += 600
+    measurements[0]["measures"][0].update(value=21005, unit=-1)
+    withings.get_measurement_since.return_value = [
+        MeasurementGroup.from_dict(group) for group in measurements
+    ]
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(BMR_ENTITY_ID).state == "2100.5"
+
+
+async def test_update_failed(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test all entities."""
-    entity_registry: EntityRegistry = er.async_get(hass)
+    await setup_integration(hass, polling_config_entry, False)
 
-    with patch(
-        "homeassistant.components.withings.sensor.BaseWithingsSensor.entity_registry_enabled_default"
-    ) as enabled_by_default_mock:
-        enabled_by_default_mock.return_value = True
+    withings.get_measurement_since.side_effect = Exception
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
-        await component_factory.configure_component(profile_configs=(PERSON0,))
+    state = hass.states.get("sensor.henk_weight")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
 
-        # Assert entities should not exist yet.
-        for attribute in get_platform_attributes(SENSOR_DOMAIN):
-            assert not await async_get_entity_id(hass, attribute, PERSON0.user_id)
 
-        # person 0
-        await component_factory.setup_profile(PERSON0.user_id)
+async def test_update_updates_incrementally(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test fetching new data updates since the last valid update."""
+    await setup_integration(hass, polling_config_entry, False)
 
-        # Assert entities should exist.
-        for attribute in get_platform_attributes(SENSOR_DOMAIN):
-            entity_id = await async_get_entity_id(hass, attribute, PERSON0.user_id)
-            assert entity_id
-            assert entity_registry.async_is_registered(entity_id)
+    async def _skip_10_minutes() -> None:
+        freezer.tick(timedelta(minutes=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
 
-        resp = await component_factory.call_webhook(PERSON0.user_id, NotifyAppli.SLEEP)
-        assert resp.message_code == 0
+    assert withings.get_measurement_since.call_args_list == []
+    await _skip_10_minutes()
+    assert (
+        str(withings.get_measurement_since.call_args_list[0].args[0])
+        == "2019-08-01 12:00:00+00:00"
+    )
 
-        resp = await component_factory.call_webhook(PERSON0.user_id, NotifyAppli.WEIGHT)
-        assert resp.message_code == 0
+    withings.get_measurement_since.return_value = load_measurements_fixture(
+        "withings/measurements_1.json"
+    )
 
-        for person, measurement, expected in EXPECTED_DATA:
-            attribute = WITHINGS_MEASUREMENTS_MAP[measurement]
-            entity_id = await async_get_entity_id(hass, attribute, person.user_id)
-            state_obj = hass.states.get(entity_id)
+    await _skip_10_minutes()
+    assert (
+        str(withings.get_measurement_since.call_args_list[1].args[0])
+        == "2019-08-01 12:00:00+00:00"
+    )
 
-            async_assert_state_equals(entity_id, state_obj, expected, attribute)
+    await _skip_10_minutes()
+    assert (
+        str(withings.get_measurement_since.call_args_list[2].args[0])
+        == "2021-04-16 20:30:55+00:00"
+    )
 
-    # Unload
-    await component_factory.unload(PERSON0)
+    state = hass.states.get("sensor.henk_weight")
+    assert state is not None
+    assert state.state == "71"
+    assert len(withings.get_measurement_in_period.call_args_list) == 1
+
+
+async def test_workout_sensor_keeps_latest_workout_after_webhook_updates(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    webhook_config_entry: MockConfigEntry,
+    hass_client_no_auth: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test webhook updates accept newer/equal workouts and ignore older ones."""
+    initial = replace(load_workout_fixture()[0], distance=100)
+    newer = replace(
+        initial,
+        end_date=initial.end_date + timedelta(hours=1),
+        distance=200,
+    )
+    older = replace(
+        initial,
+        end_date=initial.end_date - timedelta(minutes=1),
+        distance=50,
+    )
+    equal = replace(newer, distance=250)
+    withings.get_workouts_in_period.return_value = [initial]
+    withings.get_workouts_since.side_effect = [[older, newer], [older], [equal]]
+
+    await setup_integration(hass, webhook_config_entry)
+    await prepare_webhook_setup(hass, freezer)
+    client = await hass_client_no_auth()
+    sensor = "sensor.henk_distance_travelled_last_workout"
+    calendar = "calendar.henk_workouts"
+
+    async def _webhook_update(expected_distance: str) -> None:
+        response = await call_webhook(
+            hass,
+            WEBHOOK_ID,
+            {"userid": USER_ID, "appli": NotificationCategory.ACTIVITY},
+            client,
+        )
+        assert response.message_code == 0
+        state = hass.states.get(sensor)
+        assert state is not None
+        assert state.state == expected_distance
+        assert hass.states.get(calendar) is not None
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    state = hass.states.get(sensor)
+    assert state is not None
+    assert state.state == "100"
+    assert hass.states.get(calendar) is not None
+
+    await _webhook_update("200")
+    await _webhook_update("200")
+    await _webhook_update("250")
+
+    assert [call.args[0] for call in withings.get_workouts_since.call_args_list] == [
+        initial.end_date,
+        newer.end_date,
+        newer.end_date,
+    ]
+
+
+async def test_update_new_measurement_creates_new_sensor(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test fetching a new measurement will add a new sensor."""
+    withings.get_measurement_in_period.return_value = load_measurements_fixture(
+        "withings/measurements_1.json"
+    )
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_fat_mass") is None
+
+    withings.get_measurement_in_period.return_value = load_measurements_fixture()
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_fat_mass")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "entity_id", ["sensor.henk_weight", "sensor.henk_fat_mass_in_torso"]
+)
+async def test_measurement_sensors_created_when_existed(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    entity_id: str,
+) -> None:
+    """Test measurement sensors are added if they existed before."""
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get(entity_id).state != STATE_UNKNOWN
+
+    withings.get_measurement_in_period.return_value = []
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_UNKNOWN
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)
+
+    withings.get_measurement_in_period.return_value = load_measurements_fixture()
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state != STATE_UNKNOWN
+    assert "Platform withings does not generate unique IDs" not in caplog.text
+
+
+async def test_measurement_sensors_load_older_reading(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensors that existed before get their latest older reading."""
+    freezer.move_to("2023-10-21 12:00:00")
+    await setup_integration(hass, polling_config_entry, False)
+
+    weight = hass.states.get("sensor.henk_weight").state
+    assert weight != STATE_UNKNOWN
+
+    withings.get_measurement_in_period.reset_mock()
+    withings.get_measurement_in_period.side_effect = [
+        [],
+        load_measurements_fixture(),
+    ]
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_weight").state == weight
+    assert withings.get_measurement_in_period.call_count == 2
+    start, end, measurement_types = withings.get_measurement_in_period.call_args.args
+    assert str(start) == "2022-10-07 12:00:00+00:00"
+    assert str(end) == "2023-10-07 12:00:00+00:00"
+    assert MeasurementType.WEIGHT in measurement_types
+    # Disabled sensors are not asked for
+    assert MeasurementType.FAT_MASS_FOR_SEGMENTS not in measurement_types
+
+
+@pytest.mark.parametrize("error", [WithingsError, ClientError])
+async def test_measurement_sensors_older_reading_fails(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    error: type[Exception],
+) -> None:
+    """Test sensors stay unknown when the older readings cannot be loaded."""
+    await setup_integration(hass, polling_config_entry, False)
+
+    withings.get_measurement_in_period.side_effect = [[], error]
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert polling_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.henk_weight").state == STATE_UNKNOWN
+
+
+async def test_update_new_goals_creates_new_sensor(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test fetching new goals will add a new sensor."""
+
+    withings.get_goals.return_value = load_goals_fixture("withings/goals_1.json")
+
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_step_goal") is None
+    assert hass.states.get("sensor.henk_weight_goal")
+
+    withings.get_goals.return_value = load_goals_fixture()
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_step_goal")
+
+
+async def test_activity_sensors_unknown_next_day(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test activity sensors will return unknown the next day."""
+    freezer.move_to("2023-10-21 12:00:00")
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_steps_today")
+
+    withings.get_activities_since.return_value = []
+
+    freezer.tick(timedelta(days=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_steps_today").state == STATE_UNKNOWN
+
+
+async def test_activity_sensors_same_result_same_day(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test activity sensors will return the same result if old data is updated."""
+    freezer.move_to("2023-10-21 12:00:00")
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_steps_today").state == "1155"
+
+    withings.get_activities_since.return_value = []
+
+    freezer.tick(timedelta(hours=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_steps_today").state == "1155"
+
+
+async def test_activity_sensors_created_when_existed(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test activity sensors will be added if they existed before."""
+    freezer.move_to("2023-10-21 12:00:00")
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_steps_today")
+    assert hass.states.get("sensor.henk_steps_today").state != STATE_UNKNOWN
+
+    withings.get_activities_in_period.return_value = []
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_steps_today").state == STATE_UNKNOWN
+
+
+async def test_activity_sensors_created_when_receive_activity_data(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test activity sensors will be added if we receive activity data."""
+    freezer.move_to("2023-10-21 12:00:00")
+    withings.get_activities_in_period.return_value = []
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_steps_today") is None
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_steps_today") is None
+
+    withings.get_activities_in_period.return_value = load_activity_fixture()
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_steps_today")
+
+
+async def test_activity_sensors_respect_timezone(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test activity sensors use HA timezone instead of system timezone."""
+    await hass.config.async_set_time_zone("Asia/Tokyo")
+    freezer.move_to("2023-10-20T20:00:00+00:00")
+    await setup_integration(hass, polling_config_entry, False)
+
+    state = hass.states.get("sensor.henk_steps_today")
+    assert state is not None
+    assert state.state == "1155"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sleep_sensors_created_when_existed(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test sleep sensors will be added if they existed before."""
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_deep_sleep")
+    assert hass.states.get("sensor.henk_deep_sleep").state != STATE_UNKNOWN
+
+    withings.get_sleep_summary_since.return_value = []
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_deep_sleep").state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sleep_sensors_created_when_receive_sleep_data(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sleep sensors will be added if we receive sleep data."""
+    withings.get_sleep_summary_since.return_value = []
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_deep_sleep") is None
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_deep_sleep") is None
+
+    withings.get_sleep_summary_since.return_value = load_sleep_fixture()
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_deep_sleep")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_apnea_hypopnea_index_no_reading(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test a negative apnea-hypopnea index (no reading) is reported as unknown."""
+    withings.get_sleep_summary_since.return_value = [
+        replace(sleep_summary, apnea_hypopnea_index=-1)
+        for sleep_summary in load_sleep_fixture()
+    ]
+    await setup_integration(hass, polling_config_entry, False)
+
+    state = hass.states.get("sensor.henk_apnea_hypopnea_index")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
+
+async def test_workout_sensors_created_when_existed(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test workout sensors will be added if they existed before."""
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_last_workout_type")
+    assert hass.states.get("sensor.henk_last_workout_type").state != STATE_UNKNOWN
+
+    withings.get_workouts_in_period.return_value = []
+
+    await hass.config_entries.async_reload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_last_workout_type").state == STATE_UNKNOWN
+
+
+async def test_workout_sensors_created_when_receive_workout_data(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test workout sensors will be added if we receive workout data."""
+    withings.get_workouts_in_period.return_value = []
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.henk_last_workout_type") is None
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_last_workout_type") is None
+
+    withings.get_workouts_in_period.return_value = load_workout_fixture()
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.henk_last_workout_type")
+
+
+async def test_warning_if_no_entities_created(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test we log a warning if no entities are created at startup."""
+    withings.get_workouts_in_period.return_value = []
+    withings.get_goals.return_value = Goals(None, None, None)
+    withings.get_measurement_in_period.return_value = []
+    withings.get_sleep_summary_since.return_value = []
+    withings.get_activities_since.return_value = []
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert "No data found for Withings entry" in caplog.text
+
+
+async def test_device_sensors_created_when_device_data_received(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test device sensors will be added if we receive device data."""
+    withings.get_devices.return_value = []
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.body_battery") is None
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.body_battery") is None
+
+    withings.get_devices.return_value = load_device_fixture()
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.body_battery")
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, "f998be4b9ccc9e136fd8cd8e8e344c31ec3b271d"),
+        polling_config_entry.entry_id,
+    )
+
+    withings.get_devices.return_value = []
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.body_battery") is None
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, "f998be4b9ccc9e136fd8cd8e8e344c31ec3b271d"),
+        polling_config_entry.entry_id,
+    )
+
+
+async def test_no_battery_sensor_for_aura_sensor_v2(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the wired Aura Sensor V2 gets a device, but no battery sensor."""
+    device = replace(
+        load_device_fixture()[0],
+        device_type=DeviceType.SLEEP_MONITOR,
+        model=DeviceModel.AURA_SENSOR_V2,
+        raw_model="Aura Sensor V2",
+    )
+    withings.get_devices.return_value = [device]
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{device.device_id}_battery"
+        )
+        is None
+    )
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device.device_id), polling_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.name == "Aura Sensor V2"
+    assert device_entry.via_device_id == (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, str(polling_config_entry.unique_id)),
+            polling_config_entry.entry_id,
+        ).id
+    )
+
+    withings.get_devices.return_value = []
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, device.device_id), polling_config_entry.entry_id
+    )
+
+
+async def test_device_two_config_entries(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test device sensors will be added for one config entry only at a time."""
+    await setup_integration(hass, polling_config_entry, False)
+
+    assert hass.states.get("sensor.body_battery") is not None
+
+    second_polling_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(second_polling_config_entry.entry_id)
+
+    assert hass.states.get("sensor.not_henk_temperature") is not None
+
+    assert "Platform withings does not generate unique IDs" not in caplog.text
+
+    await hass.config_entries.async_unload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.body_battery").state == STATE_UNAVAILABLE
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.body_battery").state != STATE_UNAVAILABLE
+
+    await hass.config_entries.async_setup(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert "Platform withings does not generate unique IDs" not in caplog.text
+
+
+async def test_old_device_removal_only_removes_own_device(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    second_polling_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Removing an old device only removes the processing entry's own device.
+
+    Two config entries can each own a device registry entry for the same shared sub-device.
+    When the sub-device disappears from one entry, it must remove its own device, not
+    another entry's device sharing the identifier.
+    """
+    identifiers = {(DOMAIN, "f998be4b9ccc9e136fd8cd8e8e344c31ec3b271d")}
+
+    def _device_for_entry(entry: MockConfigEntry) -> dr.DeviceEntry | None:
+        return next(
+            (
+                device
+                for device in device_registry.async_get_devices(identifiers=identifiers)
+                if device.config_entry_id == entry.entry_id
+            ),
+            None,
+        )
+
+    # The first entry creates the sub-device and owns its device registry entry.
+    await setup_integration(hass, polling_config_entry, False)
+    assert _device_for_entry(polling_config_entry) is not None
+
+    # Unload it, then set up a second entry: with the first entry unloaded it no longer
+    # provides the sub-device, so the second entry creates and owns its own device.
+    await hass.config_entries.async_unload(polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    second_polling_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(second_polling_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _device_for_entry(polling_config_entry) is not None
+    assert _device_for_entry(second_polling_config_entry) is not None
+
+    # The sub-device disappears from the (still loaded) second entry's data.
+    withings.get_devices.return_value = []
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # Only the second entry's own device was removed; the first entry's remains.
+    assert _device_for_entry(second_polling_config_entry) is None
+    assert _device_for_entry(polling_config_entry) is not None

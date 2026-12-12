@@ -1,261 +1,401 @@
-"""Support for the Tuya climate devices."""
-from datetime import timedelta
+"""Support for Tuya Climate."""
+
+from dataclasses import dataclass
+from typing import Any, cast, override
+
+from tuya_device_handlers.definition.climate import (
+    ClimateDefinition,
+    get_default_definition,
+)
+from tuya_device_handlers.helpers.homeassistant import (
+    TuyaClimateHVACMode,
+    TuyaClimateSwingMode,
+    TuyaUnitOfTemperature,
+)
+from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.climate import (
-    DOMAIN as SENSOR_DOMAIN,
-    ENTITY_ID_FORMAT,
+    SWING_BOTH,
+    SWING_HORIZONTAL,
+    SWING_OFF,
+    SWING_ON,
+    SWING_VERTICAL,
     ClimateEntity,
+    ClimateEntityDescription,
+    ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACMode,
 )
-from homeassistant.components.climate.const import (
-    FAN_HIGH,
-    FAN_LOW,
-    FAN_MEDIUM,
-    HVAC_MODE_AUTO,
-    HVAC_MODE_COOL,
-    HVAC_MODE_FAN_ONLY,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_OFF,
-    SUPPORT_FAN_MODE,
-    SUPPORT_TARGET_TEMPERATURE,
-)
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    CONF_PLATFORM,
-    CONF_UNIT_OF_MEASUREMENT,
-    TEMP_CELSIUS,
-    TEMP_FAHRENHEIT,
-)
-from homeassistant.core import callback
+from homeassistant.const import UnitOfTemperature
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.unit_conversion import TemperatureConverter
 
-from . import TuyaDevice
-from .const import (
-    CONF_CURR_TEMP_DIVIDER,
-    CONF_MAX_TEMP,
-    CONF_MIN_TEMP,
-    CONF_SET_TEMP_DIVIDED,
-    CONF_TEMP_DIVIDER,
-    CONF_TEMP_STEP_OVERRIDE,
-    DOMAIN,
-    SIGNAL_CONFIG_ENTITY,
-    TUYA_DATA,
-    TUYA_DISCOVERY_NEW,
-)
+from .const import TUYA_DISCOVERY_NEW, DeviceCategory
+from .coordinator import TuyaConfigEntry
+from .entity import TuyaEntity, TuyaEntityDescription
+from .util import get_temperature_unit
 
-DEVICE_TYPE = "climate"
+_TUYA_TO_HA_HVACMODE_MAPPINGS = {
+    TuyaClimateHVACMode.OFF: HVACMode.OFF,
+    TuyaClimateHVACMode.HEAT: HVACMode.HEAT,
+    TuyaClimateHVACMode.COOL: HVACMode.COOL,
+    TuyaClimateHVACMode.FAN_ONLY: HVACMode.FAN_ONLY,
+    TuyaClimateHVACMode.DRY: HVACMode.DRY,
+    TuyaClimateHVACMode.HEAT_COOL: HVACMode.HEAT_COOL,
+    TuyaClimateHVACMode.AUTO: HVACMode.AUTO,
+}
+_HA_TO_TUYA_HVACMODE_MAPPINGS = {v: k for k, v in _TUYA_TO_HA_HVACMODE_MAPPINGS.items()}
 
-SCAN_INTERVAL = timedelta(seconds=15)
+_TUYA_TO_HA_SWING_MAPPINGS = {
+    TuyaClimateSwingMode.BOTH: SWING_BOTH,
+    TuyaClimateSwingMode.HORIZONTAL: SWING_HORIZONTAL,
+    TuyaClimateSwingMode.OFF: SWING_OFF,
+    TuyaClimateSwingMode.ON: SWING_ON,
+    TuyaClimateSwingMode.VERTICAL: SWING_VERTICAL,
+}
+_HA_TO_TUYA_SWING_MAPPINGS = {v: k for k, v in _TUYA_TO_HA_SWING_MAPPINGS.items()}
 
-HA_STATE_TO_TUYA = {
-    HVAC_MODE_AUTO: "auto",
-    HVAC_MODE_COOL: "cold",
-    HVAC_MODE_FAN_ONLY: "wind",
-    HVAC_MODE_HEAT: "hot",
+_HA_TO_TUYA_TEMPERATURE = {
+    UnitOfTemperature.CELSIUS: TuyaUnitOfTemperature.CELSIUS,
+    UnitOfTemperature.FAHRENHEIT: TuyaUnitOfTemperature.FAHRENHEIT,
 }
 
-TUYA_STATE_TO_HA = {value: key for key, value in HA_STATE_TO_TUYA.items()}
 
-FAN_MODES = {FAN_LOW, FAN_MEDIUM, FAN_HIGH}
+@dataclass(frozen=True, kw_only=True)
+class TuyaClimateEntityDescription(TuyaEntityDescription, ClimateEntityDescription):
+    """Describe an Tuya climate entity."""
 
-
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    """Set up tuya sensors dynamically through tuya discovery."""
-
-    platform = config_entry.data[CONF_PLATFORM]
-
-    async def async_discover_sensor(dev_ids):
-        """Discover and add a discovered tuya sensor."""
-        if not dev_ids:
-            return
-        entities = await hass.async_add_executor_job(
-            _setup_entities,
-            hass,
-            dev_ids,
-            platform,
-        )
-        async_add_entities(entities)
-
-    async_dispatcher_connect(
-        hass, TUYA_DISCOVERY_NEW.format(SENSOR_DOMAIN), async_discover_sensor
-    )
-
-    devices_ids = hass.data[DOMAIN]["pending"].pop(SENSOR_DOMAIN)
-    await async_discover_sensor(devices_ids)
+    switch_only_hvac_mode: HVACMode
 
 
-def _setup_entities(hass, dev_ids, platform):
-    """Set up Tuya Climate device."""
-    tuya = hass.data[DOMAIN][TUYA_DATA]
-    entities = []
-    for dev_id in dev_ids:
-        device = tuya.get_device_by_id(dev_id)
-        if device is None:
-            continue
-        entities.append(TuyaClimateEntity(device, platform))
-    return entities
+CLIMATE_DESCRIPTIONS: dict[DeviceCategory, TuyaClimateEntityDescription] = {
+    DeviceCategory.DBL: TuyaClimateEntityDescription(
+        key="",
+        switch_only_hvac_mode=HVACMode.HEAT,
+    ),
+    DeviceCategory.KT: TuyaClimateEntityDescription(
+        key="",
+        switch_only_hvac_mode=HVACMode.COOL,
+    ),
+    DeviceCategory.MJJ: TuyaClimateEntityDescription(
+        key="",
+        switch_only_hvac_mode=HVACMode.HEAT,
+    ),
+    DeviceCategory.QN: TuyaClimateEntityDescription(
+        key="",
+        switch_only_hvac_mode=HVACMode.HEAT,
+    ),
+    DeviceCategory.RS: TuyaClimateEntityDescription(
+        key="",
+        switch_only_hvac_mode=HVACMode.HEAT,
+    ),
+    DeviceCategory.WK: TuyaClimateEntityDescription(
+        key="",
+        switch_only_hvac_mode=HVACMode.HEAT_COOL,
+    ),
+    DeviceCategory.WKF: TuyaClimateEntityDescription(
+        key="",
+        switch_only_hvac_mode=HVACMode.HEAT,
+    ),
+}
 
 
-class TuyaClimateEntity(TuyaDevice, ClimateEntity):
-    """Tuya climate devices,include air conditioner,heater."""
-
-    def __init__(self, tuya, platform):
-        """Init climate device."""
-        super().__init__(tuya, platform)
-        self.entity_id = ENTITY_ID_FORMAT.format(tuya.object_id())
-        self.operations = [HVAC_MODE_OFF]
-        self._has_operation = False
-        self._def_hvac_mode = HVAC_MODE_AUTO
-        self._set_temp_divided = True
-        self._temp_step_override = None
-        self._min_temp = None
-        self._max_temp = None
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: TuyaConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Tuya climate dynamically through Tuya discovery."""
+    manager = entry.runtime_data.manager
 
     @callback
-    def _process_config(self):
-        """Set device config parameter."""
-        config = self._get_device_config()
-        if not config:
-            return
-        unit = config.get(CONF_UNIT_OF_MEASUREMENT)
-        if unit:
-            self._tuya.set_unit("FAHRENHEIT" if unit == TEMP_FAHRENHEIT else "CELSIUS")
-        self._tuya.temp_divider = config.get(CONF_TEMP_DIVIDER, 0)
-        self._tuya.curr_temp_divider = config.get(CONF_CURR_TEMP_DIVIDER, 0)
-        self._set_temp_divided = config.get(CONF_SET_TEMP_DIVIDED, True)
-        self._temp_step_override = config.get(CONF_TEMP_STEP_OVERRIDE)
-        min_temp = config.get(CONF_MIN_TEMP, 0)
-        max_temp = config.get(CONF_MAX_TEMP, 0)
-        if min_temp >= max_temp:
-            self._min_temp = self._max_temp = None
-        else:
-            self._min_temp = min_temp
-            self._max_temp = max_temp
+    def async_discover_device(device_ids: list[str]) -> None:
+        """Discover and add a discovered Tuya climate."""
+        entities: list[TuyaClimateEntity] = []
+        for device_id in device_ids:
+            device = manager.device_map[device_id]
+            if description := CLIMATE_DESCRIPTIONS.get(device.category):
+                definition = get_default_definition(
+                    device,
+                    _HA_TO_TUYA_TEMPERATURE.get(
+                        hass.config.units.temperature_unit,
+                        TuyaUnitOfTemperature.CELSIUS,
+                    ),
+                )
+                entities.append(
+                    TuyaClimateEntity(device, manager, description, definition)
+                )
+        async_add_entities(entities)
 
-    async def async_added_to_hass(self):
-        """Create operation list when add to hass."""
-        await super().async_added_to_hass()
-        self._process_config()
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, SIGNAL_CONFIG_ENTITY, self._process_config
+    async_discover_device([*manager.device_map])
+
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
+    )
+
+
+class TuyaClimateEntity(TuyaEntity, ClimateEntity):
+    """Tuya Climate Device."""
+
+    entity_description: TuyaClimateEntityDescription
+    _attr_name = None
+    _attr_target_temperature_step = 1.0
+
+    _current_temp_unit: UnitOfTemperature | None = None
+    _set_temp_unit: UnitOfTemperature | None = None
+
+    def __init__(
+        self,
+        device: CustomerDevice,
+        device_manager: Manager,
+        description: TuyaClimateEntityDescription,
+        definition: ClimateDefinition,
+    ) -> None:
+        """Determine which values to use."""
+        super().__init__(device, device_manager, description)
+        self._current_humidity_wrapper = definition.current_humidity_wrapper
+        self._current_temperature = definition.current_temperature_wrapper
+        self._fan_mode_wrapper = definition.fan_mode_wrapper
+        self._hvac_mode_wrapper = definition.hvac_mode_wrapper
+        self._preset_wrapper = definition.preset_wrapper
+        self._set_temperature = definition.set_temperature_wrapper
+        self._swing_wrapper = definition.swing_wrapper
+        self._switch_wrapper = definition.switch_wrapper
+        self._target_humidity_wrapper = definition.target_humidity_wrapper
+        self._attr_native_temperature_unit = definition.temperature_unit
+
+        if self._current_temperature:
+            self._current_temp_unit = get_temperature_unit(
+                device, self._current_temperature.native_unit
             )
-        )
+        if self._set_temperature:
+            self._set_temp_unit = get_temperature_unit(
+                device, self._set_temperature.native_unit
+            )
 
-        modes = self._tuya.operation_list()
-        if modes is None:
-            if self._def_hvac_mode not in self.operations:
-                self.operations.append(self._def_hvac_mode)
-            return
+        # Get integer type data for the dpcode to set temperature, use
+        # it to define min, max & step temperatures
+        if definition.set_temperature_wrapper:
+            self._attr_supported_features |= ClimateEntityFeature.TARGET_TEMPERATURE
+            self._attr_max_temp = definition.set_temperature_wrapper.max_value
+            self._attr_min_temp = definition.set_temperature_wrapper.min_value
+            self._attr_target_temperature_step = (
+                definition.set_temperature_wrapper.value_step
+            )
 
-        for mode in modes:
-            if mode not in TUYA_STATE_TO_HA:
-                continue
-            ha_mode = TUYA_STATE_TO_HA[mode]
-            if ha_mode not in self.operations:
-                self.operations.append(ha_mode)
-            self._has_operation = True
+        # Determine HVAC modes
+        self._attr_hvac_modes = []
+        if definition.hvac_mode_wrapper:
+            self._attr_hvac_modes = [HVACMode.OFF]
+            for tuya_mode in cast(
+                list[TuyaClimateHVACMode], definition.hvac_mode_wrapper.options
+            ):
+                if (
+                    ha_mode := _TUYA_TO_HA_HVACMODE_MAPPINGS.get(tuya_mode)
+                ) and ha_mode != HVACMode.OFF:
+                    # OFF is always added first
+                    self._attr_hvac_modes.append(ha_mode)
 
-    @property
-    def temperature_unit(self):
-        """Return the unit of measurement used by the platform."""
-        unit = self._tuya.temperature_unit()
-        if unit == "FAHRENHEIT":
-            return TEMP_FAHRENHEIT
-        return TEMP_CELSIUS
+        elif definition.switch_wrapper:
+            self._attr_hvac_modes = [
+                HVACMode.OFF,
+                description.switch_only_hvac_mode,
+            ]
 
-    @property
-    def hvac_mode(self):
-        """Return current operation ie. heat, cool, idle."""
-        if not self._tuya.state():
-            return HVAC_MODE_OFF
+        # Determine preset modes (ignore if empty options)
+        if definition.preset_wrapper and definition.preset_wrapper.options:
+            self._attr_preset_modes = definition.preset_wrapper.options
+            self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
+            if description.switch_only_hvac_mode not in self._attr_hvac_modes:
+                self._attr_hvac_modes.append(description.switch_only_hvac_mode)
 
-        if not self._has_operation:
-            return self._def_hvac_mode
+        # Determine dpcode to use for setting the humidity
+        if definition.target_humidity_wrapper:
+            self._attr_supported_features |= ClimateEntityFeature.TARGET_HUMIDITY
+            self._attr_min_humidity = round(
+                definition.target_humidity_wrapper.min_value
+            )
+            self._attr_max_humidity = round(
+                definition.target_humidity_wrapper.max_value
+            )
 
-        mode = self._tuya.current_operation()
-        if mode is None:
-            return None
-        return TUYA_STATE_TO_HA.get(mode)
+        # Determine fan modes
+        if definition.fan_mode_wrapper:
+            self._attr_supported_features |= ClimateEntityFeature.FAN_MODE
+            self._attr_fan_modes = definition.fan_mode_wrapper.options
 
-    @property
-    def hvac_modes(self):
-        """Return the list of available operation modes."""
-        return self.operations
+        # Determine swing modes
+        if definition.swing_wrapper:
+            self._attr_supported_features |= ClimateEntityFeature.SWING_MODE
+            self._attr_swing_modes = [
+                ha_swing_mode
+                for tuya_swing_mode in cast(
+                    list[TuyaClimateSwingMode], definition.swing_wrapper.options
+                )
+                if (ha_swing_mode := _TUYA_TO_HA_SWING_MAPPINGS.get(tuya_swing_mode))
+            ]
 
-    @property
-    def current_temperature(self):
-        """Return the current temperature."""
-        return self._tuya.current_temperature()
+        if definition.switch_wrapper:
+            self._attr_supported_features |= (
+                ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON
+            )
 
-    @property
-    def target_temperature(self):
-        """Return the temperature we try to reach."""
-        return self._tuya.target_temperature()
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Set new target hvac mode."""
+        commands = []
+        if self._switch_wrapper:
+            commands.extend(
+                self._switch_wrapper.get_update_commands(
+                    self.device, hvac_mode != HVACMode.OFF
+                )
+            )
+        if (
+            self._hvac_mode_wrapper
+            and (tuya_mode := _HA_TO_TUYA_HVACMODE_MAPPINGS.get(hvac_mode))
+            and tuya_mode in self._hvac_mode_wrapper.options
+        ):
+            commands.extend(
+                self._hvac_mode_wrapper.get_update_commands(self.device, tuya_mode)
+            )
+        elif (
+            hvac_mode == self.entity_description.switch_only_hvac_mode
+            and self._preset_wrapper
+            and self._preset_wrapper.options
+            and self._read_wrapper(self._preset_wrapper) is None
+        ):
+            # The mode DP holds an HVAC value such as "off": select a preset.
+            commands.extend(
+                self._preset_wrapper.get_update_commands(
+                    self.device, self._preset_wrapper.options[0]
+                )
+            )
+        await self._async_send_commands(commands)
 
-    @property
-    def target_temperature_step(self):
-        """Return the supported step of target temperature."""
-        if self._temp_step_override:
-            return self._temp_step_override
-        return self._tuya.target_temperature_step()
+    @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Set new target preset mode."""
+        await self._async_send_wrapper_updates(self._preset_wrapper, preset_mode)
 
-    @property
-    def fan_mode(self):
-        """Return the fan setting."""
-        return self._tuya.current_fan_mode()
-
-    @property
-    def fan_modes(self):
-        """Return the list of available fan modes."""
-        return self._tuya.fan_list()
-
-    def set_temperature(self, **kwargs):
-        """Set new target temperature."""
-        if ATTR_TEMPERATURE in kwargs:
-            self._tuya.set_temperature(kwargs[ATTR_TEMPERATURE], self._set_temp_divided)
-
-    def set_fan_mode(self, fan_mode):
+    @override
+    async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
-        self._tuya.set_fan_mode(fan_mode)
+        await self._async_send_wrapper_updates(self._fan_mode_wrapper, fan_mode)
 
-    def set_hvac_mode(self, hvac_mode):
-        """Set new target operation mode."""
-        if hvac_mode == HVAC_MODE_OFF:
-            self._tuya.turn_off()
-            return
+    @override
+    async def async_set_humidity(self, humidity: int) -> None:
+        """Set new target humidity."""
+        await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
 
-        if not self._tuya.state():
-            self._tuya.turn_on()
+    @override
+    async def async_set_swing_mode(self, swing_mode: str) -> None:
+        """Set new target swing operation."""
+        if tuya_mode := _HA_TO_TUYA_SWING_MAPPINGS.get(swing_mode):
+            await self._async_send_wrapper_updates(self._swing_wrapper, tuya_mode)
 
-        if self._has_operation:
-            self._tuya.set_operation_mode(HA_STATE_TO_TUYA.get(hvac_mode))
-
-    @property
-    def supported_features(self):
-        """Return the list of supported features."""
-        supports = 0
-        if self._tuya.support_target_temperature():
-            supports = supports | SUPPORT_TARGET_TEMPERATURE
-        if self._tuya.support_wind_speed():
-            supports = supports | SUPPORT_FAN_MODE
-        return supports
-
-    @property
-    def min_temp(self):
-        """Return the minimum temperature."""
-        min_temp = (
-            self._min_temp if self._min_temp is not None else self._tuya.min_temp()
-        )
-        if min_temp is not None:
-            return min_temp
-        return super().min_temp
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Set new target temperature."""
+        value = kwargs[ClimateServiceArgument.TEMPERATURE]
+        if self._set_temp_unit and self._set_temp_unit != self.native_temperature_unit:
+            value = TemperatureConverter.convert(
+                value, self.native_temperature_unit, self._set_temp_unit
+            )
+        await self._async_send_wrapper_updates(self._set_temperature, value)
 
     @property
-    def max_temp(self):
-        """Return the maximum temperature."""
-        max_temp = (
-            self._max_temp if self._max_temp is not None else self._tuya.max_temp()
-        )
-        if max_temp is not None:
-            return max_temp
-        return super().max_temp
+    @override
+    def native_current_temperature(self) -> float | None:
+        """Return the current temperature."""
+        value = self._read_wrapper(self._current_temperature)
+        if (
+            value is not None
+            and self._current_temp_unit
+            and self._current_temp_unit != self.native_temperature_unit
+        ):
+            return TemperatureConverter.convert(
+                value, self._current_temp_unit, self.native_temperature_unit
+            )
+        return value
+
+    @property
+    @override
+    def current_humidity(self) -> int | None:
+        """Return the current humidity."""
+        return self._read_wrapper(self._current_humidity_wrapper)
+
+    @property
+    @override
+    def native_target_temperature(self) -> float | None:
+        """Return the temperature currently set to be reached."""
+        value = self._read_wrapper(self._set_temperature)
+        if (
+            value is not None
+            and self._set_temp_unit
+            and self._set_temp_unit != self.native_temperature_unit
+        ):
+            return TemperatureConverter.convert(
+                value, self._set_temp_unit, self.native_temperature_unit
+            )
+        return value
+
+    @property
+    @override
+    def target_humidity(self) -> int | None:
+        """Return the humidity currently set to be reached."""
+        return self._read_wrapper(self._target_humidity_wrapper)
+
+    @property
+    @override
+    def hvac_mode(self) -> HVACMode | None:
+        """Return hvac mode."""
+        # If the switch is off, hvac mode is off.
+        switch_status: bool | None
+        if (switch_status := self._read_wrapper(self._switch_wrapper)) is False:
+            return HVACMode.OFF
+
+        # If we don't have a mode wrapper, return switch only mode.
+        if self._hvac_mode_wrapper is None:
+            if switch_status is True:
+                return self.entity_description.switch_only_hvac_mode
+            return None
+
+        # If we do have a mode wrapper, check if the mode maps to an HVAC mode.
+        if tuya_mode := self._read_wrapper(self._hvac_mode_wrapper):
+            return _TUYA_TO_HA_HVACMODE_MAPPINGS.get(tuya_mode)
+
+        # The mode DP holds a preset rather than an HVAC mode.
+        if self._read_wrapper(self._preset_wrapper) is not None:
+            return self.entity_description.switch_only_hvac_mode
+        return None
+
+    @property
+    @override
+    def preset_mode(self) -> str | None:
+        """Return preset mode."""
+        return self._read_wrapper(self._preset_wrapper)
+
+    @property
+    @override
+    def fan_mode(self) -> str | None:
+        """Return fan mode."""
+        return self._read_wrapper(self._fan_mode_wrapper)
+
+    @property
+    @override
+    def swing_mode(self) -> str | None:
+        """Return swing mode."""
+        tuya_value = self._read_wrapper(self._swing_wrapper)
+        return _TUYA_TO_HA_SWING_MAPPINGS.get(tuya_value) if tuya_value else None
+
+    @override
+    async def async_turn_on(self) -> None:
+        """Turn the device on, retaining current HVAC (if supported)."""
+        await self._async_send_wrapper_updates(self._switch_wrapper, True)
+
+    @override
+    async def async_turn_off(self) -> None:
+        """Turn the device on, retaining current HVAC (if supported)."""
+        await self._async_send_wrapper_updates(self._switch_wrapper, False)

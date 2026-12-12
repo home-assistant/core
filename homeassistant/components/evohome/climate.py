@@ -1,251 +1,270 @@
-"""Support for Climate devices of (EMEA/EU-based) Honeywell TCC systems."""
-from __future__ import annotations
+"""Support for Climate entities of the Evohome integration."""
 
-from datetime import datetime as dt
+from datetime import timedelta
 import logging
+from typing import Any, override
 
-from homeassistant.components.climate import ClimateEntity
-from homeassistant.components.climate.const import (
-    HVAC_MODE_AUTO,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_OFF,
+import evohomeasync2 as evo
+from evohomeasync2.const import (
+    SZ_SETPOINT_STATUS,
+    SZ_SYSTEM_MODE,
+    SZ_SYSTEM_MODE_STATUS,
+    SZ_TEMPERATURE_STATUS,
+    SZ_UNTIL,
+    SystemMode as EvoSystemMode,
+    ZoneMode as EvoZoneMode,
+)
+
+from homeassistant.components.climate import (
     PRESET_AWAY,
     PRESET_ECO,
     PRESET_HOME,
     PRESET_NONE,
-    SUPPORT_PRESET_MODE,
-    SUPPORT_TARGET_TEMPERATURE,
+    ClimateEntity,
+    ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACMode,
 )
-from homeassistant.const import PRECISION_TENTHS
+from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.typing import ConfigType
-import homeassistant.util.dt as dt_util
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.util import dt as dt_util
 
-from . import (
-    ATTR_DURATION_DAYS,
-    ATTR_DURATION_HOURS,
-    ATTR_DURATION_UNTIL,
-    ATTR_SYSTEM_MODE,
-    ATTR_ZONE_TEMP,
-    CONF_LOCATION_IDX,
-    SVC_RESET_ZONE_OVERRIDE,
-    SVC_SET_SYSTEM_MODE,
-    EvoChild,
-    EvoDevice,
-)
-from .const import (
-    DOMAIN,
-    EVO_AUTO,
-    EVO_AUTOECO,
-    EVO_AWAY,
-    EVO_CUSTOM,
-    EVO_DAYOFF,
-    EVO_FOLLOW,
-    EVO_HEATOFF,
-    EVO_PERMOVER,
-    EVO_RESET,
-    EVO_TEMPOVER,
-)
+from .const import DOMAIN, EVOHOME_DATA, NEXT_SP_FROM, EvoService
+from .coordinator import EvoLocationCoordinator
+from .entity import EvoChild, EvoEntity, is_valid_zone, unique_zone_id
+from .helpers import as_snake_case
 
 _LOGGER = logging.getLogger(__name__)
 
-PRESET_RESET = "Reset"  # reset all child zones to EVO_FOLLOW
 PRESET_CUSTOM = "Custom"
 
-HA_HVAC_TO_TCS = {HVAC_MODE_OFF: EVO_HEATOFF, HVAC_MODE_HEAT: EVO_AUTO}
-
 TCS_PRESET_TO_HA = {
-    EVO_AWAY: PRESET_AWAY,
-    EVO_CUSTOM: PRESET_CUSTOM,
-    EVO_AUTOECO: PRESET_ECO,
-    EVO_DAYOFF: PRESET_HOME,
-    EVO_RESET: PRESET_RESET,
-}  # EVO_AUTO: None,
+    EvoSystemMode.AWAY: PRESET_AWAY,
+    EvoSystemMode.CUSTOM: PRESET_CUSTOM,
+    EvoSystemMode.AUTO_WITH_ECO: PRESET_ECO,
+    EvoSystemMode.DAY_OFF: PRESET_HOME,
+}  # EvoSystemMode.AUTO: None,
 
 HA_PRESET_TO_TCS = {v: k for k, v in TCS_PRESET_TO_HA.items()}
 
 EVO_PRESET_TO_HA = {
-    EVO_FOLLOW: PRESET_NONE,
-    EVO_TEMPOVER: "temporary",
-    EVO_PERMOVER: "permanent",
+    EvoZoneMode.FOLLOW_SCHEDULE: PRESET_NONE,
+    EvoZoneMode.TEMPORARY_OVERRIDE: "temporary",
+    EvoZoneMode.PERMANENT_OVERRIDE: "permanent",
 }
 HA_PRESET_TO_EVO = {v: k for k, v in EVO_PRESET_TO_HA.items()}
 
-STATE_ATTRS_TCS = ["systemId", "activeFaults", "systemModeStatus"]
-STATE_ATTRS_ZONES = ["zoneId", "activeFaults", "setpointStatus", "temperatureStatus"]
-
 
 async def async_setup_platform(
-    hass: HomeAssistant, config: ConfigType, async_add_entities, discovery_info=None
+    hass: HomeAssistant,
+    _: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Create the evohome Controller, and its Zones, if any."""
+    """Set up the climate platform for Evohome."""
+
     if discovery_info is None:
         return
 
-    broker = hass.data[DOMAIN]["broker"]
+    entities: list[EvoController | EvoZone] = []
 
-    _LOGGER.debug(
-        "Found the Location/Controller (%s), id=%s, name=%s (location_idx=%s)",
-        broker.tcs.modelType,
-        broker.tcs.systemId,
-        broker.tcs.location.name,
-        broker.params[CONF_LOCATION_IDX],
-    )
+    for coordinator in hass.data[EVOHOME_DATA].locations:
+        tcs = coordinator.tcs
 
-    controller = EvoController(broker, broker.tcs)
+        _LOGGER.debug(
+            "Adding: Controller (%s), id=%s, name=%s, location_id=%s",
+            tcs.model,
+            tcs.id,
+            tcs.location.name,
+            coordinator.loc.id,
+        )
 
-    zones = []
-    for zone in broker.tcs.zones.values():
-        if zone.modelType == "HeatingZone" or zone.zoneType == "Thermostat":
-            _LOGGER.debug(
-                "Adding: %s (%s), id=%s, name=%s",
-                zone.zoneType,
-                zone.modelType,
-                zone.zoneId,
-                zone.name,
-            )
+        entities.append(EvoController(coordinator, tcs))
 
-            new_entity = EvoZone(broker, zone)
-            zones.append(new_entity)
+        for zone in tcs.zones:
+            if is_valid_zone(zone):
+                _LOGGER.debug(
+                    "Adding: %s (%s), id=%s, name=%s, location_id=%s",
+                    zone.type,
+                    zone.model,
+                    zone.id,
+                    zone.name,
+                    coordinator.loc.id,
+                )
 
-        else:
-            _LOGGER.warning(
-                "Ignoring: %s (%s), id=%s, name=%s: unknown/invalid zone type, "
-                "report as an issue if you feel this zone type should be supported",
-                zone.zoneType,
-                zone.modelType,
-                zone.zoneId,
-                zone.name,
-            )
+                entities.append(EvoZone(coordinator, zone))
 
-    async_add_entities([controller] + zones, update_before_add=True)
+            else:
+                _LOGGER.warning(
+                    (
+                        "Ignoring: %s (%s), id=%s, name=%s, location_id=%s: "
+                        "unknown/invalid zone type, report as an issue if you feel "
+                        "this zone type should be supported"
+                    ),
+                    zone.type,
+                    zone.model,
+                    zone.id,
+                    zone.name,
+                    coordinator.loc.id,
+                )
+
+    async_add_entities(entities)
 
 
-class EvoClimateEntity(EvoDevice, ClimateEntity):
-    """Base for an evohome Climate device."""
+class EvoClimateEntity(EvoEntity, ClimateEntity):
+    """Base for any evohome-compatible climate entity (controller, zone)."""
 
-    def __init__(self, evo_broker, evo_device) -> None:
-        """Initialize a Climate device."""
-        super().__init__(evo_broker, evo_device)
+    _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
-        self._preset_modes = None
+    async def async_set_system_mode(
+        self,
+        mode: str,
+        duration: timedelta | None = None,
+        period: timedelta | None = None,
+    ) -> None:
+        """Set the system mode; only supported by controllers."""
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="controller_only_service",
+            translation_placeholders={"service": EvoService.SET_SYSTEM_MODE},
+        )
 
-    @property
-    def hvac_modes(self) -> list[str]:
-        """Return a list of available hvac operation modes."""
-        return list(HA_HVAC_TO_TCS)
-
-    @property
-    def preset_modes(self) -> list[str] | None:
-        """Return a list of available preset modes."""
-        return self._preset_modes
+    async def async_set_zone_override(
+        self, setpoint: float, duration: timedelta | None = None
+    ) -> None:
+        """Set the zone override; only supported by zones."""
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="zone_only_service",
+            translation_placeholders={"service": EvoService.SET_ZONE_OVERRIDE},
+        )
 
 
 class EvoZone(EvoChild, EvoClimateEntity):
-    """Base for a Honeywell TCC Zone."""
+    """Base for any evohome-compatible heating zone."""
 
-    def __init__(self, evo_broker, evo_device) -> None:
-        """Initialize a Honeywell TCC Zone."""
-        super().__init__(evo_broker, evo_device)
+    _attr_preset_modes = list(HA_PRESET_TO_EVO)
 
-        if evo_device.modelType.startswith("VisionProWifi"):
-            # this system does not have a distinct ID for the zone
-            self._unique_id = f"{evo_device.zoneId}z"
+    _evo_device: evo.Zone
+    _evo_id_attr = "zone_id"
+    _evo_state_attr_names = (SZ_SETPOINT_STATUS, SZ_TEMPERATURE_STATUS)
+
+    def __init__(
+        self, coordinator: EvoLocationCoordinator, evo_device: evo.Zone
+    ) -> None:
+        """Initialize an evohome-compatible heating zone."""
+
+        super().__init__(coordinator, evo_device)
+
+        self._attr_unique_id = unique_zone_id(evo_device)
+
+        if coordinator.account.client_v1:
+            self._attr_precision = PRECISION_TENTHS
         else:
-            self._unique_id = evo_device.zoneId
+            self._attr_precision = self._evo_device.setpoint_capabilities[
+                "value_resolution"
+            ]
 
-        self._name = evo_device.name
-        self._icon = "mdi:radiator"
+        self._attr_supported_features = (
+            ClimateEntityFeature.PRESET_MODE
+            | ClimateEntityFeature.TARGET_TEMPERATURE
+            | ClimateEntityFeature.TURN_OFF
+            | ClimateEntityFeature.TURN_ON
+        )
 
-        if evo_broker.client_v1:
-            self._precision = PRECISION_TENTHS
-        else:
-            self._precision = self._evo_device.setpointCapabilities["valueResolution"]
+    @override
+    async def async_set_zone_override(
+        self, setpoint: float, duration: timedelta | None = None
+    ) -> None:
+        """Override the zone's setpoint, either permanently or for a duration."""
+        temperature = max(min(setpoint, self.max_temp), self.min_temp)
 
-        self._preset_modes = list(HA_PRESET_TO_EVO)
-        self._supported_features = SUPPORT_PRESET_MODE | SUPPORT_TARGET_TEMPERATURE
-
-    async def async_zone_svc_request(self, service: dict, data: dict) -> None:
-        """Process a service request (setpoint override) for a zone."""
-        if service == SVC_RESET_ZONE_OVERRIDE:
-            await self._evo_broker.call_client_api(
-                self._evo_device.cancel_temp_override()
-            )
-            return
-
-        # otherwise it is SVC_SET_ZONE_OVERRIDE
-        temperature = max(min(data[ATTR_ZONE_TEMP], self.max_temp), self.min_temp)
-
-        if ATTR_DURATION_UNTIL in data:
-            duration = data[ATTR_DURATION_UNTIL]
-            if duration.total_seconds() == 0:
-                await self._update_schedule()
-                until = dt_util.parse_datetime(self.setpoints.get("next_sp_from", ""))
-            else:
-                until = dt_util.now() + data[ATTR_DURATION_UNTIL]
-        else:
+        if duration is None:
             until = None  # indefinitely
+        elif duration.total_seconds() == 0:
+            await self.coordinator.async_ensure_schedule(self._evo_device)
+            until = self.setpoints.get(NEXT_SP_FROM)
+        else:
+            until = dt_util.utcnow() + duration
 
-        until = dt_util.as_utc(until) if until else None
-        await self._evo_broker.call_client_api(
+        await self.coordinator.call_client_api(
             self._evo_device.set_temperature(temperature, until=until)
         )
 
     @property
-    def hvac_mode(self) -> str:
+    @override
+    def name(self) -> str:
+        """Return the name of the evohome entity."""
+        return self._evo_device.name  # zones can be renamed
+
+    @property
+    @override
+    def hvac_mode(self) -> HVACMode | None:
         """Return the current operating mode of a Zone."""
-        if self._evo_tcs.systemModeStatus["mode"] in (EVO_AWAY, EVO_HEATOFF):
-            return HVAC_MODE_AUTO
-        is_off = self.target_temperature <= self.min_temp
-        return HVAC_MODE_OFF if is_off else HVAC_MODE_HEAT
+        if self._evo_tcs.mode in (EvoSystemMode.AWAY, EvoSystemMode.HEATING_OFF):
+            return HVACMode.AUTO
+        if self.native_target_temperature is None:
+            return None
+        if self.native_target_temperature <= self.min_temp:
+            return HVACMode.OFF
+        return HVACMode.HEAT
 
     @property
-    def target_temperature(self) -> float:
+    @override
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature of a Zone."""
-        return self._evo_device.setpointStatus["targetHeatTemperature"]
+        return self._evo_device.target_heat_temperature
 
     @property
+    @override
     def preset_mode(self) -> str | None:
         """Return the current preset mode, e.g., home, away, temp."""
-        if self._evo_tcs.systemModeStatus["mode"] in (EVO_AWAY, EVO_HEATOFF):
-            return TCS_PRESET_TO_HA.get(self._evo_tcs.systemModeStatus["mode"])
-        return EVO_PRESET_TO_HA.get(self._evo_device.setpointStatus["setpointMode"])
+        if self._evo_tcs.mode in (EvoSystemMode.AWAY, EvoSystemMode.HEATING_OFF):
+            return TCS_PRESET_TO_HA.get(self._evo_tcs.mode)
+        return EVO_PRESET_TO_HA.get(self._evo_device.mode)
 
     @property
+    @override
     def min_temp(self) -> float:
         """Return the minimum target temperature of a Zone.
 
-        The default is 5, but is user-configurable within 5-35 (in Celsius).
+        The default is 5, but is user-configurable within 5-21 (in Celsius).
         """
-        return self._evo_device.setpointCapabilities["minHeatSetpoint"]
+        return self._evo_device.min_heat_setpoint
 
     @property
+    @override
     def max_temp(self) -> float:
         """Return the maximum target temperature of a Zone.
 
-        The default is 35, but is user-configurable within 5-35 (in Celsius).
+        The default is 35, but is user-configurable within 21-35 (in Celsius).
         """
-        return self._evo_device.setpointCapabilities["maxHeatSetpoint"]
+        return self._evo_device.max_heat_setpoint
 
-    async def async_set_temperature(self, **kwargs) -> None:
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set a new target temperature."""
-        temperature = kwargs["temperature"]
-        until = kwargs.get("until")
 
-        if until is None:
-            if self._evo_device.setpointStatus["setpointMode"] == EVO_FOLLOW:
-                await self._update_schedule()
-                until = dt_util.parse_datetime(self.setpoints.get("next_sp_from", ""))
-            elif self._evo_device.setpointStatus["setpointMode"] == EVO_TEMPOVER:
-                until = dt_util.parse_datetime(self._evo_device.setpointStatus["until"])
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
 
-        until = dt_util.as_utc(until) if until else None
-        await self._evo_broker.call_client_api(
+        if (until := kwargs.get(SZ_UNTIL)) is None:
+            if self._evo_device.mode == EvoZoneMode.TEMPORARY_OVERRIDE:
+                until = self._evo_device.until
+            if self._evo_device.mode == EvoZoneMode.FOLLOW_SCHEDULE:
+                await self.coordinator.async_ensure_schedule(self._evo_device)
+                until = self.setpoints.get(NEXT_SP_FROM)
+
+        await self.coordinator.call_client_api(
             self._evo_device.set_temperature(temperature, until=until)
         )
 
-    async def async_set_hvac_mode(self, hvac_mode: str) -> None:
-        """Set a Zone to one of its native EVO_* operating modes.
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Set a Zone to one of its native operating modes.
 
         Zones inherit their _effective_ operating mode from their Controller.
 
@@ -261,48 +280,38 @@ class EvoZone(EvoChild, EvoClimateEntity):
         regardless of any override mode, e.g. 'HeatingOff', Zones to (by default) 5C,
         and 'Away', Zones to (by default) 12C.
         """
-        if hvac_mode == HVAC_MODE_OFF:
-            await self._evo_broker.call_client_api(
+        if hvac_mode == HVACMode.OFF:
+            await self.coordinator.call_client_api(
                 self._evo_device.set_temperature(self.min_temp, until=None)
             )
-        else:  # HVAC_MODE_HEAT
-            await self._evo_broker.call_client_api(
-                self._evo_device.cancel_temp_override()
-            )
+        else:  # HVACMode.HEAT
+            await self.coordinator.call_client_api(self._evo_device.reset())
 
-    async def async_set_preset_mode(self, preset_mode: str | None) -> None:
+    @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the preset mode; if None, then revert to following the schedule."""
-        evo_preset_mode = HA_PRESET_TO_EVO.get(preset_mode, EVO_FOLLOW)
+        evo_preset_mode = HA_PRESET_TO_EVO.get(preset_mode, EvoZoneMode.FOLLOW_SCHEDULE)
 
-        if evo_preset_mode == EVO_FOLLOW:
-            await self._evo_broker.call_client_api(
-                self._evo_device.cancel_temp_override()
-            )
+        if evo_preset_mode == EvoZoneMode.FOLLOW_SCHEDULE:
+            await self.coordinator.call_client_api(self._evo_device.reset())
             return
 
-        temperature = self._evo_device.setpointStatus["targetHeatTemperature"]
-
-        if evo_preset_mode == EVO_TEMPOVER:
-            await self._update_schedule()
-            until = dt_util.parse_datetime(self.setpoints.get("next_sp_from", ""))
-        else:  # EVO_PERMOVER
+        if evo_preset_mode == EvoZoneMode.TEMPORARY_OVERRIDE:
+            await self.coordinator.async_ensure_schedule(self._evo_device)
+            until = self.setpoints.get(NEXT_SP_FROM)
+        else:  # EvoZoneMode.PERMANENT_OVERRIDE
             until = None
 
-        until = dt_util.as_utc(until) if until else None
-        await self._evo_broker.call_client_api(
+        temperature = self._evo_device.target_heat_temperature
+        assert temperature is not None  # mypy check
+
+        await self.coordinator.call_client_api(
             self._evo_device.set_temperature(temperature, until=until)
         )
 
-    async def async_update(self) -> None:
-        """Get the latest state data for a Zone."""
-        await super().async_update()
-
-        for attr in STATE_ATTRS_ZONES:
-            self._device_state_attrs[attr] = getattr(self._evo_device, attr)
-
 
 class EvoController(EvoClimateEntity):
-    """Base for a Honeywell TCC Controller/Location.
+    """Base for any evohome-compatible controller.
 
     The Controller (aka TCS, temperature control system) is the parent of all the child
     (CH/DHW) devices. It is implemented as a Climate entity to expose the controller's
@@ -311,104 +320,112 @@ class EvoController(EvoClimateEntity):
     It is assumed there is only one TCS per location, and they are thus synonymous.
     """
 
-    def __init__(self, evo_broker, evo_device) -> None:
-        """Initialize a Honeywell TCC Controller/Location."""
-        super().__init__(evo_broker, evo_device)
+    _attr_translation_key = "controller"
+    _attr_precision = PRECISION_TENTHS
 
-        self._unique_id = evo_device.systemId
-        self._name = evo_device.location.name
-        self._icon = "mdi:thermostat"
+    _evo_device: evo.ControlSystem
+    _evo_id_attr = "system_id"
+    _evo_state_attr_names = (SZ_SYSTEM_MODE_STATUS,)
 
-        self._precision = PRECISION_TENTHS
+    def __init__(
+        self, coordinator: EvoLocationCoordinator, evo_device: evo.ControlSystem
+    ) -> None:
+        """Initialize an evohome-compatible controller."""
 
-        modes = [m["systemMode"] for m in evo_broker.config["allowedSystemModes"]]
-        self._preset_modes = [
-            TCS_PRESET_TO_HA[m] for m in modes if m in list(TCS_PRESET_TO_HA)
+        super().__init__(coordinator, evo_device)
+
+        self._attr_unique_id = evo_device.id
+        self._attr_name = evo_device.location.name
+
+        self._attr_preset_modes = [
+            TCS_PRESET_TO_HA[mode]
+            for m in evo_device.allowed_system_modes
+            if (mode := m[SZ_SYSTEM_MODE]) in TCS_PRESET_TO_HA
         ]
-        self._supported_features = SUPPORT_PRESET_MODE if self._preset_modes else 0
+        if self._attr_preset_modes:
+            self._attr_supported_features = ClimateEntityFeature.PRESET_MODE
+        self._attr_supported_features |= (
+            ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON
+        )
 
-    async def async_tcs_svc_request(self, service: dict, data: dict) -> None:
-        """Process a service request (system mode) for a controller.
+    @override
+    async def async_set_system_mode(
+        self,
+        mode: str,
+        duration: timedelta | None = None,
+        period: timedelta | None = None,
+    ) -> None:
+        """Set the system mode, either indefinitely or for a duration/period."""
 
-        Data validation is not required, it will have been done upstream.
-        """
-        if service == SVC_SET_SYSTEM_MODE:
-            mode = data[ATTR_SYSTEM_MODE]
-        else:  # otherwise it is SVC_RESET_SYSTEM
-            mode = EVO_RESET
+        # the client checks the mode is allowed, and works out when it ends
+        evo_mode = as_snake_case(mode)
 
-        if ATTR_DURATION_DAYS in data:
-            until = dt_util.start_of_local_day()
-            until += data[ATTR_DURATION_DAYS]
-
-        elif ATTR_DURATION_HOURS in data:
-            until = dt_util.now() + data[ATTR_DURATION_HOURS]
-
+        # service schema makes duration & period mutually exclusive (can be neither)
+        if period is not None:
+            client_api = self._evo_device.set_mode(evo_mode, period=period)
         else:
-            until = None
+            client_api = self._evo_device.set_mode(evo_mode, duration=duration)
 
-        await self._set_tcs_mode(mode, until=until)
+        await self.coordinator.call_client_api(client_api)
 
-    async def _set_tcs_mode(self, mode: str, until: dt | None = None) -> None:
-        """Set a Controller to any of its native EVO_* operating modes."""
-        until = dt_util.as_utc(until) if until else None
-        await self._evo_broker.call_client_api(
-            self._evo_tcs.set_status(mode, until=until)
+    @property
+    @override
+    def hvac_mode(self) -> HVACMode:
+        """Return the current operating mode of a Controller."""
+        evo_mode = self._evo_device.mode
+        return (
+            HVACMode.OFF
+            if evo_mode in (EvoSystemMode.HEATING_OFF, EvoSystemMode.OFF)
+            else HVACMode.HEAT
         )
 
     @property
-    def hvac_mode(self) -> str:
-        """Return the current operating mode of a Controller."""
-        tcs_mode = self._evo_tcs.systemModeStatus["mode"]
-        return HVAC_MODE_OFF if tcs_mode == EVO_HEATOFF else HVAC_MODE_HEAT
-
-    @property
-    def current_temperature(self) -> float | None:
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the average current temperature of the heating Zones.
 
         Controllers do not have a current temp, but one is expected by HA.
         """
         temps = [
-            z.temperatureStatus["temperature"]
-            for z in self._evo_tcs.zones.values()
-            if z.temperatureStatus["isAvailable"]
+            z.temperature for z in self._evo_device.zones if z.temperature is not None
         ]
         return round(sum(temps) / len(temps), 1) if temps else None
 
     @property
+    @override
     def preset_mode(self) -> str | None:
         """Return the current preset mode, e.g., home, away, temp."""
-        return TCS_PRESET_TO_HA.get(self._evo_tcs.systemModeStatus["mode"])
+        return TCS_PRESET_TO_HA.get(self._evo_device.mode)
 
-    @property
-    def min_temp(self) -> float:
-        """Return None as Controllers don't have a target temperature."""
-        return None
-
-    @property
-    def max_temp(self) -> float:
-        """Return None as Controllers don't have a target temperature."""
-        return None
-
-    async def async_set_temperature(self, **kwargs) -> None:
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
         """Raise exception as Controllers don't have a target temperature."""
         raise NotImplementedError("Evohome Controllers don't have target temperatures.")
 
-    async def async_set_hvac_mode(self, hvac_mode: str) -> None:
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set an operating mode for a Controller."""
-        await self._set_tcs_mode(HA_HVAC_TO_TCS.get(hvac_mode))
 
-    async def async_set_preset_mode(self, preset_mode: str | None) -> None:
+        # the client falls back to Off/Heat, if HeatingOff/Auto aren't allowed
+        if hvac_mode == HVACMode.OFF:
+            client_api = self._evo_device.set_heatingoff()
+        else:  # HA limits hvac_mode to hvac_modes, i.e. off or heat
+            client_api = self._evo_device.set_auto()
+        await self.coordinator.call_client_api(client_api)
+
+    @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the preset mode; if None, then revert to 'Auto' mode."""
-        await self._set_tcs_mode(HA_PRESET_TO_TCS.get(preset_mode, EVO_AUTO))
+        evo_mode = HA_PRESET_TO_TCS.get(preset_mode, EvoSystemMode.AUTO)
+        await self.coordinator.call_client_api(self._evo_device.set_mode(evo_mode))
 
-    async def async_update(self) -> None:
-        """Get the latest state data for a Controller."""
-        self._device_state_attrs = {}
+    @override
+    def _update_state_attrs(self) -> None:
+        """Update the entity's extra state attrs."""
 
-        attrs = self._device_state_attrs
-        for attr in STATE_ATTRS_TCS:
-            if attr == "activeFaults":
-                attrs["activeSystemFaults"] = getattr(self._evo_tcs, attr)
-            else:
-                attrs[attr] = getattr(self._evo_tcs, attr)
+        self._device_state_attrs = {
+            "activeSystemFaults": self._evo_device.active_faults
+            + self._evo_device.gateway.active_faults
+        }
+
+        super()._update_state_attrs()

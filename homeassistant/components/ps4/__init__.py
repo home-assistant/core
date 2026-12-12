@@ -1,85 +1,80 @@
 """Support for PlayStation 4 consoles."""
+
+from dataclasses import dataclass
 import logging
 import os
+from typing import TYPE_CHECKING
 
-from pyps4_2ndscreen.ddp import async_create_ddp_endpoint
+from pyps4_2ndscreen.ddp import DDPProtocol, async_create_ddp_endpoint
 from pyps4_2ndscreen.media_art import COUNTRIES
-import voluptuous as vol
 
-from homeassistant.components.media_player.const import (
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_TITLE,
-    MEDIA_TYPE_GAME,
-)
-from homeassistant.const import (
-    ATTR_COMMAND,
-    ATTR_ENTITY_ID,
-    ATTR_LOCKED,
-    CONF_REGION,
-    CONF_TOKEN,
-)
-from homeassistant.core import HomeAssistant, split_entity_id
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, entity_registry
-from homeassistant.util import location
-from homeassistant.util.json import load_json, save_json
+from homeassistant.components import persistent_notification
+from homeassistant.components.media_player import MediaType
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_LOCKED, CONF_REGION, CONF_TOKEN, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.json import save_json
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import location as location_util
+from homeassistant.util.json import JsonObjectType, load_json_object
 
 from .config_flow import PlayStation4FlowHandler  # noqa: F401
 from .const import (
+    ATTR_MEDIA_CONTENT_TYPE,
     ATTR_MEDIA_IMAGE_URL,
-    COMMANDS,
+    ATTR_MEDIA_TITLE,
     COUNTRYCODE_NAMES,
     DOMAIN,
     GAMES_FILE,
     PS4_DATA,
 )
+from .services import async_setup_services
+
+if TYPE_CHECKING:
+    from .media_player import PS4Device
 
 _LOGGER = logging.getLogger(__name__)
 
-SERVICE_COMMAND = "send_command"
 
-PS4_COMMAND_SCHEMA = vol.Schema(
-    {
-        vol.Required(ATTR_ENTITY_ID): cv.entity_ids,
-        vol.Required(ATTR_COMMAND): vol.In(list(COMMANDS)),
-    }
-)
+PLATFORMS = [Platform.MEDIA_PLAYER]
 
-PLATFORMS = ["media_player"]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
+@dataclass
 class PS4Data:
     """Init Data Class."""
 
-    def __init__(self):
-        """Init Class."""
-        self.devices = []
-        self.protocol = None
+    devices: list[PS4Device]
+    protocol: DDPProtocol
 
 
-async def async_setup(hass, config):
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the PS4 Component."""
-    hass.data[PS4_DATA] = PS4Data()
-
     transport, protocol = await async_create_ddp_endpoint()
-    hass.data[PS4_DATA].protocol = protocol
+    hass.data[PS4_DATA] = PS4Data(
+        devices=[],
+        protocol=protocol,
+    )
     _LOGGER.debug("PS4 DDP endpoint created: %s, %s", transport, protocol)
-    service_handle(hass)
+    async_setup_services(hass)
     return True
 
 
-async def async_setup_entry(hass, entry):
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up PS4 from a config entry."""
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
-    return True
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
-async def async_unload_entry(hass, entry):
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a PS4 config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-async def async_migrate_entry(hass, entry):
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Migrate old entry."""
     config_entries = hass.config_entries
     data = entry.data
@@ -94,66 +89,56 @@ async def async_migrate_entry(hass, entry):
 
     # Migrate Version 1 -> Version 2: New region codes.
     if version == 1:
-        loc = await location.async_detect_location_info(
-            hass.helpers.aiohttp_client.async_get_clientsession()
+        loc = await location_util.async_detect_location_info(
+            async_get_clientsession(hass)
         )
         if loc:
             country = COUNTRYCODE_NAMES.get(loc.country_code)
             if country in COUNTRIES:
                 for device in data["devices"]:
                     device[CONF_REGION] = country
-                version = entry.version = 2
-                config_entries.async_update_entry(entry, data=data)
-                _LOGGER.info(
-                    "PlayStation 4 Config Updated: \
-                    Region changed to: %s",
+                version = 2
+                config_entries.async_update_entry(entry, data=data, version=2)
+                _LOGGER.debug(
+                    "PlayStation 4 Config Updated: Region changed to: %s",
                     country,
                 )
 
-    # Migrate Version 2 -> Version 3: Update identifier format.
+    # Migrate Version 2 -> Version 3: Update unique_id format.
     if version == 2:
-        # Prevent changing entity_id. Updates entity registry.
-        registry = await entity_registry.async_get_registry(hass)
+        # Update the unique_id.
+        registry = er.async_get(hass)
 
-        for entity_id, e_entry in registry.entities.items():
-            if e_entry.config_entry_id == entry.entry_id:
-                unique_id = e_entry.unique_id
-
-                # Remove old entity entry.
-                registry.async_remove(entity_id)
-
-                # Format old unique_id.
-                unique_id = format_unique_id(entry.data[CONF_TOKEN], unique_id)
-
-                # Create new entry with old entity_id.
-                new_id = split_entity_id(entity_id)[1]
-                registry.async_get_or_create(
-                    "media_player",
-                    DOMAIN,
-                    unique_id,
-                    suggested_object_id=new_id,
-                    config_entry=entry,
-                    device_id=e_entry.device_id,
-                )
-                entry.version = 3
-                _LOGGER.info(
-                    "PlayStation 4 identifier for entity: %s \
-                    has changed",
-                    entity_id,
-                )
-                config_entries.async_update_entry(entry)
-                return True
+        for e_entry in registry.entities.get_entries_for_config_entry_id(
+            entry.entry_id
+        ):
+            registry.async_update_entity(
+                e_entry.entity_id,
+                new_unique_id=format_unique_id(
+                    entry.data[CONF_TOKEN], e_entry.unique_id
+                ),
+            )
+            _LOGGER.debug(
+                "PlayStation 4 unique_id for entity %s has been updated",
+                e_entry.entity_id,
+            )
+        config_entries.async_update_entry(entry, version=3)
+        return
 
     msg = f"""{reason[version]} for the PlayStation 4 Integration.
             Please remove the PS4 Integration and re-configure
             [here](/config/integrations)."""
 
-    hass.components.persistent_notification.async_create(
+    persistent_notification.async_create(
+        hass,
         title="PlayStation 4 Integration Configuration Requires Update",
         message=msg,
         notification_id="config_entry_migration",
     )
-    return False
+    raise ConfigEntryError(
+        translation_domain=DOMAIN,
+        translation_key="region_migration_failed",
+    )
 
 
 def format_unique_id(creds, mac_address):
@@ -162,18 +147,14 @@ def format_unique_id(creds, mac_address):
     return f"{mac_address}_{suffix}"
 
 
-def load_games(hass: HomeAssistant, unique_id: str) -> dict:
+def load_games(hass: HomeAssistant, unique_id: str) -> JsonObjectType:
     """Load games for sources."""
     g_file = hass.config.path(GAMES_FILE.format(unique_id))
     try:
-        games = load_json(g_file)
+        games = load_json_object(g_file)
     except HomeAssistantError as error:
         games = {}
         _LOGGER.error("Failed to load games file: %s", error)
-
-    if not isinstance(games, dict):
-        _LOGGER.error("Games file was not parsed correctly")
-        games = {}
 
     # If file exists
     if os.path.isfile(g_file):
@@ -202,7 +183,7 @@ def _reformat_data(hass: HomeAssistant, games: dict, unique_id: str) -> dict:
                 ATTR_LOCKED: False,
                 ATTR_MEDIA_TITLE: data,
                 ATTR_MEDIA_IMAGE_URL: None,
-                ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_GAME,
+                ATTR_MEDIA_CONTENT_TYPE: MediaType.GAME,
             }
             data_reformatted = True
 
@@ -211,19 +192,3 @@ def _reformat_data(hass: HomeAssistant, games: dict, unique_id: str) -> dict:
     if data_reformatted:
         save_games(hass, games, unique_id)
     return games
-
-
-def service_handle(hass: HomeAssistant):
-    """Handle for services."""
-
-    async def async_service_command(call):
-        """Service for sending commands."""
-        entity_ids = call.data[ATTR_ENTITY_ID]
-        command = call.data[ATTR_COMMAND]
-        for device in hass.data[PS4_DATA].devices:
-            if device.entity_id in entity_ids:
-                await device.async_send_command(command)
-
-    hass.services.async_register(
-        DOMAIN, SERVICE_COMMAND, async_service_command, schema=PS4_COMMAND_SCHEMA
-    )

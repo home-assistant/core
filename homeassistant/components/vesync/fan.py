@@ -1,180 +1,356 @@
 """Support for VeSync fans."""
-import logging
-import math
 
-from homeassistant.components.fan import SUPPORT_SET_SPEED, FanEntity
-from homeassistant.core import callback
+import logging
+from typing import Any, cast, override
+
+from pyvesync.base_devices import VeSyncFanBase, VeSyncPurifier
+from pyvesync.const import DeviceStatus
+from pyvesync.devices.vesyncpurifier import VeSyncAirBaseV2
+
+from homeassistant.components.fan import FanEntity, FanEntityFeature
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.percentage import (
-    int_states_in_range,
-    percentage_to_ranged_value,
-    ranged_value_to_percentage,
+    ordered_list_item_to_percentage,
+    percentage_to_ordered_list_item,
 )
 
-from .common import VeSyncDevice
-from .const import DOMAIN, VS_DISCOVERY, VS_DISPATCHERS, VS_FANS
+from .common import is_fan, is_purifier, rgetattr
+from .const import (
+    DOMAIN,
+    VS_DISCOVERY,
+    VS_FAN_MODE_AUTO,
+    VS_FAN_MODE_ECO,
+    VS_FAN_MODE_MANUAL,
+    VS_FAN_MODE_NORMAL,
+    VS_FAN_MODE_PET,
+    VS_FAN_MODE_PRESET_LIST_HA,
+    VS_FAN_MODE_SLEEP,
+    VS_FAN_MODE_TURBO,
+)
+from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
+from .entity import VeSyncBaseEntity
 
 _LOGGER = logging.getLogger(__name__)
 
-DEV_TYPE_TO_HA = {
-    "LV-PUR131S": "fan",
-    "Core200S": "fan",
+
+VS_TO_HA_MODE_MAP = {
+    VS_FAN_MODE_AUTO: VS_FAN_MODE_AUTO,
+    VS_FAN_MODE_SLEEP: VS_FAN_MODE_SLEEP,
+    VS_FAN_MODE_TURBO: VS_FAN_MODE_TURBO,
+    VS_FAN_MODE_PET: VS_FAN_MODE_PET,
+    VS_FAN_MODE_MANUAL: VS_FAN_MODE_MANUAL,
+    VS_FAN_MODE_NORMAL: VS_FAN_MODE_NORMAL,
+    VS_FAN_MODE_ECO: VS_FAN_MODE_ECO,
 }
 
-FAN_MODE_AUTO = "auto"
-FAN_MODE_SLEEP = "sleep"
-
-PRESET_MODES = {
-    "LV-PUR131S": [FAN_MODE_AUTO, FAN_MODE_SLEEP],
-    "Core200S": [FAN_MODE_SLEEP],
-}
-SPEED_RANGE = (1, 3)  # off is not included
+PARALLEL_UPDATES = 1
 
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: VesyncConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up the VeSync fan platform."""
 
-    async def async_discover(devices):
+    coordinator = config_entry.runtime_data
+
+    @callback
+    def discover(devices: list[VeSyncFanBase | VeSyncPurifier]) -> None:
         """Add new devices to platform."""
-        _async_setup_entities(devices, async_add_entities)
+        _setup_entities(
+            [dev for dev in devices if is_fan(dev) or is_purifier(dev)],
+            async_add_entities,
+            coordinator,
+        )
 
-    disp = async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_FANS), async_discover)
-    hass.data[DOMAIN][VS_DISPATCHERS].append(disp)
+    config_entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
+    )
 
-    _async_setup_entities(hass.data[DOMAIN][VS_FANS], async_add_entities)
+    _setup_entities(
+        config_entry.runtime_data.manager.devices.air_purifiers
+        + config_entry.runtime_data.manager.devices.fans,
+        async_add_entities,
+        coordinator,
+    )
 
 
 @callback
-def _async_setup_entities(devices, async_add_entities):
-    """Check if device is online and add entity."""
-    dev_list = []
-    for dev in devices:
-        if DEV_TYPE_TO_HA.get(dev.device_type) == "fan":
-            dev_list.append(VeSyncFanHA(dev))
-        else:
-            _LOGGER.warning(
-                "%s - Unknown device type - %s", dev.device_name, dev.device_type
-            )
-            continue
+def _setup_entities(
+    devices: list[VeSyncFanBase | VeSyncPurifier],
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    coordinator: VeSyncDataCoordinator,
+) -> None:
+    """Check if device is fan or purifier and add entity."""
 
-    async_add_entities(dev_list, update_before_add=True)
+    async_add_entities(
+        VeSyncFanHA(dev, coordinator)
+        for dev in devices
+        if is_fan(dev) or is_purifier(dev)
+    )
 
 
-class VeSyncFanHA(VeSyncDevice, FanEntity):
+def _get_ha_mode(vs_mode: str) -> str | None:
+    ha_mode = VS_TO_HA_MODE_MAP.get(vs_mode)
+    if ha_mode is None:
+        _LOGGER.warning("Unknown mode '%s'", vs_mode)
+    return ha_mode
+
+
+class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
     """Representation of a VeSync fan."""
 
-    def __init__(self, fan):
-        """Initialize the VeSync fan device."""
-        super().__init__(fan)
-        self.smartfan = fan
+    _attr_supported_features = (
+        FanEntityFeature.SET_SPEED
+        | FanEntityFeature.PRESET_MODE
+        | FanEntityFeature.TURN_OFF
+        | FanEntityFeature.TURN_ON
+    )
+    _attr_name = None
+    _attr_translation_key = "vesync"
+
+    def __init__(
+        self,
+        device: VeSyncFanBase | VeSyncPurifier,
+        coordinator: VeSyncDataCoordinator,
+    ) -> None:
+        """Initialize the fan."""
+        super().__init__(device, coordinator)
+        # Tower fans expose a single-axis ``oscillation_status`` state attribute,
+        # while pedestal fans expose ``vertical_oscillation_status`` and
+        # ``horizontal_oscillation_status`` separately. The OSCILLATE feature is
+        # advertised when either form of oscillation is available.
+        if rgetattr(device, "state.oscillation_status") is not None or (
+            rgetattr(device, "state.vertical_oscillation_status") is not None
+            or rgetattr(device, "state.horizontal_oscillation_status") is not None
+        ):
+            self._attr_supported_features |= FanEntityFeature.OSCILLATE
+        # Build maps for HA <-> VeSync preset modes
+        self._ha_to_vs_mode_map: dict[str, str] = {}
+        self._available_preset_modes: list[str] = []
+
+        # Populate maps once.
+        for vs_mode in self.device.modes:
+            ha_mode = _get_ha_mode(vs_mode)
+            if ha_mode and vs_mode in VS_FAN_MODE_PRESET_LIST_HA:
+                self._available_preset_modes.append(ha_mode)
+                self._ha_to_vs_mode_map[ha_mode] = vs_mode
+
+        self._available_preset_modes.sort()
 
     @property
-    def supported_features(self):
-        """Flag supported features."""
-        return SUPPORT_SET_SPEED
+    @override
+    def is_on(self) -> bool:
+        """Return True if device is on."""
+        return self.device.state.device_status == DeviceStatus.ON
 
     @property
-    def percentage(self):
+    @override
+    def oscillating(self) -> bool:
+        """Return True if device is oscillating."""
+        # Tower fans report a single-axis oscillation status.
+        if rgetattr(self.device, "state.oscillation_status") == DeviceStatus.ON:
+            return True
+        # Pedestal fans report vertical and horizontal oscillation separately;
+        # the fan is considered oscillating when either axis is active.
+        if (
+            rgetattr(self.device, "state.vertical_oscillation_status")
+            == DeviceStatus.ON
+        ):
+            return True
+        return (
+            rgetattr(self.device, "state.horizontal_oscillation_status")
+            == DeviceStatus.ON
+        )
+
+    @property
+    @override
+    def percentage(self) -> int | None:
         """Return the current speed."""
-        if self.smartfan.mode == "manual":
-            current_level = self.smartfan.fan_level
-            if current_level is not None:
-                return ranged_value_to_percentage(SPEED_RANGE, current_level)
+
+        current_level = self.device.state.fan_level
+        in_manual_mode = self.device.state.mode in (
+            VS_FAN_MODE_MANUAL,
+            VS_FAN_MODE_NORMAL,
+        )
+        # The legacy purifier API reports the manual setting, not the running level
+        if not in_manual_mode and not isinstance(self.device, VeSyncAirBaseV2):
+            return None
+        if current_level in self.device.fan_levels:
+            return ordered_list_item_to_percentage(
+                self.device.fan_levels, current_level
+            )
+        if current_level == 0 and in_manual_mode:
+            return 0
+        # Unknown or out-of-range level (e.g. -1 or the 255 sentinel)
         return None
 
     @property
+    @override
     def speed_count(self) -> int:
         """Return the number of speeds the fan supports."""
-        return int_states_in_range(SPEED_RANGE)
+        return len(self.device.fan_levels)
 
     @property
-    def preset_modes(self):
+    @override
+    def preset_modes(self) -> list[str]:
         """Get the list of available preset modes."""
-        return PRESET_MODES[self.device.device_type]
+        return self._available_preset_modes
 
     @property
-    def preset_mode(self):
+    @override
+    def preset_mode(self) -> str | None:
         """Get the current preset mode."""
-        if self.smartfan.mode in (FAN_MODE_AUTO, FAN_MODE_SLEEP):
-            return self.smartfan.mode
+        if self.device.state.mode is None:
+            return None
+
+        ha_mode = _get_ha_mode(self.device.state.mode)
+        if ha_mode in VS_FAN_MODE_PRESET_LIST_HA:
+            return ha_mode
         return None
 
     @property
-    def unique_info(self):
-        """Return the ID of this fan."""
-        return self.smartfan.uuid
-
-    @property
-    def extra_state_attributes(self):
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the fan."""
-        attr = {}
+        attr: dict[str, Any] = {}
 
-        if hasattr(self.smartfan, "active_time"):
-            attr["active_time"] = self.smartfan.active_time
+        if hasattr(self.device.state, "active_time"):
+            attr["active_time"] = self.device.state.active_time
 
-        if hasattr(self.smartfan, "screen_status"):
-            attr["screen_status"] = self.smartfan.screen_status
+        if (
+            hasattr(self.device.state, "display_status")
+            and self.device.state.display_status is not None
+        ):
+            attr["display_status"] = getattr(
+                self.device.state.display_status, "value", None
+            )
 
-        if hasattr(self.smartfan, "child_lock"):
-            attr["child_lock"] = self.smartfan.child_lock
+        if (
+            hasattr(self.device.state, "child_lock")
+            and self.device.state.child_lock is not None
+        ):
+            attr["child_lock"] = self.device.state.child_lock
 
-        if hasattr(self.smartfan, "night_light"):
-            attr["night_light"] = self.smartfan.night_light
-
-        if hasattr(self.smartfan, "air_quality"):
-            attr["air_quality"] = self.smartfan.air_quality
-
-        if hasattr(self.smartfan, "mode"):
-            attr["mode"] = self.smartfan.mode
-
-        if hasattr(self.smartfan, "filter_life"):
-            attr["filter_life"] = self.smartfan.filter_life
+        if (
+            hasattr(self.device.state, "nightlight_status")
+            and self.device.state.nightlight_status is not None
+        ):
+            attr["night_light"] = getattr(
+                self.device.state.nightlight_status, "value", None
+            )
+        if hasattr(self.device.state, "mode"):
+            attr["mode"] = self.device.state.mode
 
         return attr
 
-    def set_percentage(self, percentage):
-        """Set the speed of the device."""
+    @override
+    async def async_set_percentage(self, percentage: int) -> None:
+        """Set the speed of the device.
+
+        If percentage is 0, turn off the fan. Otherwise, ensure the fan is on,
+        set manual mode if needed, and set the speed.
+        """
         if percentage == 0:
-            self.smartfan.turn_off()
+            # Turning off is a special case: do not set speed or mode
+            await self._async_send_command(self.device.turn_off())
+            self.async_write_ha_state()
             return
 
-        if not self.smartfan.is_on:
-            self.smartfan.turn_on()
+        # If the fan is off, turn it on first
+        if not self.device.is_on:
+            await self._async_send_command(self.device.turn_on())
 
-        self.smartfan.manual_mode()
-        self.smartfan.change_fan_speed(
-            math.ceil(percentage_to_ranged_value(SPEED_RANGE, percentage))
-        )
-        self.schedule_update_ha_state()
+        # Switch to manual mode if not already set
+        if self.device.state.mode not in (VS_FAN_MODE_MANUAL, VS_FAN_MODE_NORMAL):
+            await self._async_send_command(self.device.set_manual_mode())
 
-    def set_preset_mode(self, preset_mode):
-        """Set the preset mode of device."""
-        if preset_mode not in self.preset_modes:
-            raise ValueError(
-                "{preset_mode} is not one of the valid preset modes: {self.preset_modes}"
+        # Calculate the speed level and set it
+        await self._async_send_command(
+            self.device.set_fan_speed(
+                percentage_to_ordered_list_item(self.device.fan_levels, percentage)
             )
+        )
 
-        if not self.smartfan.is_on:
-            self.smartfan.turn_on()
+        self.async_write_ha_state()
 
-        if preset_mode == FAN_MODE_AUTO:
-            self.smartfan.auto_mode()
-        elif preset_mode == FAN_MODE_SLEEP:
-            self.smartfan.sleep_mode()
+    @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Set the preset mode of device."""
+        if not self.device.is_on:
+            await self._async_send_command(self.device.turn_on())
 
-        self.schedule_update_ha_state()
+        await self._async_send_command(
+            self._async_set_vs_mode(self._ha_to_vs_mode_map.get(preset_mode))
+        )
+        self.async_write_ha_state()
 
-    def turn_on(
+    async def _async_set_vs_mode(self, vs_mode: str | None) -> bool:
+        """Send the VeSync command for a preset mode."""
+        if vs_mode == VS_FAN_MODE_AUTO:
+            return await self.device.set_auto_mode()
+        if vs_mode == VS_FAN_MODE_SLEEP:
+            return await self.device.set_sleep_mode()
+        if vs_mode == VS_FAN_MODE_PET and hasattr(self.device, "set_pet_mode"):
+            return await self.device.set_pet_mode()
+        if vs_mode == VS_FAN_MODE_TURBO:
+            return await self.device.set_turbo_mode()
+        if vs_mode == VS_FAN_MODE_NORMAL and hasattr(self.device, "set_normal_mode"):
+            return await self.device.set_normal_mode()
+        if vs_mode == VS_FAN_MODE_ECO:
+            return await self.device.set_mode(VS_FAN_MODE_ECO)
+        return False
+
+    @override
+    async def async_turn_on(
         self,
-        speed: str = None,
-        percentage: int = None,
-        preset_mode: str = None,
-        **kwargs,
+        percentage: int | None = None,
+        preset_mode: str | None = None,
+        **kwargs: Any,
     ) -> None:
         """Turn the device on."""
         if preset_mode:
-            self.set_preset_mode(preset_mode)
+            await self.async_set_preset_mode(preset_mode)
             return
         if percentage is None:
-            percentage = 50
-        self.set_percentage(percentage)
+            await self._async_send_command(self.device.turn_on())
+            self.async_write_ha_state()
+        else:
+            await self.async_set_percentage(percentage)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the device off."""
+        await self._async_send_command(self.device.turn_off())
+        self.async_write_ha_state()
+
+    @override
+    async def async_oscillate(self, oscillating: bool) -> None:
+        """Set oscillation."""
+        # Pedestal fans expose per-axis oscillation; checked first because
+        # the inherited ``toggle_oscillation`` is a no-op for them.
+        if (
+            rgetattr(self.device, "state.vertical_oscillation_status") is not None
+            or rgetattr(self.device, "state.horizontal_oscillation_status") is not None
+        ):
+            device = cast(VeSyncFanBase, self.device)
+            await self._async_send_command(
+                device.toggle_vertical_oscillation(oscillating)
+            )
+            await self._async_send_command(
+                device.toggle_horizontal_oscillation(oscillating)
+            )
+            self.async_write_ha_state()
+            return
+        if not hasattr(self.device, "toggle_oscillation"):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="oscillation_not_supported"
+            )
+        await self._async_send_command(self.device.toggle_oscillation(oscillating))
+        self.async_write_ha_state()

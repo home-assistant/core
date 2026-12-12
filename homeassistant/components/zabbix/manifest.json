@@ -1,8 +1,12 @@
 {
   "domain": "zabbix",
   "name": "Zabbix",
+  "categories": ["computers_network.monitoring"],
+  "codeowners": ["@kruton"],
+  "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/zabbix",
-  "requirements": ["py-zabbix==1.1.7"],
-  "codeowners": [],
-  "iot_class": "local_polling"
+  "iot_class": "local_polling",
+  "loggers": ["zabbix_utils"],
+  "quality_scale": "legacy",
+  "requirements": ["zabbix-utils==2.0.5"]
 }

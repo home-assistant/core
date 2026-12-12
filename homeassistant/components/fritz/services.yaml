@@ -1,13 +1,49 @@
-reconnect:
-  description: Reconnects your FRITZ!Box internet connection
-  target:
-    entity:
-      integration: fritz
-      domain: binary_sensor
-
-reboot:
-  description: Reboots your FRITZ!Box
-  target:
-    entity:
-      integration: fritz
-      domain: binary_sensor
+set_guest_wifi_password:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          entity:
+            integration: fritz
+            domain: update
+    password:
+      required: false
+      selector:
+        text:
+    length:
+      required: false
+      selector:
+        number:
+          min: 8
+          max: 63
+dial:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          entity:
+            integration: fritz
+            domain: update
+    number:
+      required: true
+      selector:
+        text:
+    max_ring_seconds:
+      default: 15
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 300
+          unit_of_measurement: seconds
+get_mesh_info:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          entity:
+            integration: fritz
+            domain: update

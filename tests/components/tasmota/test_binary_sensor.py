@@ -1,4 +1,5 @@
 """The tests for the Tasmota binary sensor platform."""
+
 import copy
 from datetime import timedelta
 import json
@@ -10,17 +11,22 @@ from hatasmota.utils import (
     get_topic_tele_sensor,
     get_topic_tele_will,
 )
+import pytest
+from pytest_homeassistant.common import async_fire_mqtt_message, async_fire_time_changed
+from pytest_homeassistant.typing import MqttMockHAClient, MqttMockPahoClient
 
-from homeassistant.components import binary_sensor
+from homeassistant import core as ha
 from homeassistant.components.tasmota.const import DEFAULT_PREFIX
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     EVENT_STATE_CHANGED,
     STATE_OFF,
     STATE_ON,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+    Platform,
 )
-import homeassistant.core as ha
-import homeassistant.util.dt as dt_util
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .test_common import (
     DEFAULT_CONFIG,
@@ -28,6 +34,8 @@ from .test_common import (
     help_test_availability_discovery_update,
     help_test_availability_poll_state,
     help_test_availability_when_connection_lost,
+    help_test_deep_sleep_availability,
+    help_test_deep_sleep_availability_when_connection_lost,
     help_test_discovery_device_remove,
     help_test_discovery_removal,
     help_test_discovery_update_unchanged,
@@ -35,10 +43,10 @@ from .test_common import (
     help_test_entity_id_update_subscriptions,
 )
 
-from tests.common import async_fire_mqtt_message, async_fire_time_changed
 
-
-async def test_controlling_state_via_mqtt(hass, mqtt_mock, setup_tasmota):
+async def test_controlling_state_via_mqtt(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test state update via MQTT."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
@@ -53,12 +61,13 @@ async def test_controlling_state_via_mqtt(hass, mqtt_mock, setup_tasmota):
 
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == "unavailable"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
+    await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
-    assert state.state == STATE_OFF
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.state == STATE_UNKNOWN
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Test normal state update
     async_fire_mqtt_message(
@@ -99,10 +108,12 @@ async def test_controlling_state_via_mqtt(hass, mqtt_mock, setup_tasmota):
     entity = hass.data["entity_components"]["binary_sensor"].get_entity(
         "binary_sensor.tasmota_binary_sensor_1"
     )
-    assert entity.force_update
+    assert not entity.force_update
 
 
-async def test_controlling_state_via_mqtt_switchname(hass, mqtt_mock, setup_tasmota):
+async def test_controlling_state_via_mqtt_switchname(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test state update via MQTT."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
@@ -116,52 +127,55 @@ async def test_controlling_state_via_mqtt_switchname(hass, mqtt_mock, setup_tasm
     )
     await hass.async_block_till_done()
 
-    state = hass.states.get("binary_sensor.custom_name")
+    state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == "unavailable"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
-    state = hass.states.get("binary_sensor.custom_name")
-    assert state.state == STATE_OFF
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    await hass.async_block_till_done()
+    state = hass.states.get("binary_sensor.tasmota_custom_name")
+    assert state.state == STATE_UNKNOWN
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Test normal state update
     async_fire_mqtt_message(
         hass, "tasmota_49A3BC/stat/RESULT", '{"Custom Name":{"Action":"ON"}}'
     )
-    state = hass.states.get("binary_sensor.custom_name")
+    state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == STATE_ON
 
     async_fire_mqtt_message(
         hass, "tasmota_49A3BC/stat/RESULT", '{"Custom Name":{"Action":"OFF"}}'
     )
-    state = hass.states.get("binary_sensor.custom_name")
+    state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == STATE_OFF
 
     # Test periodic state update
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/SENSOR", '{"Custom Name":"ON"}')
-    state = hass.states.get("binary_sensor.custom_name")
+    state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == STATE_ON
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/SENSOR", '{"Custom Name":"OFF"}')
-    state = hass.states.get("binary_sensor.custom_name")
+    state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == STATE_OFF
 
     # Test polled state update
     async_fire_mqtt_message(
         hass, "tasmota_49A3BC/stat/STATUS10", '{"StatusSNS":{"Custom Name":"ON"}}'
     )
-    state = hass.states.get("binary_sensor.custom_name")
+    state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == STATE_ON
 
     async_fire_mqtt_message(
         hass, "tasmota_49A3BC/stat/STATUS10", '{"StatusSNS":{"Custom Name":"OFF"}}'
     )
-    state = hass.states.get("binary_sensor.custom_name")
+    state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == STATE_OFF
 
 
-async def test_pushon_controlling_state_via_mqtt(hass, mqtt_mock, setup_tasmota):
+async def test_pushon_controlling_state_via_mqtt(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test state update via MQTT."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 13
@@ -176,12 +190,13 @@ async def test_pushon_controlling_state_via_mqtt(hass, mqtt_mock, setup_tasmota)
 
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == "unavailable"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
+    await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
-    assert state.state == STATE_OFF
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.state == STATE_UNKNOWN
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Test normal state update
     async_fire_mqtt_message(
@@ -209,7 +224,9 @@ async def test_pushon_controlling_state_via_mqtt(hass, mqtt_mock, setup_tasmota)
     assert state.state == STATE_OFF
 
 
-async def test_friendly_names(hass, mqtt_mock, setup_tasmota):
+async def test_friendly_names(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test state update via MQTT."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
@@ -228,12 +245,14 @@ async def test_friendly_names(hass, mqtt_mock, setup_tasmota):
     assert state.state == "unavailable"
     assert state.attributes.get("friendly_name") == "Tasmota binary_sensor 1"
 
-    state = hass.states.get("binary_sensor.beer")
+    state = hass.states.get("binary_sensor.tasmota_beer")
     assert state.state == "unavailable"
-    assert state.attributes.get("friendly_name") == "Beer"
+    assert state.attributes.get("friendly_name") == "Tasmota Beer"
 
 
-async def test_off_delay(hass, mqtt_mock, setup_tasmota):
+async def test_off_delay(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test off_delay option."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 13  # PUSHON: 1s off_delay
@@ -257,14 +276,14 @@ async def test_off_delay(hass, mqtt_mock, setup_tasmota):
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
     await hass.async_block_till_done()
-    assert events == ["off"]
+    assert events == ["unknown"]
     async_fire_mqtt_message(
         hass, "tasmota_49A3BC/stat/RESULT", '{"Switch1":{"Action":"ON"}}'
     )
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == STATE_ON
-    assert events == ["off", "on"]
+    assert events == ["unknown", "on"]
 
     async_fire_mqtt_message(
         hass, "tasmota_49A3BC/stat/RESULT", '{"Switch1":{"Action":"ON"}}'
@@ -272,48 +291,85 @@ async def test_off_delay(hass, mqtt_mock, setup_tasmota):
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == STATE_ON
-    assert events == ["off", "on", "on"]
+    assert events == ["unknown", "on", "on"]
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == STATE_OFF
-    assert events == ["off", "on", "on", "off"]
+    assert events == ["unknown", "on", "on", "off"]
 
 
 async def test_availability_when_connection_lost(
-    hass, mqtt_client_mock, mqtt_mock, setup_tasmota
-):
+    hass: HomeAssistant,
+    mqtt_client_mock: MqttMockPahoClient,
+    mqtt_mock: MqttMockHAClient,
+    setup_tasmota,
+) -> None:
     """Test availability after MQTT disconnection."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
     config["swn"][0] = "Test"
     await help_test_availability_when_connection_lost(
-        hass, mqtt_client_mock, mqtt_mock, binary_sensor.DOMAIN, config
+        hass, mqtt_client_mock, mqtt_mock, Platform.BINARY_SENSOR, config
     )
 
 
-async def test_availability(hass, mqtt_mock, setup_tasmota):
+async def test_deep_sleep_availability_when_connection_lost(
+    hass: HomeAssistant,
+    mqtt_client_mock: MqttMockPahoClient,
+    mqtt_mock: MqttMockHAClient,
+    setup_tasmota,
+) -> None:
+    """Test availability after MQTT disconnection."""
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config["swc"][0] = 1
+    config["swn"][0] = "Test"
+    await help_test_deep_sleep_availability_when_connection_lost(
+        hass, mqtt_client_mock, mqtt_mock, Platform.BINARY_SENSOR, config
+    )
+
+
+async def test_availability(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test availability."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
     config["swn"][0] = "Test"
-    await help_test_availability(hass, mqtt_mock, binary_sensor.DOMAIN, config)
+    await help_test_availability(hass, mqtt_mock, Platform.BINARY_SENSOR, config)
 
 
-async def test_availability_discovery_update(hass, mqtt_mock, setup_tasmota):
+async def test_deep_sleep_availability(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
+    """Test availability when deep sleep is enabled."""
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config["swc"][0] = 1
+    config["swn"][0] = "Test"
+    await help_test_deep_sleep_availability(
+        hass, mqtt_mock, Platform.BINARY_SENSOR, config
+    )
+
+
+async def test_availability_discovery_update(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test availability discovery update."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
     config["swn"][0] = "Test"
     await help_test_availability_discovery_update(
-        hass, mqtt_mock, binary_sensor.DOMAIN, config
+        hass, mqtt_mock, Platform.BINARY_SENSOR, config
     )
 
 
 async def test_availability_poll_state(
-    hass, mqtt_client_mock, mqtt_mock, setup_tasmota
-):
+    hass: HomeAssistant,
+    mqtt_client_mock: MqttMockPahoClient,
+    mqtt_mock: MqttMockHAClient,
+    setup_tasmota,
+) -> None:
     """Test polling after MQTT connection (re)established."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
@@ -323,14 +379,19 @@ async def test_availability_poll_state(
         hass,
         mqtt_client_mock,
         mqtt_mock,
-        binary_sensor.DOMAIN,
+        Platform.BINARY_SENSOR,
         config,
         poll_topic,
         "10",
     )
 
 
-async def test_discovery_removal_binary_sensor(hass, mqtt_mock, caplog, setup_tasmota):
+async def test_discovery_removal_binary_sensor(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    caplog: pytest.LogCaptureFixture,
+    setup_tasmota,
+) -> None:
     """Test removal of discovered binary_sensor."""
     config1 = copy.deepcopy(DEFAULT_CONFIG)
     config2 = copy.deepcopy(DEFAULT_CONFIG)
@@ -340,13 +401,16 @@ async def test_discovery_removal_binary_sensor(hass, mqtt_mock, caplog, setup_ta
     config2["swn"][0] = "Test"
 
     await help_test_discovery_removal(
-        hass, mqtt_mock, caplog, binary_sensor.DOMAIN, config1, config2
+        hass, mqtt_mock, caplog, Platform.BINARY_SENSOR, config1, config2
     )
 
 
 async def test_discovery_update_unchanged_binary_sensor(
-    hass, mqtt_mock, caplog, setup_tasmota
-):
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    caplog: pytest.LogCaptureFixture,
+    setup_tasmota,
+) -> None:
     """Test update of discovered binary_sensor."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
@@ -355,21 +419,25 @@ async def test_discovery_update_unchanged_binary_sensor(
         "homeassistant.components.tasmota.binary_sensor.TasmotaBinarySensor.discovery_update"
     ) as discovery_update:
         await help_test_discovery_update_unchanged(
-            hass, mqtt_mock, caplog, binary_sensor.DOMAIN, config, discovery_update
+            hass, mqtt_mock, caplog, Platform.BINARY_SENSOR, config, discovery_update
         )
 
 
-async def test_discovery_device_remove(hass, mqtt_mock, setup_tasmota):
+async def test_discovery_device_remove(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test device registry remove."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
     unique_id = f"{DEFAULT_CONFIG['mac']}_binary_sensor_switch_0"
     await help_test_discovery_device_remove(
-        hass, mqtt_mock, binary_sensor.DOMAIN, unique_id, config
+        hass, mqtt_mock, Platform.BINARY_SENSOR, unique_id, config
     )
 
 
-async def test_entity_id_update_subscriptions(hass, mqtt_mock, setup_tasmota):
+async def test_entity_id_update_subscriptions(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test MQTT subscriptions are managed when entity_id is updated."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
@@ -381,15 +449,17 @@ async def test_entity_id_update_subscriptions(hass, mqtt_mock, setup_tasmota):
         get_topic_tele_will(config),
     ]
     await help_test_entity_id_update_subscriptions(
-        hass, mqtt_mock, binary_sensor.DOMAIN, config, topics
+        hass, mqtt_mock, Platform.BINARY_SENSOR, config, topics
     )
 
 
-async def test_entity_id_update_discovery_update(hass, mqtt_mock, setup_tasmota):
+async def test_entity_id_update_discovery_update(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
+) -> None:
     """Test MQTT discovery update when entity_id is updated."""
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["swc"][0] = 1
     config["swn"][0] = "Test"
     await help_test_entity_id_update_discovery_update(
-        hass, mqtt_mock, binary_sensor.DOMAIN, config
+        hass, mqtt_mock, Platform.BINARY_SENSOR, config
     )

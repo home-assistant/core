@@ -1,9 +1,10 @@
 """Define constants for the GeoNet NZ Volcano integration."""
+
 from datetime import timedelta
 
-DOMAIN = "geonetnz_volcano"
+from homeassistant.const import Platform
 
-FEED = "feed"
+DOMAIN = "geonetnz_volcano"
 
 ATTR_ACTIVITY = "activity"
 ATTR_DISTANCE = "distance"
@@ -12,7 +13,10 @@ ATTR_HAZARDS = "hazards"
 
 # Icon alias "mdi:mountain" not working.
 DEFAULT_ICON = "mdi:image-filter-hdr"
-DEFAULT_RADIUS = 50.0
+DEFAULT_RADIUS = 50000
 DEFAULT_SCAN_INTERVAL = timedelta(minutes=5)
 
-PLATFORMS = ["sensor"]
+PLATFORMS = [Platform.SENSOR]
+
+IMPERIAL_UNITS = "imperial"
+METRIC_UNITS = "metric"

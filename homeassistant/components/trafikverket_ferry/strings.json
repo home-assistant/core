@@ -1,0 +1,74 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "incorrect_api_key": "Invalid API key for selected account",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_route": "Could not find route with provided information"
+    },
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "[%key:component::trafikverket_ferry::config::step::user::data_description::api_key%]"
+        }
+      },
+      "user": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "from": "From harbor",
+          "time": "Time",
+          "to": "To harbor",
+          "weekday": "Weekdays"
+        },
+        "data_description": {
+          "api_key": "The API key from your Trafikverket open data account",
+          "from": "The name of the harbor the ferry leaves from, for example Ekerö",
+          "time": "Only show departures from this time of day. Leave empty to show the next departures",
+          "to": "The name of the harbor the ferry goes to. Leave empty to show departures to any harbor",
+          "weekday": "The days of the week to look for departures at the time above. Only used when a time is set"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "departure_from": {
+        "name": "Departure from"
+      },
+      "departure_modified": {
+        "name": "Departure modified"
+      },
+      "departure_time": {
+        "name": "Departure time"
+      },
+      "departure_time_next": {
+        "name": "Departure time next"
+      },
+      "departure_time_next_next": {
+        "name": "Departure time next after"
+      },
+      "departure_to": {
+        "name": "Departure to"
+      }
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "fri": "[%key:common::time::friday%]",
+        "mon": "[%key:common::time::monday%]",
+        "sat": "[%key:common::time::saturday%]",
+        "sun": "[%key:common::time::sunday%]",
+        "thu": "[%key:common::time::thursday%]",
+        "tue": "[%key:common::time::tuesday%]",
+        "wed": "[%key:common::time::wednesday%]"
+      }
+    }
+  }
+}

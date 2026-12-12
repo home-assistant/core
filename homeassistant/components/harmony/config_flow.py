@@ -1,20 +1,37 @@
 """Config flow for Logitech Harmony Hub integration."""
+
+import asyncio
 import logging
+from typing import Any, override
 from urllib.parse import urlparse
 
-import voluptuous as vol
+from aioharmony.hubconnector_websocket import HubConnector
+import aiohttp
+import probatio
 
-from homeassistant import config_entries, exceptions
-from homeassistant.components import ssdp
-from homeassistant.components.remote import (
-    ATTR_ACTIVITY,
-    ATTR_DELAY_SECS,
-    DEFAULT_DELAY_SECS,
+from homeassistant.components.remote import DEFAULT_DELAY_SECS
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
 )
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.service_info.ssdp import (
+    ATTR_UPNP_FRIENDLY_NAME,
+    SsdpServiceInfo,
+)
 
-from .const import DOMAIN, HARMONY_DATA, PREVIOUS_ACTIVE_ACTIVITY, UNIQUE_ID
+from .const import (
+    CONF_ACTIVITY,
+    CONF_DELAY_SECS,
+    DOMAIN,
+    PREVIOUS_ACTIVE_ACTIVITY,
+    UNIQUE_ID,
+)
+from .data import HarmonyConfigEntry
 from .util import (
     find_best_name_for_remote,
     find_unique_id_for_remote,
@@ -23,12 +40,13 @@ from .util import (
 
 _LOGGER = logging.getLogger(__name__)
 
-DATA_SCHEMA = vol.Schema(
-    {vol.Required(CONF_HOST): str, vol.Required(CONF_NAME): str}, extra=vol.ALLOW_EXTRA
+DATA_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_HOST): str},
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
-async def validate_input(data):
+async def validate_input(data: dict[str, Any]) -> dict[str, Any]:
     """Validate the user input allows us to connect.
 
     Data has the keys from DATA_SCHEMA with values provided by the user.
@@ -44,25 +62,28 @@ async def validate_input(data):
     }
 
 
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class HarmonyConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Logitech Harmony Hub."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the Harmony config flow."""
-        self.harmony_config = {}
+        self.harmony_config: dict[str, Any] = {}
 
-    async def async_step_user(self, user_input=None):
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Handle the initial step."""
-        errors = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
-
             try:
                 validated = await validate_input(user_input)
             except CannotConnect:
                 errors["base"] = "cannot_connect"
-            except Exception:  # pylint: disable=broad-except
+            except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
 
@@ -78,12 +99,50 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user", data_schema=DATA_SCHEMA, errors=errors
         )
 
-    async def async_step_ssdp(self, discovery_info):
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the hub host."""
+        reconfigure_entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                validated = await validate_input(user_input)
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                await self.async_set_unique_id(validated[UNIQUE_ID])
+                self._abort_if_unique_id_mismatch()
+                # A loaded entry is reloaded by its update listener
+                if reconfigure_entry.update_listeners:
+                    return self.async_update_and_abort(
+                        reconfigure_entry,
+                        data_updates={CONF_HOST: validated[CONF_HOST]},
+                    )
+                return self.async_update_reload_and_abort(
+                    reconfigure_entry, data_updates={CONF_HOST: validated[CONF_HOST]}
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                DATA_SCHEMA, user_input or reconfigure_entry.data
+            ),
+            errors=errors,
+        )
+
+    @override
+    async def async_step_ssdp(
+        self, discovery_info: SsdpServiceInfo
+    ) -> ConfigFlowResult:
         """Handle a discovered Harmony device."""
         _LOGGER.debug("SSDP discovery_info: %s", discovery_info)
 
-        parsed_url = urlparse(discovery_info[ssdp.ATTR_SSDP_LOCATION])
-        friendly_name = discovery_info[ssdp.ATTR_UPNP_FRIENDLY_NAME]
+        parsed_url = urlparse(discovery_info.ssdp_location)
+        friendly_name = discovery_info.upnp[ATTR_UPNP_FRIENDLY_NAME]
 
         self._async_abort_entries_match({CONF_HOST: parsed_url.hostname})
 
@@ -94,21 +153,30 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_NAME: friendly_name,
         }
 
-        harmony = await get_harmony_client_if_available(parsed_url.hostname)
+        connector = HubConnector(parsed_url.hostname, asyncio.Queue())
+        try:
+            remote_id = await connector.get_remote_id()
+        except aiohttp.ClientError:
+            return self.async_abort(reason="cannot_connect")
+        finally:
+            await connector.async_close_session()
 
-        if harmony:
-            unique_id = find_unique_id_for_remote(harmony)
-            await self.async_set_unique_id(unique_id)
-            self._abort_if_unique_id_configured(
-                updates={CONF_HOST: self.harmony_config[CONF_HOST]}
-            )
-            self.harmony_config[UNIQUE_ID] = unique_id
-
+        unique_id = str(remote_id)
+        await self.async_set_unique_id(str(unique_id))
+        # A loaded entry is reloaded by its update listener, an entry
+        # retrying setup is reloaded because it was discovered
+        self._abort_if_unique_id_configured(
+            updates={CONF_HOST: self.harmony_config[CONF_HOST]},
+            reload_on_update=False,
+        )
+        self.harmony_config[UNIQUE_ID] = unique_id
         return await self.async_step_link()
 
-    async def async_step_link(self, user_input=None):
+    async def async_step_link(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Attempt to link with the Harmony."""
-        errors = {}
+        errors: dict[str, str] = {}
 
         if user_input is not None:
             # Everything was validated in async_step_ssdp
@@ -117,23 +185,27 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.harmony_config, {}
             )
 
-        self._set_confirm_only()
         return self.async_show_form(
             step_id="link",
             errors=errors,
             description_placeholders={
-                CONF_HOST: self.harmony_config[CONF_NAME],
-                CONF_NAME: self.harmony_config[CONF_HOST],
+                "host": self.harmony_config[CONF_NAME],
+                "name": self.harmony_config[CONF_HOST],
             },
         )
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry):
+    @override
+    def async_get_options_flow(
+        config_entry: HarmonyConfigEntry,
+    ) -> OptionsFlowHandler:
         """Get the options flow for this handler."""
-        return OptionsFlowHandler(config_entry)
+        return OptionsFlowHandler()
 
-    async def _async_create_entry_from_valid_input(self, validated, user_input):
+    async def _async_create_entry_from_valid_input(
+        self, validated: dict[str, Any], user_input: dict[str, Any]
+    ) -> ConfigFlowResult:
         """Single path to create the config entry from validated input."""
 
         data = {
@@ -147,47 +219,47 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(title=validated[CONF_NAME], data=data)
 
 
-def _options_from_user_input(user_input):
-    options = {}
-    if ATTR_ACTIVITY in user_input:
-        options[ATTR_ACTIVITY] = user_input[ATTR_ACTIVITY]
-    if ATTR_DELAY_SECS in user_input:
-        options[ATTR_DELAY_SECS] = user_input[ATTR_DELAY_SECS]
+def _options_from_user_input(user_input: dict[str, Any]) -> dict[str, Any]:
+    options: dict[str, Any] = {}
+    if CONF_ACTIVITY in user_input:
+        options[CONF_ACTIVITY] = user_input[CONF_ACTIVITY]
+    if CONF_DELAY_SECS in user_input:
+        options[CONF_DELAY_SECS] = user_input[CONF_DELAY_SECS]
     return options
 
 
-class OptionsFlowHandler(config_entries.OptionsFlow):
+class OptionsFlowHandler(OptionsFlow):
     """Handle a option flow for Harmony."""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        """Initialize options flow."""
-        self.config_entry = config_entry
-
-    async def async_step_init(self, user_input=None):
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Handle options flow."""
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
-        remote = self.hass.data[DOMAIN][self.config_entry.entry_id][HARMONY_DATA]
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
 
-        data_schema = vol.Schema(
+        remote = self.config_entry.runtime_data
+        data_schema = probatio.Schema(
             {
-                vol.Optional(
-                    ATTR_DELAY_SECS,
+                probatio.Optional(
+                    CONF_DELAY_SECS,
                     default=self.config_entry.options.get(
-                        ATTR_DELAY_SECS, DEFAULT_DELAY_SECS
+                        CONF_DELAY_SECS, DEFAULT_DELAY_SECS
                     ),
-                ): vol.Coerce(float),
-                vol.Optional(
-                    ATTR_ACTIVITY,
+                ): probatio.Coerce(float),
+                probatio.Optional(
+                    CONF_ACTIVITY,
                     default=self.config_entry.options.get(
-                        ATTR_ACTIVITY, PREVIOUS_ACTIVE_ACTIVITY
+                        CONF_ACTIVITY, PREVIOUS_ACTIVE_ACTIVITY
                     ),
-                ): vol.In([PREVIOUS_ACTIVE_ACTIVITY, *remote.activity_names]),
+                ): probatio.In([PREVIOUS_ACTIVE_ACTIVITY, *remote.activity_names]),
             }
         )
         return self.async_show_form(step_id="init", data_schema=data_schema)
 
 
-class CannotConnect(exceptions.HomeAssistantError):
+class CannotConnect(HomeAssistantError):
     """Error to indicate we cannot connect."""

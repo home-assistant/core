@@ -1,23 +1,26 @@
 """Energy platform."""
-from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .coordinator import ForecastSolarDataUpdateCoordinator, energy_by_period_start
 
 
 async def async_get_solar_forecast(
     hass: HomeAssistant, config_entry_id: str
 ) -> dict[str, dict[str, float | int]] | None:
     """Get solar forecast for a config entry ID."""
-    coordinator = hass.data[DOMAIN].get(config_entry_id)
-
-    if coordinator is None:
+    entry = hass.config_entries.async_get_entry(config_entry_id)
+    if entry is None or not isinstance(
+        coordinator := getattr(entry, "runtime_data", None),
+        ForecastSolarDataUpdateCoordinator,
+    ):
         return None
 
     return {
         "wh_hours": {
             timestamp.isoformat(): val
-            for timestamp, val in coordinator.data.wh_hours.items()
+            for timestamp, val in energy_by_period_start(
+                coordinator.data.wh_period
+            ).items()
         }
     }

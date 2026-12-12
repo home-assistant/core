@@ -1,16 +1,13 @@
 """Provide functionality to stream HLS."""
-from __future__ import annotations
 
-import logging
-from typing import TYPE_CHECKING, cast
+from http import HTTPStatus
+from typing import TYPE_CHECKING, cast, override
 
 from aiohttp import web
 
 from homeassistant.core import HomeAssistant, callback
 
 from .const import (
-    ATTR_SETTINGS,
-    DOMAIN,
     EXT_X_START_LL_HLS,
     EXT_X_START_NON_LL_HLS,
     FORMAT_CONTENT_TYPE,
@@ -18,13 +15,20 @@ from .const import (
     MAX_SEGMENTS,
     NUM_PLAYLIST_SEGMENTS,
 )
-from .core import PROVIDERS, IdleTimer, StreamOutput, StreamSettings, StreamView
-from .fmp4utils import get_codec_string
+from .core import (
+    PROVIDERS,
+    IdleTimer,
+    Segment,
+    StreamOutput,
+    StreamSettings,
+    StreamView,
+)
+from .fmp4utils import get_codec_string, transform_init
 
 if TYPE_CHECKING:
-    from . import Stream
+    from homeassistant.components.camera import DynamicStreamSettings
 
-_LOGGER = logging.getLogger(__name__)
+    from . import Stream
 
 
 @callback
@@ -42,32 +46,70 @@ def async_setup_hls(hass: HomeAssistant) -> str:
 class HlsStreamOutput(StreamOutput):
     """Represents HLS Output formats."""
 
-    def __init__(self, hass: HomeAssistant, idle_timer: IdleTimer) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        idle_timer: IdleTimer,
+        stream_settings: StreamSettings,
+        dynamic_stream_settings: DynamicStreamSettings,
+    ) -> None:
         """Initialize HLS output."""
-        super().__init__(hass, idle_timer, deque_maxlen=MAX_SEGMENTS)
-        self.stream_settings: StreamSettings = hass.data[DOMAIN][ATTR_SETTINGS]
-        self._target_duration = 0.0
+        super().__init__(
+            hass,
+            idle_timer,
+            stream_settings,
+            dynamic_stream_settings,
+            deque_maxlen=MAX_SEGMENTS,
+        )
+        self._target_duration = stream_settings.min_segment_duration
 
     @property
+    @override
     def name(self) -> str:
         """Return provider name."""
         return HLS_PROVIDER
 
+    @override
+    def cleanup(self) -> None:
+        """Handle cleanup."""
+        super().cleanup()
+        self._segments.clear()
+
     @property
     def target_duration(self) -> float:
-        """
-        Return the target duration.
-
-        The target duration is calculated as the max duration of any given segment,
-        and it is calculated only one time to avoid changing during playback.
-        """
-        if self._target_duration:
-            return self._target_duration
-        durations = [s.duration for s in self._segments if s.complete]
-        if len(durations) < 2:
-            return self.stream_settings.min_segment_duration
-        self._target_duration = max(durations)
+        """Return the target duration."""
         return self._target_duration
+
+    @callback
+    @override
+    def _async_put(self, segment: Segment) -> None:
+        """Async put and also update the target duration.
+
+        The target duration is calculated as the max duration of any given segment.
+        Technically it should not change per the hls spec, but some cameras adjust
+        their GOPs periodically so we need to account for this change.
+        """
+        super()._async_put(segment)
+        self._target_duration = (
+            max((s.duration for s in self._segments), default=segment.duration)
+            or self.stream_settings.min_segment_duration
+        )
+
+    def discontinuity(self) -> None:
+        """Fix incomplete segment at end of deque."""
+        self._hass.loop.call_soon_threadsafe(self._async_discontinuity)
+
+    @callback
+    def _async_discontinuity(self) -> None:
+        """Fix incomplete segment at end of deque in event loop."""
+        # Fill in the segment duration or delete the segment if empty
+        if self._segments:
+            if (last_segment := self._segments[-1]).parts:
+                last_segment.duration = sum(
+                    part.duration for part in last_segment.parts
+                )
+            else:
+                self._segments.pop()
 
 
 class HlsMasterPlaylistView(StreamView):
@@ -80,8 +122,10 @@ class HlsMasterPlaylistView(StreamView):
     @staticmethod
     def render(track: StreamOutput) -> str:
         """Render M3U8 file."""
-        # Need to calculate max bandwidth as input_container.bit_rate doesn't seem to work
-        # Calculate file size / duration and use a small multiplier to account for variation
+        # Need to calculate max bandwidth as
+        # input_container.bit_rate doesn't seem to work.
+        # Calculate file size / duration and use a small
+        # multiplier to account for variation
         # hls spec already allows for 25% variation
         if not (segment := track.get_segment(track.sequences[-2])):
             return ""
@@ -94,12 +138,13 @@ class HlsMasterPlaylistView(StreamView):
         ]
         return "\n".join(lines) + "\n"
 
+    @override
     async def handle(
         self, request: web.Request, stream: Stream, sequence: str, part_num: str
     ) -> web.Response:
         """Return m3u8 playlist."""
         track = stream.add_provider(HLS_PROVIDER)
-        stream.start()
+        await stream.start()
         # Make sure at least two segments are ready (last one may not be complete)
         if not track.sequences and not await track.recv():
             return web.HTTPNotFound()
@@ -145,11 +190,15 @@ class HlsPlaylistView(StreamView):
         ]
 
         if track.stream_settings.ll_hls:
+            part_dur = track.stream_settings.part_target_duration
+            start_offset = EXT_X_START_LL_HLS * part_dur
             playlist.extend(
                 [
-                    f"#EXT-X-PART-INF:PART-TARGET={track.stream_settings.part_target_duration:.3f}",
-                    f"#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK={2*track.stream_settings.part_target_duration:.3f}",
-                    f"#EXT-X-START:TIME-OFFSET=-{EXT_X_START_LL_HLS*track.stream_settings.part_target_duration:.3f},PRECISE=YES",
+                    "#EXT-X-PART-INF:PART-TARGET="
+                    f"{track.stream_settings.part_target_duration:.3f}",
+                    "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK="
+                    f"{2 * track.stream_settings.part_target_duration:.3f}",
+                    f"#EXT-X-START:TIME-OFFSET=-{start_offset:.3f},PRECISE=YES",
                 ]
             )
         else:
@@ -162,7 +211,9 @@ class HlsPlaylistView(StreamView):
             # which seems to take precedence for setting target delay. Yet it also
             # doesn't seem to hurt, so we can stick with it for now.
             playlist.append(
-                f"#EXT-X-START:TIME-OFFSET=-{EXT_X_START_NON_LL_HLS*track.target_duration:.3f},PRECISE=YES"
+                "#EXT-X-START:TIME-OFFSET=-"
+                f"{EXT_X_START_NON_LL_HLS * track.target_duration:.3f}"
+                ",PRECISE=YES"
             )
 
         last_stream_id = first_segment.stream_id
@@ -196,17 +247,7 @@ class HlsPlaylistView(StreamView):
         """Return a HTTP Bad Request response."""
         return web.Response(
             body=None,
-            status=400,
-            # From Appendix B.1 of the RFC:
-            # Successful responses to blocking Playlist requests should be cached
-            # for six Target Durations. Unsuccessful responses (such as 404s) should
-            # be cached for four Target Durations.  Successful responses to non-blocking
-            # Playlist requests should be cached for half the Target Duration.
-            # Unsuccessful responses to non-blocking Playlist requests should be
-            # cached for for one Target Duration.
-            headers={
-                "Cache-Control": f"max-age={(4 if blocking else 1)*target_duration:.0f}"
-            },
+            status=HTTPStatus.BAD_REQUEST,
         )
 
     @staticmethod
@@ -214,12 +255,10 @@ class HlsPlaylistView(StreamView):
         """Return a HTTP Not Found response."""
         return web.Response(
             body=None,
-            status=404,
-            headers={
-                "Cache-Control": f"max-age={(4 if blocking else 1)*target_duration:.0f}"
-            },
+            status=HTTPStatus.NOT_FOUND,
         )
 
+    @override
     async def handle(
         self, request: web.Request, stream: Stream, sequence: str, part_num: str
     ) -> web.Response:
@@ -227,7 +266,7 @@ class HlsPlaylistView(StreamView):
         track: HlsStreamOutput = cast(
             HlsStreamOutput, stream.add_provider(HLS_PROVIDER)
         )
-        stream.start()
+        await stream.start()
 
         hls_msn: str | int | None = request.query.get("_HLS_msn")
         hls_part: str | int | None = request.query.get("_HLS_part")
@@ -258,11 +297,10 @@ class HlsPlaylistView(StreamView):
         while hls_msn > track.last_sequence:
             if not await track.recv():
                 return self.not_found(blocking_request, track.target_duration)
-        if track.last_segment is None:
+        if (last_segment := track.last_segment) is None:
             return self.not_found(blocking_request, 0)
         if (
-            (last_segment := track.last_segment)
-            and hls_msn == last_segment.sequence
+            hls_msn == last_segment.sequence
             and hls_part
             >= len(last_segment.parts)
             - 1
@@ -272,7 +310,7 @@ class HlsPlaylistView(StreamView):
 
         # Receive parts until msn and part are met
         while (
-            (last_segment := track.last_segment)
+            (last_segment := track.last_segment) is not None
             and hls_msn == last_segment.sequence
             and hls_part >= len(last_segment.parts)
         ):
@@ -280,6 +318,9 @@ class HlsPlaylistView(StreamView):
                 timeout=track.stream_settings.hls_part_timeout
             ):
                 return self.not_found(blocking_request, track.target_duration)
+        # The segments are cleared when the output is cleaned up while waiting
+        if last_segment is None:
+            return self.not_found(blocking_request, track.target_duration)
         # Now we should have msn.part >= hls_msn.hls_part. However, in the case
         # that we have a rollover part request from the previous segment, we need
         # to make sure that the new segment has a part. From 6.2.5.2 of the RFC:
@@ -300,7 +341,6 @@ class HlsPlaylistView(StreamView):
             body=self.render(track).encode("utf-8"),
             headers={
                 "Content-Type": FORMAT_CONTENT_TYPE[HLS_PROVIDER],
-                "Cache-Control": f"max-age={(6 if blocking_request else 0.5)*track.target_duration:.0f}",
             },
         )
         response.enable_compression(web.ContentCoding.gzip)
@@ -314,6 +354,7 @@ class HlsInitView(StreamView):
     name = "api:stream:hls:init"
     cors_allowed = True
 
+    @override
     async def handle(
         self, request: web.Request, stream: Stream, sequence: str, part_num: str
     ) -> web.Response:
@@ -322,7 +363,7 @@ class HlsInitView(StreamView):
         if not (segments := track.get_segments()) or not (body := segments[0].init):
             return web.HTTPNotFound()
         return web.Response(
-            body=body,
+            body=transform_init(body, stream.dynamic_stream_settings.orientation),
             headers={"Content-Type": "video/mp4"},
         )
 
@@ -334,6 +375,7 @@ class HlsPartView(StreamView):
     name = "api:stream:hls:part"
     cors_allowed = True
 
+    @override
     async def handle(
         self, request: web.Request, stream: Stream, sequence: str, part_num: str
     ) -> web.Response:
@@ -354,23 +396,17 @@ class HlsPartView(StreamView):
         ):
             return web.Response(
                 body=None,
-                status=404,
-                headers={"Cache-Control": f"max-age={track.target_duration:.0f}"},
+                status=HTTPStatus.NOT_FOUND,
             )
         # If the part is ready or has been hinted,
         if int(part_num) == len(segment.parts):
             await track.part_recv(timeout=track.stream_settings.hls_part_timeout)
         if int(part_num) >= len(segment.parts):
-            return web.HTTPRequestRangeNotSatisfiable(
-                headers={
-                    "Cache-Control": f"max-age={track.target_duration:.0f}",
-                }
-            )
+            return web.HTTPRequestRangeNotSatisfiable()
         return web.Response(
             body=segment.parts[int(part_num)].data,
             headers={
                 "Content-Type": "video/iso.segment",
-                "Cache-Control": f"max-age={6*track.target_duration:.0f}",
             },
         )
 
@@ -382,6 +418,7 @@ class HlsSegmentView(StreamView):
     name = "api:stream:hls:segment"
     cors_allowed = True
 
+    @override
     async def handle(
         self, request: web.Request, stream: Stream, sequence: str, part_num: str
     ) -> web.StreamResponse:
@@ -402,13 +439,11 @@ class HlsSegmentView(StreamView):
         ):
             return web.Response(
                 body=None,
-                status=404,
-                headers={"Cache-Control": f"max-age={track.target_duration:.0f}"},
+                status=HTTPStatus.NOT_FOUND,
             )
         return web.Response(
             body=segment.get_data(),
             headers={
                 "Content-Type": "video/iso.segment",
-                "Cache-Control": f"max-age={6*track.target_duration:.0f}",
             },
         )

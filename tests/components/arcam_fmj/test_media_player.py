@@ -1,262 +1,600 @@
 """Tests for arcam fmj receivers."""
+
+from collections.abc import Generator
+import logging
 from math import isclose
-from unittest.mock import ANY, MagicMock, Mock, PropertyMock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
-from arcam.fmj import DecodeMode2CH, DecodeModeMCH, IncomingAudioFormat, SourceCodes
-import pytest
-
-from homeassistant.components.media_player.const import (
-    ATTR_INPUT_SOURCE,
-    MEDIA_TYPE_MUSIC,
-    SERVICE_SELECT_SOURCE,
+from arcam.fmj.codecs import DecodeMode2CH, DecodeModeMCH, SourceCodes
+from arcam.fmj.errors import (
+    CommandInvalidAtThisTime,
+    CommandNotRecognised,
+    ConnectionFailed,
+    NotConnectedException,
+    ResponseException,
+    UnsupportedCommand,
+    UnsupportedZone,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from arcam.fmj.state import State
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from .conftest import MOCK_HOST, MOCK_NAME, MOCK_PORT, MOCK_UUID
+from homeassistant.components.arcam_fmj.media_player import ArcamFmj
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
+from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
+    MediaType,
+)
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    Platform,
+    TargetKey,
+)
+from homeassistant.core import HomeAssistant, State as CoreState
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 
-MOCK_TURN_ON = {
-    "service": "switch.turn_on",
-    "data": {"entity_id": "switch.test"},
-}
+from .conftest import MOCK_ENTITY_ID
 
 
-async def update(player, force_refresh=False):
+@pytest.fixture(autouse=True)
+def platform_fixture() -> Generator[None]:
+    """Only test single platform."""
+    with patch("homeassistant.components.arcam_fmj.PLATFORMS", [Platform.MEDIA_PLAYER]):
+        yield
+
+
+@pytest.mark.usefixtures("player_setup")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_setup(
+    hass: HomeAssistant,
+    snapshot: SnapshotAssertion,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test setup creates expected entities."""
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_browse_media_without_presets(
+    hass: HomeAssistant, state_1: State
+) -> None:
+    """Test browsing when the receiver has no preset details."""
+    state_1.get_preset_details.return_value = None
+    response = await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.BROWSE_MEDIA,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+        return_response=True,
+    )
+    media = response[MOCK_ENTITY_ID]
+
+    assert media.media_content_id == "root"
+    assert media.children == []
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_disconnect(hass: HomeAssistant, client: Mock) -> None:
+    """Test a disconnection is detected."""
+    data = hass.states.get(MOCK_ENTITY_ID)
+    assert data
+    assert data.state != STATE_UNAVAILABLE
+
+    client.notify_connection(ConnectionFailed())
+    await hass.async_block_till_done()
+
+    data = hass.states.get(MOCK_ENTITY_ID)
+    assert data
+    assert data.state == STATE_UNAVAILABLE
+
+
+async def update(hass: HomeAssistant, client: Mock, entity_id: str) -> CoreState:
     """Force a update of player and return current state data."""
-    await player.async_update_ha_state(force_refresh=force_refresh)
-    return player.hass.states.get(player.entity_id)
+    client.notify_data_updated()
+    await hass.async_block_till_done()
+    data = hass.states.get(entity_id)
+    assert data
+    return data
 
 
-async def test_properties(player, state):
-    """Test standard properties."""
-    assert player.unique_id == f"{MOCK_UUID}-1"
-    assert player.device_info == {
-        "name": f"Arcam FMJ ({MOCK_HOST})",
-        "identifiers": {("arcam_fmj", MOCK_UUID), ("arcam_fmj", MOCK_HOST, MOCK_PORT)},
-        "model": "Arcam FMJ AVR",
-        "manufacturer": "Arcam",
-    }
-    assert not player.should_poll
-
-
-async def test_powered_off(hass, player, state):
+@pytest.mark.usefixtures("player_setup")
+async def test_powered_off(hass: HomeAssistant, client: Mock, state_1: State) -> None:
     """Test properties in powered off state."""
-    state.get_source.return_value = None
-    state.get_power.return_value = None
+    state_1.get_source.return_value = None
+    state_1.get_power.return_value = False
 
-    data = await update(player)
+    data = await update(hass, client, MOCK_ENTITY_ID)
     assert "source" not in data.attributes
     assert data.state == "off"
 
 
-async def test_powered_on(player, state):
-    """Test properties in powered on state."""
-    state.get_source.return_value = SourceCodes.PVR
-    state.get_power.return_value = True
+@pytest.mark.usefixtures("player_setup")
+async def test_power_unknown(hass: HomeAssistant, client: Mock, state_1: State) -> None:
+    """Test that an unreported power state surfaces as unknown, not off."""
+    state_1.get_source.return_value = None
+    state_1.get_power.return_value = None
 
-    data = await update(player)
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert data.state == "unknown"
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_powered_on(hass: HomeAssistant, client: Mock, state_1: State) -> None:
+    """Test properties in powered on state."""
+    state_1.get_source.return_value = SourceCodes.PVR
+    state_1.get_power.return_value = True
+
+    data = await update(hass, client, MOCK_ENTITY_ID)
     assert data.attributes["source"] == "PVR"
     assert data.state == "on"
 
 
-async def test_supported_features(player, state):
-    """Test supported features."""
-    data = await update(player)
-    assert data.attributes["supported_features"] == 200588
-
-
-async def test_turn_on(player, state):
+@pytest.mark.usefixtures("player_setup")
+async def test_turn_on(hass: HomeAssistant, state_1: State) -> None:
     """Test turn on service."""
-    state.get_power.return_value = None
-    await player.async_turn_on()
-    state.set_power.assert_not_called()
+    state_1.get_power.return_value = None
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+    )
+    state_1.set_power.assert_not_called()
 
-    state.get_power.return_value = False
-    await player.async_turn_on()
-    state.set_power.assert_called_with(True)
+    state_1.get_power.return_value = False
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+    )
+    state_1.set_power.assert_called_with(True)
 
 
-async def test_turn_off(player, state):
+@pytest.mark.usefixtures("player_setup")
+async def test_turn_off(hass: HomeAssistant, state_1: State) -> None:
     """Test command to turn off."""
-    await player.async_turn_off()
-    state.set_power.assert_called_with(False)
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.TURN_OFF,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+    )
+    state_1.set_power.assert_called_with(False)
 
 
 @pytest.mark.parametrize("mute", [True, False])
-async def test_mute_volume(player, state, mute):
+@pytest.mark.usefixtures("player_setup")
+async def test_mute_volume(hass: HomeAssistant, state_1: State, mute: bool) -> None:
     """Test mute functionality."""
-    await player.async_mute_volume(mute)
-    state.set_mute.assert_called_with(mute)
-    player.async_write_ha_state.assert_called_with()
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.VOLUME_MUTE,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: mute,
+        },
+        blocking=True,
+    )
+    state_1.set_mute.assert_called_with(mute)
 
 
-async def test_name(player):
-    """Test name."""
-    assert player.name == f"{MOCK_NAME} - Zone: 1"
-
-
-async def test_update(player, state):
+@pytest.mark.usefixtures("player_setup")
+async def test_update(hass: HomeAssistant, state_1: State) -> None:
     """Test update."""
-    await update(player, force_refresh=True)
-    state.update.assert_called_with()
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+    )
+    state_1.update.assert_called_with()
 
 
 @pytest.mark.parametrize(
-    "fmt, result",
+    "exception",
     [
-        (None, True),
-        (IncomingAudioFormat.PCM, True),
-        (IncomingAudioFormat.ANALOGUE_DIRECT, True),
-        (IncomingAudioFormat.DOLBY_DIGITAL, False),
+        pytest.param(ConnectionFailed(), id="connection_failed"),
+        pytest.param(NotConnectedException(), id="not_connected"),
     ],
 )
-async def test_2ch(player, state, fmt, result):
-    """Test selection of 2ch mode."""
-    state.get_incoming_audio_format.return_value = (fmt, None)
-    assert player._get_2ch() == result  # pylint: disable=W0212
+@pytest.mark.usefixtures("player_setup")
+async def test_update_unreachable(
+    hass: HomeAssistant,
+    state_1: State,
+    caplog: pytest.LogCaptureFixture,
+    exception: Exception,
+) -> None:
+    """Test a lost connection marks the entity unavailable and logs at info."""
+    state_1.update.side_effect = exception
 
-
-@pytest.mark.parametrize(
-    "source, value",
-    [("PVR", SourceCodes.PVR), ("BD", SourceCodes.BD), ("INVALID", None)],
-)
-async def test_select_source(hass, player_setup, state, source, value):
-    """Test selection of source."""
     await hass.services.async_call(
-        "media_player",
-        SERVICE_SELECT_SOURCE,
-        service_data={ATTR_ENTITY_ID: player_setup, ATTR_INPUT_SOURCE: source},
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
 
-    if value:
-        state.set_source.assert_called_with(value)
-    else:
-        state.set_source.assert_not_called()
+    assert hass.states.get(MOCK_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert (
+        "homeassistant.components.arcam_fmj.coordinator",
+        logging.INFO,
+        "Arcam FMJ zone 1 is unavailable: Connection failed to the device",
+    ) in caplog.record_tuples
 
 
-async def test_source_list(player, state):
+@pytest.mark.parametrize(
+    ("source", "value"),
+    [("PVR", SourceCodes.PVR), ("BD", SourceCodes.BD)],
+)
+@pytest.mark.usefixtures("player_setup")
+async def test_select_valid_source(
+    hass: HomeAssistant,
+    state_1: State,
+    source: str,
+    value: SourceCodes,
+) -> None:
+    """Test selection of source."""
+    await hass.services.async_call(
+        "media_player",
+        MediaPlayerService.SELECT_SOURCE,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: source,
+        },
+        blocking=True,
+    )
+
+    state_1.set_source.assert_called_with(value)
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_select_invalid_source(
+    hass: HomeAssistant,
+    state_1: State,
+) -> None:
+    """Test selection of source."""
+    with pytest.raises(
+        ServiceValidationError,
+        check=lambda e: (
+            e.translation_domain == "arcam_fmj"
+            and e.translation_key == "unsupported_source"
+        ),
+    ):
+        await hass.services.async_call(
+            "media_player",
+            MediaPlayerService.SELECT_SOURCE,
+            service_data={
+                TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "INVALID",
+            },
+            blocking=True,
+        )
+    state_1.set_source.assert_not_called()
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_source_list(hass: HomeAssistant, client: Mock, state_1: State) -> None:
     """Test source list."""
-    state.get_source_list.return_value = [SourceCodes.BD]
-    data = await update(player)
+    state_1.get_source_list.return_value = [SourceCodes.BD]
+    data = await update(hass, client, MOCK_ENTITY_ID)
     assert data.attributes["source_list"] == ["BD"]
 
 
 @pytest.mark.parametrize(
-    "mode, mode_sel, mode_2ch, mode_mch",
+    "mode",
     [
-        ("STEREO", True, DecodeMode2CH.STEREO, None),
-        ("STEREO", False, None, None),
-        ("STEREO", False, None, None),
+        "STEREO",
+        "DOLBY_PL",
     ],
 )
-async def test_select_sound_mode(player, state, mode, mode_sel, mode_2ch, mode_mch):
+@pytest.mark.usefixtures("player_setup")
+async def test_select_sound_mode(
+    hass: HomeAssistant, state_1: State, mode: str
+) -> None:
     """Test selection sound mode."""
-    player._get_2ch = Mock(return_value=mode_sel)  # pylint: disable=W0212
-
-    await player.async_select_sound_mode(mode)
-    if mode_2ch:
-        state.set_decode_mode_2ch.assert_called_with(mode_2ch)
-    else:
-        state.set_decode_mode_2ch.assert_not_called()
-
-    if mode_mch:
-        state.set_decode_mode_mch.assert_called_with(mode_mch)
-    else:
-        state.set_decode_mode_mch.assert_not_called()
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.SELECT_SOUND_MODE,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.SOUND_MODE: mode,
+        },
+        blocking=True,
+    )
+    state_1.set_decode_mode.assert_called_with(mode)
 
 
-async def test_volume_up(player, state):
+@pytest.mark.usefixtures("player_setup")
+async def test_select_invalid_sound_mode(
+    hass: HomeAssistant,
+    state_1: State,
+) -> None:
+    """Test selection of source."""
+    state_1.set_decode_mode.side_effect = KeyError()
+    with pytest.raises(
+        ServiceValidationError,
+        check=lambda e: (
+            e.translation_domain == "arcam_fmj"
+            and e.translation_key == "unsupported_sound_mode"
+        ),
+    ):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.SELECT_SOUND_MODE,
+            service_data={
+                TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+                MediaPlayerServiceArgument.SOUND_MODE: "INVALID",
+            },
+            blocking=True,
+        )
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_volume_up(hass: HomeAssistant, state_1: State) -> None:
     """Test mute functionality."""
-    await player.async_volume_up()
-    state.inc_volume.assert_called_with()
-    player.async_write_ha_state.assert_called_with()
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.VOLUME_UP,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+    )
+    state_1.inc_volume.assert_called_with()
 
 
-async def test_volume_down(player, state):
+@pytest.mark.usefixtures("player_setup")
+async def test_volume_down(hass: HomeAssistant, state_1: State) -> None:
     """Test mute functionality."""
-    await player.async_volume_down()
-    state.dec_volume.assert_called_with()
-    player.async_write_ha_state.assert_called_with()
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.VOLUME_DOWN,
+        service_data={TargetKey.ENTITY_ID: MOCK_ENTITY_ID},
+        blocking=True,
+    )
+    state_1.dec_volume.assert_called_with()
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_play_media(hass: HomeAssistant, state_1: State) -> None:
+    """Test mute functionality."""
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.PLAY_MEDIA,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "preset:1",
+        },
+        blocking=True,
+    )
+    state_1.set_tuner_preset.assert_called_with(1)
+
+
+@pytest.mark.usefixtures("player_setup")
+async def test_play_media_invalid(hass: HomeAssistant, state_1: State) -> None:
+    """Test mute functionality."""
+    with pytest.raises(
+        ServiceValidationError,
+        check=lambda e: (
+            e.translation_domain == "arcam_fmj"
+            and e.translation_key == "unsupported_media"
+        ),
+    ):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.PLAY_MEDIA,
+            service_data={
+                TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "invalid",
+            },
+            blocking=True,
+        )
+    state_1.set_tuner_preset.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "mode, mode_sel, mode_2ch, mode_mch",
+    ("mode", "mode_enum"),
     [
-        ("STEREO", True, DecodeMode2CH.STEREO, None),
-        ("STEREO_DOWNMIX", False, None, DecodeModeMCH.STEREO_DOWNMIX),
-        (None, False, None, None),
+        ("STEREO", DecodeMode2CH.STEREO),
+        ("STEREO_DOWNMIX", DecodeModeMCH.STEREO_DOWNMIX),
+        (None, None),
     ],
 )
-async def test_sound_mode(player, state, mode, mode_sel, mode_2ch, mode_mch):
+@pytest.mark.usefixtures("player_setup")
+async def test_sound_mode(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    mode: str | None,
+    mode_enum: DecodeMode2CH | DecodeModeMCH | None,
+) -> None:
     """Test selection sound mode."""
-    player._get_2ch = Mock(return_value=mode_sel)  # pylint: disable=W0212
-    state.get_decode_mode_2ch.return_value = mode_2ch
-    state.get_decode_mode_mch.return_value = mode_mch
-
-    assert player.sound_mode == mode
+    state_1.get_decode_mode.return_value = mode_enum
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert data.attributes.get(MediaPlayerEntityStateAttribute.SOUND_MODE) == mode
 
 
-async def test_sound_mode_list(player, state):
+@pytest.mark.parametrize(
+    ("modes", "modes_enum"),
+    [
+        (["STEREO", "DOLBY_PL"], [DecodeMode2CH.STEREO, DecodeMode2CH.DOLBY_PL]),
+        (["STEREO_DOWNMIX"], [DecodeModeMCH.STEREO_DOWNMIX]),
+        (None, None),
+    ],
+)
+@pytest.mark.usefixtures("player_setup")
+async def test_sound_mode_list(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    modes: list[str] | None,
+    modes_enum: list[DecodeMode2CH] | list[DecodeModeMCH] | None,
+) -> None:
     """Test sound mode list."""
-    player._get_2ch = Mock(return_value=True)  # pylint: disable=W0212
-    assert sorted(player.sound_mode_list) == sorted(x.name for x in DecodeMode2CH)
-    player._get_2ch = Mock(return_value=False)  # pylint: disable=W0212
-    assert sorted(player.sound_mode_list) == sorted(x.name for x in DecodeModeMCH)
+    state_1.get_decode_modes.return_value = modes_enum
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert (
+        data.attributes.get(MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST)
+        == modes
+    )
 
 
-async def test_sound_mode_zone_x(player, state):
-    """Test second zone sound mode."""
-    state.zn = 2
-    assert player.sound_mode is None
-    assert player.sound_mode_list is None
-
-
-async def test_is_volume_muted(player, state):
+@pytest.mark.usefixtures("player_setup")
+async def test_is_volume_muted(
+    hass: HomeAssistant, client: Mock, state_1: State
+) -> None:
     """Test muted."""
-    state.get_mute.return_value = True
-    assert player.is_volume_muted is True  # pylint: disable=singleton-comparison
-    state.get_mute.return_value = False
-    assert player.is_volume_muted is False  # pylint: disable=singleton-comparison
-    state.get_mute.return_value = None
-    assert player.is_volume_muted is None
+    state_1.get_mute.return_value = True
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert (
+        data.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED) is True
+    )
+
+    state_1.get_mute.return_value = False
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert (
+        data.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED) is False
+    )
+
+    state_1.get_mute.return_value = None
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert (
+        data.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED) is None
+    )
 
 
-async def test_volume_level(player, state):
+@pytest.mark.usefixtures("player_setup")
+async def test_volume_level(hass: HomeAssistant, client: Mock, state_1: State) -> None:
     """Test volume."""
-    state.get_volume.return_value = 0
-    assert isclose(player.volume_level, 0.0)
-    state.get_volume.return_value = 50
-    assert isclose(player.volume_level, 50.0 / 99)
-    state.get_volume.return_value = 99
-    assert isclose(player.volume_level, 1.0)
-    state.get_volume.return_value = None
-    assert player.volume_level is None
+    state_1.get_volume.return_value = 0
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert isclose(
+        data.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL], 0.0
+    )
+
+    state_1.get_volume.return_value = 50
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert isclose(
+        data.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL], 50.0 / 99
+    )
+
+    state_1.get_volume.return_value = 99
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert isclose(
+        data.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL], 1.0
+    )
+
+    state_1.get_volume.return_value = None
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL not in data.attributes
 
 
-@pytest.mark.parametrize("volume, call", [(0.0, 0), (0.5, 50), (1.0, 99)])
-async def test_set_volume_level(player, state, volume, call):
+@pytest.mark.parametrize(("volume", "call"), [(0.0, 0), (0.5, 50), (1.0, 99)])
+@pytest.mark.usefixtures("player_setup")
+async def test_set_volume_level(
+    hass: HomeAssistant, state_1: State, volume: float, call: int
+) -> None:
     """Test setting volume."""
-    await player.async_set_volume_level(volume)
-    state.set_volume.assert_called_with(call)
+    await hass.services.async_call(
+        "media_player",
+        MediaPlayerService.VOLUME_SET,
+        service_data={
+            TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+            MediaPlayerServiceArgument.VOLUME_LEVEL: volume,
+        },
+        blocking=True,
+    )
+
+    state_1.set_volume.assert_called_with(call)
 
 
 @pytest.mark.parametrize(
-    "source, media_content_type",
+    ("exception", "translation_key"),
     [
-        (SourceCodes.DAB, MEDIA_TYPE_MUSIC),
-        (SourceCodes.FM, MEDIA_TYPE_MUSIC),
+        pytest.param(ConnectionFailed(), "connection_failed", id="connection_failed"),
+        pytest.param(NotConnectedException(), "connection_failed", id="not_connected"),
+        pytest.param(TimeoutError(), "connection_failed", id="timeout"),
+        pytest.param(
+            UnsupportedCommand(), "command_not_supported", id="unsupported_command"
+        ),
+        pytest.param(UnsupportedZone(), "command_not_supported", id="unsupported_zone"),
+        pytest.param(
+            CommandNotRecognised(), "command_not_supported", id="not_recognised"
+        ),
+        pytest.param(
+            CommandInvalidAtThisTime(), "command_rejected", id="invalid_at_this_time"
+        ),
+        pytest.param(ResponseException(), "command_rejected", id="response_exception"),
+    ],
+)
+@pytest.mark.usefixtures("player_setup")
+async def test_set_volume_level_error(
+    hass: HomeAssistant,
+    state_1: State,
+    exception: Exception,
+    translation_key: str,
+) -> None:
+    """Test library errors are converted to translated errors."""
+
+    state_1.set_volume.side_effect = exception
+
+    with pytest.raises(
+        HomeAssistantError,
+        check=lambda e: (
+            e.translation_domain == "arcam_fmj" and e.translation_key == translation_key
+        ),
+    ):
+        await hass.services.async_call(
+            "media_player",
+            MediaPlayerService.VOLUME_SET,
+            service_data={
+                TargetKey.ENTITY_ID: MOCK_ENTITY_ID,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.0,
+            },
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("source", "media_content_type"),
+    [
+        (SourceCodes.DAB, MediaType.MUSIC),
+        (SourceCodes.FM, MediaType.MUSIC),
         (SourceCodes.PVR, None),
         (None, None),
     ],
 )
-async def test_media_content_type(player, state, source, media_content_type):
+@pytest.mark.usefixtures("player_setup")
+async def test_media_content_type(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    source: SourceCodes | None,
+    media_content_type: MediaType | None,
+) -> None:
     """Test content type deduction."""
-    state.get_source.return_value = source
-    assert player.media_content_type == media_content_type
+    state_1.get_source.return_value = source
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert (
+        data.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == media_content_type
+    )
 
 
 @pytest.mark.parametrize(
-    "source, dab, rds, channel",
+    ("source", "dab", "rds", "channel"),
     [
         (SourceCodes.DAB, "dab", "rds", "dab"),
         (SourceCodes.DAB, None, None, None),
@@ -265,77 +603,70 @@ async def test_media_content_type(player, state, source, media_content_type):
         (SourceCodes.PVR, "dab", "rds", None),
     ],
 )
-async def test_media_channel(player, state, source, dab, rds, channel):
+@pytest.mark.usefixtures("player_setup")
+async def test_media_channel(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    source: SourceCodes,
+    dab: str | None,
+    rds: str | None,
+    channel: str | None,
+) -> None:
     """Test media channel."""
-    state.get_dab_station.return_value = dab
-    state.get_rds_information.return_value = rds
-    state.get_source.return_value = source
-    assert player.media_channel == channel
+    state_1.get_dab_station.return_value = dab
+    state_1.get_rds_information.return_value = rds
+    state_1.get_source.return_value = source
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert data.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CHANNEL) == channel
 
 
 @pytest.mark.parametrize(
-    "source, dls, artist",
+    ("source", "dls", "artist"),
     [
         (SourceCodes.DAB, "dls", "dls"),
         (SourceCodes.FM, "dls", None),
         (SourceCodes.DAB, None, None),
     ],
 )
-async def test_media_artist(player, state, source, dls, artist):
+@pytest.mark.usefixtures("player_setup")
+async def test_media_artist(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    source: SourceCodes,
+    dls: str | None,
+    artist: str | None,
+) -> None:
     """Test media artist."""
-    state.get_dls_pdt.return_value = dls
-    state.get_source.return_value = source
-    assert player.media_artist == artist
+    state_1.get_dls_pdt.return_value = dls
+    state_1.get_source.return_value = source
+    data = await update(hass, client, MOCK_ENTITY_ID)
+    assert data.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_ARTIST) == artist
 
 
 @pytest.mark.parametrize(
-    "source, channel, title",
+    ("source", "channel", "title"),
     [
         (SourceCodes.DAB, "channel", "DAB - channel"),
         (SourceCodes.DAB, None, "DAB"),
         (None, None, None),
     ],
 )
-async def test_media_title(player, state, source, channel, title):
+@pytest.mark.usefixtures("player_setup")
+async def test_media_title(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    source: SourceCodes | None,
+    channel: str | None,
+    title: str | None,
+) -> None:
     """Test media title."""
-    from homeassistant.components.arcam_fmj.media_player import ArcamFmj
-
-    state.get_source.return_value = source
+    state_1.get_source.return_value = source
     with patch.object(
         ArcamFmj, "media_channel", new_callable=PropertyMock
     ) as media_channel:
         media_channel.return_value = channel
-        data = await update(player)
-        if title is None:
-            assert "media_title" not in data.attributes
-        else:
-            assert data.attributes["media_title"] == title
-
-
-async def test_added_to_hass(player, state):
-    """Test addition to hass."""
-    from homeassistant.components.arcam_fmj.const import (
-        SIGNAL_CLIENT_DATA,
-        SIGNAL_CLIENT_STARTED,
-        SIGNAL_CLIENT_STOPPED,
-    )
-
-    connectors = {}
-
-    def _connect(signal, fun):
-        connectors[signal] = fun
-
-    player.hass = MagicMock()
-    player.hass.helpers.dispatcher.async_dispatcher_connect.side_effects = _connect
-
-    await player.async_added_to_hass()
-    state.start.assert_called_with()
-    player.hass.helpers.dispatcher.async_dispatcher_connect.assert_any_call(
-        SIGNAL_CLIENT_DATA, ANY
-    )
-    player.hass.helpers.dispatcher.async_dispatcher_connect.assert_any_call(
-        SIGNAL_CLIENT_STARTED, ANY
-    )
-    player.hass.helpers.dispatcher.async_dispatcher_connect.assert_any_call(
-        SIGNAL_CLIENT_STOPPED, ANY
-    )
+        data = await update(hass, client, MOCK_ENTITY_ID)
+        assert data.attributes.get("media_title") == title

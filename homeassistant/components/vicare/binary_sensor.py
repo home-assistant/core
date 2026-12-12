@@ -1,156 +1,256 @@
 """Viessmann ViCare sensor device."""
-from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 import logging
-from typing import Union
+from typing import override
 
-from PyViCare.PyViCare import PyViCareNotSupportedFeatureError, PyViCareRateLimitError
-from PyViCare.PyViCareDevice import Device
-from PyViCare.PyViCareGazBoiler import GazBoiler
-from PyViCare.PyViCareHeatPump import HeatPump
-import requests
+from PyViCare.PyViCareDevice import Device as PyViCareDevice
+from PyViCare.PyViCareHeatingDevice import (
+    HeatingDeviceWithComponent as PyViCareHeatingDeviceComponent,
+)
+from PyViCare.PyViCareUtils import PyViCareNotSupportedFeatureError
 
 from homeassistant.components.binary_sensor import (
-    DEVICE_CLASS_POWER,
+    BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import (
-    DOMAIN as VICARE_DOMAIN,
-    VICARE_API,
-    VICARE_HEATING_TYPE,
-    VICARE_NAME,
-    ApiT,
-    HeatingType,
-    ViCareRequiredKeysMixin,
-)
+from .entity import ViCareEntity
+from .types import ViCareConfigEntry, ViCareDevice, ViCareRequiredKeysMixin
+from .utils import get_burners, get_circuits, get_compressors, get_rooms, is_supported
 
 _LOGGER = logging.getLogger(__name__)
 
-SENSOR_CIRCULATION_PUMP_ACTIVE = "circulationpump_active"
 
-# gas sensors
-SENSOR_BURNER_ACTIVE = "burner_active"
-
-# heatpump sensors
-SENSOR_COMPRESSOR_ACTIVE = "compressor_active"
-
-
-@dataclass
+@dataclass(frozen=True)
 class ViCareBinarySensorEntityDescription(
-    BinarySensorEntityDescription, ViCareRequiredKeysMixin[ApiT]
+    BinarySensorEntityDescription, ViCareRequiredKeysMixin
 ):
     """Describes ViCare binary sensor entity."""
 
+    value_getter: Callable[[PyViCareDevice], bool]
 
-SENSOR_TYPES_GENERIC: tuple[ViCareBinarySensorEntityDescription[Device]] = (
-    ViCareBinarySensorEntityDescription[Device](
-        key=SENSOR_CIRCULATION_PUMP_ACTIVE,
-        name="Circulation pump active",
-        device_class=DEVICE_CLASS_POWER,
+
+CIRCUIT_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
+    ViCareBinarySensorEntityDescription(
+        key="circulationpump_active",
+        translation_key="circulation_pump",
+        device_class=BinarySensorDeviceClass.RUNNING,
         value_getter=lambda api: api.getCirculationPumpActive(),
     ),
-)
-
-SENSOR_TYPES_GAS: tuple[ViCareBinarySensorEntityDescription[GazBoiler]] = (
-    ViCareBinarySensorEntityDescription[GazBoiler](
-        key=SENSOR_BURNER_ACTIVE,
-        name="Burner active",
-        device_class=DEVICE_CLASS_POWER,
-        value_getter=lambda api: api.getBurnerActive(),
+    ViCareBinarySensorEntityDescription(
+        key="frost_protection_active",
+        translation_key="frost_protection",
+        value_getter=lambda api: api.getFrostProtectionActive(),
     ),
 )
 
-SENSOR_TYPES_HEATPUMP: tuple[ViCareBinarySensorEntityDescription[HeatPump]] = (
-    ViCareBinarySensorEntityDescription[HeatPump](
-        key=SENSOR_COMPRESSOR_ACTIVE,
-        name="Compressor active",
-        device_class=DEVICE_CLASS_POWER,
-        value_getter=lambda api: api.getCompressorActive(),
+BURNER_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
+    ViCareBinarySensorEntityDescription(
+        key="burner_active",
+        translation_key="burner",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_getter=lambda api: api.getActive(),
     ),
 )
 
-SENSORS_GENERIC = [SENSOR_CIRCULATION_PUMP_ACTIVE]
+COMPRESSOR_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
+    ViCareBinarySensorEntityDescription(
+        key="compressor_active",
+        translation_key="compressor",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_getter=lambda api: api.getActive(),
+    ),
+)
 
-SENSORS_BY_HEATINGTYPE = {
-    HeatingType.gas: [SENSOR_BURNER_ACTIVE],
-    HeatingType.heatpump: [SENSOR_COMPRESSOR_ACTIVE],
-    HeatingType.fuelcell: [SENSOR_BURNER_ACTIVE],
-}
+ROOM_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
+    ViCareBinarySensorEntityDescription(
+        key="room_window_open",
+        device_class=BinarySensorDeviceClass.WINDOW,
+        value_getter=lambda api: api.room_control.getRoomWindowOpen(api.id),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="room_condensation_risk",
+        translation_key="condensation_risk",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        value_getter=lambda api: api.getCondensationRisk(),
+    ),
+)
+
+GLOBAL_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
+    ViCareBinarySensorEntityDescription(
+        key="solar_pump_active",
+        translation_key="solar_pump",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_getter=lambda api: api.getSolarPumpActive(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="charging_active",
+        translation_key="domestic_hot_water_charging",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_getter=lambda api: api.getDomesticHotWaterChargingActive(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="dhw_circulationpump_active",
+        translation_key="domestic_hot_water_circulation_pump",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_getter=lambda api: api.getDomesticHotWaterCirculationPumpActive(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="dhw_pump_active",
+        translation_key="domestic_hot_water_pump",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_getter=lambda api: api.getDomesticHotWaterPumpActive(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="dhw_hygiene_active",
+        translation_key="domestic_hot_water_hygiene",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        # A device with the function switched off only reports "enabled".
+        value_getter=lambda api: (
+            api.getDomesticHotWaterHygieneEnabled()
+            and api.getDomesticHotWaterHygieneActive()
+        ),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="boiler_internal_pump_active",
+        translation_key="boiler_internal_pump",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_getter=lambda api: api.getBoilerInternalPumpActive(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="one_time_charge",
+        translation_key="one_time_charge",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_getter=lambda api: api.getOneTimeCharge(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="holiday_active",
+        translation_key="holiday",
+        value_getter=lambda api: api.getHolidayActive(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="holiday_at_home_active",
+        translation_key="holiday_at_home",
+        value_getter=lambda api: api.getHolidayAtHomeActive(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="device_error",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        value_getter=lambda api: len(api.getDeviceErrors()) > 0,
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="identification_mode",
+        translation_key="identification_mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.getIdentification(),
+        entity_registry_enabled_default=False,
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="mounting_mode",
+        translation_key="mounting_mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.getMountingMode(),
+        entity_registry_enabled_default=False,
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="child_safety_lock_mode",
+        translation_key="child_safety_lock_mode",
+        value_getter=lambda api: api.getChildLock() == "active",
+        entity_registry_enabled_default=False,
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="valve",
+        translation_key="valve",
+        device_class=BinarySensorDeviceClass.DOOR,
+        value_getter=lambda api: api.isValveOpen(),
+    ),
+    ViCareBinarySensorEntityDescription(
+        key="ventilation_frost_protection",
+        translation_key="ventilation_frost_protection",
+        value_getter=lambda api: api.getHeatExchangerFrostProtectionActive(),
+    ),
+)
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Create the ViCare sensor devices."""
-    if discovery_info is None:
-        return
+def _build_entities(
+    device_list: list[ViCareDevice],
+) -> list[ViCareBinarySensor]:
+    """Create ViCare binary sensor entities for a device."""
 
-    vicare_api = hass.data[VICARE_DOMAIN][VICARE_API]
-    heating_type = hass.data[VICARE_DOMAIN][VICARE_HEATING_TYPE]
-
-    sensors = SENSORS_GENERIC.copy()
-
-    if heating_type != HeatingType.generic:
-        sensors.extend(SENSORS_BY_HEATINGTYPE[heating_type])
-
-    add_entities(
-        [
+    entities: list[ViCareBinarySensor] = []
+    for device in device_list:
+        # add device entities
+        entities.extend(
             ViCareBinarySensor(
-                hass.data[VICARE_DOMAIN][VICARE_NAME], vicare_api, description
+                description,
+                device,
             )
-            for description in (
-                *SENSOR_TYPES_GENERIC,
-                *SENSOR_TYPES_GAS,
-                *SENSOR_TYPES_HEATPUMP,
+            for description in GLOBAL_SENSORS
+            if is_supported(description.key, description.value_getter, device.api)
+        )
+        # add component entities
+        for component_list, entity_description_list in (
+            (get_circuits(device.api), CIRCUIT_SENSORS),
+            (get_burners(device.api), BURNER_SENSORS),
+            (get_compressors(device.api), COMPRESSOR_SENSORS),
+            (get_rooms(device.api), ROOM_SENSORS),
+        ):
+            entities.extend(
+                ViCareBinarySensor(
+                    description,
+                    device,
+                    component,
+                )
+                for component in component_list
+                for description in entity_description_list
+                if is_supported(description.key, description.value_getter, component)
             )
-            if description.key in sensors
-        ]
+    return entities
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ViCareConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Create the ViCare binary sensor devices."""
+    async_add_entities(
+        await hass.async_add_executor_job(
+            _build_entities,
+            config_entry.runtime_data.devices,
+        )
     )
 
 
-DescriptionT = Union[
-    ViCareBinarySensorEntityDescription[Device],
-    ViCareBinarySensorEntityDescription[GazBoiler],
-    ViCareBinarySensorEntityDescription[HeatPump],
-]
-
-
-class ViCareBinarySensor(BinarySensorEntity):
+class ViCareBinarySensor(ViCareEntity, BinarySensorEntity):
     """Representation of a ViCare sensor."""
 
-    entity_description: DescriptionT
+    entity_description: ViCareBinarySensorEntityDescription
 
-    def __init__(self, name, api, description: DescriptionT):
+    def __init__(
+        self,
+        description: ViCareBinarySensorEntityDescription,
+        device: ViCareDevice,
+        component: PyViCareHeatingDeviceComponent | None = None,
+    ) -> None:
         """Initialize the sensor."""
-        self._attr_name = f"{name} {description.name}"
-        self._api = api
-        self._state = None
+        super().__init__(description.key, device, component)
+        self.entity_description = description
 
     @property
-    def available(self):
+    @override
+    def available(self) -> bool:
         """Return True if entity is available."""
-        return self._state is not None
+        return self._attr_is_on is not None
 
-    @property
-    def unique_id(self):
-        """Return a unique ID."""
-        return f"{self._api.service.id}-{self.entity_description.key}"
-
-    @property
-    def is_on(self):
-        """Return the state of the sensor."""
-        return self._state
-
-    def update(self):
+    def update(self) -> None:
         """Update state of sensor."""
-        try:
-            with suppress(PyViCareNotSupportedFeatureError):
-                self._state = self.entity_description.value_getter(self._api)
-        except requests.exceptions.ConnectionError:
-            _LOGGER.error("Unable to retrieve data from ViCare server")
-        except ValueError:
-            _LOGGER.error("Unable to decode data from ViCare server")
-        except PyViCareRateLimitError as limit_exception:
-            _LOGGER.error("Vicare API rate limit exceeded: %s", limit_exception)
+        with self.vicare_api_handler(), suppress(PyViCareNotSupportedFeatureError):
+            self._attr_is_on = self.entity_description.value_getter(self._api)

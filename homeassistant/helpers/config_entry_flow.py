@@ -1,20 +1,31 @@
 """Helpers for data entry flows for config entries."""
-from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 import logging
-from typing import Any, Awaitable, Callable, Union
+from typing import TYPE_CHECKING, Any, cast, override
 
 from homeassistant import config_entries
-from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResult
-from homeassistant.helpers.typing import UNDEFINED, DiscoveryInfoType, UndefinedType
+from homeassistant.components import onboarding
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 
-DiscoveryFunctionType = Callable[[HomeAssistant], Union[Awaitable[bool], bool]]
+from .typing import DiscoveryInfoType
+
+if TYPE_CHECKING:
+    import asyncio
+
+    from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+
+    from .service_info.dhcp import DhcpServiceInfo
+    from .service_info.mqtt import MqttServiceInfo
+    from .service_info.ssdp import SsdpServiceInfo
+    from .service_info.zeroconf import ZeroconfServiceInfo
+
+type DiscoveryFunctionType[_R] = Callable[[HomeAssistant], _R]
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class DiscoveryFlowHandler(config_entries.ConfigFlow):
+class DiscoveryFlowHandler[_R: Awaitable[bool] | bool](config_entries.ConfigFlow):
     """Handle a discovery config flow."""
 
     VERSION = 1
@@ -23,19 +34,23 @@ class DiscoveryFlowHandler(config_entries.ConfigFlow):
         self,
         domain: str,
         title: str,
-        discovery_function: DiscoveryFunctionType,
+        discovery_function: DiscoveryFunctionType[_R],
     ) -> None:
         """Initialize the discovery config flow."""
         self._domain = domain
         self._title = title
         self._discovery_function = discovery_function
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> config_entries.ConfigFlowResult:
         """Handle a flow initialized by the user."""
         if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
 
         await self.async_set_unique_id(self._domain, raise_on_progress=False)
 
@@ -43,55 +58,154 @@ class DiscoveryFlowHandler(config_entries.ConfigFlow):
 
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> config_entries.ConfigFlowResult:
         """Confirm setup."""
-        if user_input is None:
-            self._set_confirm_only()
+        if user_input is None and onboarding.async_is_onboarded(self.hass):
             return self.async_show_form(step_id="confirm")
 
         if self.source == config_entries.SOURCE_USER:
             # Get current discovered entries.
             in_progress = self._async_in_progress()
 
-            has_devices = in_progress
-            if not has_devices:
-                has_devices = await self.hass.async_add_job(  # type: ignore
-                    self._discovery_function, self.hass
-                )
+            if not (has_devices := bool(in_progress)):
+                discovery_result = self._discovery_function(self.hass)
+                if isinstance(discovery_result, bool):
+                    has_devices = discovery_result
+                else:
+                    has_devices = await cast("asyncio.Future[bool]", discovery_result)
 
             if not has_devices:
-                return self.async_abort(reason="no_devices_found")
+                return self.async_abort(
+                    reason="no_devices_found",
+                    translation_domain=HOMEASSISTANT_DOMAIN,
+                )
 
             # Cancel the discovered one.
             for flow in in_progress:
                 self.hass.config_entries.flow.async_abort(flow["flow_id"])
 
         if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
 
         return self.async_create_entry(title=self._title, data={})
 
+    @override
     async def async_step_discovery(
         self, discovery_info: DiscoveryInfoType
-    ) -> FlowResult:
+    ) -> config_entries.ConfigFlowResult:
         """Handle a flow initialized by discovery."""
         if self._async_in_progress() or self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
 
         await self.async_set_unique_id(self._domain)
 
         return await self.async_step_confirm()
 
-    async_step_zeroconf = async_step_discovery
-    async_step_ssdp = async_step_discovery
-    async_step_mqtt = async_step_discovery
-    async_step_homekit = async_step_discovery
-    async_step_dhcp = async_step_discovery
+    @override
+    async def async_step_bluetooth(
+        self, discovery_info: BluetoothServiceInfoBleak
+    ) -> config_entries.ConfigFlowResult:
+        """Handle a flow initialized by bluetooth discovery."""
+        if self._async_in_progress() or self._async_current_entries():
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
 
-    async def async_step_import(self, _: dict[str, Any] | None) -> FlowResult:
+        await self.async_set_unique_id(self._domain)
+
+        return await self.async_step_confirm()
+
+    @override
+    async def async_step_dhcp(
+        self, discovery_info: DhcpServiceInfo
+    ) -> config_entries.ConfigFlowResult:
+        """Handle a flow initialized by dhcp discovery."""
+        if self._async_in_progress() or self._async_current_entries():
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+
+        await self.async_set_unique_id(self._domain)
+
+        return await self.async_step_confirm()
+
+    @override
+    async def async_step_homekit(
+        self, discovery_info: ZeroconfServiceInfo
+    ) -> config_entries.ConfigFlowResult:
+        """Handle a flow initialized by Homekit discovery."""
+        if self._async_in_progress() or self._async_current_entries():
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+
+        await self.async_set_unique_id(self._domain)
+
+        return await self.async_step_confirm()
+
+    @override
+    async def async_step_mqtt(
+        self, discovery_info: MqttServiceInfo
+    ) -> config_entries.ConfigFlowResult:
+        """Handle a flow initialized by mqtt discovery."""
+        if self._async_in_progress() or self._async_current_entries():
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+
+        await self.async_set_unique_id(self._domain)
+
+        return await self.async_step_confirm()
+
+    @override
+    async def async_step_zeroconf(
+        self, discovery_info: ZeroconfServiceInfo
+    ) -> config_entries.ConfigFlowResult:
+        """Handle a flow initialized by Zeroconf discovery."""
+        if self._async_in_progress() or self._async_current_entries():
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+
+        await self.async_set_unique_id(self._domain)
+
+        return await self.async_step_confirm()
+
+    @override
+    async def async_step_ssdp(
+        self, discovery_info: SsdpServiceInfo
+    ) -> config_entries.ConfigFlowResult:
+        """Handle a flow initialized by Ssdp discovery."""
+        if self._async_in_progress() or self._async_current_entries():
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+
+        await self.async_set_unique_id(self._domain)
+
+        return await self.async_step_confirm()
+
+    async def async_step_import(
+        self, _: dict[str, Any] | None
+    ) -> config_entries.ConfigFlowResult:
         """Handle a flow initialized by import."""
         if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
 
         # Cancel other flows.
         in_progress = self._async_in_progress()
@@ -104,26 +218,11 @@ class DiscoveryFlowHandler(config_entries.ConfigFlow):
 def register_discovery_flow(
     domain: str,
     title: str,
-    discovery_function: DiscoveryFunctionType,
-    connection_class: str | UndefinedType = UNDEFINED,
+    discovery_function: DiscoveryFunctionType[Awaitable[bool] | bool],
 ) -> None:
     """Register flow for discovered integrations that not require auth."""
-    if connection_class is not UNDEFINED:
-        _LOGGER.warning(
-            (
-                "The %s (%s) integration is setting a connection_class"
-                " when calling the 'register_discovery_flow()' method in its"
-                " config flow. The connection class has been deprecated and will"
-                " be removed in a future release of Home Assistant."
-                " If '%s' is a custom integration, please contact the author"
-                " of that integration about this warning.",
-            ),
-            title,
-            domain,
-            domain,
-        )
 
-    class DiscoveryFlow(DiscoveryFlowHandler):
+    class DiscoveryFlow(DiscoveryFlowHandler[Awaitable[bool] | bool]):
         """Discovery flow handler."""
 
         def __init__(self) -> None:
@@ -150,37 +249,87 @@ class WebhookFlowHandler(config_entries.ConfigFlow):
         self._description_placeholder = description_placeholder
         self._allow_multiple = allow_multiple
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> config_entries.ConfigFlowResult:
         """Handle a user initiated set up flow to create a webhook."""
-        if not self._allow_multiple and self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
+        if (
+            not self._allow_multiple
+            and self._async_current_entries()
+            and self.source != config_entries.SOURCE_RECONFIGURE
+        ):
+            return self.async_abort(
+                reason="single_instance_allowed",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
 
         if user_input is None:
-            return self.async_show_form(step_id="user")
-
-        webhook_id = self.hass.components.webhook.async_generate_id()
-
-        if (
-            "cloud" in self.hass.config.components
-            and self.hass.components.cloud.async_active_subscription()
-        ):
-            webhook_url = await self.hass.components.cloud.async_create_cloudhook(
-                webhook_id
+            return self.async_show_form(
+                step_id="reconfigure"
+                if self.source == config_entries.SOURCE_RECONFIGURE
+                else "user"
             )
+
+        # Local import to be sure cloud is loaded and setup
+        from homeassistant.components.cloud import (  # noqa: PLC0415
+            async_active_subscription,
+            async_get_or_create_cloudhook,
+            async_is_connected,
+        )
+
+        # Local import to be sure webhook is loaded and setup
+        from homeassistant.components.webhook import (  # noqa: PLC0415
+            async_generate_id,
+            async_generate_url,
+        )
+
+        if self.source == config_entries.SOURCE_RECONFIGURE:
+            entry = self._get_reconfigure_entry()
+            webhook_id = entry.data["webhook_id"]
+        else:
+            webhook_id = async_generate_id()
+
+        if "cloud" in self.hass.config.components and async_active_subscription(
+            self.hass
+        ):
+            if not async_is_connected(self.hass):
+                return self.async_abort(
+                    reason="cloud_not_connected",
+                    translation_domain=HOMEASSISTANT_DOMAIN,
+                )
+
+            webhook_url = await async_get_or_create_cloudhook(self.hass, webhook_id)
             cloudhook = True
         else:
-            webhook_url = self.hass.components.webhook.async_generate_url(webhook_id)
+            webhook_url = async_generate_url(self.hass, webhook_id)
             cloudhook = False
 
         self._description_placeholder["webhook_url"] = webhook_url
+
+        if self.source == config_entries.SOURCE_RECONFIGURE:
+            if self.hass.config_entries.async_update_entry(
+                entry=entry,
+                data={**entry.data, "webhook_id": webhook_id, "cloudhook": cloudhook},
+            ):
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            return self.async_abort(
+                reason="reconfigure_successful",
+                description_placeholders=self._description_placeholder,
+            )
 
         return self.async_create_entry(
             title=self._title,
             data={"webhook_id": webhook_id, "cloudhook": cloudhook},
             description_placeholders=self._description_placeholder,
         )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Handle a user initiated flow to re-configure a webhook."""
+
+        return await self.async_step_user(user_input)
 
 
 def register_webhook_flow(
@@ -204,4 +353,7 @@ async def webhook_async_remove_entry(
     if not entry.data.get("cloudhook") or "cloud" not in hass.config.components:
         return
 
-    await hass.components.cloud.async_delete_cloudhook(entry.data["webhook_id"])
+    # Local import to be sure cloud is loaded and setup
+    from homeassistant.components.cloud import async_delete_cloudhook  # noqa: PLC0415
+
+    await async_delete_cloudhook(hass, entry.data["webhook_id"])

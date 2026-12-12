@@ -1,0 +1,162 @@
+"""Test the Nina init file."""
+
+from typing import Any
+from unittest.mock import AsyncMock
+
+from pynina import ApiError
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.components.nina.const import (
+    CONF_AREA_FILTER,
+    CONF_FILTER_CORONA,
+    CONF_FILTERS,
+    CONF_HEADLINE_FILTER,
+    CONF_MESSAGE_SLOTS,
+    CONF_REGIONS,
+    CONST_REGION_A_TO_D,
+    DOMAIN,
+)
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+
+from . import setup_platform
+
+ENTRY_DATA: dict[str, Any] = {
+    CONST_REGION_A_TO_D: ["095760000000_0", "095760000000_1"],
+    CONF_REGIONS: {"083350000000": "Aach, Stadt"},
+}
+
+ENTRY_OPTIONS: dict[str, Any] = {
+    CONF_MESSAGE_SLOTS: 5,
+    CONF_FILTERS: {
+        CONF_HEADLINE_FILTER: ".*corona.*",
+        CONF_AREA_FILTER: ".*",
+    },
+}
+
+
+async def test_config_migration_from1_1(
+    hass: HomeAssistant,
+    mock_nina_class: AsyncMock,
+    nina_warnings: list[Warning],
+) -> None:
+    """Test the migration to a new configuration layout."""
+    old_entry_data: dict[str, Any] = {
+        CONF_MESSAGE_SLOTS: 5,
+        CONF_FILTER_CORONA: True,
+        CONST_REGION_A_TO_D: ["095760000000_0", "095760000000_1"],
+        CONF_REGIONS: {"083350000000": "Aach, Stadt"},
+    }
+
+    old_conf_entry: MockConfigEntry = MockConfigEntry(
+        domain=DOMAIN, title="NINA", data=old_entry_data, version=1
+    )
+
+    old_conf_entry.add_to_hass(hass)
+
+    await setup_platform(hass, old_conf_entry, mock_nina_class, nina_warnings)
+
+    assert dict(old_conf_entry.data) == ENTRY_DATA
+    assert dict(old_conf_entry.options) == ENTRY_OPTIONS
+    assert old_conf_entry.state is ConfigEntryState.LOADED
+    assert old_conf_entry.version == 2
+    assert old_conf_entry.minor_version == 1
+
+
+async def test_config_migration_from1_2(
+    hass: HomeAssistant,
+    mock_nina_class: AsyncMock,
+    nina_warnings: list[Warning],
+) -> None:
+    """Test the migration to a new configuration layout with sections."""
+    old_entry_data: dict[str, Any] = {
+        CONF_MESSAGE_SLOTS: 5,
+        CONF_HEADLINE_FILTER: ".*corona.*",
+        CONF_AREA_FILTER: ".*",
+        CONST_REGION_A_TO_D: ["095760000000_0", "095760000000_1"],
+        CONF_REGIONS: {"083350000000": "Aach, Stadt"},
+    }
+
+    old_conf_entry: MockConfigEntry = MockConfigEntry(
+        domain=DOMAIN, title="NINA", data=old_entry_data, version=1, minor_version=2
+    )
+
+    old_conf_entry.add_to_hass(hass)
+
+    await setup_platform(hass, old_conf_entry, mock_nina_class, nina_warnings)
+
+    assert dict(old_conf_entry.data) == ENTRY_DATA
+    assert dict(old_conf_entry.options) == ENTRY_OPTIONS
+    assert old_conf_entry.state is ConfigEntryState.LOADED
+    assert old_conf_entry.version == 2
+    assert old_conf_entry.minor_version == 1
+
+
+async def test_config_migration_from1_3(
+    hass: HomeAssistant,
+    mock_nina_class: AsyncMock,
+    nina_warnings: list[Warning],
+) -> None:
+    """Test the migration to a new configuration layout with split data and options."""
+
+    old_entry_data: dict[str, Any] = {
+        CONF_MESSAGE_SLOTS: 5,
+        CONF_REGIONS: {"083350000000": "Aach, Stadt"},
+        CONST_REGION_A_TO_D: ["095760000000_0", "095760000000_1"],
+        CONF_FILTERS: {
+            CONF_HEADLINE_FILTER: ".*corona.*",
+            CONF_AREA_FILTER: ".*",
+        },
+    }
+
+    old_conf_entry: MockConfigEntry = MockConfigEntry(
+        domain=DOMAIN, title="NINA", data=old_entry_data, version=1, minor_version=3
+    )
+
+    old_conf_entry.add_to_hass(hass)
+
+    await setup_platform(hass, old_conf_entry, mock_nina_class, nina_warnings)
+
+    assert dict(old_conf_entry.data) == ENTRY_DATA
+    assert dict(old_conf_entry.options) == ENTRY_OPTIONS
+    assert old_conf_entry.state is ConfigEntryState.LOADED
+    assert old_conf_entry.version == 2
+    assert old_conf_entry.minor_version == 1
+
+
+async def test_config_migration_downgrade(
+    hass: HomeAssistant,
+    mock_nina_class: AsyncMock,
+    nina_warnings: list[Warning],
+) -> None:
+    """Test the migration to an old version."""
+
+    conf_entry: MockConfigEntry = MockConfigEntry(
+        domain=DOMAIN, title="NINA", data=ENTRY_DATA, version=3
+    )
+
+    conf_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(conf_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert dict(conf_entry.data) == ENTRY_DATA
+    assert conf_entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
+async def test_sensors_connection_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nina_class: AsyncMock,
+    nina_warnings: list[Warning],
+) -> None:
+    """Test the creation and values of the NINA sensors with no connected."""
+    mock_nina_class.update.side_effect = ApiError("Could not connect to Api")
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.reason == "Error fetching data from the NINA API"
+    assert mock_config_entry.error_reason_translation_domain == DOMAIN
+    assert mock_config_entry.error_reason_translation_key == "update_failed"

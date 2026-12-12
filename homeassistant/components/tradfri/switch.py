@@ -1,74 +1,79 @@
 """Support for IKEA Tradfri switches."""
-from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, override
 
-from pytradfri.command import Command
+from pytradfri.api.aiocoap_api import APIRequestProtocol
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .base_class import TradfriBaseDevice
-from .const import CONF_GATEWAY_ID, DEVICES, DOMAIN, KEY_API
+from .const import CONF_GATEWAY_ID
+from .coordinator import TradfriConfigEntry, TradfriDeviceDataUpdateCoordinator
+from .entity import TradfriBaseEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    config_entry: TradfriConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Load Tradfri switches based on a config entry."""
     gateway_id = config_entry.data[CONF_GATEWAY_ID]
-    tradfri_data = hass.data[DOMAIN][config_entry.entry_id]
-    api = tradfri_data[KEY_API]
-    devices = tradfri_data[DEVICES]
+    tradfri_data = config_entry.runtime_data
 
-    switches = [dev for dev in devices if dev.has_socket_control]
-    if switches:
-        async_add_entities(
-            TradfriSwitch(switch, api, gateway_id) for switch in switches
+    async_add_entities(
+        TradfriSwitch(
+            device_coordinator,
+            tradfri_data.api,
+            gateway_id,
         )
+        for device_coordinator in tradfri_data.coordinator_list
+        if device_coordinator.device.has_socket_control
+    )
 
 
-class TradfriSwitch(TradfriBaseDevice, SwitchEntity):
+class TradfriSwitch(TradfriBaseEntity, SwitchEntity):
     """The platform class required by Home Assistant."""
+
+    _attr_name = None
 
     def __init__(
         self,
-        device: Command,
-        api: Callable[[Command | list[Command]], Any],
+        device_coordinator: TradfriDeviceDataUpdateCoordinator,
+        api: APIRequestProtocol,
         gateway_id: str,
     ) -> None:
         """Initialize a switch."""
-        super().__init__(device, api, gateway_id)
-        self._attr_unique_id = f"{gateway_id}-{device.id}"
+        super().__init__(
+            device_coordinator=device_coordinator,
+            api=api,
+            gateway_id=gateway_id,
+        )
 
-    def _refresh(self, device: Command) -> None:
-        """Refresh the switch data."""
-        super()._refresh(device)
+        if TYPE_CHECKING:
+            assert self._device.socket_control is not None
+        self._device_control = self._device.socket_control
+        self._device_data = self._device_control.sockets[0]
 
-        # Caching of switch control and switch object
-        self._device_control = device.socket_control
-        self._device_data = device.socket_control.sockets[0]
+    @callback
+    @override
+    def _refresh(self) -> None:
+        """Refresh the device."""
+        self._device_data = self._device_control.sockets[0]
 
     @property
-    def is_on(self) -> bool:
+    @override
+    def is_on(self) -> bool | None:
         """Return true if switch is on."""
-        if not self._device_data:
-            return False
-        return cast(bool, self._device_data.state)
+        return self._device_data.state
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the switch to turn off."""
-        if not self._device_control:
-            return None
         await self._api(self._device_control.set_state(False))
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the switch to turn on."""
-        if not self._device_control:
-            return None
         await self._api(self._device_control.set_state(True))

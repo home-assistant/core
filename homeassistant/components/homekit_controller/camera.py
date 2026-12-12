@@ -1,12 +1,24 @@
 """Support for Homekit cameras."""
-from __future__ import annotations
 
+from typing import override
+
+from aiohomekit.model import Accessory
+from aiohomekit.model.characteristics import CharacteristicsTypes
+from aiohomekit.model.characteristics.structs import SupportedVideoStreamConfiguration
 from aiohomekit.model.services import ServicesTypes
 
 from homeassistant.components.camera import Camera
-from homeassistant.core import callback
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import KNOWN_DEVICES, AccessoryEntity
+from .connection import HKDevice
+from .const import KNOWN_DEVICES
+from .entity import AccessoryEntity
+
+DEFAULT_IMAGE_WIDTH = 640
+DEFAULT_IMAGE_HEIGHT = 480
 
 
 class HomeKitCamera(AccessoryEntity, Camera):
@@ -14,41 +26,105 @@ class HomeKitCamera(AccessoryEntity, Camera):
 
     # content_type = "image/jpeg"
 
-    def get_characteristic_types(self):
+    @override
+    def get_characteristic_types(self) -> list[str]:
         """Define the homekit characteristics the entity is tracking."""
         return []
 
-    @property
-    def state(self):
-        """Return the current state of the camera."""
-        return "idle"
-
+    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a jpeg with the current camera snapshot."""
-        return await self._accessory.pairing.image(
-            self._aid,
-            width or 640,
-            height or 480,
-        )
+        width = width or DEFAULT_IMAGE_WIDTH
+        height = height or DEFAULT_IMAGE_HEIGHT
+        # Some accessories never answer a size they don't list, so the request
+        # times out before the fallback below can run. Ask for a listed size;
+        # the camera component scales the result to the requested size.
+        if (sizes := self._listed_sizes()) and (width, height) not in sizes:
+            width, height = _snapshot_size(sizes, width, height)
+        pairing = self._accessory.pairing
+        image: bytes | None = await pairing.image(self._aid, width, height)  # type: ignore[attr-defined]
+        if image is None and (width, height) != (
+            DEFAULT_IMAGE_WIDTH,
+            DEFAULT_IMAGE_HEIGHT,
+        ):
+            # The requested size is only a hint and some accessories reject
+            # sizes they do not support. Retry with the default size; the camera
+            # component scales the result to the requested size if needed.
+            image = await pairing.image(  # type: ignore[attr-defined]
+                self._aid, DEFAULT_IMAGE_WIDTH, DEFAULT_IMAGE_HEIGHT
+            )
+        return image
+
+    def _listed_sizes(self) -> set[tuple[int, int]]:
+        """Return the video sizes the camera lists for its streams."""
+        sizes: set[tuple[int, int]] = set()
+        for service in self.accessory.services.filter(
+            service_type=ServicesTypes.CAMERA_RTP_STREAM_MANAGEMENT
+        ):
+            if not service.has(
+                CharacteristicsTypes.SUPPORTED_VIDEO_STREAM_CONFIGURATION
+            ):
+                continue
+            config = service[
+                CharacteristicsTypes.SUPPORTED_VIDEO_STREAM_CONFIGURATION
+            ].value
+            if not isinstance(config, SupportedVideoStreamConfiguration):
+                continue
+            sizes.update(
+                (attrs.width, attrs.height)
+                for codec in config.config or ()
+                for attrs in codec.video_attrs or ()
+                if attrs.width and attrs.height
+            )
+        return sizes
 
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
+def _snapshot_size(
+    sizes: set[tuple[int, int]], width: int, height: int
+) -> tuple[int, int]:
+    """Return the smallest listed size in the camera's shape covering the request.
+
+    The camera's shape is that of its largest size. Without a covering size,
+    that largest size is used.
+    """
+    native_width, native_height = max(sizes, key=lambda size: size[0] * size[1])
+    covering = [
+        (size_width, size_height)
+        for size_width, size_height in sizes
+        if size_width * native_height == size_height * native_width
+        and size_width >= width
+        and size_height >= height
+    ]
+    if not covering:
+        return native_width, native_height
+    return min(covering, key=lambda size: size[0] * size[1])
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up Homekit sensors."""
-    hkid = config_entry.data["AccessoryPairingID"]
-    conn = hass.data[KNOWN_DEVICES][hkid]
+    hkid: str = config_entry.data["AccessoryPairingID"]
+    conn: HKDevice = hass.data[KNOWN_DEVICES][hkid]
 
     @callback
-    def async_add_accessory(accessory):
+    def async_add_accessory(accessory: Accessory) -> bool:
         stream_mgmt = accessory.services.first(
             service_type=ServicesTypes.CAMERA_RTP_STREAM_MANAGEMENT
         )
         if not stream_mgmt:
-            return
+            return False
 
         info = {"aid": accessory.aid, "iid": stream_mgmt.iid}
-        async_add_entities([HomeKitCamera(conn, info)], True)
+        entity = HomeKitCamera(conn, info)
+        conn.async_migrate_unique_id(
+            entity.old_unique_id, entity.unique_id, Platform.CAMERA
+        )
+        async_add_entities([entity])
         return True
 
     conn.add_accessory_factory(async_add_accessory)

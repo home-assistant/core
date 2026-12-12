@@ -1,61 +1,63 @@
 """Support for ZhongHong HVAC Controller."""
-import logging
 
-import voluptuous as vol
-from zhong_hong_hvac.hub import ZhongHongGateway
+from collections.abc import Callable
+from typing import Any, override
+
+import probatio
 from zhong_hong_hvac.hvac import HVAC as ZhongHongHVAC
 
-from homeassistant.components.climate import PLATFORM_SCHEMA, ClimateEntity
-from homeassistant.components.climate.const import (
-    ATTR_HVAC_MODE,
-    HVAC_MODE_COOL,
-    HVAC_MODE_DRY,
-    HVAC_MODE_FAN_ONLY,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_OFF,
-    SUPPORT_FAN_MODE,
-    SUPPORT_TARGET_TEMPERATURE,
+from homeassistant.components.climate import (
+    PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
+    ClimateEntity,
+    ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    CONF_HOST,
-    CONF_PORT,
-    EVENT_HOMEASSISTANT_STOP,
-    TEMP_CELSIUS,
+from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.const import CONF_HOST, CONF_PORT, UnitOfTemperature
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
 )
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.dispatcher import (
-    async_dispatcher_connect,
-    async_dispatcher_send,
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import (
+    ALL_FAN_MODES,
+    BREAKS_IN_HA_VERSION,
+    CONF_GATEWAY_ADDRESS,
+    DEFAULT_GATEWAY_ADDRESS,
+    DEFAULT_PORT,
+    DOMAIN,
+    FAN_MODE_MAP,
+    FAN_MODE_REVERSE_MAP,
+    INTEGRATION_TITLE,
+    LOGGER,
+)
+from .coordinator import (
+    DeviceAddress,
+    ZhongHongConfigEntry,
+    ZhongHongCoordinator,
+    device_unique_id,
 )
 
-_LOGGER = logging.getLogger(__name__)
+# The gateway serializes everything onto a single socket, so there is nothing
+# to gain from issuing commands in parallel.
+PARALLEL_UPDATES = 1
 
-CONF_GATEWAY_ADDRRESS = "gateway_address"
-
-DEFAULT_PORT = 9999
-DEFAULT_GATEWAY_ADDRRESS = 1
-
-SIGNAL_DEVICE_ADDED = "zhong_hong_device_added"
-SIGNAL_ZHONG_HONG_HUB_START = "zhong_hong_hub_start"
-
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
+PLATFORM_SCHEMA = CLIMATE_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_HOST): cv.string,
-        vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-        vol.Optional(
-            CONF_GATEWAY_ADDRRESS, default=DEFAULT_GATEWAY_ADDRRESS
+        probatio.Required(CONF_HOST): cv.string,
+        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
+        probatio.Optional(
+            CONF_GATEWAY_ADDRESS, default=DEFAULT_GATEWAY_ADDRESS
         ): cv.positive_int,
     }
 )
-
-SUPPORT_HVAC = [
-    HVAC_MODE_COOL,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_DRY,
-    HVAC_MODE_FAN_ONLY,
-    HVAC_MODE_OFF,
-]
 
 ZHONG_HONG_MODE_COOL = "cool"
 ZHONG_HONG_MODE_HEAT = "heat"
@@ -64,201 +66,242 @@ ZHONG_HONG_MODE_FAN_ONLY = "fan_only"
 
 
 MODE_TO_STATE = {
-    ZHONG_HONG_MODE_COOL: HVAC_MODE_COOL,
-    ZHONG_HONG_MODE_HEAT: HVAC_MODE_HEAT,
-    ZHONG_HONG_MODE_DRY: HVAC_MODE_DRY,
-    ZHONG_HONG_MODE_FAN_ONLY: HVAC_MODE_FAN_ONLY,
+    ZHONG_HONG_MODE_COOL: HVACMode.COOL,
+    ZHONG_HONG_MODE_HEAT: HVACMode.HEAT,
+    ZHONG_HONG_MODE_DRY: HVACMode.DRY,
+    ZHONG_HONG_MODE_FAN_ONLY: HVACMode.FAN_ONLY,
 }
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Set up the ZhongHong HVAC platform."""
+def _send_failed(command: str) -> HomeAssistantError:
+    """Return the error raised when a command cannot be sent."""
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="send_command_failed",
+        translation_placeholders={"command": command},
+    )
 
-    host = config.get(CONF_HOST)
-    port = config.get(CONF_PORT)
-    gw_addr = config.get(CONF_GATEWAY_ADDRRESS)
-    hub = ZhongHongGateway(host, port, gw_addr)
-    devices = [
-        ZhongHongClimate(hub, addr_out, addr_in)
-        for (addr_out, addr_in) in hub.discovery_ac()
+
+def _create_deprecated_yaml_issue(hass: HomeAssistant) -> None:
+    """Tell the user their YAML configuration has been imported."""
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version=BREAKS_IN_HA_VERSION,
+        is_fixable=False,
+        is_persistent=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": INTEGRATION_TITLE,
+        },
+    )
+
+
+def _create_import_failed_issue(hass: HomeAssistant, reason: str, host: str) -> None:
+    """Tell the user which part of their YAML the gateway did not answer."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"deprecated_yaml_import_issue_{reason}",
+        breaks_in_ha_version=BREAKS_IN_HA_VERSION,
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=f"deprecated_yaml_import_issue_{reason}",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": INTEGRATION_TITLE,
+            "host": host,
+        },
+    )
+
+
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
+    """Import the YAML configuration of the ZhongHong HVAC platform."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={
+            CONF_HOST: config[CONF_HOST],
+            CONF_PORT: config[CONF_PORT],
+            CONF_GATEWAY_ADDRESS: config[CONF_GATEWAY_ADDRESS],
+        },
+    )
+
+    # Only a configuration that made it into an entry may be asked to be
+    # removed. Telling the user to delete YAML that was never imported would
+    # leave the integration with nothing at all.
+    if (
+        result["type"] is FlowResultType.ABORT
+        and (reason := result["reason"]) != "already_configured"
+    ):
+        _create_import_failed_issue(hass, reason, config[CONF_HOST])
+        return
+
+    _create_deprecated_yaml_issue(hass)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ZhongHongConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the ZhongHong climate entities from a config entry."""
+    data = entry.runtime_data
+    async_add_entities(
+        ZhongHongClimate(data.coordinator, entry, address, device)
+        for address, device in data.devices.items()
+    )
+
+
+class ZhongHongClimate(CoordinatorEntity[ZhongHongCoordinator], ClimateEntity):
+    """Representation of an air conditioner behind a ZhongHong gateway."""
+
+    _attr_fan_modes = ALL_FAN_MODES
+    _attr_hvac_modes = [
+        HVACMode.COOL,
+        HVACMode.HEAT,
+        HVACMode.DRY,
+        HVACMode.FAN_ONLY,
+        HVACMode.OFF,
     ]
+    _attr_supported_features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.FAN_MODE
+        | ClimateEntityFeature.TURN_OFF
+        | ClimateEntityFeature.TURN_ON
+    )
+    _attr_target_temperature_step = 1
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    # Two of the five speeds the gateway addresses have no name of their own in
+    # the climate component, so they are named here.
+    _attr_translation_key = "air_conditioner"
 
-    _LOGGER.debug("We got %s zhong_hong climate devices", len(devices))
-
-    hub_is_initialized = False
-
-    def _start_hub():
-        """Start the hub socket and query status of all devices."""
-        hub.start_listen()
-        hub.query_all_status()
-
-    async def startup():
-        """Start hub socket after all climate entity is set up."""
-        nonlocal hub_is_initialized
-        if not all(device.is_initialized for device in devices):
-            return
-
-        if hub_is_initialized:
-            return
-
-        _LOGGER.debug("zhong_hong hub start listen event")
-        await hass.async_add_executor_job(_start_hub)
-        hub_is_initialized = True
-
-    async_dispatcher_connect(hass, SIGNAL_DEVICE_ADDED, startup)
-
-    # add devices after SIGNAL_DEVICE_SETTED_UP event is listened
-    add_entities(devices)
-
-    def stop_listen(event):
-        """Stop ZhongHongHub socket."""
-        hub.stop_listen()
-
-    hass.bus.listen_once(EVENT_HOMEASSISTANT_STOP, stop_listen)
-
-
-class ZhongHongClimate(ClimateEntity):
-    """Representation of a ZhongHong controller support HVAC."""
-
-    def __init__(self, hub, addr_out, addr_in):
-        """Set up the ZhongHong climate devices."""
-
-        self._device = ZhongHongHVAC(hub, addr_out, addr_in)
-        self._hub = hub
-        self._current_operation = None
-        self._current_temperature = None
-        self._target_temperature = None
-        self._current_fan_mode = None
-        self.is_initialized = False
-
-    async def async_added_to_hass(self):
-        """Register callbacks."""
-        self._device.register_update_callback(self._after_update)
-        self.is_initialized = True
-        async_dispatcher_send(self.hass, SIGNAL_DEVICE_ADDED)
-
-    def _after_update(self, climate):
-        """Handle state update."""
-        _LOGGER.debug("async update ha state")
-        if self._device.current_operation:
-            self._current_operation = MODE_TO_STATE[
-                self._device.current_operation.lower()
-            ]
-        if self._device.current_temperature:
-            self._current_temperature = self._device.current_temperature
-        if self._device.current_fan_mode:
-            self._current_fan_mode = self._device.current_fan_mode
-        if self._device.target_temperature:
-            self._target_temperature = self._device.target_temperature
-        self.schedule_update_ha_state()
+    def __init__(
+        self,
+        coordinator: ZhongHongCoordinator,
+        entry: ZhongHongConfigEntry,
+        address: DeviceAddress,
+        device: ZhongHongHVAC,
+    ) -> None:
+        """Set up a ZhongHong climate device."""
+        super().__init__(coordinator)
+        self._device = device
+        addr_out, addr_in = address
+        self._attr_name = f"AC {addr_out}-{addr_in}"
+        self._attr_unique_id = device_unique_id(entry, address)
 
     @property
-    def should_poll(self):
-        """Return the polling state."""
-        return False
-
-    @property
-    def name(self):
-        """Return the name of the thermostat, if any."""
-        return self.unique_id
-
-    @property
-    def unique_id(self):
-        """Return the unique ID of the HVAC."""
-        return f"zhong_hong_hvac_{self._device.addr_out}_{self._device.addr_in}"
-
-    @property
-    def supported_features(self):
-        """Return the list of supported features."""
-        return SUPPORT_TARGET_TEMPERATURE | SUPPORT_FAN_MODE
-
-    @property
-    def temperature_unit(self):
-        """Return the unit of measurement used by the platform."""
-        return TEMP_CELSIUS
-
-    @property
-    def hvac_mode(self):
-        """Return current operation ie. heat, cool, idle."""
-        if self.is_on:
-            return self._current_operation
-        return HVAC_MODE_OFF
-
-    @property
-    def hvac_modes(self):
-        """Return the list of available operation modes."""
-        return SUPPORT_HVAC
-
-    @property
-    def current_temperature(self):
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
-        return self._current_temperature
+        return self._device.current_temperature
 
     @property
-    def target_temperature(self):
-        """Return the temperature we try to reach."""
-        return self._target_temperature
+    @override
+    def native_target_temperature(self) -> float | None:
+        """Return the temperature the device is set to."""
+        return self._device.target_temperature
 
     @property
-    def target_temperature_step(self):
-        """Return the supported step of target temperature."""
-        return 1
+    @override
+    def hvac_mode(self) -> HVACMode | None:
+        """Return current operation ie. heat, cool, idle."""
+        if not self.is_on:
+            return HVACMode.OFF
+        if (operation := self._device.current_operation) is None:
+            return None
+        return MODE_TO_STATE.get(operation.lower())
 
     @property
-    def is_on(self):
+    def is_on(self) -> bool:
         """Return true if on."""
         return self._device.is_on
 
     @property
-    def fan_mode(self):
+    @override
+    def fan_mode(self) -> str | None:
         """Return the fan setting."""
-        return self._current_fan_mode
+        if not (fan_mode := self._device.current_fan_mode):
+            return None
+        return FAN_MODE_REVERSE_MAP.get(fan_mode, fan_mode)
 
     @property
-    def fan_modes(self):
-        """Return the list of available fan modes."""
-        return self._device.fan_list
-
-    @property
-    def min_temp(self):
+    @override
+    def min_temp(self) -> float:
         """Return the minimum temperature."""
         return self._device.min_temp
 
     @property
-    def max_temp(self):
+    @override
+    def max_temp(self) -> float:
         """Return the maximum temperature."""
         return self._device.max_temp
 
-    def turn_on(self):
+    async def _command(
+        self, command: str, send: Callable[..., bool], *args: Any
+    ) -> None:
+        """Send a command to the unit, and re-read it shortly after.
+
+        The library talks to the gateway over a blocking socket, so the call
+        goes to the executor. The unit reports the new state itself once it
+        acts on the command, so the re-read is only there for the reports that
+        go missing.
+        """
+        if not await self.hass.async_add_executor_job(send, *args):
+            raise _send_failed(command)
+
+        self.coordinator.async_schedule_readback()
+
+    @override
+    async def async_turn_on(self) -> None:
         """Turn on ac."""
-        return self._device.turn_on()
+        await self._command("turn-on", self._device.turn_on)
 
-    def turn_off(self):
+    @override
+    async def async_turn_off(self) -> None:
         """Turn off ac."""
-        return self._device.turn_off()
+        await self._command("turn-off", self._device.turn_off)
 
-    def set_temperature(self, **kwargs):
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = kwargs.get(ATTR_TEMPERATURE)
-        if temperature is not None:
-            self._device.set_temperature(temperature)
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
+            await self._command(
+                "temperature", self._device.set_temperature, temperature
+            )
 
-        operation_mode = kwargs.get(ATTR_HVAC_MODE)
-        if operation_mode is not None:
-            self.set_hvac_mode(operation_mode)
+        if (operation_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+            await self.async_set_hvac_mode(operation_mode)
 
-    def set_hvac_mode(self, hvac_mode):
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target operation mode."""
-        if hvac_mode == HVAC_MODE_OFF:
+        if hvac_mode == HVACMode.OFF:
             if self.is_on:
-                self.turn_off()
+                await self.async_turn_off()
             return
 
         if not self.is_on:
-            self.turn_on()
+            await self.async_turn_on()
 
-        self._device.set_operation_mode(hvac_mode.upper())
+        await self._command("mode", self._device.set_operation_mode, hvac_mode.upper())
 
-    def set_fan_mode(self, fan_mode):
+    @override
+    async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
-        self._device.set_fan_mode(fan_mode)
+        mapped_mode = FAN_MODE_MAP.get(fan_mode)
+        if not mapped_mode:
+            LOGGER.error("Unsupported fan mode: %s", fan_mode)
+            return
+
+        await self._command("fan", self._device.set_fan_mode, mapped_mode)

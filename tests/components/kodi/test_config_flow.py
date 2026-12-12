@@ -1,21 +1,36 @@
 """Test the Kodi config flow."""
-from unittest.mock import AsyncMock, PropertyMock, patch
 
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from typing import Any
+from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock, patch
+
+from pykodi.kodi import KodiWSConnection
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.kodi.config_flow import (
     CannotConnectError,
     InvalidAuthError,
 )
-from homeassistant.components.kodi.const import DEFAULT_TIMEOUT, DOMAIN
+from homeassistant.components.kodi.const import CONF_WS_PORT, DEFAULT_TIMEOUT, DOMAIN
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_NAME,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_SSL,
+    CONF_USERNAME,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
 from .util import (
     TEST_CREDENTIALS,
     TEST_DISCOVERY,
     TEST_DISCOVERY_WO_UUID,
     TEST_HOST,
-    TEST_IMPORT,
     TEST_WS_PORT,
     UUID,
     MockConnection,
@@ -23,37 +38,60 @@ from .util import (
     get_kodi_connection,
 )
 
-from tests.common import MockConfigEntry
+
+@contextmanager
+def _patch_kodi_success() -> Generator[None]:
+    """Patch a reachable Kodi and the entry setup."""
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+        patch(
+            "homeassistant.components.kodi.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        yield
 
 
 @pytest.fixture
-async def user_flow(hass):
+async def user_flow(hass: HomeAssistant) -> str:
     """Return a user-initiated flow after filling in host info."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {}
 
     return result["flow_id"]
 
 
-async def test_user_flow(hass, user_flow):
+async def test_user_flow(hass: HomeAssistant, user_flow: str) -> None:
     """Test a successful user initiated flow."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
-    ), patch(
-        "homeassistant.components.kodi.async_setup_entry",
-        return_value=True,
-    ) as mock_setup_entry:
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+        patch(
+            "homeassistant.components.kodi.async_setup_entry",
+            return_value=None,
+        ) as mock_setup_entry,
+    ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
         await hass.async_block_till_done()
 
-    assert result["type"] == "create_entry"
+    # pylint: disable-next=home-assistant-tests-config-flow-unique-id
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TEST_HOST["host"]
     assert result["data"] == {
         **TEST_HOST,
@@ -67,37 +105,44 @@ async def test_user_flow(hass, user_flow):
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-async def test_form_valid_auth(hass, user_flow):
+async def test_form_valid_auth(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle valid auth."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=InvalidAuthError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=InvalidAuthError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "credentials"
     assert result["errors"] == {}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
-    ), patch(
-        "homeassistant.components.kodi.async_setup_entry",
-        return_value=True,
-    ) as mock_setup_entry:
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+        patch(
+            "homeassistant.components.kodi.async_setup_entry",
+            return_value=None,
+        ) as mock_setup_entry,
+    ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_CREDENTIALS
         )
         await hass.async_block_till_done()
 
-    assert result["type"] == "create_entry"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TEST_HOST["host"]
     assert result["data"] == {
         **TEST_HOST,
@@ -110,41 +155,49 @@ async def test_form_valid_auth(hass, user_flow):
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-async def test_form_valid_ws_port(hass, user_flow):
+async def test_form_valid_ws_port(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle valid websocket port."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch.object(
-        MockWSConnection,
-        "connect",
-        AsyncMock(side_effect=CannotConnectError),
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(
+            MockWSConnection,
+            "connect",
+            AsyncMock(side_effect=CannotConnectError),
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
-    ), patch(
-        "homeassistant.components.kodi.async_setup_entry",
-        return_value=True,
-    ) as mock_setup_entry:
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+        patch(
+            "homeassistant.components.kodi.async_setup_entry",
+            return_value=None,
+        ) as mock_setup_entry,
+    ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_WS_PORT
         )
         await hass.async_block_till_done()
 
-    assert result["type"] == "create_entry"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TEST_HOST["host"]
     assert result["data"] == {
         **TEST_HOST,
@@ -158,35 +211,39 @@ async def test_form_valid_ws_port(hass, user_flow):
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-async def test_form_empty_ws_port(hass, user_flow):
+async def test_form_empty_ws_port(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle an empty websocket port input."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch.object(
-        MockWSConnection,
-        "connect",
-        AsyncMock(side_effect=CannotConnectError),
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(
+            MockWSConnection,
+            "connect",
+            AsyncMock(side_effect=CannotConnectError),
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {}
 
     with patch(
         "homeassistant.components.kodi.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"ws_port": 0}
         )
         await hass.async_block_till_done()
 
-    assert result["type"] == "create_entry"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TEST_HOST["host"]
     assert result["data"] == {
         **TEST_HOST,
@@ -200,215 +257,297 @@ async def test_form_empty_ws_port(hass, user_flow):
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-async def test_form_invalid_auth(hass, user_flow):
+async def test_form_invalid_auth(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle invalid auth."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=InvalidAuthError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=InvalidAuthError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "credentials"
     assert result["errors"] == {}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=InvalidAuthError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=InvalidAuthError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_CREDENTIALS
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "credentials"
     assert result["errors"] == {"base": "invalid_auth"}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=CannotConnectError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=CannotConnectError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_CREDENTIALS
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "credentials"
     assert result["errors"] == {"base": "cannot_connect"}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=Exception,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=Exception,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_CREDENTIALS
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "credentials"
     assert result["errors"] == {"base": "unknown"}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch.object(
-        MockWSConnection,
-        "connect",
-        AsyncMock(side_effect=CannotConnectError),
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(
+            MockWSConnection,
+            "connect",
+            AsyncMock(side_effect=CannotConnectError),
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_CREDENTIALS
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {}
 
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_WS_PORT
+        )
+        await hass.async_block_till_done()
 
-async def test_form_cannot_connect_http(hass, user_flow):
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_cannot_connect_http(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle cannot connect over HTTP error."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=CannotConnectError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=CannotConnectError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["errors"] == {"base": "cannot_connect"}
 
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_HOST
+        )
+        await hass.async_block_till_done()
 
-async def test_form_exception_http(hass, user_flow):
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_exception_http(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle generic exception over HTTP."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=Exception,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=Exception,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["errors"] == {"base": "unknown"}
 
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_HOST
+        )
+        await hass.async_block_till_done()
 
-async def test_form_cannot_connect_ws(hass, user_flow):
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_cannot_connect_ws(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle cannot connect over WebSocket error."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch.object(
-        MockWSConnection,
-        "connect",
-        AsyncMock(side_effect=CannotConnectError),
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(
+            MockWSConnection,
+            "connect",
+            AsyncMock(side_effect=CannotConnectError),
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch.object(
-        MockWSConnection, "connected", new_callable=PropertyMock(return_value=False)
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(
+            MockWSConnection, "connected", new_callable=PropertyMock(return_value=False)
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_WS_PORT
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {"base": "cannot_connect"}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=CannotConnectError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=CannotConnectError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_WS_PORT
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {"base": "cannot_connect"}
 
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_WS_PORT
+        )
+        await hass.async_block_till_done()
 
-async def test_form_exception_ws(hass, user_flow):
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_exception_ws(hass: HomeAssistant, user_flow: str) -> None:
     """Test we handle generic exception over WebSocket."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch.object(
-        MockWSConnection,
-        "connect",
-        AsyncMock(side_effect=CannotConnectError),
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(
+            MockWSConnection,
+            "connect",
+            AsyncMock(side_effect=CannotConnectError),
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {}
 
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch.object(
-        MockWSConnection, "connect", AsyncMock(side_effect=Exception)
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(MockWSConnection, "connect", AsyncMock(side_effect=Exception)),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], TEST_WS_PORT
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {"base": "unknown"}
 
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_WS_PORT
+        )
+        await hass.async_block_till_done()
 
-async def test_discovery(hass):
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_discovery(hass: HomeAssistant) -> None:
     """Test discovery flow works."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -416,19 +555,19 @@ async def test_discovery(hass):
             data=TEST_DISCOVERY,
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "discovery_confirm"
 
     with patch(
         "homeassistant.components.kodi.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         result = await hass.config_entries.flow.async_configure(
             flow_id=result["flow_id"], user_input={}
         )
         await hass.async_block_till_done()
 
-    assert result["type"] == "create_entry"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "hostname"
     assert result["data"] == {
         **TEST_HOST,
@@ -438,18 +577,22 @@ async def test_discovery(hass):
         "name": "hostname",
         "timeout": DEFAULT_TIMEOUT,
     }
+    assert result["result"].unique_id == UUID
 
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-async def test_discovery_cannot_connect_http(hass):
+async def test_discovery_cannot_connect_http(hass: HomeAssistant) -> None:
     """Test discovery aborts if cannot connect."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=CannotConnectError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=CannotConnectError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -457,22 +600,26 @@ async def test_discovery_cannot_connect_http(hass):
             data=TEST_DISCOVERY,
         )
 
-    assert result["type"] == "abort"
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
 
 
-async def test_discovery_cannot_connect_ws(hass):
+async def test_discovery_cannot_connect_ws(hass: HomeAssistant) -> None:
     """Test discovery aborts if cannot connect to websocket."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch.object(
-        MockWSConnection,
-        "connect",
-        AsyncMock(side_effect=CannotConnectError),
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        new=get_kodi_connection,
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(
+            MockWSConnection,
+            "connect",
+            AsyncMock(side_effect=CannotConnectError),
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -480,19 +627,22 @@ async def test_discovery_cannot_connect_ws(hass):
             data=TEST_DISCOVERY,
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     assert result["errors"] == {}
 
 
-async def test_discovery_exception_http(hass, user_flow):
+async def test_discovery_exception_http(hass: HomeAssistant) -> None:
     """Test we handle generic exception during discovery validation."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=Exception,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=Exception,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -500,18 +650,21 @@ async def test_discovery_exception_http(hass, user_flow):
             data=TEST_DISCOVERY,
         )
 
-    assert result["type"] == "abort"
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unknown"
 
 
-async def test_discovery_invalid_auth(hass):
+async def test_discovery_invalid_auth(hass: HomeAssistant) -> None:
     """Test we handle invalid auth during discovery."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=InvalidAuthError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=InvalidAuthError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -519,19 +672,22 @@ async def test_discovery_invalid_auth(hass):
             data=TEST_DISCOVERY,
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "credentials"
     assert result["errors"] == {}
 
 
-async def test_discovery_duplicate_data(hass):
+async def test_discovery_duplicate_data(hass: HomeAssistant) -> None:
     """Test discovery aborts if same mDNS packet arrives."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -539,18 +695,18 @@ async def test_discovery_duplicate_data(hass):
             data=TEST_DISCOVERY,
         )
 
-    assert result["type"] == "form"
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "discovery_confirm"
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=TEST_DISCOVERY
     )
 
-    assert result["type"] == "abort"
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_in_progress"
 
 
-async def test_discovery_updates_unique_id(hass):
+async def test_discovery_updates_unique_id(hass: HomeAssistant) -> None:
     """Test a duplicate discovery id aborts and updates existing entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -564,7 +720,7 @@ async def test_discovery_updates_unique_id(hass):
         DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=TEST_DISCOVERY
     )
 
-    assert result["type"] == "abort"
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
     assert entry.data["host"] == "1.1.1.1"
@@ -572,7 +728,7 @@ async def test_discovery_updates_unique_id(hass):
     assert entry.data["name"] == "hostname"
 
 
-async def test_discovery_without_unique_id(hass):
+async def test_discovery_without_unique_id(hass: HomeAssistant) -> None:
     """Test a discovery flow with no unique id aborts."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -580,88 +736,396 @@ async def test_discovery_without_unique_id(hass):
         data=TEST_DISCOVERY_WO_UUID,
     )
 
-    assert result["type"] == "abort"
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_uuid"
 
 
-async def test_form_import(hass):
-    """Test we get the form with import source."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        return_value=True,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
-    ), patch(
-        "homeassistant.components.kodi.async_setup_entry",
-        return_value=True,
-    ) as mock_setup_entry:
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_IMPORT},
-            data=TEST_IMPORT,
+REAUTH_ENTRY_DATA = {
+    CONF_NAME: "name",
+    CONF_HOST: "1.1.1.1",
+    CONF_PORT: 8080,
+    CONF_WS_PORT: 9090,
+    CONF_USERNAME: "user",
+    CONF_PASSWORD: "old_password",
+    CONF_SSL: False,
+}
+
+
+async def test_reauth(hass: HomeAssistant) -> None:
+    """Test reauth updates the credentials."""
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA, unique_id=UUID)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    with (
+        _patch_kodi_success(),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ) as mock_get_connection,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: "new_user", CONF_PASSWORD: "new_password"},
         )
         await hass.async_block_till_done()
 
-    assert result["type"] == "create_entry"
-    assert result["title"] == TEST_IMPORT["name"]
-    assert result["data"] == TEST_IMPORT
+    mock_get_connection.assert_called_once_with(
+        "1.1.1.1", 8080, None, "new_user", "new_password", False, session=ANY
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == REAUTH_ENTRY_DATA | {
+        CONF_USERNAME: "new_user",
+        CONF_PASSWORD: "new_password",
+    }
 
-    assert len(mock_setup_entry.mock_calls) == 1
 
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(InvalidAuthError, "invalid_auth", id="invalid_auth"),
+        pytest.param(CannotConnectError, "cannot_connect", id="cannot_connect"),
+        pytest.param(Exception, "unknown", id="unknown"),
+    ],
+)
+async def test_reauth_errors(
+    hass: HomeAssistant, side_effect: type[Exception], error: str
+) -> None:
+    """Test reauth handles errors and can recover."""
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA, unique_id=UUID)
+    entry.add_to_hass(hass)
 
-async def test_form_import_invalid_auth(hass):
-    """Test we handle invalid auth on import."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=InvalidAuthError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+    result = await entry.start_reauth_flow(hass)
+
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=side_effect,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
     ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_IMPORT},
-            data=TEST_IMPORT,
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: "new_user", CONF_PASSWORD: "wrong_password"},
         )
 
-    assert result["type"] == "abort"
-    assert result["reason"] == "invalid_auth"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": error}
+
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: "new_user", CONF_PASSWORD: "new_password"},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "new_password"
 
 
-async def test_form_import_cannot_connect(hass):
-    """Test we handle cannot connect on import."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=CannotConnectError,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
+@pytest.mark.parametrize(
+    ("ws_port", "expected_ws_port"),
+    [
+        pytest.param({CONF_WS_PORT: 9091}, 9091, id="ws_port"),
+        pytest.param({}, None, id="no_ws_port"),
+    ],
+)
+async def test_reconfigure(
+    hass: HomeAssistant, ws_port: dict[str, int], expected_ws_port: int | None
+) -> None:
+    """Test reconfigure updates the connection settings."""
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA, unique_id=UUID)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: "2.2.2.2", CONF_PORT: 8081, CONF_SSL: True, **ws_port},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == REAUTH_ENTRY_DATA | {
+        CONF_HOST: "2.2.2.2",
+        CONF_PORT: 8081,
+        CONF_SSL: True,
+        CONF_WS_PORT: expected_ws_port,
+    }
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "connection", "error"),
+    [
+        pytest.param(
+            InvalidAuthError, MockConnection(), "invalid_auth", id="invalid_auth"
+        ),
+        pytest.param(
+            [True, InvalidAuthError],
+            MockConnection(),
+            "invalid_auth",
+            id="ws_invalid_auth",
+        ),
+        pytest.param(
+            CannotConnectError, MockConnection(), "cannot_connect", id="cannot_connect"
+        ),
+        pytest.param(
+            None,
+            MockConnection(connected=False),
+            "cannot_connect",
+            id="ws_cannot_connect",
+        ),
+        pytest.param(Exception, MockConnection(), "unknown", id="unknown"),
+    ],
+)
+async def test_reconfigure_errors(
+    hass: HomeAssistant,
+    side_effect: type[Exception] | list[bool | type[Exception]] | None,
+    connection: MockConnection,
+    error: str,
+) -> None:
+    """Test reconfigure handles errors and can recover."""
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA, unique_id=UUID)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=side_effect,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=connection,
+        ),
     ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_IMPORT},
-            data=TEST_IMPORT,
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: "2.2.2.2",
+                CONF_PORT: 8080,
+                CONF_SSL: False,
+                CONF_WS_PORT: 9090,
+            },
         )
 
-    assert result["type"] == "abort"
-    assert result["reason"] == "cannot_connect"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": error}
 
-
-async def test_form_import_exception(hass):
-    """Test we handle unknown exception on import."""
-    with patch(
-        "homeassistant.components.kodi.config_flow.Kodi.ping",
-        side_effect=Exception,
-    ), patch(
-        "homeassistant.components.kodi.config_flow.get_kodi_connection",
-        return_value=MockConnection(),
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_IMPORT},
-            data=TEST_IMPORT,
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: "2.2.2.2",
+                CONF_PORT: 8080,
+                CONF_SSL: False,
+                CONF_WS_PORT: 9090,
+            },
         )
+        await hass.async_block_till_done()
 
-    assert result["type"] == "abort"
-    assert result["reason"] == "unknown"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == "2.2.2.2"
+
+
+async def test_reconfigure_credentials(hass: HomeAssistant) -> None:
+    """Test reconfigure validates a new host with updated credentials."""
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA, unique_id=UUID)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    with (
+        _patch_kodi_success(),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ) as mock_get_connection,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: "2.2.2.2",
+                CONF_PORT: 8080,
+                CONF_SSL: False,
+                CONF_USERNAME: "new_user",
+                CONF_PASSWORD: "new_password",
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    mock_get_connection.assert_called_once_with(
+        "2.2.2.2", 8080, None, "new_user", "new_password", False, session=ANY
+    )
+    assert entry.data[CONF_USERNAME] == "new_user"
+    assert entry.data[CONF_PASSWORD] == "new_password"
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        pytest.param({}, id="omitted"),
+        pytest.param({CONF_PASSWORD: ""}, id="empty"),
+    ],
+)
+async def test_reconfigure_keeps_password(
+    hass: HomeAssistant, password: dict[str, str]
+) -> None:
+    """Test reconfigure keeps the stored password when none is submitted."""
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA, unique_id=UUID)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    with (
+        _patch_kodi_success(),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ) as mock_get_connection,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: "2.2.2.2",
+                CONF_PORT: 8080,
+                CONF_SSL: False,
+                CONF_USERNAME: "user",
+                **password,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    mock_get_connection.assert_called_once_with(
+        "2.2.2.2", 8080, None, "user", "old_password", False, session=ANY
+    )
+    assert entry.data[CONF_PASSWORD] == "old_password"
+
+
+async def test_reconfigure_closes_ws_connection(hass: HomeAssistant) -> None:
+    """Test the temporary WebSocket connection is closed after validation."""
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA, unique_id=UUID)
+    entry.add_to_hass(hass)
+    ws_connection = MockWSConnection()
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    with (
+        _patch_kodi_success(),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            side_effect=[MockConnection(), ws_connection],
+        ),
+        patch.object(ws_connection, "close") as mock_close,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: "2.2.2.2",
+                CONF_PORT: 8080,
+                CONF_SSL: False,
+                CONF_WS_PORT: 9090,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    mock_close.assert_awaited_once()
+
+
+def _ws_probe_factory(probe: MagicMock) -> Callable[..., Any]:
+    """Return a connection factory that hands out the given WebSocket probe."""
+
+    def factory(host: str, port: int, ws_port: int | None, *args: Any, **kwargs: Any):
+        if ws_port is None:
+            return MockConnection()
+        return probe
+
+    return factory
+
+
+def _ws_probe(close_error: Exception | None = None) -> MagicMock:
+    """Return a connected WebSocket probe."""
+    probe = MagicMock(spec=KodiWSConnection)
+    probe.connected = True
+    probe.close.side_effect = close_error
+    return probe
+
+
+@pytest.mark.parametrize(
+    "close_error",
+    [pytest.param(None, id="closed"), pytest.param(TimeoutError(), id="close_error")],
+)
+async def test_ws_probe_closed_after_success(
+    hass: HomeAssistant, user_flow: str, close_error: Exception | None
+) -> None:
+    """Test the WebSocket probe is closed after a successful check."""
+    probe = _ws_probe(close_error)
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            side_effect=_ws_probe_factory(probe),
+        ),
+        patch(
+            "homeassistant.components.kodi.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
+        await hass.async_block_till_done()
+
+    # pylint: disable-next=home-assistant-tests-config-flow-unique-id
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    probe.close.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize(
+    "close_error",
+    [pytest.param(None, id="closed"), pytest.param(TimeoutError(), id="close_error")],
+)
+async def test_ws_probe_closed_after_failure(
+    hass: HomeAssistant, user_flow: str, close_error: Exception | None
+) -> None:
+    """Test the WebSocket probe is closed when the check fails."""
+    probe = _ws_probe(close_error)
+    probe.connect.side_effect = CannotConnectError
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            side_effect=_ws_probe_factory(probe),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "ws_port"
+    probe.close.assert_awaited_once_with()

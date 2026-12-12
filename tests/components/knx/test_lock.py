@@ -45,7 +45,7 @@ async def test_lock_simple(hass: HomeAssistant, knx: KNXTestKit):
     # receive OFF telegram
     await knx.receive_write("1/2/3", False)
     state = hass.states.get("lock.test")
-    assert state.state is STATE_OFF
+    assert state.state == STATE_UNLOCKED
 
     # lock does not respond to read by default
     await knx.receive_read("1/2/3")

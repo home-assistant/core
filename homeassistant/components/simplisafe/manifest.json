@@ -1,9 +1,19 @@
 {
   "domain": "simplisafe",
   "name": "SimpliSafe",
-  "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/simplisafe",
-  "requirements": ["simplisafe-python==11.0.6"],
+  "categories": ["security_safety.alarm_systems"],
   "codeowners": ["@bachya"],
-  "iot_class": "cloud_polling"
+  "config_flow": true,
+  "connectivity": ["cloud"],
+  "dhcp": [
+    {
+      "hostname": "simplisafe*",
+      "macaddress": "30AEA4*"
+    }
+  ],
+  "documentation": "https://www.home-assistant.io/integrations/simplisafe",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "loggers": ["simplipy"],
+  "requirements": ["simplisafe-python==2026.09.0"]
 }

@@ -1,42 +1,36 @@
 """Support for MQTT climate devices."""
-import functools
-import logging
 
-import voluptuous as vol
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from functools import partial
+import logging
+from typing import Any, override
+
+import probatio
 
 from homeassistant.components import climate
 from homeassistant.components.climate import (
-    PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
-    ClimateEntity,
-)
-from homeassistant.components.climate.const import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    DEFAULT_MAX_TEMP,
-    DEFAULT_MIN_TEMP,
+    DEFAULT_MAX_HUMIDITY,
+    DEFAULT_MIN_HUMIDITY,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
-    HVAC_MODE_AUTO,
-    HVAC_MODE_COOL,
-    HVAC_MODE_DRY,
-    HVAC_MODE_FAN_ONLY,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_OFF,
-    PRESET_AWAY,
     PRESET_NONE,
-    SUPPORT_AUX_HEAT,
-    SUPPORT_FAN_MODE,
-    SUPPORT_PRESET_MODE,
-    SUPPORT_SWING_MODE,
-    SUPPORT_TARGET_TEMPERATURE,
-    SUPPORT_TARGET_TEMPERATURE_RANGE,
+    SWING_OFF,
+    SWING_ON,
+    ClimateEntity,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateServiceArgument,
+    HVACAction,
+    HVACMode,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     CONF_NAME,
+    CONF_OPTIMISTIC,
     CONF_PAYLOAD_OFF,
     CONF_PAYLOAD_ON,
     CONF_TEMPERATURE_UNIT,
@@ -44,115 +38,132 @@ from homeassistant.const import (
     PRECISION_HALVES,
     PRECISION_TENTHS,
     PRECISION_WHOLE,
-    STATE_ON,
+    UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.reload import async_setup_reload_service
-from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.service_info.mqtt import ReceivePayloadType
+from homeassistant.helpers.template import Template
+from homeassistant.helpers.typing import ConfigType, Undefined, VolSchemaType
+from homeassistant.util.unit_conversion import TemperatureConverter
 
-from . import (
-    CONF_QOS,
+from . import subscription
+from .config import MQTT_BASE_SCHEMA
+from .const import (
+    CONF_ACTION_TEMPLATE,
+    CONF_ACTION_TOPIC,
+    CONF_CURRENT_HUMIDITY_TEMPLATE,
+    CONF_CURRENT_HUMIDITY_TOPIC,
+    CONF_CURRENT_TEMP_TEMPLATE,
+    CONF_CURRENT_TEMP_TOPIC,
+    CONF_FAN_MODE_COMMAND_TEMPLATE,
+    CONF_FAN_MODE_COMMAND_TOPIC,
+    CONF_FAN_MODE_LIST,
+    CONF_FAN_MODE_STATE_TEMPLATE,
+    CONF_FAN_MODE_STATE_TOPIC,
+    CONF_HUMIDITY_COMMAND_TEMPLATE,
+    CONF_HUMIDITY_COMMAND_TOPIC,
+    CONF_HUMIDITY_MAX,
+    CONF_HUMIDITY_MIN,
+    CONF_HUMIDITY_STATE_TEMPLATE,
+    CONF_HUMIDITY_STATE_TOPIC,
+    CONF_MODE_COMMAND_TEMPLATE,
+    CONF_MODE_COMMAND_TOPIC,
+    CONF_MODE_LIST,
+    CONF_MODE_STATE_TEMPLATE,
+    CONF_MODE_STATE_TOPIC,
+    CONF_POWER_COMMAND_TEMPLATE,
+    CONF_POWER_COMMAND_TOPIC,
+    CONF_PRECISION,
+    CONF_PRESET_MODE_COMMAND_TEMPLATE,
+    CONF_PRESET_MODE_COMMAND_TOPIC,
+    CONF_PRESET_MODE_STATE_TOPIC,
+    CONF_PRESET_MODE_VALUE_TEMPLATE,
+    CONF_PRESET_MODES_LIST,
     CONF_RETAIN,
-    DOMAIN,
-    MQTT_BASE_PLATFORM_SCHEMA,
-    PLATFORMS,
-    subscription,
+    CONF_SWING_HORIZONTAL_MODE_COMMAND_TEMPLATE,
+    CONF_SWING_HORIZONTAL_MODE_COMMAND_TOPIC,
+    CONF_SWING_HORIZONTAL_MODE_LIST,
+    CONF_SWING_HORIZONTAL_MODE_STATE_TEMPLATE,
+    CONF_SWING_HORIZONTAL_MODE_STATE_TOPIC,
+    CONF_SWING_MODE_COMMAND_TEMPLATE,
+    CONF_SWING_MODE_COMMAND_TOPIC,
+    CONF_SWING_MODE_LIST,
+    CONF_SWING_MODE_STATE_TEMPLATE,
+    CONF_SWING_MODE_STATE_TOPIC,
+    CONF_TEMP_COMMAND_TEMPLATE,
+    CONF_TEMP_COMMAND_TOPIC,
+    CONF_TEMP_HIGH_COMMAND_TEMPLATE,
+    CONF_TEMP_HIGH_COMMAND_TOPIC,
+    CONF_TEMP_HIGH_STATE_TEMPLATE,
+    CONF_TEMP_HIGH_STATE_TOPIC,
+    CONF_TEMP_INITIAL,
+    CONF_TEMP_LOW_COMMAND_TEMPLATE,
+    CONF_TEMP_LOW_COMMAND_TOPIC,
+    CONF_TEMP_LOW_STATE_TEMPLATE,
+    CONF_TEMP_LOW_STATE_TOPIC,
+    CONF_TEMP_MAX,
+    CONF_TEMP_MIN,
+    CONF_TEMP_STATE_TEMPLATE,
+    CONF_TEMP_STATE_TOPIC,
+    CONF_TEMP_STEP,
+    DEFAULT_CLIMATE_INITIAL_TEMPERATURE,
+    DEFAULT_OPTIMISTIC,
+    DEFAULT_RETAIN,
+    PAYLOAD_NONE,
 )
-from .. import mqtt
-from .debug_info import log_messages
-from .mixins import MQTT_ENTITY_COMMON_SCHEMA, MqttEntity, async_setup_entry_helper
+from .entity import MqttEntity, async_setup_entity_entry_helper
+from .models import (
+    MqttCommandTemplate,
+    MqttValueTemplate,
+    PublishPayloadType,
+    ReceiveMessage,
+)
+from .schemas import MQTT_ENTITY_COMMON_SCHEMA
+from .util import valid_publish_topic, valid_subscribe_topic
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_NAME = "MQTT HVAC"
+PARALLEL_UPDATES = 0
 
-CONF_ACTION_TEMPLATE = "action_template"
-CONF_ACTION_TOPIC = "action_topic"
-CONF_AUX_COMMAND_TOPIC = "aux_command_topic"
-CONF_AUX_STATE_TEMPLATE = "aux_state_template"
-CONF_AUX_STATE_TOPIC = "aux_state_topic"
-CONF_AWAY_MODE_COMMAND_TOPIC = "away_mode_command_topic"
-CONF_AWAY_MODE_STATE_TEMPLATE = "away_mode_state_template"
-CONF_AWAY_MODE_STATE_TOPIC = "away_mode_state_topic"
-CONF_CURRENT_TEMP_TEMPLATE = "current_temperature_template"
-CONF_CURRENT_TEMP_TOPIC = "current_temperature_topic"
-CONF_FAN_MODE_COMMAND_TEMPLATE = "fan_mode_command_template"
-CONF_FAN_MODE_COMMAND_TOPIC = "fan_mode_command_topic"
-CONF_FAN_MODE_LIST = "fan_modes"
-CONF_FAN_MODE_STATE_TEMPLATE = "fan_mode_state_template"
-CONF_FAN_MODE_STATE_TOPIC = "fan_mode_state_topic"
-CONF_HOLD_COMMAND_TEMPLATE = "hold_command_template"
-CONF_HOLD_COMMAND_TOPIC = "hold_command_topic"
-CONF_HOLD_STATE_TEMPLATE = "hold_state_template"
-CONF_HOLD_STATE_TOPIC = "hold_state_topic"
-CONF_HOLD_LIST = "hold_modes"
-CONF_MODE_COMMAND_TEMPLATE = "mode_command_template"
-CONF_MODE_COMMAND_TOPIC = "mode_command_topic"
-CONF_MODE_LIST = "modes"
-CONF_MODE_STATE_TEMPLATE = "mode_state_template"
-CONF_MODE_STATE_TOPIC = "mode_state_topic"
-CONF_POWER_COMMAND_TOPIC = "power_command_topic"
-CONF_POWER_STATE_TEMPLATE = "power_state_template"
-CONF_POWER_STATE_TOPIC = "power_state_topic"
-CONF_PRECISION = "precision"
-CONF_SEND_IF_OFF = "send_if_off"
-CONF_SWING_MODE_COMMAND_TEMPLATE = "swing_mode_command_template"
-CONF_SWING_MODE_COMMAND_TOPIC = "swing_mode_command_topic"
-CONF_SWING_MODE_LIST = "swing_modes"
-CONF_SWING_MODE_STATE_TEMPLATE = "swing_mode_state_template"
-CONF_SWING_MODE_STATE_TOPIC = "swing_mode_state_topic"
-CONF_TEMP_COMMAND_TEMPLATE = "temperature_command_template"
-CONF_TEMP_COMMAND_TOPIC = "temperature_command_topic"
-CONF_TEMP_HIGH_COMMAND_TEMPLATE = "temperature_high_command_template"
-CONF_TEMP_HIGH_COMMAND_TOPIC = "temperature_high_command_topic"
-CONF_TEMP_HIGH_STATE_TEMPLATE = "temperature_high_state_template"
-CONF_TEMP_HIGH_STATE_TOPIC = "temperature_high_state_topic"
-CONF_TEMP_LOW_COMMAND_TEMPLATE = "temperature_low_command_template"
-CONF_TEMP_LOW_COMMAND_TOPIC = "temperature_low_command_topic"
-CONF_TEMP_LOW_STATE_TEMPLATE = "temperature_low_state_template"
-CONF_TEMP_LOW_STATE_TOPIC = "temperature_low_state_topic"
-CONF_TEMP_STATE_TEMPLATE = "temperature_state_template"
-CONF_TEMP_STATE_TOPIC = "temperature_state_topic"
-CONF_TEMP_INITIAL = "initial"
-CONF_TEMP_MAX = "max_temp"
-CONF_TEMP_MIN = "min_temp"
-CONF_TEMP_STEP = "temp_step"
+DEFAULT_NAME = "MQTT HVAC"
 
 MQTT_CLIMATE_ATTRIBUTES_BLOCKED = frozenset(
     {
-        climate.ATTR_AUX_HEAT,
-        climate.ATTR_CURRENT_HUMIDITY,
-        climate.ATTR_CURRENT_TEMPERATURE,
-        climate.ATTR_FAN_MODE,
-        climate.ATTR_FAN_MODES,
-        climate.ATTR_HUMIDITY,
-        climate.ATTR_HVAC_ACTION,
-        climate.ATTR_HVAC_MODES,
-        climate.ATTR_MAX_HUMIDITY,
-        climate.ATTR_MAX_TEMP,
-        climate.ATTR_MIN_HUMIDITY,
-        climate.ATTR_MIN_TEMP,
-        climate.ATTR_PRESET_MODE,
-        climate.ATTR_PRESET_MODES,
-        climate.ATTR_SWING_MODE,
-        climate.ATTR_SWING_MODES,
-        climate.ATTR_TARGET_TEMP_HIGH,
-        climate.ATTR_TARGET_TEMP_LOW,
-        climate.ATTR_TARGET_TEMP_STEP,
-        climate.ATTR_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.FAN_MODES,
+        ClimateEntityCapabilityAttribute.HVAC_MODES,
+        ClimateEntityCapabilityAttribute.MAX_HUMIDITY,
+        ClimateEntityCapabilityAttribute.MAX_TEMP,
+        ClimateEntityCapabilityAttribute.MIN_HUMIDITY,
+        ClimateEntityCapabilityAttribute.MIN_TEMP,
+        ClimateEntityCapabilityAttribute.PRESET_MODES,
+        ClimateEntityCapabilityAttribute.SWING_HORIZONTAL_MODES,
+        ClimateEntityCapabilityAttribute.SWING_MODES,
+        ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP,
+        ClimateEntityStateAttribute.CURRENT_HUMIDITY,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+        ClimateEntityStateAttribute.FAN_MODE,
+        ClimateEntityStateAttribute.HVAC_ACTION,
+        ClimateEntityStateAttribute.PRESET_MODE,
+        ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE,
+        ClimateEntityStateAttribute.SWING_MODE,
+        ClimateEntityStateAttribute.TARGET_HUMIDITY,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE,
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW,
     }
 )
 
 VALUE_TEMPLATE_KEYS = (
-    CONF_AUX_STATE_TEMPLATE,
-    CONF_AWAY_MODE_STATE_TEMPLATE,
+    CONF_CURRENT_HUMIDITY_TEMPLATE,
     CONF_CURRENT_TEMP_TEMPLATE,
     CONF_FAN_MODE_STATE_TEMPLATE,
-    CONF_HOLD_STATE_TEMPLATE,
+    CONF_HUMIDITY_STATE_TEMPLATE,
     CONF_MODE_STATE_TEMPLATE,
-    CONF_POWER_STATE_TEMPLATE,
     CONF_ACTION_TEMPLATE,
+    CONF_PRESET_MODE_VALUE_TEMPLATE,
+    CONF_SWING_HORIZONTAL_MODE_STATE_TEMPLATE,
     CONF_SWING_MODE_STATE_TEMPLATE,
     CONF_TEMP_HIGH_STATE_TEMPLATE,
     CONF_TEMP_LOW_STATE_TEMPLATE,
@@ -161,29 +172,33 @@ VALUE_TEMPLATE_KEYS = (
 
 COMMAND_TEMPLATE_KEYS = {
     CONF_FAN_MODE_COMMAND_TEMPLATE,
-    CONF_HOLD_COMMAND_TEMPLATE,
+    CONF_HUMIDITY_COMMAND_TEMPLATE,
     CONF_MODE_COMMAND_TEMPLATE,
+    CONF_POWER_COMMAND_TEMPLATE,
+    CONF_PRESET_MODE_COMMAND_TEMPLATE,
+    CONF_SWING_HORIZONTAL_MODE_COMMAND_TEMPLATE,
     CONF_SWING_MODE_COMMAND_TEMPLATE,
     CONF_TEMP_COMMAND_TEMPLATE,
     CONF_TEMP_HIGH_COMMAND_TEMPLATE,
     CONF_TEMP_LOW_COMMAND_TEMPLATE,
 }
 
+
 TOPIC_KEYS = (
-    CONF_AUX_COMMAND_TOPIC,
-    CONF_AUX_STATE_TOPIC,
-    CONF_AWAY_MODE_COMMAND_TOPIC,
-    CONF_AWAY_MODE_STATE_TOPIC,
+    CONF_ACTION_TOPIC,
+    CONF_CURRENT_HUMIDITY_TOPIC,
     CONF_CURRENT_TEMP_TOPIC,
     CONF_FAN_MODE_COMMAND_TOPIC,
     CONF_FAN_MODE_STATE_TOPIC,
-    CONF_HOLD_COMMAND_TOPIC,
-    CONF_HOLD_STATE_TOPIC,
+    CONF_HUMIDITY_COMMAND_TOPIC,
+    CONF_HUMIDITY_STATE_TOPIC,
     CONF_MODE_COMMAND_TOPIC,
     CONF_MODE_STATE_TOPIC,
     CONF_POWER_COMMAND_TOPIC,
-    CONF_POWER_STATE_TOPIC,
-    CONF_ACTION_TOPIC,
+    CONF_PRESET_MODE_COMMAND_TOPIC,
+    CONF_PRESET_MODE_STATE_TOPIC,
+    CONF_SWING_HORIZONTAL_MODE_COMMAND_TOPIC,
+    CONF_SWING_HORIZONTAL_MODE_STATE_TOPIC,
     CONF_SWING_MODE_COMMAND_TOPIC,
     CONF_SWING_MODE_STATE_TOPIC,
     CONF_TEMP_COMMAND_TOPIC,
@@ -194,708 +209,813 @@ TOPIC_KEYS = (
     CONF_TEMP_STATE_TOPIC,
 )
 
-SCHEMA_BASE = CLIMATE_PLATFORM_SCHEMA.extend(MQTT_BASE_PLATFORM_SCHEMA.schema)
-PLATFORM_SCHEMA = SCHEMA_BASE.extend(
+
+def valid_preset_mode_configuration(config: ConfigType) -> ConfigType:
+    """Validate that the preset mode reset payload is not one of the preset modes."""
+    if PRESET_NONE in config[CONF_PRESET_MODES_LIST]:
+        raise probatio.Invalid("preset_modes must not include preset mode 'none'")
+    return config
+
+
+def valid_humidity_range_configuration(config: ConfigType) -> ConfigType:
+    """Validate a target_humidity range configuration, throws otherwise."""
+    if config[CONF_HUMIDITY_MIN] >= config[CONF_HUMIDITY_MAX]:
+        raise probatio.Invalid("target_humidity_max must be > target_humidity_min")
+    if config[CONF_HUMIDITY_MAX] > 100:
+        raise probatio.Invalid("max_humidity must be <= 100")
+
+    return config
+
+
+def valid_humidity_state_configuration(config: ConfigType) -> ConfigType:
+    """Validate humidity state.
+
+    Ensure that if CONF_HUMIDITY_STATE_TOPIC is set then
+    CONF_HUMIDITY_COMMAND_TOPIC is also set.
+    """
+    if (
+        CONF_HUMIDITY_STATE_TOPIC in config
+        and CONF_HUMIDITY_COMMAND_TOPIC not in config
+    ):
+        raise probatio.Invalid(
+            f"{CONF_HUMIDITY_STATE_TOPIC} cannot be used without"
+            f" {CONF_HUMIDITY_COMMAND_TOPIC}"
+        )
+
+    return config
+
+
+_PLATFORM_SCHEMA_BASE = MQTT_BASE_SCHEMA.extend(
     {
-        vol.Optional(CONF_AUX_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(CONF_AUX_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_AUX_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_AWAY_MODE_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(CONF_AWAY_MODE_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_AWAY_MODE_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_CURRENT_TEMP_TEMPLATE): cv.template,
-        vol.Optional(CONF_CURRENT_TEMP_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_FAN_MODE_COMMAND_TEMPLATE): cv.template,
-        vol.Optional(CONF_FAN_MODE_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(
+        probatio.Optional(CONF_CURRENT_HUMIDITY_TEMPLATE): cv.template,
+        probatio.Optional(CONF_CURRENT_HUMIDITY_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_CURRENT_TEMP_TEMPLATE): cv.template,
+        probatio.Optional(CONF_CURRENT_TEMP_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_FAN_MODE_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_FAN_MODE_COMMAND_TOPIC): valid_publish_topic,
+        probatio.Optional(
             CONF_FAN_MODE_LIST,
             default=[FAN_AUTO, FAN_LOW, FAN_MEDIUM, FAN_HIGH],
-        ): cv.ensure_list,
-        vol.Optional(CONF_FAN_MODE_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_FAN_MODE_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_HOLD_COMMAND_TEMPLATE): cv.template,
-        vol.Optional(CONF_HOLD_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(CONF_HOLD_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_HOLD_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_HOLD_LIST, default=list): cv.ensure_list,
-        vol.Optional(CONF_MODE_COMMAND_TEMPLATE): cv.template,
-        vol.Optional(CONF_MODE_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(
+        ): probatio.EnsureList(),
+        probatio.Optional(CONF_FAN_MODE_STATE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_FAN_MODE_STATE_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_HUMIDITY_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_HUMIDITY_COMMAND_TOPIC): valid_publish_topic,
+        probatio.Optional(
+            CONF_HUMIDITY_MIN, default=DEFAULT_MIN_HUMIDITY
+        ): cv.positive_float,
+        probatio.Optional(
+            CONF_HUMIDITY_MAX, default=DEFAULT_MAX_HUMIDITY
+        ): cv.positive_float,
+        probatio.Optional(CONF_HUMIDITY_STATE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_HUMIDITY_STATE_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_MODE_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_MODE_COMMAND_TOPIC): valid_publish_topic,
+        probatio.Optional(
             CONF_MODE_LIST,
             default=[
-                HVAC_MODE_AUTO,
-                HVAC_MODE_OFF,
-                HVAC_MODE_COOL,
-                HVAC_MODE_HEAT,
-                HVAC_MODE_DRY,
-                HVAC_MODE_FAN_ONLY,
+                HVACMode.AUTO,
+                HVACMode.OFF,
+                HVACMode.COOL,
+                HVACMode.HEAT,
+                HVACMode.DRY,
+                HVACMode.FAN_ONLY,
             ],
-        ): cv.ensure_list,
-        vol.Optional(CONF_MODE_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_MODE_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_PAYLOAD_ON, default="ON"): cv.string,
-        vol.Optional(CONF_PAYLOAD_OFF, default="OFF"): cv.string,
-        vol.Optional(CONF_POWER_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(CONF_POWER_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_POWER_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_PRECISION): vol.In(
-            [PRECISION_TENTHS, PRECISION_HALVES, PRECISION_WHOLE]
+        ): probatio.All(probatio.EnsureList(), [probatio.Coerce(HVACMode)]),
+        probatio.Optional(CONF_MODE_STATE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_MODE_STATE_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_NAME): probatio.Any(cv.string, None),
+        probatio.Optional(CONF_OPTIMISTIC, default=DEFAULT_OPTIMISTIC): cv.boolean,
+        probatio.Optional(CONF_PAYLOAD_ON, default="ON"): cv.string,
+        probatio.Optional(CONF_PAYLOAD_OFF, default="OFF"): cv.string,
+        probatio.Optional(CONF_POWER_COMMAND_TOPIC): valid_publish_topic,
+        probatio.Optional(CONF_POWER_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_PRECISION): probatio.All(
+            probatio.Coerce(float),
+            probatio.In([PRECISION_TENTHS, PRECISION_HALVES, PRECISION_WHOLE]),
         ),
-        vol.Optional(CONF_RETAIN, default=mqtt.DEFAULT_RETAIN): cv.boolean,
-        vol.Optional(CONF_SEND_IF_OFF, default=True): cv.boolean,
-        vol.Optional(CONF_ACTION_TEMPLATE): cv.template,
-        vol.Optional(CONF_ACTION_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_SWING_MODE_COMMAND_TEMPLATE): cv.template,
-        vol.Optional(CONF_SWING_MODE_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(
-            CONF_SWING_MODE_LIST, default=[STATE_ON, HVAC_MODE_OFF]
-        ): cv.ensure_list,
-        vol.Optional(CONF_SWING_MODE_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_SWING_MODE_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_TEMP_INITIAL, default=21): cv.positive_int,
-        vol.Optional(CONF_TEMP_MIN, default=DEFAULT_MIN_TEMP): vol.Coerce(float),
-        vol.Optional(CONF_TEMP_MAX, default=DEFAULT_MAX_TEMP): vol.Coerce(float),
-        vol.Optional(CONF_TEMP_STEP, default=1.0): vol.Coerce(float),
-        vol.Optional(CONF_TEMP_COMMAND_TEMPLATE): cv.template,
-        vol.Optional(CONF_TEMP_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(CONF_TEMP_HIGH_COMMAND_TEMPLATE): cv.template,
-        vol.Optional(CONF_TEMP_HIGH_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(CONF_TEMP_HIGH_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_TEMP_HIGH_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_TEMP_LOW_COMMAND_TEMPLATE): cv.template,
-        vol.Optional(CONF_TEMP_LOW_COMMAND_TOPIC): mqtt.valid_publish_topic,
-        vol.Optional(CONF_TEMP_LOW_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_TEMP_LOW_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_TEMP_STATE_TEMPLATE): cv.template,
-        vol.Optional(CONF_TEMP_STATE_TOPIC): mqtt.valid_subscribe_topic,
-        vol.Optional(CONF_TEMPERATURE_UNIT): cv.temperature_unit,
-        vol.Optional(CONF_VALUE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_RETAIN, default=DEFAULT_RETAIN): cv.boolean,
+        probatio.Optional(CONF_ACTION_TEMPLATE): cv.template,
+        probatio.Optional(CONF_ACTION_TOPIC): valid_subscribe_topic,
+        # CONF_PRESET_MODE_COMMAND_TOPIC and CONF_PRESET_MODES_LIST
+        # must be used together
+        probatio.Inclusive(
+            CONF_PRESET_MODE_COMMAND_TOPIC, "preset_modes"
+        ): valid_publish_topic,
+        probatio.Inclusive(
+            CONF_PRESET_MODES_LIST, "preset_modes", default=[]
+        ): probatio.EnsureList(),
+        probatio.Optional(CONF_PRESET_MODE_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_PRESET_MODE_STATE_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_PRESET_MODE_VALUE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_SWING_HORIZONTAL_MODE_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(
+            CONF_SWING_HORIZONTAL_MODE_COMMAND_TOPIC
+        ): valid_publish_topic,
+        probatio.Optional(
+            CONF_SWING_HORIZONTAL_MODE_LIST, default=[SWING_ON, SWING_OFF]
+        ): probatio.EnsureList(),
+        probatio.Optional(CONF_SWING_HORIZONTAL_MODE_STATE_TEMPLATE): cv.template,
+        probatio.Optional(
+            CONF_SWING_HORIZONTAL_MODE_STATE_TOPIC
+        ): valid_subscribe_topic,
+        probatio.Optional(CONF_SWING_MODE_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_SWING_MODE_COMMAND_TOPIC): valid_publish_topic,
+        probatio.Optional(
+            CONF_SWING_MODE_LIST, default=[SWING_ON, SWING_OFF]
+        ): probatio.EnsureList(),
+        probatio.Optional(CONF_SWING_MODE_STATE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_SWING_MODE_STATE_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_TEMP_INITIAL): probatio.All(probatio.Coerce(float)),
+        probatio.Optional(CONF_TEMP_MIN): probatio.Coerce(float),
+        probatio.Optional(CONF_TEMP_MAX): probatio.Coerce(float),
+        probatio.Optional(CONF_TEMP_STEP, default=1.0): probatio.Coerce(float),
+        probatio.Optional(CONF_TEMP_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_TEMP_COMMAND_TOPIC): valid_publish_topic,
+        probatio.Optional(CONF_TEMP_HIGH_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_TEMP_HIGH_COMMAND_TOPIC): valid_publish_topic,
+        probatio.Optional(CONF_TEMP_HIGH_STATE_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_TEMP_HIGH_STATE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_TEMP_LOW_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_TEMP_LOW_COMMAND_TOPIC): valid_publish_topic,
+        probatio.Optional(CONF_TEMP_LOW_STATE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_TEMP_LOW_STATE_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_TEMP_STATE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_TEMP_STATE_TOPIC): valid_subscribe_topic,
+        probatio.Optional(CONF_TEMPERATURE_UNIT): cv.temperature_unit,
+        probatio.Optional(CONF_VALUE_TEMPLATE): cv.template,
     }
 ).extend(MQTT_ENTITY_COMMON_SCHEMA.schema)
 
+PLATFORM_SCHEMA_MODERN = probatio.All(
+    _PLATFORM_SCHEMA_BASE,
+    valid_preset_mode_configuration,
+    valid_humidity_range_configuration,
+    valid_humidity_state_configuration,
+)
 
-async def async_setup_platform(
-    hass: HomeAssistant, async_add_entities, config: ConfigType, discovery_info=None
-):
-    """Set up MQTT climate device through configuration.yaml."""
-    await async_setup_reload_service(hass, DOMAIN, PLATFORMS)
-    await _async_setup_entity(hass, config, async_add_entities)
+_DISCOVERY_SCHEMA_BASE = _PLATFORM_SCHEMA_BASE.extend({}, extra=probatio.REMOVE_EXTRA)
+
+DISCOVERY_SCHEMA = probatio.All(
+    _DISCOVERY_SCHEMA_BASE,
+    valid_preset_mode_configuration,
+    valid_humidity_range_configuration,
+    valid_humidity_state_configuration,
+)
 
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    """Set up MQTT climate device dynamically through MQTT discovery."""
-    setup = functools.partial(
-        _async_setup_entity, hass, async_add_entities, config_entry=config_entry
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up MQTT climate through YAML and through MQTT discovery."""
+    async_setup_entity_entry_helper(
+        hass,
+        config_entry,
+        MqttClimate,
+        climate.DOMAIN,
+        async_add_entities,
+        DISCOVERY_SCHEMA,
+        PLATFORM_SCHEMA_MODERN,
     )
-    await async_setup_entry_helper(hass, climate.DOMAIN, setup, PLATFORM_SCHEMA)
 
 
-async def _async_setup_entity(
-    hass, async_add_entities, config, config_entry=None, discovery_data=None
-):
-    """Set up the MQTT climate devices."""
-    async_add_entities([MqttClimate(hass, config, config_entry, discovery_data)])
+class MqttTemperatureControlEntity(MqttEntity, ABC):
+    """Helper entity class to control temperature.
+
+    MqttTemperatureControlEntity supports shared methods for
+    climate and water_heater platforms.
+    """
+
+    _attr_native_current_temperature: float | None
+    _attr_native_target_temperature: float | None
+    _attr_native_target_temperature_low: float | None
+    _attr_native_target_temperature_high: float | None
+
+    _feature_preset_mode: bool = False
+    _optimistic: bool
+    _topic: dict[str, Any]
+
+    _command_templates: dict[str, Callable[[PublishPayloadType], PublishPayloadType]]
+    _value_templates: dict[str, Callable[[ReceivePayloadType], ReceivePayloadType]]
+
+    def render_template(
+        self, msg: ReceiveMessage, template_name: str
+    ) -> ReceivePayloadType:
+        """Render a template by name."""
+        template = self._value_templates[template_name]
+        return template(msg.payload)
+
+    @callback
+    def _parse_float_payload(
+        self, msg: ReceiveMessage, template_name: str, name: str
+    ) -> float | Undefined | None:
+        """Render and parse a numeric payload, Undefined means ignore the update."""
+        payload = self.render_template(msg, template_name)
+        if not payload:
+            _LOGGER.debug(
+                "Invalid empty payload for %s, ignoring update",
+                name,
+            )
+            return Undefined
+        if payload == PAYLOAD_NONE:
+            return None
+        try:
+            return float(payload)
+        except ValueError:
+            _LOGGER.error("Could not parse %s from %s", template_name, payload)
+            return Undefined
+
+    @callback
+    def _handle_current_temperature_received(self, msg: ReceiveMessage) -> None:
+        """Handle receiving the current temperature via MQTT."""
+        if (
+            value := self._parse_float_payload(
+                msg, CONF_CURRENT_TEMP_TEMPLATE, "current temperature"
+            )
+        ) is not Undefined:
+            self._attr_native_current_temperature = value
+
+    @override
+    async def _subscribe_topics(self) -> None:
+        """(Re)Subscribe to topics."""
+        subscription.async_subscribe_topics_internal(self.hass, self._sub_state)
+
+    async def _publish(self, topic: str, payload: PublishPayloadType) -> None:
+        if self._topic[topic] is not None:
+            await self.async_publish_with_config(self._topic[topic], payload)
+
+    @abstractmethod
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Set new target temperatures."""
 
 
-class MqttClimate(MqttEntity, ClimateEntity):
+class MqttClimate(MqttTemperatureControlEntity, ClimateEntity):
     """Representation of an MQTT climate device."""
 
+    _attr_fan_mode: str | None = None
+    _attr_hvac_mode: HVACMode | None = None
+    _attr_swing_horizontal_mode: str | None = None
+    _attr_swing_mode: str | None = None
+    _default_name = DEFAULT_NAME
+    _entity_id_format = climate.ENTITY_ID_FORMAT
     _attributes_extra_blocked = MQTT_CLIMATE_ATTRIBUTES_BLOCKED
-
-    def __init__(self, hass, config, config_entry, discovery_data):
-        """Initialize the climate device."""
-        self._action = None
-        self._aux = False
-        self._away = False
-        self._current_fan_mode = None
-        self._current_operation = None
-        self._current_swing_mode = None
-        self._current_temp = None
-        self._hold = None
-        self._target_temp = None
-        self._target_temp_high = None
-        self._target_temp_low = None
-        self._topic = None
-        self._value_templates = None
-        self._command_templates = None
-
-        MqttEntity.__init__(self, hass, config, config_entry, discovery_data)
+    _attr_native_target_temperature_low: float | None = None
+    _attr_native_target_temperature_high: float | None = None
+    _single_and_range_setpoints: bool
+    _parked_target_temperature: float | None = None
+    _parked_target_temperature_range: tuple[float | None, float | None] = (None, None)
 
     @staticmethod
-    def config_schema():
+    @override
+    def config_schema() -> VolSchemaType:
         """Return the config schema."""
-        return PLATFORM_SCHEMA
+        return DISCOVERY_SCHEMA
 
-    async def async_added_to_hass(self):
-        """Handle being added to Home Assistant."""
-        await super().async_added_to_hass()
-        await self._subscribe_topics()
-
-    def _setup_from_config(self, config):
+    @override
+    def _setup_from_config(self, config: ConfigType) -> None:
         """(Re)Setup the entity."""
+        self._attr_hvac_modes = config[CONF_MODE_LIST]
+        self._single_and_range_setpoints = (
+            HVACMode.HEAT_COOL in self._attr_hvac_modes
+            and (
+                HVACMode.HEAT in self._attr_hvac_modes
+                or HVACMode.COOL in self._attr_hvac_modes
+            )
+        )
+        # Make sure the min an max temp is converted to the correct when not set
+        self._attr_native_temperature_unit = config.get(
+            CONF_TEMPERATURE_UNIT, self.hass.config.units.temperature_unit
+        )
+        if (min_temp := config.get(CONF_TEMP_MIN)) is not None:
+            self._attr_min_temp = min_temp
+        if (max_temp := config.get(CONF_TEMP_MAX)) is not None:
+            self._attr_max_temp = max_temp
+        self._attr_min_humidity = config[CONF_HUMIDITY_MIN]
+        self._attr_max_humidity = config[CONF_HUMIDITY_MAX]
+        if (precision := config.get(CONF_PRECISION)) is not None:
+            self._attr_precision = precision
+        self._attr_fan_modes = config[CONF_FAN_MODE_LIST]
+        self._attr_swing_horizontal_modes = config[CONF_SWING_HORIZONTAL_MODE_LIST]
+        self._attr_swing_modes = config[CONF_SWING_MODE_LIST]
+        self._attr_target_temperature_step = config[CONF_TEMP_STEP]
+
         self._topic = {key: config.get(key) for key in TOPIC_KEYS}
 
-        # set to None in non-optimistic mode
-        self._target_temp = (
-            self._current_fan_mode
-        ) = self._current_operation = self._current_swing_mode = None
-        self._target_temp_low = None
-        self._target_temp_high = None
+        self._optimistic = config[CONF_OPTIMISTIC]
 
-        if self._topic[CONF_TEMP_STATE_TOPIC] is None:
-            self._target_temp = config[CONF_TEMP_INITIAL]
-        if self._topic[CONF_TEMP_LOW_STATE_TOPIC] is None:
-            self._target_temp_low = config[CONF_TEMP_INITIAL]
-        if self._topic[CONF_TEMP_HIGH_STATE_TOPIC] is None:
-            self._target_temp_high = config[CONF_TEMP_INITIAL]
-
-        if self._topic[CONF_FAN_MODE_STATE_TOPIC] is None:
-            self._current_fan_mode = FAN_LOW
-        if self._topic[CONF_SWING_MODE_STATE_TOPIC] is None:
-            self._current_swing_mode = HVAC_MODE_OFF
-        if self._topic[CONF_MODE_STATE_TOPIC] is None:
-            self._current_operation = HVAC_MODE_OFF
-        self._action = None
-        self._away = False
-        self._hold = None
-        self._aux = False
-
-        value_templates = {}
-        for key in VALUE_TEMPLATE_KEYS:
-            value_templates[key] = lambda value: value
-        if CONF_VALUE_TEMPLATE in config:
-            value_template = config.get(CONF_VALUE_TEMPLATE)
-            value_template.hass = self.hass
-            value_templates = {
-                key: value_template.async_render_with_possible_json_value
-                for key in VALUE_TEMPLATE_KEYS
-            }
-        for key in VALUE_TEMPLATE_KEYS & config.keys():
-            tpl = config[key]
-            value_templates[key] = tpl.async_render_with_possible_json_value
-            tpl.hass = self.hass
-        self._value_templates = value_templates
-
-        command_templates = {}
-        for key in COMMAND_TEMPLATE_KEYS:
-            command_templates[key] = lambda value: value
-        for key in COMMAND_TEMPLATE_KEYS & config.keys():
-            tpl = config[key]
-            command_templates[key] = tpl.async_render_with_possible_json_value
-            tpl.hass = self.hass
-        self._command_templates = command_templates
-
-    async def _subscribe_topics(self):  # noqa: C901
-        """(Re)Subscribe to topics."""
-        topics = {}
-        qos = self._config[CONF_QOS]
-
-        def add_subscription(topics, topic, msg_callback):
-            if self._topic[topic] is not None:
-                topics[topic] = {
-                    "topic": self._topic[topic],
-                    "msg_callback": msg_callback,
-                    "qos": qos,
-                }
-
-        def render_template(msg, template_name):
-            template = self._value_templates[template_name]
-            return template(msg.payload)
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_action_received(msg):
-            """Handle receiving action via MQTT."""
-            payload = render_template(msg, CONF_ACTION_TEMPLATE)
-
-            self._action = payload
-            self.async_write_ha_state()
-
-        add_subscription(topics, CONF_ACTION_TOPIC, handle_action_received)
-
-        @callback
-        def handle_temperature_received(msg, template_name, attr):
-            """Handle temperature coming via MQTT."""
-            payload = render_template(msg, template_name)
-
-            try:
-                setattr(self, attr, float(payload))
-                self.async_write_ha_state()
-            except ValueError:
-                _LOGGER.error("Could not parse temperature from %s", payload)
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_current_temperature_received(msg):
-            """Handle current temperature coming via MQTT."""
-            handle_temperature_received(
-                msg, CONF_CURRENT_TEMP_TEMPLATE, "_current_temp"
-            )
-
-        add_subscription(
-            topics, CONF_CURRENT_TEMP_TOPIC, handle_current_temperature_received
+        # Set init temp, if it is missing convert the default to the temperature units
+        init_temp: float = config.get(
+            CONF_TEMP_INITIAL,
+            TemperatureConverter.convert(
+                DEFAULT_CLIMATE_INITIAL_TEMPERATURE,
+                UnitOfTemperature.CELSIUS,
+                self.native_temperature_unit,
+            ),
         )
+        if self._topic[CONF_TEMP_STATE_TOPIC] is None or self._optimistic:
+            self._attr_native_target_temperature = init_temp
+        if self._topic[CONF_TEMP_LOW_STATE_TOPIC] is None or self._optimistic:
+            self._attr_native_target_temperature_low = init_temp
+        if self._topic[CONF_TEMP_HIGH_STATE_TOPIC] is None or self._optimistic:
+            self._attr_native_target_temperature_high = init_temp
 
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_target_temperature_received(msg):
-            """Handle target temperature coming via MQTT."""
-            handle_temperature_received(msg, CONF_TEMP_STATE_TEMPLATE, "_target_temp")
-
-        add_subscription(
-            topics, CONF_TEMP_STATE_TOPIC, handle_target_temperature_received
-        )
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_temperature_low_received(msg):
-            """Handle target temperature low coming via MQTT."""
-            handle_temperature_received(
-                msg, CONF_TEMP_LOW_STATE_TEMPLATE, "_target_temp_low"
-            )
-
-        add_subscription(
-            topics, CONF_TEMP_LOW_STATE_TOPIC, handle_temperature_low_received
-        )
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_temperature_high_received(msg):
-            """Handle target temperature high coming via MQTT."""
-            handle_temperature_received(
-                msg, CONF_TEMP_HIGH_STATE_TEMPLATE, "_target_temp_high"
-            )
-
-        add_subscription(
-            topics, CONF_TEMP_HIGH_STATE_TOPIC, handle_temperature_high_received
-        )
-
-        @callback
-        def handle_mode_received(msg, template_name, attr, mode_list):
-            """Handle receiving listed mode via MQTT."""
-            payload = render_template(msg, template_name)
-
-            if payload not in self._config[mode_list]:
-                _LOGGER.error("Invalid %s mode: %s", mode_list, payload)
-            else:
-                setattr(self, attr, payload)
-                self.async_write_ha_state()
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_current_mode_received(msg):
-            """Handle receiving mode via MQTT."""
-            handle_mode_received(
-                msg, CONF_MODE_STATE_TEMPLATE, "_current_operation", CONF_MODE_LIST
-            )
-
-        add_subscription(topics, CONF_MODE_STATE_TOPIC, handle_current_mode_received)
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_fan_mode_received(msg):
-            """Handle receiving fan mode via MQTT."""
-            handle_mode_received(
-                msg,
-                CONF_FAN_MODE_STATE_TEMPLATE,
-                "_current_fan_mode",
-                CONF_FAN_MODE_LIST,
-            )
-
-        add_subscription(topics, CONF_FAN_MODE_STATE_TOPIC, handle_fan_mode_received)
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_swing_mode_received(msg):
-            """Handle receiving swing mode via MQTT."""
-            handle_mode_received(
-                msg,
-                CONF_SWING_MODE_STATE_TEMPLATE,
-                "_current_swing_mode",
-                CONF_SWING_MODE_LIST,
-            )
-
-        add_subscription(
-            topics, CONF_SWING_MODE_STATE_TOPIC, handle_swing_mode_received
-        )
-
-        @callback
-        def handle_onoff_mode_received(msg, template_name, attr):
-            """Handle receiving on/off mode via MQTT."""
-            payload = render_template(msg, template_name)
-            payload_on = self._config[CONF_PAYLOAD_ON]
-            payload_off = self._config[CONF_PAYLOAD_OFF]
-
-            if payload == "True":
-                payload = payload_on
-            elif payload == "False":
-                payload = payload_off
-
-            if payload == payload_on:
-                setattr(self, attr, True)
-            elif payload == payload_off:
-                setattr(self, attr, False)
-            else:
-                _LOGGER.error("Invalid %s mode: %s", attr, payload)
-
-            self.async_write_ha_state()
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_away_mode_received(msg):
-            """Handle receiving away mode via MQTT."""
-            handle_onoff_mode_received(msg, CONF_AWAY_MODE_STATE_TEMPLATE, "_away")
-
-        add_subscription(topics, CONF_AWAY_MODE_STATE_TOPIC, handle_away_mode_received)
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_aux_mode_received(msg):
-            """Handle receiving aux mode via MQTT."""
-            handle_onoff_mode_received(msg, CONF_AUX_STATE_TEMPLATE, "_aux")
-
-        add_subscription(topics, CONF_AUX_STATE_TOPIC, handle_aux_mode_received)
-
-        @callback
-        @log_messages(self.hass, self.entity_id)
-        def handle_hold_mode_received(msg):
-            """Handle receiving hold mode via MQTT."""
-            payload = render_template(msg, CONF_HOLD_STATE_TEMPLATE)
-
-            if payload == "off":
-                payload = None
-
-            self._hold = payload
-            self.async_write_ha_state()
-
-        add_subscription(topics, CONF_HOLD_STATE_TOPIC, handle_hold_mode_received)
-
-        self._sub_state = await subscription.async_subscribe_topics(
-            self.hass, self._sub_state, topics
-        )
-
-    @property
-    def temperature_unit(self):
-        """Return the unit of measurement."""
-        if self._config.get(CONF_TEMPERATURE_UNIT):
-            return self._config.get(CONF_TEMPERATURE_UNIT)
-        return self.hass.config.units.temperature_unit
-
-    @property
-    def current_temperature(self):
-        """Return the current temperature."""
-        return self._current_temp
-
-    @property
-    def target_temperature(self):
-        """Return the temperature we try to reach."""
-        return self._target_temp
-
-    @property
-    def target_temperature_low(self):
-        """Return the low target temperature we try to reach."""
-        return self._target_temp_low
-
-    @property
-    def target_temperature_high(self):
-        """Return the high target temperature we try to reach."""
-        return self._target_temp_high
-
-    @property
-    def hvac_action(self):
-        """Return the current running hvac operation if supported."""
-        return self._action
-
-    @property
-    def hvac_mode(self):
-        """Return current operation ie. heat, cool, idle."""
-        return self._current_operation
-
-    @property
-    def hvac_modes(self):
-        """Return the list of available operation modes."""
-        return self._config[CONF_MODE_LIST]
-
-    @property
-    def target_temperature_step(self):
-        """Return the supported step of target temperature."""
-        return self._config[CONF_TEMP_STEP]
-
-    @property
-    def preset_mode(self):
-        """Return preset mode."""
-        if self._hold:
-            return self._hold
-        if self._away:
-            return PRESET_AWAY
-        return PRESET_NONE
-
-    @property
-    def preset_modes(self):
-        """Return preset modes."""
-        presets = []
-
-        if (self._topic[CONF_AWAY_MODE_STATE_TOPIC] is not None) or (
-            self._topic[CONF_AWAY_MODE_COMMAND_TOPIC] is not None
+        if self._topic[CONF_FAN_MODE_STATE_TOPIC] is None or self._optimistic:
+            self._attr_fan_mode = FAN_LOW
+        if (
+            self._topic[CONF_SWING_HORIZONTAL_MODE_STATE_TOPIC] is None
+            or self._optimistic
         ):
-            presets.append(PRESET_AWAY)
-
-        presets.extend(self._config[CONF_HOLD_LIST])
-
-        if presets:
-            presets.insert(0, PRESET_NONE)
-
-        return presets
-
-    @property
-    def is_aux_heat(self):
-        """Return true if away mode is on."""
-        return self._aux
-
-    @property
-    def fan_mode(self):
-        """Return the fan setting."""
-        return self._current_fan_mode
-
-    @property
-    def fan_modes(self):
-        """Return the list of available fan modes."""
-        return self._config[CONF_FAN_MODE_LIST]
-
-    def _publish(self, topic, payload):
-        if self._topic[topic] is not None:
-            mqtt.async_publish(
-                self.hass,
-                self._topic[topic],
-                payload,
-                self._config[CONF_QOS],
-                self._config[CONF_RETAIN],
+            self._attr_swing_horizontal_mode = SWING_OFF
+        if self._topic[CONF_SWING_MODE_STATE_TOPIC] is None or self._optimistic:
+            self._attr_swing_mode = SWING_OFF
+        if (
+            (self._topic[CONF_MODE_STATE_TOPIC] is None or self._optimistic)
+            and self.hvac_modes
+            and not self.hvac_mode
+        ):
+            self._attr_hvac_mode = (
+                HVACMode.OFF if HVACMode.OFF in self.hvac_modes else self.hvac_modes[0]
             )
-
-    def _set_temperature(self, temp, cmnd_topic, cmnd_template, state_topic, attr):
-        if temp is not None:
-            if self._topic[state_topic] is None:
-                # optimistic mode
-                setattr(self, attr, temp)
-
-            if (
-                self._config[CONF_SEND_IF_OFF]
-                or self._current_operation != HVAC_MODE_OFF
-            ):
-                payload = self._command_templates[cmnd_template](temp)
-                self._publish(cmnd_topic, payload)
-
-    async def async_set_temperature(self, **kwargs):
-        """Set new target temperatures."""
-        if kwargs.get(ATTR_HVAC_MODE) is not None:
-            operation_mode = kwargs.get(ATTR_HVAC_MODE)
-            await self.async_set_hvac_mode(operation_mode)
-
-        self._set_temperature(
-            kwargs.get(ATTR_TEMPERATURE),
-            CONF_TEMP_COMMAND_TOPIC,
-            CONF_TEMP_COMMAND_TEMPLATE,
-            CONF_TEMP_STATE_TOPIC,
-            "_target_temp",
-        )
-
-        self._set_temperature(
-            kwargs.get(ATTR_TARGET_TEMP_LOW),
-            CONF_TEMP_LOW_COMMAND_TOPIC,
-            CONF_TEMP_LOW_COMMAND_TEMPLATE,
-            CONF_TEMP_LOW_STATE_TOPIC,
-            "_target_temp_low",
-        )
-
-        self._set_temperature(
-            kwargs.get(ATTR_TARGET_TEMP_HIGH),
-            CONF_TEMP_HIGH_COMMAND_TOPIC,
-            CONF_TEMP_HIGH_COMMAND_TEMPLATE,
-            CONF_TEMP_HIGH_STATE_TOPIC,
-            "_target_temp_high",
-        )
-
-        # Always optimistic?
-        self.async_write_ha_state()
-
-    async def async_set_swing_mode(self, swing_mode):
-        """Set new swing mode."""
-        if self._config[CONF_SEND_IF_OFF] or self._current_operation != HVAC_MODE_OFF:
-            payload = self._command_templates[CONF_SWING_MODE_COMMAND_TEMPLATE](
-                swing_mode
-            )
-            self._publish(CONF_SWING_MODE_COMMAND_TOPIC, payload)
-
-        if self._topic[CONF_SWING_MODE_STATE_TOPIC] is None:
-            self._current_swing_mode = swing_mode
-            self.async_write_ha_state()
-
-    async def async_set_fan_mode(self, fan_mode):
-        """Set new target temperature."""
-        if self._config[CONF_SEND_IF_OFF] or self._current_operation != HVAC_MODE_OFF:
-            payload = self._command_templates[CONF_FAN_MODE_COMMAND_TEMPLATE](fan_mode)
-            self._publish(CONF_FAN_MODE_COMMAND_TOPIC, payload)
-
-        if self._topic[CONF_FAN_MODE_STATE_TOPIC] is None:
-            self._current_fan_mode = fan_mode
-            self.async_write_ha_state()
-
-    async def async_set_hvac_mode(self, hvac_mode) -> None:
-        """Set new operation mode."""
-        if self._current_operation == HVAC_MODE_OFF and hvac_mode != HVAC_MODE_OFF:
-            self._publish(CONF_POWER_COMMAND_TOPIC, self._config[CONF_PAYLOAD_ON])
-        elif self._current_operation != HVAC_MODE_OFF and hvac_mode == HVAC_MODE_OFF:
-            self._publish(CONF_POWER_COMMAND_TOPIC, self._config[CONF_PAYLOAD_OFF])
-
-        payload = self._command_templates[CONF_MODE_COMMAND_TEMPLATE](hvac_mode)
-        self._publish(CONF_MODE_COMMAND_TOPIC, payload)
-
-        if self._topic[CONF_MODE_STATE_TOPIC] is None:
-            self._current_operation = hvac_mode
-            self.async_write_ha_state()
-
-    @property
-    def swing_mode(self):
-        """Return the swing setting."""
-        return self._current_swing_mode
-
-    @property
-    def swing_modes(self):
-        """List of available swing modes."""
-        return self._config[CONF_SWING_MODE_LIST]
-
-    async def async_set_preset_mode(self, preset_mode):
-        """Set a preset mode."""
-        if preset_mode == self.preset_mode:
-            return
-
-        # Track if we should optimistic update the state
-        optimistic_update = False
-
-        if self._away:
-            optimistic_update = optimistic_update or self._set_away_mode(False)
-        elif preset_mode == PRESET_AWAY:
-            if self._hold:
-                self._set_hold_mode(None)
-            optimistic_update = optimistic_update or self._set_away_mode(True)
+        self._feature_preset_mode = CONF_PRESET_MODE_COMMAND_TOPIC in config
+        if self._feature_preset_mode:
+            presets = []
+            presets.extend(config[CONF_PRESET_MODES_LIST])
+            if presets:
+                presets.insert(0, PRESET_NONE)
+            self._attr_preset_modes = presets
+            self._attr_preset_mode = PRESET_NONE
         else:
-            hold_mode = preset_mode
-            if preset_mode == PRESET_NONE:
-                hold_mode = None
-            optimistic_update = optimistic_update or self._set_hold_mode(hold_mode)
-
-        if optimistic_update:
-            self.async_write_ha_state()
-
-    def _set_away_mode(self, state):
-        """Set away mode.
-
-        Returns if we should optimistically write the state.
-        """
-        self._publish(
-            CONF_AWAY_MODE_COMMAND_TOPIC,
-            self._config[CONF_PAYLOAD_ON] if state else self._config[CONF_PAYLOAD_OFF],
+            self._attr_preset_modes = []
+        self._optimistic_preset_mode = (
+            self._optimistic or CONF_PRESET_MODE_STATE_TOPIC not in config
         )
 
-        if self._topic[CONF_AWAY_MODE_STATE_TOPIC] is not None:
-            return False
-
-        self._away = state
-        return True
-
-    def _set_hold_mode(self, hold_mode):
-        """Set hold mode.
-
-        Returns if we should optimistically write the state.
-        """
-        payload = self._command_templates[CONF_HOLD_COMMAND_TEMPLATE](
-            hold_mode or "off"
+        value_templates: dict[str, Template | None] = {
+            key: config.get(CONF_VALUE_TEMPLATE) for key in VALUE_TEMPLATE_KEYS
+        }
+        value_templates.update(
+            {key: config[key] for key in VALUE_TEMPLATE_KEYS & config.keys()}
         )
-        self._publish(CONF_HOLD_COMMAND_TOPIC, payload)
+        self._value_templates = {
+            key: MqttValueTemplate(
+                template,
+                entity=self,
+            ).async_render_with_possible_json_value
+            for key, template in value_templates.items()
+        }
 
-        if self._topic[CONF_HOLD_STATE_TOPIC] is not None:
-            return False
+        self._command_templates = {
+            key: MqttCommandTemplate(config.get(key), entity=self).async_render
+            for key in COMMAND_TEMPLATE_KEYS
+        }
 
-        self._hold = hold_mode
-        return True
-
-    def _set_aux_heat(self, state):
-        self._publish(
-            CONF_AUX_COMMAND_TOPIC,
-            self._config[CONF_PAYLOAD_ON] if state else self._config[CONF_PAYLOAD_OFF],
-        )
-
-        if self._topic[CONF_AUX_STATE_TOPIC] is None:
-            self._aux = state
-            self.async_write_ha_state()
-
-    async def async_turn_aux_heat_on(self):
-        """Turn auxiliary heater on."""
-        self._set_aux_heat(True)
-
-    async def async_turn_aux_heat_off(self):
-        """Turn auxiliary heater off."""
-        self._set_aux_heat(False)
-
-    @property
-    def supported_features(self):
-        """Return the list of supported features."""
-        support = 0
-
+        support = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
         if (self._topic[CONF_TEMP_STATE_TOPIC] is not None) or (
             self._topic[CONF_TEMP_COMMAND_TOPIC] is not None
         ):
-            support |= SUPPORT_TARGET_TEMPERATURE
+            support |= ClimateEntityFeature.TARGET_TEMPERATURE
 
         if (self._topic[CONF_TEMP_LOW_STATE_TOPIC] is not None) or (
             self._topic[CONF_TEMP_LOW_COMMAND_TOPIC] is not None
         ):
-            support |= SUPPORT_TARGET_TEMPERATURE_RANGE
+            support |= ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
 
         if (self._topic[CONF_TEMP_HIGH_STATE_TOPIC] is not None) or (
             self._topic[CONF_TEMP_HIGH_COMMAND_TOPIC] is not None
         ):
-            support |= SUPPORT_TARGET_TEMPERATURE_RANGE
+            support |= ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+
+        if self._topic[CONF_HUMIDITY_COMMAND_TOPIC] is not None:
+            support |= ClimateEntityFeature.TARGET_HUMIDITY
 
         if (self._topic[CONF_FAN_MODE_STATE_TOPIC] is not None) or (
             self._topic[CONF_FAN_MODE_COMMAND_TOPIC] is not None
         ):
-            support |= SUPPORT_FAN_MODE
+            support |= ClimateEntityFeature.FAN_MODE
+
+        if (self._topic[CONF_SWING_HORIZONTAL_MODE_STATE_TOPIC] is not None) or (
+            self._topic[CONF_SWING_HORIZONTAL_MODE_COMMAND_TOPIC] is not None
+        ):
+            support |= ClimateEntityFeature.SWING_HORIZONTAL_MODE
 
         if (self._topic[CONF_SWING_MODE_STATE_TOPIC] is not None) or (
             self._topic[CONF_SWING_MODE_COMMAND_TOPIC] is not None
         ):
-            support |= SUPPORT_SWING_MODE
+            support |= ClimateEntityFeature.SWING_MODE
+
+        if self._feature_preset_mode:
+            support |= ClimateEntityFeature.PRESET_MODE
+
+        self._attr_supported_features = support
+
+    @callback
+    def _handle_action_received(self, msg: ReceiveMessage) -> None:
+        """Handle receiving action via MQTT."""
+        payload = self.render_template(msg, CONF_ACTION_TEMPLATE)
+        if not payload:
+            _LOGGER.debug(
+                "Invalid %s action: %s, ignoring",
+                [e.value for e in HVACAction],
+                payload,
+            )
+            return
+        if payload == PAYLOAD_NONE:
+            self._attr_hvac_action = None
+            return
+        try:
+            self._attr_hvac_action = HVACAction(str(payload))
+        except ValueError:
+            _LOGGER.warning(
+                "Invalid %s action: %s",
+                [e.value for e in HVACAction],
+                payload,
+            )
+            return
+
+    @callback
+    def _handle_mode_received(
+        self, template_name: str, attr: str, mode_list: str, msg: ReceiveMessage
+    ) -> None:
+        """Handle receiving listed mode via MQTT."""
+        payload = self.render_template(msg, template_name)
+
+        if payload == PAYLOAD_NONE:
+            setattr(self, attr, None)
+        elif payload not in self._config[mode_list]:
+            _LOGGER.warning("Invalid %s mode: %s", mode_list, payload)
+        else:
+            setattr(self, attr, payload)
+
+    @callback
+    def _handle_preset_mode_received(self, msg: ReceiveMessage) -> None:
+        """Handle receiving preset mode via MQTT."""
+        preset_mode = self.render_template(msg, CONF_PRESET_MODE_VALUE_TEMPLATE)
+        if preset_mode in [PRESET_NONE, PAYLOAD_NONE]:
+            self._attr_preset_mode = PRESET_NONE
+            return
+        if not preset_mode:
+            _LOGGER.debug("Ignoring empty preset_mode from '%s'", msg.topic)
+            return
+        if not self._attr_preset_modes or preset_mode not in self._attr_preset_modes:
+            _LOGGER.warning(
+                "'%s' received on topic %s. '%s' is not a valid preset mode",
+                msg.payload,
+                msg.topic,
+                preset_mode,
+            )
+        else:
+            self._attr_preset_mode = str(preset_mode)
+
+    @callback
+    def _handle_target_temperature_received(self, msg: ReceiveMessage) -> None:
+        """Handle receiving the target temperature via MQTT."""
+        if (
+            value := self._parse_float_payload(
+                msg, CONF_TEMP_STATE_TEMPLATE, "target temperature"
+            )
+        ) is Undefined:
+            return
+        self._attr_native_target_temperature = value
+        if value is not None:
+            self._park_range_setpoints()
+
+    @callback
+    def _handle_target_temperature_low_received(self, msg: ReceiveMessage) -> None:
+        """Handle receiving the target temperature low via MQTT."""
+        if (
+            value := self._parse_float_payload(
+                msg, CONF_TEMP_LOW_STATE_TEMPLATE, "target temperature low"
+            )
+        ) is Undefined:
+            return
+        self._attr_native_target_temperature_low = value
+        if value is not None:
+            self._park_single_setpoint()
+
+    @callback
+    def _handle_target_temperature_high_received(self, msg: ReceiveMessage) -> None:
+        """Handle receiving the target temperature high via MQTT."""
+        if (
+            value := self._parse_float_payload(
+                msg, CONF_TEMP_HIGH_STATE_TEMPLATE, "target temperature high"
+            )
+        ) is Undefined:
+            return
+        self._attr_native_target_temperature_high = value
+        if value is not None:
+            self._park_single_setpoint()
+
+    @callback
+    def _handle_current_humidity_received(self, msg: ReceiveMessage) -> None:
+        """Handle receiving the current humidity via MQTT."""
+        if (
+            value := self._parse_float_payload(
+                msg, CONF_CURRENT_HUMIDITY_TEMPLATE, "current humidity"
+            )
+        ) is not Undefined:
+            self._attr_current_humidity = value
+
+    @callback
+    def _handle_target_humidity_received(self, msg: ReceiveMessage) -> None:
+        """Handle receiving the target humidity via MQTT."""
+        if (
+            value := self._parse_float_payload(
+                msg, CONF_HUMIDITY_STATE_TEMPLATE, "target humidity"
+            )
+        ) is not Undefined:
+            self._attr_target_humidity = value
+
+    @callback
+    @override
+    def _prepare_subscribe_topics(self) -> None:
+        """(Re)Subscribe to topics."""
+        self.add_subscription(
+            CONF_ACTION_TOPIC,
+            self._handle_action_received,
+            {"_attr_hvac_action"},
+        )
+        self.add_subscription(
+            CONF_CURRENT_HUMIDITY_TOPIC,
+            self._handle_current_humidity_received,
+            {"_attr_current_humidity"},
+        )
+        self.add_subscription(
+            CONF_HUMIDITY_STATE_TOPIC,
+            self._handle_target_humidity_received,
+            {"_attr_target_humidity"},
+        )
+        self.add_subscription(
+            CONF_MODE_STATE_TOPIC,
+            partial(
+                self._handle_mode_received,
+                CONF_MODE_STATE_TEMPLATE,
+                "_attr_hvac_mode",
+                CONF_MODE_LIST,
+            ),
+            {"_attr_hvac_mode"},
+        )
+        self.add_subscription(
+            CONF_FAN_MODE_STATE_TOPIC,
+            partial(
+                self._handle_mode_received,
+                CONF_FAN_MODE_STATE_TEMPLATE,
+                "_attr_fan_mode",
+                CONF_FAN_MODE_LIST,
+            ),
+            {"_attr_fan_mode"},
+        )
+        self.add_subscription(
+            CONF_SWING_HORIZONTAL_MODE_STATE_TOPIC,
+            partial(
+                self._handle_mode_received,
+                CONF_SWING_HORIZONTAL_MODE_STATE_TEMPLATE,
+                "_attr_swing_horizontal_mode",
+                CONF_SWING_HORIZONTAL_MODE_LIST,
+            ),
+            {"_attr_swing_horizontal_mode"},
+        )
+        self.add_subscription(
+            CONF_SWING_MODE_STATE_TOPIC,
+            partial(
+                self._handle_mode_received,
+                CONF_SWING_MODE_STATE_TEMPLATE,
+                "_attr_swing_mode",
+                CONF_SWING_MODE_LIST,
+            ),
+            {"_attr_swing_mode"},
+        )
+        self.add_subscription(
+            CONF_PRESET_MODE_STATE_TOPIC,
+            self._handle_preset_mode_received,
+            {"_attr_preset_mode"},
+        )
+        self.add_subscription(
+            CONF_CURRENT_TEMP_TOPIC,
+            self._handle_current_temperature_received,
+            {"_attr_native_current_temperature"},
+        )
+        setpoints = {
+            "_attr_native_target_temperature",
+            "_attr_native_target_temperature_low",
+            "_attr_native_target_temperature_high",
+        }
+        self.add_subscription(
+            CONF_TEMP_STATE_TOPIC,
+            self._handle_target_temperature_received,
+            setpoints,
+        )
+        self.add_subscription(
+            CONF_TEMP_LOW_STATE_TOPIC,
+            self._handle_target_temperature_low_received,
+            setpoints,
+        )
+        self.add_subscription(
+            CONF_TEMP_HIGH_STATE_TOPIC,
+            self._handle_target_temperature_high_received,
+            setpoints,
+        )
+
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Set new target temperatures."""
+        operation_mode: HVACMode | None
+        if (operation_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+            await self.async_set_hvac_mode(operation_mode)
+
+        optimistic_update = False
+        temperature: float | None
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
+            if self._optimistic or self._topic[CONF_TEMP_STATE_TOPIC] is None:
+                optimistic_update = True
+                self._attr_native_target_temperature = temperature
+                # We reset low and high setpoints when a single setpoint is set
+                self._park_range_setpoints()
+            mqtt_payload = self._command_templates[CONF_TEMP_COMMAND_TEMPLATE](
+                temperature
+            )
+            await self._publish(CONF_TEMP_COMMAND_TOPIC, mqtt_payload)
+
+        target_temp_low: float | None
+        if (
+            target_temp_low := kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        ) is not None:
+            if self._optimistic or self._topic[CONF_TEMP_LOW_STATE_TOPIC] is None:
+                optimistic_update = True
+                self._attr_native_target_temperature_low = target_temp_low
+                # We reset the single setpoint when a setpoint range is set
+                self._park_single_setpoint()
+            mqtt_payload = self._command_templates[CONF_TEMP_LOW_COMMAND_TEMPLATE](
+                target_temp_low
+            )
+            await self._publish(CONF_TEMP_LOW_COMMAND_TOPIC, mqtt_payload)
+
+        target_temp_high: float | None
+        if (
+            target_temp_high := kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        ) is not None:
+            if self._optimistic or self._topic[CONF_TEMP_HIGH_STATE_TOPIC] is None:
+                optimistic_update = True
+                self._attr_native_target_temperature_high = target_temp_high
+                self._park_single_setpoint()
+            mqtt_payload = self._command_templates[CONF_TEMP_HIGH_COMMAND_TEMPLATE](
+                target_temp_high
+            )
+            await self._publish(CONF_TEMP_HIGH_COMMAND_TOPIC, mqtt_payload)
+
+        if optimistic_update:
+            self.async_write_ha_state()
+
+    @override
+    async def async_set_humidity(self, humidity: float) -> None:
+        """Set new target humidity."""
+        mqtt_payload = self._command_templates[CONF_HUMIDITY_COMMAND_TEMPLATE](humidity)
+        await self._publish(CONF_HUMIDITY_COMMAND_TOPIC, mqtt_payload)
+
+        if self._optimistic or self._topic[CONF_HUMIDITY_STATE_TOPIC] is None:
+            self._attr_target_humidity = humidity
+            self.async_write_ha_state()
+
+    @override
+    async def async_set_swing_horizontal_mode(self, swing_horizontal_mode: str) -> None:
+        """Set new swing horizontal mode."""
+        payload = self._command_templates[CONF_SWING_HORIZONTAL_MODE_COMMAND_TEMPLATE](
+            swing_horizontal_mode
+        )
+        await self._publish(CONF_SWING_HORIZONTAL_MODE_COMMAND_TOPIC, payload)
 
         if (
-            (self._topic[CONF_AWAY_MODE_STATE_TOPIC] is not None)
-            or (self._topic[CONF_AWAY_MODE_COMMAND_TOPIC] is not None)
-            or (self._topic[CONF_HOLD_STATE_TOPIC] is not None)
-            or (self._topic[CONF_HOLD_COMMAND_TOPIC] is not None)
+            self._optimistic
+            or self._topic[CONF_SWING_HORIZONTAL_MODE_STATE_TOPIC] is None
         ):
-            support |= SUPPORT_PRESET_MODE
+            self._attr_swing_horizontal_mode = swing_horizontal_mode
+            self.async_write_ha_state()
 
-        if (self._topic[CONF_AUX_STATE_TOPIC] is not None) or (
-            self._topic[CONF_AUX_COMMAND_TOPIC] is not None
+    @override
+    async def async_set_swing_mode(self, swing_mode: str) -> None:
+        """Set new swing mode."""
+        payload = self._command_templates[CONF_SWING_MODE_COMMAND_TEMPLATE](swing_mode)
+        await self._publish(CONF_SWING_MODE_COMMAND_TOPIC, payload)
+
+        if self._optimistic or self._topic[CONF_SWING_MODE_STATE_TOPIC] is None:
+            self._attr_swing_mode = swing_mode
+            self.async_write_ha_state()
+
+    @override
+    async def async_set_fan_mode(self, fan_mode: str) -> None:
+        """Set new target temperature."""
+        payload = self._command_templates[CONF_FAN_MODE_COMMAND_TEMPLATE](fan_mode)
+        await self._publish(CONF_FAN_MODE_COMMAND_TOPIC, payload)
+
+        if self._optimistic or self._topic[CONF_FAN_MODE_STATE_TOPIC] is None:
+            self._attr_fan_mode = fan_mode
+            self.async_write_ha_state()
+
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Set new operation mode."""
+        payload = self._command_templates[CONF_MODE_COMMAND_TEMPLATE](hvac_mode)
+        await self._publish(CONF_MODE_COMMAND_TOPIC, payload)
+
+        if self._optimistic or self._topic[CONF_MODE_STATE_TOPIC] is None:
+            self._attr_hvac_mode = hvac_mode
+            self._swap_setpoints(hvac_mode)
+            self.async_write_ha_state()
+
+    def _park_single_setpoint(self) -> None:
+        """Park and reset the single setpoint when a setpoint range is active."""
+        if (
+            not self._single_and_range_setpoints
+            or self.native_target_temperature is None
         ):
-            support |= SUPPORT_AUX_HEAT
+            return
+        self._parked_target_temperature = self.native_target_temperature
+        self._attr_native_target_temperature = None
 
-        return support
+    def _park_range_setpoints(self) -> None:
+        """Park and reset the setpoint range when a single setpoint is active."""
+        temp_range = (
+            self.native_target_temperature_low,
+            self.native_target_temperature_high,
+        )
+        if not self._single_and_range_setpoints or temp_range == (None, None):
+            return
+        self._parked_target_temperature_range = temp_range
+        self._attr_native_target_temperature_low = None
+        self._attr_native_target_temperature_high = None
 
-    @property
-    def min_temp(self):
-        """Return the minimum temperature."""
-        return self._config[CONF_TEMP_MIN]
+    def _swap_setpoints(self, hvac_mode: HVACMode) -> None:
+        """Swap optimistic single and range setpoints on an HVAC mode change.
 
-    @property
-    def max_temp(self):
-        """Return the maximum temperature."""
-        return self._config[CONF_TEMP_MAX]
+        The inactive setpoints are parked, so they can be restored
+        when switching back, as the device is expected to remember them.
+        """
+        if not self._single_and_range_setpoints or hvac_mode not in (
+            HVACMode.COOL,
+            HVACMode.HEAT,
+            HVACMode.HEAT_COOL,
+        ):
+            return
+        uses_range = hvac_mode is HVACMode.HEAT_COOL
+        if self._optimistic or self._topic[CONF_TEMP_STATE_TOPIC] is None:
+            if uses_range:
+                self._park_single_setpoint()
+            elif self.native_target_temperature is None:
+                self._attr_native_target_temperature = self._parked_target_temperature
+        if self._optimistic or (
+            self._topic[CONF_TEMP_LOW_STATE_TOPIC] is None
+            and self._topic[CONF_TEMP_HIGH_STATE_TOPIC] is None
+        ):
+            if not uses_range:
+                self._park_range_setpoints()
+            elif (
+                self.native_target_temperature_low is None
+                and self.native_target_temperature_high is None
+            ):
+                (
+                    self._attr_native_target_temperature_low,
+                    self._attr_native_target_temperature_high,
+                ) = self._parked_target_temperature_range
 
-    @property
-    def precision(self):
-        """Return the precision of the system."""
-        if self._config.get(CONF_PRECISION) is not None:
-            return self._config.get(CONF_PRECISION)
-        return super().precision
+    @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Set a preset mode."""
+        mqtt_payload = self._command_templates[CONF_PRESET_MODE_COMMAND_TEMPLATE](
+            preset_mode
+        )
+        await self._publish(
+            CONF_PRESET_MODE_COMMAND_TOPIC,
+            mqtt_payload,
+        )
+
+        if self._optimistic_preset_mode:
+            self._attr_preset_mode = preset_mode
+            self.async_write_ha_state()
+
+    @override
+    async def async_turn_on(self) -> None:
+        """Turn the entity on."""
+        if CONF_POWER_COMMAND_TOPIC in self._config:
+            mqtt_payload = self._command_templates[CONF_POWER_COMMAND_TEMPLATE](
+                self._config[CONF_PAYLOAD_ON]
+            )
+            await self._publish(CONF_POWER_COMMAND_TOPIC, mqtt_payload)
+            return
+        # Fall back to default behavior without power command topic
+        await super().async_turn_on()
+
+    @override
+    async def async_turn_off(self) -> None:
+        """Turn the entity off."""
+        if CONF_POWER_COMMAND_TOPIC in self._config:
+            mqtt_payload = self._command_templates[CONF_POWER_COMMAND_TEMPLATE](
+                self._config[CONF_PAYLOAD_OFF]
+            )
+            await self._publish(CONF_POWER_COMMAND_TOPIC, mqtt_payload)
+            if self._optimistic:
+                self._attr_hvac_mode = HVACMode.OFF
+                self.async_write_ha_state()
+            return
+        # Fall back to default behavior without power command topic
+        await super().async_turn_off()

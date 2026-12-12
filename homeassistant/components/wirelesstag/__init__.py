@@ -1,94 +1,94 @@
 """Support for Wireless Sensor Tags."""
+
 import logging
+from typing import TYPE_CHECKING
 
+import probatio
 from requests.exceptions import ConnectTimeout, HTTPError
-import voluptuous as vol
-from wirelesstagpy import WirelessTags, WirelessTagsException
+from wirelesstagpy import SensorTag, WirelessTags
+from wirelesstagpy.binaryevent import BinaryEvent
+from wirelesstagpy.exceptions import WirelessTagsException
 
-from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_VOLTAGE,
-    CONF_PASSWORD,
-    CONF_USERNAME,
-    ELECTRIC_POTENTIAL_VOLT,
-    PERCENTAGE,
-    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-)
-import homeassistant.helpers.config_validation as cv
+from homeassistant.components import persistent_notification
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import dispatcher_send
-from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.typing import ConfigType
+
+from .const import (
+    DOMAIN,
+    SIGNAL_BINARY_EVENT_UPDATE,
+    SIGNAL_TAG_UPDATE,
+    WIRELESSTAG_DATA,
+)
+
+if TYPE_CHECKING:
+    from .switch import WirelessTagSwitch
 
 _LOGGER = logging.getLogger(__name__)
 
-
-# Strength of signal in dBm
-ATTR_TAG_SIGNAL_STRENGTH = "signal_strength"
-# Indicates if tag is out of range or not
-ATTR_TAG_OUT_OF_RANGE = "out_of_range"
-# Number in percents from max power of tag receiver
-ATTR_TAG_POWER_CONSUMPTION = "power_consumption"
-
+# wirelesstagpy exposes the capacitive sensor under the "humidity" arm/disarm
+# endpoints (ArmCapSensor). Water tags report that same sensor as "moisture"
+# and have no dedicated arm_moisture/disarm_moisture method, so map it back to
+# the shared endpoint.
+ARM_KEY_OVERRIDES = {"moisture": "humidity"}
 
 NOTIFICATION_ID = "wirelesstag_notification"
 NOTIFICATION_TITLE = "Wireless Sensor Tag Setup"
 
-DOMAIN = "wirelesstag"
 DEFAULT_ENTITY_NAMESPACE = "wirelesstag"
 
-# Template for signal - first parameter is tag_id,
-# second, tag manager mac address
-SIGNAL_TAG_UPDATE = "wirelesstag.tag_info_updated_{}_{}"
-
-# Template for signal - tag_id, sensor type and
-# tag manager mac address
-SIGNAL_BINARY_EVENT_UPDATE = "wirelesstag.binary_event_updated_{}_{}_{}"
-
-CONFIG_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: vol.Schema(
+        DOMAIN: probatio.Schema(
             {
-                vol.Required(CONF_USERNAME): cv.string,
-                vol.Required(CONF_PASSWORD): cv.string,
+                probatio.Required(CONF_USERNAME): cv.string,
+                probatio.Required(probatio.Secret(CONF_PASSWORD)): cv.string,
             }
         )
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
 class WirelessTagPlatform:
     """Principal object to manage all registered in HA tags."""
 
-    def __init__(self, hass, api):
+    def __init__(self, hass: HomeAssistant, api: WirelessTags) -> None:
         """Designated initializer for wirelesstags platform."""
         self.hass = hass
         self.api = api
-        self.tags = {}
+        self.tags: dict[str, SensorTag] = {}
         self._local_base_url = None
 
-    def load_tags(self):
+    def load_tags(self) -> dict[str, SensorTag]:
         """Load tags from remote server."""
         self.tags = self.api.load_tags()
         return self.tags
 
-    def arm(self, switch):
+    def arm(self, switch: WirelessTagSwitch) -> None:
         """Arm entity sensor monitoring."""
-        func_name = f"arm_{switch.sensor_type}"
-        arm_func = getattr(self.api, func_name)
-        if arm_func is not None:
-            arm_func(switch.tag_id, switch.tag_manager_mac)
+        self._set_monitoring(switch, "arm")
 
-    def disarm(self, switch):
+    def disarm(self, switch: WirelessTagSwitch) -> None:
         """Disarm entity sensor monitoring."""
-        func_name = f"disarm_{switch.sensor_type}"
-        disarm_func = getattr(self.api, func_name)
-        if disarm_func is not None:
-            disarm_func(switch.tag_id, switch.tag_manager_mac)
+        self._set_monitoring(switch, "disarm")
 
-    def start_monitoring(self):
+    def _set_monitoring(self, switch: WirelessTagSwitch, action: str) -> None:
+        """Arm or disarm monitoring for the switch's sensor."""
+        key = ARM_KEY_OVERRIDES.get(
+            switch.entity_description.key, switch.entity_description.key
+        )
+        func = getattr(self.api, f"{action}_{key}")
+        func(switch.tag_id, switch.tag_manager_mac)
+
+    def start_monitoring(self) -> None:
         """Start monitoring push events."""
 
-        def push_callback(tags_spec, event_spec):
+        def push_callback(
+            tags_spec: dict[str, SensorTag], event_spec: dict[str, list[BinaryEvent]]
+        ) -> None:
             """Handle push update."""
             _LOGGER.debug(
                 "Push notification arrived: %s, events: %s", tags_spec, event_spec
@@ -114,22 +114,30 @@ class WirelessTagPlatform:
                                 ),
                                 tag,
                             )
-                except Exception as ex:  # pylint: disable=broad-except
+                except Exception as ex:  # noqa: BLE001
                     _LOGGER.error(
-                        "Unable to handle tag update:\
-                                %s error: %s",
+                        "Unable to handle tag update: %s error: %s",
                         str(tag),
                         str(ex),
                     )
 
+        def _stop_monitoring(_event: Event) -> None:
+            """Stop cloud push monitoring on Home Assistant shutdown."""
+            self.stop_monitoring()
+
         self.api.start_monitoring(push_callback)
+        self.hass.bus.listen_once(EVENT_HOMEASSISTANT_STOP, _stop_monitoring)
+
+    def stop_monitoring(self) -> None:
+        """Stop monitoring push events."""
+        self.api.stop_monitoring()
 
 
-def setup(hass, config):
+def setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Wireless Sensor Tag component."""
-    conf = config[DOMAIN]
-    username = conf.get(CONF_USERNAME)
-    password = conf.get(CONF_PASSWORD)
+    conf: ConfigType = config[DOMAIN]
+    username: str = conf[CONF_USERNAME]
+    password: str = conf[CONF_PASSWORD]
 
     try:
         wirelesstags = WirelessTags(username=username, password=password)
@@ -137,10 +145,11 @@ def setup(hass, config):
         platform = WirelessTagPlatform(hass, wirelesstags)
         platform.load_tags()
         platform.start_monitoring()
-        hass.data[DOMAIN] = platform
+        hass.data[WIRELESSTAG_DATA] = platform
     except (ConnectTimeout, HTTPError, WirelessTagsException) as ex:
         _LOGGER.error("Unable to connect to wirelesstag.net service: %s", str(ex))
-        hass.components.persistent_notification.create(
+        persistent_notification.create(
+            hass,
             f"Error: {ex}<br />Please restart hass after fixing this.",
             title=NOTIFICATION_TITLE,
             notification_id=NOTIFICATION_ID,
@@ -148,72 +157,3 @@ def setup(hass, config):
         return False
 
     return True
-
-
-class WirelessTagBaseSensor(Entity):
-    """Base class for HA implementation for Wireless Sensor Tag."""
-
-    def __init__(self, api, tag):
-        """Initialize a base sensor for Wireless Sensor Tag platform."""
-        self._api = api
-        self._tag = tag
-        self._uuid = self._tag.uuid
-        self.tag_id = self._tag.tag_id
-        self.tag_manager_mac = self._tag.tag_manager_mac
-        self._name = self._tag.name
-        self._state = None
-
-    @property
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
-
-    @property
-    def principal_value(self):
-        """Return base value.
-
-        Subclasses need override based on type of sensor.
-        """
-        return 0
-
-    def updated_state_value(self):
-        """Return formatted value.
-
-        The default implementation formats principal value.
-        """
-        return self.decorate_value(self.principal_value)
-
-    # pylint: disable=no-self-use
-    def decorate_value(self, value):
-        """Decorate input value to be well presented for end user."""
-        return f"{value:.1f}"
-
-    @property
-    def available(self):
-        """Return True if entity is available."""
-        return self._tag.is_alive
-
-    def update(self):
-        """Update state."""
-        if not self.should_poll:
-            return
-
-        updated_tags = self._api.load_tags()
-        updated_tag = updated_tags[self._uuid]
-        if updated_tag is None:
-            _LOGGER.error('Unable to update tag: "%s"', self.name)
-            return
-
-        self._tag = updated_tag
-        self._state = self.updated_state_value()
-
-    @property
-    def extra_state_attributes(self):
-        """Return the state attributes."""
-        return {
-            ATTR_BATTERY_LEVEL: int(self._tag.battery_remaining * 100),
-            ATTR_VOLTAGE: f"{self._tag.battery_volts:.2f}{ELECTRIC_POTENTIAL_VOLT}",
-            ATTR_TAG_SIGNAL_STRENGTH: f"{self._tag.signal_strength}{SIGNAL_STRENGTH_DECIBELS_MILLIWATT}",
-            ATTR_TAG_OUT_OF_RANGE: not self._tag.is_in_range,
-            ATTR_TAG_POWER_CONSUMPTION: f"{self._tag.power_consumption:.2f}{PERCENTAGE}",
-        }

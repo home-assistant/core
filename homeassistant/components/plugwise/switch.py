@@ -1,116 +1,159 @@
 """Plugwise Switch component for HomeAssistant."""
 
-import logging
+from dataclasses import dataclass
+from typing import Any, override
 
-from plugwise.exceptions import PlugwiseException
+from plugwise.constants import SwitchType
 
-from homeassistant.components.switch import SwitchEntity
-from homeassistant.core import callback
+from homeassistant.components.switch import (
+    SwitchDeviceClass,
+    SwitchEntity,
+    SwitchEntityDescription,
+)
+from homeassistant.const import EntityCategory, Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import COORDINATOR, DOMAIN, SWITCH_ICON
-from .gateway import SmileGateway
+from .coordinator import PlugwiseConfigEntry, PlugwiseDataUpdateCoordinator
+from .entity import PlugwiseEntity
+from .util import deprecate_entity, plugwise_command
 
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
+@dataclass(frozen=True)
+class PlugwiseSwitchEntityDescription(SwitchEntityDescription):
+    """Describes Plugwise switch entity."""
+
+    key: SwitchType
+
+
+SWITCHES: tuple[PlugwiseSwitchEntityDescription, ...] = (
+    PlugwiseSwitchEntityDescription(
+        key="dhw_cm_switch",
+        translation_key="dhw_cm_switch",
+        entity_category=EntityCategory.CONFIG,
+    ),
+    PlugwiseSwitchEntityDescription(
+        key="lock",
+        translation_key="lock",
+        entity_category=EntityCategory.CONFIG,
+    ),
+    PlugwiseSwitchEntityDescription(
+        key="relay",
+        translation_key="relay",
+        device_class=SwitchDeviceClass.SWITCH,
+    ),
+    PlugwiseSwitchEntityDescription(
+        key="cooling_ena_switch",
+        translation_key="cooling_ena_switch",
+        entity_category=EntityCategory.CONFIG,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: PlugwiseConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up the Smile switches from a config entry."""
-    # PLACEHOLDER USB entry setup
-    return await async_setup_entry_gateway(hass, config_entry, async_add_entities)
-
-
-async def async_setup_entry_gateway(hass, config_entry, async_add_entities):
-    """Set up the Smile switches from a config entry."""
-    api = hass.data[DOMAIN][config_entry.entry_id]["api"]
-    coordinator = hass.data[DOMAIN][config_entry.entry_id][COORDINATOR]
-
-    entities = []
-    switch_classes = ["plug", "switch_group"]
-
-    all_devices = api.get_all_devices()
-    for dev_id, device_properties in all_devices.items():
-        members = None
-        model = None
-
-        if any(
-            switch_class in device_properties["types"]
-            for switch_class in switch_classes
-        ):
-            if "plug" in device_properties["types"]:
-                model = "Metered Switch"
-            if "switch_group" in device_properties["types"]:
-                members = device_properties["members"]
-                model = "Switch Group"
-
-            entities.append(
-                GwSwitch(
-                    api, coordinator, device_properties["name"], dev_id, members, model
-                )
-            )
-
-    async_add_entities(entities, True)
-
-
-class GwSwitch(SmileGateway, SwitchEntity):
-    """Representation of a Plugwise plug."""
-
-    def __init__(self, api, coordinator, name, dev_id, members, model):
-        """Set up the Plugwise API."""
-        super().__init__(api, coordinator, name, dev_id)
-
-        self._members = members
-        self._model = model
-
-        self._is_on = False
-        self._icon = SWITCH_ICON
-
-        self._unique_id = f"{dev_id}-plug"
-
-    @property
-    def is_on(self):
-        """Return true if device is on."""
-        return self._is_on
-
-    @property
-    def icon(self):
-        """Return the icon of this entity."""
-        return self._icon
-
-    async def async_turn_on(self, **kwargs):
-        """Turn the device on."""
-        try:
-            state_on = await self._api.set_relay_state(
-                self._dev_id, self._members, "on"
-            )
-            if state_on:
-                self._is_on = True
-                self.async_write_ha_state()
-        except PlugwiseException:
-            _LOGGER.error("Error while communicating to device")
-
-    async def async_turn_off(self, **kwargs):
-        """Turn the device off."""
-        try:
-            state_off = await self._api.set_relay_state(
-                self._dev_id, self._members, "off"
-            )
-            if state_off:
-                self._is_on = False
-                self.async_write_ha_state()
-        except PlugwiseException:
-            _LOGGER.error("Error while communicating to device")
+    coordinator = entry.runtime_data
+    entity_registry = er.async_get(hass)
 
     @callback
-    def _async_process_data(self):
-        """Update the data from the Plugs."""
-        data = self._api.get_device_data(self._dev_id)
-
-        if not data:
-            _LOGGER.error("Received no data for device %s", self._name)
-            self.async_write_ha_state()
+    def _add_entities() -> None:
+        """Add Entities."""
+        if not coordinator.new_devices:
             return
 
-        if "relay" in data:
-            self._is_on = data["relay"]
+        entities: list[SwitchEntity] = []
+        for device_id in coordinator.new_devices:
+            if not (switches := coordinator.data[device_id].get("switches")):
+                continue
+            for description in SWITCHES:
+                if description.key not in switches:
+                    continue
+                if description.key == "dhw_cm_switch":
+                    if not deprecate_entity(
+                        hass,
+                        entity_registry,
+                        async_on_unload=entry.async_on_unload,
+                        platform_domain=Platform.SWITCH,
+                        entity_unique_id=f"{device_id}-dhw_cm_switch",
+                        issue_id=f"deprecated_dhw_cm_switch_{device_id}",
+                        translation_key="deprecated_dhw_cm_switch",
+                    ):
+                        continue
+                    entities.append(
+                        PlugwiseDhwCmSwitchEntity(coordinator, device_id, description)
+                    )
+                else:
+                    entities.append(
+                        PlugwiseSwitchEntity(coordinator, device_id, description)
+                    )
 
-        self.async_write_ha_state()
+        async_add_entities(entities)
+
+    _add_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_add_entities))
+
+
+class PlugwiseSwitchEntity(PlugwiseEntity, SwitchEntity):
+    """Representation of a Plugwise plug."""
+
+    entity_description: PlugwiseSwitchEntityDescription
+
+    def __init__(
+        self,
+        coordinator: PlugwiseDataUpdateCoordinator,
+        device_id: str,
+        description: PlugwiseSwitchEntityDescription,
+    ) -> None:
+        """Set up the Plugwise API."""
+        super().__init__(coordinator, device_id)
+        self._attr_unique_id = f"{device_id}-{description.key}"
+        self.entity_description = description
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return True if entity is on."""
+        return self.device["switches"][self.entity_description.key]
+
+    @plugwise_command
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the device on."""
+        await self.coordinator.api.set_switch_state(
+            self._dev_id,
+            self.device.get("members"),
+            self.entity_description.key,
+            "on",
+        )
+
+    @plugwise_command
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the device off."""
+        await self.coordinator.api.set_switch_state(
+            self._dev_id,
+            self.device.get("members"),
+            self.entity_description.key,
+            "off",
+        )
+
+
+class PlugwiseDhwCmSwitchEntity(PlugwiseSwitchEntity):
+    """Represent the deprecated DHW comfort switch."""
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the deprecated DHW comfort switch on."""
+        await super().async_turn_on(**kwargs)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the deprecated DHW comfort switch off."""
+        await super().async_turn_off(**kwargs)

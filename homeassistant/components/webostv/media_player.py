@@ -1,177 +1,215 @@
-"""Support for interface with an LG webOS Smart TV."""
+"""Support for interface with an LG webOS TV."""
+
 import asyncio
 from contextlib import suppress
-from datetime import timedelta
-from functools import wraps
-import logging
+from http import HTTPStatus
+from typing import Any, cast, override
 
-from aiopylgtv import PyLGTVCmdException, PyLGTVPairException, WebOsClient
-from websockets.exceptions import ConnectionClosed
+from aiowebostv import WebOsTvWakeError
 
-from homeassistant import util
-from homeassistant.components.media_player import DEVICE_CLASS_TV, MediaPlayerEntity
-from homeassistant.components.media_player.const import (
-    MEDIA_TYPE_CHANNEL,
-    SUPPORT_NEXT_TRACK,
-    SUPPORT_PAUSE,
-    SUPPORT_PLAY,
-    SUPPORT_PLAY_MEDIA,
-    SUPPORT_PREVIOUS_TRACK,
-    SUPPORT_SELECT_SOURCE,
-    SUPPORT_TURN_OFF,
-    SUPPORT_TURN_ON,
-    SUPPORT_VOLUME_MUTE,
-    SUPPORT_VOLUME_SET,
-    SUPPORT_VOLUME_STEP,
+from homeassistant.components.media_player import (
+    MediaPlayerDeviceClass,
+    MediaPlayerEntity,
+    MediaPlayerEntityFeature,
+    MediaPlayerState,
+    MediaType,
 )
-from homeassistant.components.webostv.const import (
-    ATTR_PAYLOAD,
+from homeassistant.const import EntityStateAttribute
+from homeassistant.core import HomeAssistant, ServiceResponse, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
+
+from .const import (
     ATTR_SOUND_OUTPUT,
-    CONF_ON_ACTION,
     CONF_SOURCES,
     DOMAIN,
     LIVE_TV_APP_ID,
+    LOGGER,
+    WebOsTvServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_CUSTOMIZE,
-    CONF_HOST,
-    CONF_NAME,
-    ENTITY_MATCH_ALL,
-    ENTITY_MATCH_NONE,
-    STATE_OFF,
-    STATE_ON,
-)
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.script import Script
-
-_LOGGER = logging.getLogger(__name__)
+from .coordinator import WebOsTvConfigEntry
+from .entity import WebOsTvEntity, cmd
+from .triggers.turn_on import async_get_turn_on_trigger
 
 SUPPORT_WEBOSTV = (
-    SUPPORT_TURN_OFF
-    | SUPPORT_NEXT_TRACK
-    | SUPPORT_PAUSE
-    | SUPPORT_PREVIOUS_TRACK
-    | SUPPORT_SELECT_SOURCE
-    | SUPPORT_PLAY_MEDIA
-    | SUPPORT_PLAY
+    MediaPlayerEntityFeature.TURN_OFF
+    | MediaPlayerEntityFeature.NEXT_TRACK
+    | MediaPlayerEntityFeature.PAUSE
+    | MediaPlayerEntityFeature.PREVIOUS_TRACK
+    | MediaPlayerEntityFeature.SELECT_SOURCE
+    | MediaPlayerEntityFeature.PLAY_MEDIA
+    | MediaPlayerEntityFeature.PLAY
+    | MediaPlayerEntityFeature.STOP
 )
 
-SUPPORT_WEBOSTV_VOLUME = SUPPORT_VOLUME_MUTE | SUPPORT_VOLUME_STEP
+SUPPORT_WEBOSTV_VOLUME = (
+    MediaPlayerEntityFeature.VOLUME_MUTE | MediaPlayerEntityFeature.VOLUME_STEP
+)
 
-MIN_TIME_BETWEEN_SCANS = timedelta(seconds=10)
-MIN_TIME_BETWEEN_FORCED_SCANS = timedelta(seconds=1)
-SCAN_INTERVAL = timedelta(seconds=10)
-
-
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Set up the LG webOS Smart TV platform."""
-
-    if discovery_info is None:
-        return
-
-    host = discovery_info[CONF_HOST]
-    name = discovery_info[CONF_NAME]
-    customize = discovery_info[CONF_CUSTOMIZE]
-    turn_on_action = discovery_info.get(CONF_ON_ACTION)
-
-    client = hass.data[DOMAIN][host]["client"]
-    on_script = Script(hass, turn_on_action, name, DOMAIN) if turn_on_action else None
-
-    entity = LgWebOSMediaPlayerEntity(client, name, customize, on_script)
-
-    async_add_entities([entity], update_before_add=False)
+PARALLEL_UPDATES = 0
 
 
-def cmd(func):
-    """Catch command exceptions."""
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: WebOsTvConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the LG webOS TV platform."""
 
-    @wraps(func)
-    async def wrapper(obj, *args, **kwargs):
-        """Wrap all command methods."""
-        try:
-            await func(obj, *args, **kwargs)
-        except (
-            asyncio.TimeoutError,
-            asyncio.CancelledError,
-            PyLGTVCmdException,
-        ) as exc:
-            # If TV is off, we expect calls to fail.
-            if obj.state == STATE_OFF:
-                level = logging.INFO
-            else:
-                level = logging.ERROR
-            _LOGGER.log(
-                level,
-                "Error calling %s on entity %s: %r",
-                func.__name__,
-                obj.entity_id,
-                exc,
-            )
-
-    return wrapper
+    async_add_entities([LgWebOSMediaPlayerEntity(entry)])
 
 
-class LgWebOSMediaPlayerEntity(MediaPlayerEntity):
-    """Representation of a LG webOS Smart TV."""
+class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
+    """Representation of a LG webOS TV."""
 
-    def __init__(self, client: WebOsClient, name: str, customize, on_script=None):
+    _attr_device_class = MediaPlayerDeviceClass.TV
+    _attr_name = None
+
+    def __init__(self, entry: WebOsTvConfigEntry) -> None:
         """Initialize the webos device."""
-        self._client = client
-        self._name = name
-        self._unique_id = client.client_key
-        self._customize = customize
-        self._on_script = on_script
+        super().__init__(entry)
+        self._attr_assumed_state = True
+        self._attr_unique_id = entry.unique_id
+        self._sources = entry.options.get(CONF_SOURCES)
 
         # Assume that the TV is not paused
         self._paused = False
-
         self._current_source = None
         self._source_list: dict = {}
 
-    async def async_added_to_hass(self):
+        self._supported_features = MediaPlayerEntityFeature(0)
+        self._update_states()
+
+    @override
+    async def async_added_to_hass(self) -> None:
         """Connect and subscribe to dispatcher signals and state updates."""
-        async_dispatcher_connect(self.hass, DOMAIN, self.async_signal_handler)
+        await super().async_added_to_hass()
 
-        await self._client.register_state_update_callback(
-            self.async_handle_state_update
-        )
+        if (entry := self.registry_entry) and entry.device_id:
+            self.async_on_remove(
+                self.coordinator.turn_on.async_register(
+                    self.hass, async_get_turn_on_trigger(entry.device_id)
+                )
+            )
 
-    async def async_will_remove_from_hass(self):
-        """Call disconnect on removal."""
-        self._client.unregister_state_update_callback(self.async_handle_state_update)
+        if (
+            self.state == MediaPlayerState.OFF
+            and (state := await self.async_get_last_state()) is not None
+        ):
+            self._supported_features = (
+                state.attributes.get(
+                    EntityStateAttribute.SUPPORTED_FEATURES,
+                    MediaPlayerEntityFeature(0),
+                )
+                & ~MediaPlayerEntityFeature.TURN_ON
+            )
 
-    async def async_signal_handler(self, data):
-        """Handle domain-specific signal by calling appropriate method."""
-        entity_ids = data[ATTR_ENTITY_ID]
-        if entity_ids == ENTITY_MATCH_NONE:
-            return
+        self.async_on_remove(self.coordinator.async_add_listener(self._update_callback))
 
-        if entity_ids == ENTITY_MATCH_ALL or self.entity_id in entity_ids:
-            params = {
-                key: value
-                for key, value in data.items()
-                if key not in ["entity_id", "method"]
-            }
-            await getattr(self, data["method"])(**params)
-
-    async def async_handle_state_update(self):
+    @callback
+    def _update_callback(self) -> None:
         """Update state from WebOsClient."""
-        self.update_sources()
-
+        self._update_states()
         self.async_write_ha_state()
 
-    def update_sources(self):
-        """Update list of sources from current source, apps, inputs and configured list."""
+    def _update_states(self) -> None:
+        """Update entity state attributes."""
+        tv_state = self._client.tv_state
+
+        self._attr_extra_state_attributes = {}
+
+        if tv_state.is_on or not self._supported_features:
+            supported = SUPPORT_WEBOSTV
+            volume_status = tv_state.volume_status
+            if tv_state.sound_output == "external_speaker":
+                supported = supported | SUPPORT_WEBOSTV_VOLUME
+            # webOS reports volume -1 when the sound output has no volume control
+            elif (
+                tv_state.sound_output != "lineout" and volume_status.get("volume") != -1
+            ):
+                supported = supported | SUPPORT_WEBOSTV_VOLUME
+                # The TV speaker always supports volume set, also when combined
+                # with an output that does not. For other outputs webOS 22+
+                # reports volumeSyncable, webOS 4.x supportvolume, webOS 5/6
+                # neither, so keep volume set when unknown
+                if volume_status.get("soundOutput", "").startswith(
+                    "tv_"
+                ) or volume_status.get(
+                    "volumeSyncable", volume_status.get("supportvolume", True)
+                ):
+                    supported = supported | MediaPlayerEntityFeature.VOLUME_SET
+
+            self._supported_features = supported
+
+        if not tv_state.is_on:
+            self._attr_state = MediaPlayerState.OFF
+            self._attr_assumed_state = False
+            return
+
+        self._attr_state = MediaPlayerState.ON
+
+        self._update_sources()
+
+        self._attr_is_volume_muted = cast(bool, tv_state.muted)
+
+        self._attr_volume_level = None
+        if tv_state.volume is not None and tv_state.volume >= 0:
+            self._attr_volume_level = tv_state.volume / 100.0
+
+        self._attr_source = self._current_source
+        self._attr_source_list = sorted(self._source_list)
+        self._attr_app_id = tv_state.current_app_id
+
+        self._attr_media_content_type = None
+        if tv_state.current_app_id == LIVE_TV_APP_ID:
+            self._attr_media_content_type = MediaType.CHANNEL
+
+        self._attr_media_title = None
+        if (tv_state.current_app_id == LIVE_TV_APP_ID) and (
+            tv_state.current_channel is not None
+        ):
+            self._attr_media_title = cast(
+                str, tv_state.current_channel.get("channelName")
+            )
+
+        self._attr_media_image_url = None
+        if tv_state.current_app_id in tv_state.apps:
+            icon: str = tv_state.apps[tv_state.current_app_id]["largeIcon"]
+            if not icon.startswith("http"):
+                icon = tv_state.apps[tv_state.current_app_id]["icon"]
+            self._attr_media_image_url = icon
+
+        self._attr_assumed_state = True
+        if tv_state.media_state:
+            self._attr_assumed_state = False
+            for entry in tv_state.media_state:
+                if entry.get("playState") == "playing":
+                    self._attr_state = MediaPlayerState.PLAYING
+                elif entry.get("playState") == "paused":
+                    self._attr_state = MediaPlayerState.PAUSED
+                elif entry.get("playState") == "unloaded":
+                    self._attr_state = MediaPlayerState.IDLE
+
+        if tv_state.sound_output is not None:
+            self._attr_extra_state_attributes = {
+                ATTR_SOUND_OUTPUT: tv_state.sound_output
+            }
+
+    def _update_sources(self) -> None:
+        """Update list of sources from current source and apps."""
+        tv_state = self._client.tv_state
         source_list = self._source_list
         self._source_list = {}
-        conf_sources = self._customize[CONF_SOURCES]
+        self._current_source = None
+        conf_sources = self._sources
 
         found_live_tv = False
-        for app in self._client.apps.values():
+        for app in tv_state.apps.values():
             if app["id"] == LIVE_TV_APP_ID:
                 found_live_tv = True
-            if app["id"] == self._client.current_appId:
+            if app["id"] == tv_state.current_app_id:
                 self._current_source = app["title"]
                 self._source_list[app["title"]] = app
             elif (
@@ -182,10 +220,10 @@ class LgWebOSMediaPlayerEntity(MediaPlayerEntity):
             ):
                 self._source_list[app["title"]] = app
 
-        for source in self._client.inputs.values():
+        for source in tv_state.inputs.values():
             if source["appId"] == LIVE_TV_APP_ID:
                 found_live_tv = True
-            if source["appId"] == self._client.current_appId:
+            if source["appId"] == tv_state.current_app_id:
                 self._current_source = source["label"]
                 self._source_list[source["label"]] = source
             elif (
@@ -195,10 +233,14 @@ class LgWebOSMediaPlayerEntity(MediaPlayerEntity):
             ):
                 self._source_list[source["label"]] = source
 
-        # special handling of live tv since this might not appear in the app or input lists in some cases
-        if not found_live_tv:
+        # empty list, TV may be off, keep previous list
+        if not self._source_list and source_list:
+            self._source_list = source_list
+        # special handling of live tv since this might
+        # not appear in the app or input lists in some cases
+        elif not found_live_tv:
             app = {"id": LIVE_TV_APP_ID, "title": "Live TV"}
-            if LIVE_TV_APP_ID == self._client.current_appId:
+            if tv_state.current_app_id == LIVE_TV_APP_ID:
                 self._current_source = app["title"]
                 self._source_list["Live TV"] = app
             elif (
@@ -208,157 +250,74 @@ class LgWebOSMediaPlayerEntity(MediaPlayerEntity):
                 or any(word in app["id"] for word in conf_sources)
             ):
                 self._source_list["Live TV"] = app
-        if not self._source_list and source_list:
-            self._source_list = source_list
-
-    @util.Throttle(MIN_TIME_BETWEEN_SCANS, MIN_TIME_BETWEEN_FORCED_SCANS)
-    async def async_update(self):
-        """Connect."""
-        if not self._client.is_connected():
-            with suppress(
-                OSError,
-                ConnectionClosed,
-                ConnectionRefusedError,
-                asyncio.TimeoutError,
-                asyncio.CancelledError,
-                PyLGTVPairException,
-                PyLGTVCmdException,
-            ):
-                await self._client.connect()
 
     @property
-    def unique_id(self):
-        """Return the unique id of the device."""
-        return self._unique_id
-
-    @property
-    def name(self):
-        """Return the name of the device."""
-        return self._name
-
-    @property
-    def device_class(self):
-        """Return the device class of the device."""
-        return DEVICE_CLASS_TV
-
-    @property
-    def state(self):
-        """Return the state of the device."""
-        if self._client.is_on:
-            return STATE_ON
-
-        return STATE_OFF
-
-    @property
-    def is_volume_muted(self):
-        """Boolean if volume is currently muted."""
-        return self._client.muted
-
-    @property
-    def volume_level(self):
-        """Volume level of the media player (0..1)."""
-        if self._client.volume is not None:
-            return self._client.volume / 100.0
-
-        return None
-
-    @property
-    def source(self):
-        """Return the current input source."""
-        return self._current_source
-
-    @property
-    def source_list(self):
-        """List of available input sources."""
-        return sorted(self._source_list)
-
-    @property
-    def media_content_type(self):
-        """Content type of current playing media."""
-        if self._client.current_appId == LIVE_TV_APP_ID:
-            return MEDIA_TYPE_CHANNEL
-
-        return None
-
-    @property
-    def media_title(self):
-        """Title of current playing media."""
-        if (self._client.current_appId == LIVE_TV_APP_ID) and (
-            self._client.current_channel is not None
-        ):
-            return self._client.current_channel.get("channelName")
-        return None
-
-    @property
-    def media_image_url(self):
-        """Image url of current playing media."""
-        if self._client.current_appId in self._client.apps:
-            icon = self._client.apps[self._client.current_appId]["largeIcon"]
-            if not icon.startswith("http"):
-                icon = self._client.apps[self._client.current_appId]["icon"]
-            return icon
-        return None
-
-    @property
-    def supported_features(self):
+    @override
+    def supported_features(self) -> MediaPlayerEntityFeature:
         """Flag media player features that are supported."""
-        supported = SUPPORT_WEBOSTV
+        if self.coordinator.turn_on or self.coordinator.mac_addresses:
+            return self._supported_features | MediaPlayerEntityFeature.TURN_ON
 
-        if self._client.sound_output in ("external_arc", "external_speaker"):
-            supported = supported | SUPPORT_WEBOSTV_VOLUME
-        elif self._client.sound_output != "lineout":
-            supported = supported | SUPPORT_WEBOSTV_VOLUME | SUPPORT_VOLUME_SET
-
-        if self._on_script:
-            supported = supported | SUPPORT_TURN_ON
-
-        return supported
-
-    @property
-    def extra_state_attributes(self):
-        """Return device specific state attributes."""
-        if self._client.sound_output is None and self.state == STATE_OFF:
-            return {}
-        return {ATTR_SOUND_OUTPUT: self._client.sound_output}
+        return self._supported_features
 
     @cmd
-    async def async_turn_off(self):
+    @override
+    async def async_turn_off(self) -> None:
         """Turn off media player."""
         await self._client.power_off()
 
-    async def async_turn_on(self):
-        """Turn on the media player."""
-        if self._on_script:
-            await self._on_script.async_run(context=self._context)
+    @override
+    async def async_turn_on(self) -> None:
+        """Turn on media player."""
+        if self.coordinator.turn_on:
+            await self.coordinator.turn_on.async_run(self.hass, self._context)
+        elif macs := self.coordinator.mac_addresses:
+            try:
+                if broadcast_address := self.coordinator.broadcast_address:
+                    await self._client.turn_on(
+                        macs, broadcast_address=broadcast_address
+                    )
+                else:
+                    await self._client.turn_on(macs)
+            except WebOsTvWakeError as error:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="wake_failed",
+                ) from error
 
     @cmd
-    async def async_volume_up(self):
+    @override
+    async def async_volume_up(self) -> None:
         """Volume up the media player."""
         await self._client.volume_up()
 
     @cmd
-    async def async_volume_down(self):
+    @override
+    async def async_volume_down(self) -> None:
         """Volume down media player."""
         await self._client.volume_down()
 
     @cmd
-    async def async_set_volume_level(self, volume):
+    @override
+    async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level, range 0..1."""
-        tv_volume = int(round(volume * 100))
+        tv_volume = round(volume * 100)
         await self._client.set_volume(tv_volume)
 
     @cmd
-    async def async_mute_volume(self, mute):
+    @override
+    async def async_mute_volume(self, mute: bool) -> None:
         """Send mute command."""
         await self._client.set_mute(mute)
 
     @cmd
-    async def async_select_sound_output(self, sound_output):
+    async def async_select_sound_output(self, sound_output: str) -> ServiceResponse:
         """Select the sound output."""
-        await self._client.change_sound_output(sound_output)
+        return await self._client.change_sound_output(sound_output)
 
     @cmd
-    async def async_media_play_pause(self):
+    @override
+    async def async_media_play_pause(self) -> None:
         """Simulate play pause media player."""
         if self._paused:
             await self.async_media_play()
@@ -366,33 +325,45 @@ class LgWebOSMediaPlayerEntity(MediaPlayerEntity):
             await self.async_media_pause()
 
     @cmd
-    async def async_select_source(self, source):
+    @override
+    async def async_select_source(self, source: str) -> None:
         """Select input source."""
-        source_dict = self._source_list.get(source)
-        if source_dict is None:
-            _LOGGER.warning("Source %s not found for %s", source, self.name)
-            return
+        if (source_dict := self._source_list.get(source)) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="source_not_found",
+                translation_placeholders={
+                    "source": source,
+                    "name": self.entity_id,
+                },
+            )
         if source_dict.get("title"):
             await self._client.launch_app(source_dict["id"])
         elif source_dict.get("label"):
             await self._client.set_input(source_dict["id"])
 
     @cmd
-    async def async_play_media(self, media_type, media_id, **kwargs):
+    @override
+    async def async_play_media(
+        self, media_type: MediaType | str, media_id: str, **kwargs: Any
+    ) -> None:
         """Play a piece of media."""
-        _LOGGER.debug("Call play media type <%s>, Id <%s>", media_type, media_id)
+        LOGGER.debug("Call play media type <%s>, Id <%s>", media_type, media_id)
 
-        if media_type == MEDIA_TYPE_CHANNEL:
-            _LOGGER.debug("Searching channel")
+        if media_type == MediaType.CHANNEL and self._client.tv_state.channels:
+            LOGGER.debug("Searching channel")
             partial_match_channel_id = None
             perfect_match_channel_id = None
 
-            for channel in self._client.channels:
-                if media_id == channel["channelNumber"]:
-                    perfect_match_channel_id = channel["channelId"]
-                    continue
-
+            for channel in self._client.tv_state.channels:
                 if media_id.lower() == channel["channelName"].lower():
+                    perfect_match_channel_id = channel["channelId"]
+                    break
+
+                if (
+                    media_id == channel["channelNumber"]
+                    and perfect_match_channel_id is None
+                ):
                     perfect_match_channel_id = channel["channelId"]
                     continue
 
@@ -400,59 +371,85 @@ class LgWebOSMediaPlayerEntity(MediaPlayerEntity):
                     partial_match_channel_id = channel["channelId"]
 
             if perfect_match_channel_id is not None:
-                _LOGGER.info(
+                LOGGER.debug(
                     "Switching to channel <%s> with perfect match",
                     perfect_match_channel_id,
                 )
                 await self._client.set_channel(perfect_match_channel_id)
             elif partial_match_channel_id is not None:
-                _LOGGER.info(
+                LOGGER.debug(
                     "Switching to channel <%s> with partial match",
                     partial_match_channel_id,
                 )
                 await self._client.set_channel(partial_match_channel_id)
 
     @cmd
-    async def async_media_play(self):
+    @override
+    async def async_media_play(self) -> None:
         """Send play command."""
         self._paused = False
         await self._client.play()
 
     @cmd
-    async def async_media_pause(self):
+    @override
+    async def async_media_pause(self) -> None:
         """Send media pause command to media player."""
         self._paused = True
         await self._client.pause()
 
     @cmd
-    async def async_media_stop(self):
+    @override
+    async def async_media_stop(self) -> None:
         """Send stop command to media player."""
         await self._client.stop()
 
     @cmd
-    async def async_media_next_track(self):
+    @override
+    async def async_media_next_track(self) -> None:
         """Send next track command."""
-        current_input = self._client.get_input()
-        if current_input == LIVE_TV_APP_ID:
+        if self._client.tv_state.current_app_id == LIVE_TV_APP_ID:
             await self._client.channel_up()
         else:
             await self._client.fast_forward()
 
     @cmd
-    async def async_media_previous_track(self):
+    @override
+    async def async_media_previous_track(self) -> None:
         """Send the previous track command."""
-        current_input = self._client.get_input()
-        if current_input == LIVE_TV_APP_ID:
+        if self._client.tv_state.current_app_id == LIVE_TV_APP_ID:
             await self._client.channel_down()
         else:
             await self._client.rewind()
 
     @cmd
-    async def async_button(self, button):
+    async def async_button(self, button: str) -> None:
         """Send a button press."""
         await self._client.button(button)
 
     @cmd
-    async def async_command(self, command, **kwargs):
+    async def async_command(self, command: str, **kwargs: Any) -> ServiceResponse:
         """Send a command."""
-        await self._client.request(command, payload=kwargs.get(ATTR_PAYLOAD))
+        return await self._client.request(
+            command, payload=kwargs.get(WebOsTvServiceArgument.PAYLOAD)
+        )
+
+    @override
+    async def _async_fetch_image(self, url: str) -> tuple[bytes | None, str | None]:
+        """Retrieve an image.
+
+        webOS uses self-signed certificates, thus we need to use an empty
+        SSLContext to bypass validation errors if url starts with https.
+        """
+        content = None
+
+        websession = async_get_clientsession(self.hass)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(10):
+                response = await websession.get(url, ssl=False)
+                if response.status == HTTPStatus.OK:
+                    content = await response.read()
+
+        if content is None:
+            LOGGER.warning("Error retrieving proxied image from %s", url)
+
+        return content, None

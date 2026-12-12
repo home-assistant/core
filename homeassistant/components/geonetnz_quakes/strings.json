@@ -1,11 +1,20 @@
 {
   "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
+    },
     "step": {
       "user": {
-        "title": "Fill in your filter details.",
-        "data": { "radius": "Radius", "mmi": "MMI" }
+        "data": {
+          "location": "[%key:common::config_flow::data::location%]",
+          "mmi": "MMI"
+        },
+        "data_description": {
+          "location": "The location to monitor for earthquakes.",
+          "mmi": "The minimum MMI (Modified Mercalli Intensity) to filter earthquakes."
+        },
+        "title": "Fill in your filter details."
       }
-    },
-    "abort": { "already_configured": "[%key:common::config_flow::abort::already_configured_service%]" }
+    }
   }
 }

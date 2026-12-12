@@ -1,39 +1,50 @@
 """Support for System Bridge sensors."""
-from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Final, cast
+from datetime import UTC, datetime, timedelta
+from typing import Final, cast, override
 
-from systembridge import Bridge
+from systembridgeconnector.models.modules.battery import (
+    BatteryInfo,
+    BatteryScope,
+    BatteryState,
+)
+from systembridgeconnector.models.modules.cpu import PerCPU
+from systembridgeconnector.models.modules.disks import Disk
+from systembridgeconnector.models.modules.displays import Display
+from systembridgeconnector.models.modules.gpus import GPU
+from systembridgeconnector.models.modules.networks import Network, NetworkIO
 
 from homeassistant.components.sensor import (
-    STATE_CLASS_MEASUREMENT,
+    DOMAIN as SENSOR_DOMAIN,
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    DATA_GIGABYTES,
-    DEVICE_CLASS_BATTERY,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_TEMPERATURE,
-    DEVICE_CLASS_TIMESTAMP,
-    DEVICE_CLASS_VOLTAGE,
-    ELECTRIC_POTENTIAL_VOLT,
-    FREQUENCY_GIGAHERTZ,
-    FREQUENCY_MEGAHERTZ,
-    PERCENTAGE,
-    POWER_WATT,
-    TEMP_CELSIUS,
+    CONF_PORT,
+    REVOLUTIONS_PER_MINUTE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    UnitOfDataRate,
+    UnitOfElectricPotential,
+    UnitOfFrequency,
+    UnitOfInformation,
+    UnitOfPower,
+    UnitOfRatio,
+    UnitOfTemperature,
+    UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
-from . import SystemBridgeDeviceEntity
-from .const import DOMAIN
-from .coordinator import SystemBridgeDataUpdateCoordinator
+from .coordinator import SystemBridgeConfigEntry, SystemBridgeDataUpdateCoordinator
+from .data import SystemBridgeData
+from .entity import SystemBridgeEntity, async_remove_gone_entities
 
 ATTR_AVAILABLE: Final = "available"
 ATTR_FILESYSTEM: Final = "filesystem"
@@ -42,417 +53,1244 @@ ATTR_SIZE: Final = "size"
 ATTR_TYPE: Final = "type"
 ATTR_USED: Final = "used"
 
+PIXELS: Final = "px"
 
-@dataclass
+PARALLEL_UPDATES = 0
+
+BATTERY_STATE_OPTIONS: Final = [
+    state.value for state in BatteryState if state is not BatteryState.UNKNOWN
+]
+
+
+@dataclass(frozen=True, kw_only=True)
 class SystemBridgeSensorEntityDescription(SensorEntityDescription):
     """Class describing System Bridge sensor entities."""
 
-    value: Callable = round
+    value: Callable
+
+
+def battery_time_remaining(data: SystemBridgeData) -> datetime | None:
+    """Return the battery time remaining."""
+    if data.battery and (battery_time := data.battery.time_remaining) is not None:
+        return dt_util.utcnow() + timedelta(seconds=battery_time)
+    return None
+
+
+def battery_state(state: BatteryState | None) -> str | None:
+    """Return the battery state, or None when it is unknown."""
+    if state is None or state == BatteryState.UNKNOWN:
+        return None
+    return state
+
+
+def with_battery(func) -> Callable:
+    """Wrap a function to ensure a battery is available."""
+
+    def wrapper(data: SystemBridgeData, name: str) -> StateType:
+        """Wrap a function to ensure a battery is available."""
+        if not data.battery:
+            return None
+        for battery in data.battery.batteries:
+            if battery.name == name:
+                return func(battery)
+        return None
+
+    return wrapper
+
+
+@with_battery
+def battery_info_percentage(battery: BatteryInfo) -> float | None:
+    """Return the battery level."""
+    return battery.percentage
+
+
+@with_battery
+def battery_info_state(battery: BatteryInfo) -> str | None:
+    """Return the battery state."""
+    return battery_state(battery.state)
+
+
+def battery_info_sensor_types(
+    battery: BatteryInfo,
+) -> list[SystemBridgeSensorEntityDescription]:
+    """Return the sensor descriptions for a battery."""
+    name = battery.name
+    placeholders = {"battery": battery.model or name}
+    # The main battery sensors already cover the system's own battery
+    enabled_default = battery.scope == BatteryScope.DEVICE
+    return [
+        SystemBridgeSensorEntityDescription(
+            key=f"battery_{name}",
+            translation_key="battery_info",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=enabled_default,
+            device_class=SensorDeviceClass.BATTERY,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            suggested_display_precision=0,
+            value=lambda data, k=name: battery_info_percentage(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"battery_{name}_state",
+            translation_key="battery_info_state",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=enabled_default,
+            device_class=SensorDeviceClass.ENUM,
+            options=BATTERY_STATE_OPTIONS,
+            value=lambda data, k=name: battery_info_state(data, k),
+        ),
+    ]
+
+
+def cpu_speed(data: SystemBridgeData) -> float | None:
+    """Return the CPU speed."""
+    if (cpu_frequency := data.cpu.frequency) is not None and (
+        cpu_frequency.current
+    ) is not None:
+        return round(cpu_frequency.current / 1000, 2)
+    return None
+
+
+def with_per_cpu(func) -> Callable:
+    """Wrap a function to ensure per CPU data is available."""
+
+    def wrapper(data: SystemBridgeData, index: int) -> float | None:
+        """Wrap a function to ensure per CPU data is available."""
+        if data.cpu.per_cpu is not None and index < len(data.cpu.per_cpu):
+            return func(data.cpu.per_cpu[index])
+        return None
+
+    return wrapper
+
+
+@with_per_cpu
+def cpu_power_per_cpu(per_cpu: PerCPU) -> float | None:
+    """Return CPU power per CPU."""
+    return per_cpu.power
+
+
+@with_per_cpu
+def cpu_usage_per_cpu(per_cpu: PerCPU) -> float | None:
+    """Return CPU usage per CPU."""
+    return per_cpu.usage
+
+
+def with_display(func) -> Callable:
+    """Wrap a function to ensure a Display is available."""
+
+    def wrapper(data: SystemBridgeData, display_id: str) -> StateType:
+        """Wrap a function to ensure a Display is available."""
+        for display in data.displays:
+            if display.id == display_id:
+                return func(display)
+        return None
+
+    return wrapper
+
+
+@with_display
+def display_resolution_horizontal(display: Display) -> int | None:
+    """Return the Display resolution horizontal."""
+    return display.resolution_horizontal
+
+
+@with_display
+def display_resolution_vertical(display: Display) -> int | None:
+    """Return the Display resolution vertical."""
+    return display.resolution_vertical
+
+
+@with_display
+def display_refresh_rate(display: Display) -> float | None:
+    """Return the Display refresh rate."""
+    return display.refresh_rate
+
+
+def display_sensor_types(
+    display: Display,
+) -> list[SystemBridgeSensorEntityDescription]:
+    """Return the sensor descriptions for a display."""
+    display_id = display.id
+    return [
+        SystemBridgeSensorEntityDescription(
+            key=f"display_{display_id}_resolution_x",
+            translation_key="display_resolution_x",
+            translation_placeholders={"display_id": display_id},
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=PIXELS,
+            value=lambda data, k=display_id: display_resolution_horizontal(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"display_{display_id}_resolution_y",
+            translation_key="display_resolution_y",
+            translation_placeholders={"display_id": display_id},
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=PIXELS,
+            value=lambda data, k=display_id: display_resolution_vertical(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"display_{display_id}_refresh_rate",
+            translation_key="display_refresh_rate",
+            translation_placeholders={"display_id": display_id},
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfFrequency.HERTZ,
+            device_class=SensorDeviceClass.FREQUENCY,
+            suggested_display_precision=0,
+            value=lambda data, k=display_id: display_refresh_rate(data, k),
+        ),
+    ]
+
+
+def with_gpu(func) -> Callable:
+    """Wrap a function to ensure a GPU is available."""
+
+    def wrapper(data: SystemBridgeData, gpu_id: str) -> StateType:
+        """Wrap a function to ensure a GPU is available."""
+        for gpu in data.gpus:
+            if gpu.id == gpu_id:
+                return func(gpu)
+        return None
+
+    return wrapper
+
+
+@with_gpu
+def gpu_core_clock_speed(gpu: GPU) -> float | None:
+    """Return the GPU core clock speed."""
+    return gpu.core_clock
+
+
+@with_gpu
+def gpu_decoder_usage_percentage(gpu: GPU) -> float | None:
+    """Return the GPU decoder usage percentage."""
+    return gpu.decoder_load
+
+
+@with_gpu
+def gpu_encoder_usage_percentage(gpu: GPU) -> float | None:
+    """Return the GPU encoder usage percentage."""
+    return gpu.encoder_load
+
+
+@with_gpu
+def gpu_fan_speed(gpu: GPU) -> float | None:
+    """Return the GPU fan speed."""
+    return gpu.fan_speed
+
+
+@with_gpu
+def gpu_fan_speed_percentage(gpu: GPU) -> float | None:
+    """Return the GPU fan speed percentage."""
+    return gpu.fan_speed_percent
+
+
+@with_gpu
+def gpu_memory_clock_speed(gpu: GPU) -> float | None:
+    """Return the GPU memory clock speed."""
+    return gpu.memory_clock
+
+
+@with_gpu
+def gpu_memory_free(gpu: GPU) -> float | None:
+    """Return the free GPU memory."""
+    return gpu.memory_free
+
+
+@with_gpu
+def gpu_memory_total(gpu: GPU) -> float | None:
+    """Return the total GPU memory."""
+    return gpu.memory_total
+
+
+@with_gpu
+def gpu_memory_used(gpu: GPU) -> float | None:
+    """Return the used GPU memory."""
+    return gpu.memory_used
+
+
+@with_gpu
+def gpu_memory_used_percentage(gpu: GPU) -> float | None:
+    """Return the used GPU memory percentage."""
+    if (gpu.memory_used) is not None and (gpu.memory_total) is not None:
+        return round(gpu.memory_used / gpu.memory_total * 100, 2)
+    return None
+
+
+@with_gpu
+def gpu_performance_state(gpu: GPU) -> str | None:
+    """Return the GPU performance state."""
+    return gpu.performance_state
+
+
+@with_gpu
+def gpu_power_limit(gpu: GPU) -> float | None:
+    """Return the GPU power limit."""
+    return gpu.power_limit
+
+
+@with_gpu
+def gpu_power_usage(gpu: GPU) -> float | None:
+    """Return the GPU power usage."""
+    return gpu.power_usage
+
+
+@with_gpu
+def gpu_temperature(gpu: GPU) -> float | None:
+    """Return the GPU temperature."""
+    return gpu.temperature
+
+
+@with_gpu
+def gpu_usage_percentage(gpu: GPU) -> float | None:
+    """Return the GPU usage percentage."""
+    return gpu.core_load
+
+
+def gpu_sensor_types(gpu: GPU) -> list[SystemBridgeSensorEntityDescription]:
+    """Return the sensor descriptions for a GPU."""
+    gpu_id = gpu.id
+    placeholders = {"gpu_name": gpu.name}
+    return [
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_core_clock_speed",
+            translation_key="gpu_core_clock_speed",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfFrequency.MEGAHERTZ,
+            device_class=SensorDeviceClass.FREQUENCY,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_core_clock_speed(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_memory_clock_speed",
+            translation_key="gpu_memory_clock_speed",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfFrequency.MEGAHERTZ,
+            device_class=SensorDeviceClass.FREQUENCY,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_memory_clock_speed(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_memory_free",
+            translation_key="gpu_memory_free",
+            translation_placeholders=placeholders,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfInformation.MEGABYTES,
+            device_class=SensorDeviceClass.DATA_SIZE,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_memory_free(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_memory_used_percentage",
+            translation_key="gpu_memory_used_percentage",
+            translation_placeholders=placeholders,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            suggested_display_precision=2,
+            value=lambda data, k=gpu_id: gpu_memory_used_percentage(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_memory_used",
+            translation_key="gpu_memory_used",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfInformation.MEGABYTES,
+            device_class=SensorDeviceClass.DATA_SIZE,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_memory_used(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_memory_total",
+            translation_key="gpu_memory_total",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            native_unit_of_measurement=UnitOfInformation.MEGABYTES,
+            device_class=SensorDeviceClass.DATA_SIZE,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_memory_total(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_fan_speed",
+            translation_key="gpu_fan_speed",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
+            value=lambda data, k=gpu_id: gpu_fan_speed(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_fan_speed_percentage",
+            translation_key="gpu_fan_speed_percentage",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_fan_speed_percentage(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_power_limit",
+            translation_key="gpu_power_limit",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_power_limit(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_performance_state",
+            translation_key="gpu_performance_state",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            value=lambda data, k=gpu_id: gpu_performance_state(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_power_usage",
+            translation_key="gpu_power_usage",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            device_class=SensorDeviceClass.POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            value=lambda data, k=gpu_id: gpu_power_usage(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_temperature",
+            translation_key="gpu_temperature",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            suggested_display_precision=2,
+            value=lambda data, k=gpu_id: gpu_temperature(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_usage_percentage",
+            translation_key="gpu_usage_percentage",
+            translation_placeholders=placeholders,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            suggested_display_precision=2,
+            value=lambda data, k=gpu_id: gpu_usage_percentage(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_encoder_usage_percentage",
+            translation_key="gpu_encoder_usage_percentage",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_encoder_usage_percentage(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"gpu_{gpu_id}_decoder_usage_percentage",
+            translation_key="gpu_decoder_usage_percentage",
+            translation_placeholders=placeholders,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            suggested_display_precision=0,
+            value=lambda data, k=gpu_id: gpu_decoder_usage_percentage(data, k),
+        ),
+    ]
+
+
+def memory_free(data: SystemBridgeData) -> int | None:
+    """Return the free memory, counting reclaimable cache as free."""
+    if data.memory is not None and (virtual := data.memory.virtual) is not None:
+        return virtual.available
+    return None
+
+
+def memory_used(data: SystemBridgeData) -> int | None:
+    """Return the used memory."""
+    if data.memory is not None and (virtual := data.memory.virtual) is not None:
+        return virtual.used
+    return None
+
+
+def memory_used_percentage(data: SystemBridgeData) -> float | None:
+    """Return the used memory percentage."""
+    if data.memory is not None and (virtual := data.memory.virtual) is not None:
+        return virtual.percent
+    return None
+
+
+def swap_used(data: SystemBridgeData) -> int | None:
+    """Return the used swap."""
+    if data.memory is not None and (swap := data.memory.swap) is not None:
+        return swap.used
+    return None
+
+
+def swap_used_percentage(data: SystemBridgeData) -> float | None:
+    """Return the used swap percentage."""
+    if data.memory is not None and (swap := data.memory.swap) is not None:
+        return swap.percent
+    return None
+
+
+def partition_usage(data: SystemBridgeData, mount_point: str) -> float | None:
+    """Return the used space of the partition mounted at the mount point."""
+    for device in disk_devices(data):
+        for partition in device.partitions or []:
+            if partition.mount_point == mount_point and partition.usage is not None:
+                return partition.usage.percent
+    return None
+
+
+def partition_sensor_types(disk: Disk) -> list[SystemBridgeSensorEntityDescription]:
+    """Return the space used sensor descriptions for a disk's partitions."""
+    return [
+        SystemBridgeSensorEntityDescription(
+            key=f"filesystem_{partition.mount_point.replace(':', '')}",
+            translation_key="space_used",
+            translation_placeholders={"partition": partition.mount_point},
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            suggested_display_precision=2,
+            value=lambda data, k=partition.mount_point: partition_usage(data, k),
+        )
+        for partition in disk.partitions or []
+    ]
+
+
+def disk_read_rate(data: SystemBridgeData) -> float | None:
+    """Return the read rate for all disks combined."""
+    if data.disks is not None and (io := data.disks.io_counters) is not None:
+        return io.read_bytes_rate
+    return None
+
+
+def disk_write_rate(data: SystemBridgeData) -> float | None:
+    """Return the write rate for all disks combined."""
+    if data.disks is not None and (io := data.disks.io_counters) is not None:
+        return io.write_bytes_rate
+    return None
+
+
+def disk_devices(data: SystemBridgeData) -> list[Disk]:
+    """Return the disk devices."""
+    if data.disks is None:
+        return []
+    return data.disks.devices
+
+
+def with_disk(func) -> Callable:
+    """Wrap a function to ensure a disk is available."""
+
+    def wrapper(data: SystemBridgeData, name: str) -> StateType:
+        """Wrap a function to ensure a disk is available."""
+        for disk in disk_devices(data):
+            if disk.name == name:
+                return func(disk)
+        return None
+
+    return wrapper
+
+
+@with_disk
+def disk_device_read_rate(disk: Disk) -> float | None:
+    """Return the disk read rate."""
+    if disk.io_counters is not None:
+        return disk.io_counters.read_bytes_rate
+    return None
+
+
+@with_disk
+def disk_device_write_rate(disk: Disk) -> float | None:
+    """Return the disk write rate."""
+    if disk.io_counters is not None:
+        return disk.io_counters.write_bytes_rate
+    return None
+
+
+def disk_sensor_types(disk: Disk) -> list[SystemBridgeSensorEntityDescription]:
+    """Return the sensor descriptions for a disk."""
+    if disk.io_counters is None:
+        return []
+    name = disk.name
+    return [
+        SystemBridgeSensorEntityDescription(
+            key=f"disk_{name}_read_rate",
+            translation_key="disk_device_read_rate",
+            translation_placeholders={"disk": name},
+            entity_registry_enabled_default=False,
+            device_class=SensorDeviceClass.DATA_RATE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+            suggested_unit_of_measurement=UnitOfDataRate.MEGABYTES_PER_SECOND,
+            suggested_display_precision=2,
+            value=lambda data, k=name: disk_device_read_rate(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"disk_{name}_write_rate",
+            translation_key="disk_device_write_rate",
+            translation_placeholders={"disk": name},
+            entity_registry_enabled_default=False,
+            device_class=SensorDeviceClass.DATA_RATE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+            suggested_unit_of_measurement=UnitOfDataRate.MEGABYTES_PER_SECOND,
+            suggested_display_precision=2,
+            value=lambda data, k=name: disk_device_write_rate(data, k),
+        ),
+    ]
+
+
+def network_io(data: SystemBridgeData) -> NetworkIO | None:
+    """Return the I/O for all network interfaces combined."""
+    if data.networks is not None:
+        return data.networks.io
+    return None
+
+
+def network_download_rate(data: SystemBridgeData) -> float | None:
+    """Return the download rate for all network interfaces combined."""
+    if (io := network_io(data)) is not None:
+        return io.bytes_recv_rate
+    return None
+
+
+def network_upload_rate(data: SystemBridgeData) -> float | None:
+    """Return the upload rate for all network interfaces combined."""
+    if (io := network_io(data)) is not None:
+        return io.bytes_sent_rate
+    return None
+
+
+def network_interfaces(data: SystemBridgeData) -> list[Network]:
+    """Return the network interfaces, leaving out loopback interfaces."""
+    if data.networks is None or data.networks.networks is None:
+        return []
+    return [
+        interface
+        for interface in data.networks.networks
+        if interface.name is not None
+        and not (
+            interface.stats is not None
+            and interface.stats.flags is not None
+            and "loopback" in interface.stats.flags
+        )
+    ]
+
+
+def with_network_interface(func) -> Callable:
+    """Wrap a function to ensure a network interface is available."""
+
+    def wrapper(data: SystemBridgeData, name: str) -> StateType:
+        """Wrap a function to ensure a network interface is available."""
+        for interface in network_interfaces(data):
+            if interface.name == name:
+                return func(interface)
+        return None
+
+    return wrapper
+
+
+@with_network_interface
+def network_interface_download_rate(interface: Network) -> float | None:
+    """Return the network interface download rate."""
+    if interface.io is not None:
+        return interface.io.bytes_recv_rate
+    return None
+
+
+@with_network_interface
+def network_interface_upload_rate(interface: Network) -> float | None:
+    """Return the network interface upload rate."""
+    if interface.io is not None:
+        return interface.io.bytes_sent_rate
+    return None
+
+
+@with_network_interface
+def network_interface_ssid(interface: Network) -> str | None:
+    """Return the SSID the network interface is connected to."""
+    if interface.wifi is not None:
+        return interface.wifi.ssid
+    return None
+
+
+@with_network_interface
+def network_interface_signal_strength(interface: Network) -> int | None:
+    """Return the network interface Wi-Fi signal strength."""
+    if interface.wifi is not None:
+        return interface.wifi.signal
+    return None
+
+
+@with_network_interface
+def network_interface_link_rate(interface: Network) -> float | None:
+    """Return the network interface Wi-Fi link rate."""
+    if interface.wifi is not None:
+        return interface.wifi.link_rate
+    return None
+
+
+def network_interface_sensor_types(
+    interface: Network,
+) -> list[SystemBridgeSensorEntityDescription]:
+    """Return the sensor descriptions for a network interface."""
+    name = cast(str, interface.name)
+    descriptions = [
+        SystemBridgeSensorEntityDescription(
+            key=f"network_{name}_download_rate",
+            translation_key="network_interface_download_rate",
+            translation_placeholders={"interface": name},
+            entity_registry_enabled_default=False,
+            device_class=SensorDeviceClass.DATA_RATE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+            suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+            suggested_display_precision=2,
+            value=lambda data, k=name: network_interface_download_rate(data, k),
+        ),
+        SystemBridgeSensorEntityDescription(
+            key=f"network_{name}_upload_rate",
+            translation_key="network_interface_upload_rate",
+            translation_placeholders={"interface": name},
+            entity_registry_enabled_default=False,
+            device_class=SensorDeviceClass.DATA_RATE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+            suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+            suggested_display_precision=2,
+            value=lambda data, k=name: network_interface_upload_rate(data, k),
+        ),
+    ]
+    if interface.wifi is not None:
+        descriptions.extend(
+            [
+                SystemBridgeSensorEntityDescription(
+                    key=f"network_{name}_ssid",
+                    translation_key="network_interface_ssid",
+                    translation_placeholders={"interface": name},
+                    value=lambda data, k=name: network_interface_ssid(data, k),
+                ),
+                SystemBridgeSensorEntityDescription(
+                    key=f"network_{name}_signal_strength",
+                    translation_key="network_interface_signal_strength",
+                    translation_placeholders={"interface": name},
+                    entity_category=EntityCategory.DIAGNOSTIC,
+                    device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+                    state_class=SensorStateClass.MEASUREMENT,
+                    native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+                    value=lambda data, k=name: network_interface_signal_strength(
+                        data, k
+                    ),
+                ),
+                SystemBridgeSensorEntityDescription(
+                    key=f"network_{name}_link_rate",
+                    translation_key="network_interface_link_rate",
+                    translation_placeholders={"interface": name},
+                    entity_category=EntityCategory.DIAGNOSTIC,
+                    entity_registry_enabled_default=False,
+                    device_class=SensorDeviceClass.DATA_RATE,
+                    state_class=SensorStateClass.MEASUREMENT,
+                    native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+                    suggested_display_precision=0,
+                    value=lambda data, k=name: network_interface_link_rate(data, k),
+                ),
+            ]
+        )
+    return descriptions
 
 
 BASE_SENSOR_TYPES: tuple[SystemBridgeSensorEntityDescription, ...] = (
     SystemBridgeSensorEntityDescription(
-        key="bios_version",
-        name="BIOS Version",
-        entity_registry_enabled_default=False,
-        icon="mdi:chip",
-        value=lambda bridge: bridge.system.bios.version,
+        key="boot_time",
+        translation_key="boot_time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: datetime.fromtimestamp(data.system.boot_time, tz=UTC),
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="cpu_power_package",
+        translation_key="cpu_power_package",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value=lambda data: data.cpu.power,
     ),
     SystemBridgeSensorEntityDescription(
         key="cpu_speed",
-        name="CPU Speed",
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=FREQUENCY_GIGAHERTZ,
-        icon="mdi:speedometer",
-        value=lambda bridge: bridge.cpu.currentSpeed.avg,
+        translation_key="cpu_speed",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfFrequency.GIGAHERTZ,
+        device_class=SensorDeviceClass.FREQUENCY,
+        suggested_display_precision=2,
+        value=cpu_speed,
     ),
     SystemBridgeSensorEntityDescription(
         key="cpu_temperature",
-        name="CPU Temperature",
+        translation_key="cpu_temperature",
         entity_registry_enabled_default=False,
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=TEMP_CELSIUS,
-        value=lambda bridge: bridge.cpu.temperature.main,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=2,
+        value=lambda data: data.cpu.temperature,
     ),
     SystemBridgeSensorEntityDescription(
         key="cpu_voltage",
-        name="CPU Voltage",
+        translation_key="cpu_voltage",
         entity_registry_enabled_default=False,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=ELECTRIC_POTENTIAL_VOLT,
-        value=lambda bridge: bridge.cpu.cpu.voltage,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=2,
+        value=lambda data: data.cpu.voltage,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="disk_read_rate",
+        translation_key="disk_read_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABYTES_PER_SECOND,
+        suggested_display_precision=2,
+        value=disk_read_rate,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="disk_write_rate",
+        translation_key="disk_write_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABYTES_PER_SECOND,
+        suggested_display_precision=2,
+        value=disk_write_rate,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="idle_time",
+        translation_key="idle_time",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value=lambda data: data.system.idle_time,
     ),
     SystemBridgeSensorEntityDescription(
         key="kernel",
-        name="Kernel",
-        state_class=STATE_CLASS_MEASUREMENT,
-        icon="mdi:devices",
-        value=lambda bridge: bridge.os.kernel,
+        translation_key="kernel",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: data.system.platform,
     ),
     SystemBridgeSensorEntityDescription(
         key="memory_free",
-        name="Memory Free",
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=DATA_GIGABYTES,
-        icon="mdi:memory",
-        value=lambda bridge: round(bridge.memory.free / 1000 ** 3, 2),
+        translation_key="memory_free",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        suggested_display_precision=2,
+        value=memory_free,
     ),
     SystemBridgeSensorEntityDescription(
         key="memory_used_percentage",
-        name="Memory Used %",
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:memory",
-        value=lambda bridge: round((bridge.memory.used / bridge.memory.total) * 100, 2),
+        translation_key="memory_used_percentage",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        suggested_display_precision=2,
+        value=memory_used_percentage,
     ),
     SystemBridgeSensorEntityDescription(
         key="memory_used",
-        name="Memory Used",
+        translation_key="memory_used",
         entity_registry_enabled_default=False,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=DATA_GIGABYTES,
-        icon="mdi:memory",
-        value=lambda bridge: round(bridge.memory.used / 1000 ** 3, 2),
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        suggested_display_precision=2,
+        value=memory_used,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="swap_used_percentage",
+        translation_key="swap_used_percentage",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        suggested_display_precision=2,
+        value=swap_used_percentage,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="swap_used",
+        translation_key="swap_used",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        suggested_display_precision=2,
+        value=swap_used,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="network_download_rate",
+        translation_key="network_download_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        value=network_download_rate,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="network_upload_rate",
+        translation_key="network_upload_rate",
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        value=network_upload_rate,
     ),
     SystemBridgeSensorEntityDescription(
         key="os",
-        name="Operating System",
-        state_class=STATE_CLASS_MEASUREMENT,
-        icon="mdi:devices",
-        value=lambda bridge: f"{bridge.os.distro} {bridge.os.release}",
+        translation_key="os",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: f"{data.system.platform} {data.system.platform_version}",
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="processes_count",
+        translation_key="processes",
+        state_class=SensorStateClass.MEASUREMENT,
+        value=lambda data: len(data.processes),
     ),
     SystemBridgeSensorEntityDescription(
         key="processes_load",
-        name="Load",
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:percent",
-        value=lambda bridge: round(bridge.processes.load.currentLoad, 2),
+        translation_key="load",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        suggested_display_precision=1,
+        value=lambda data: data.cpu.usage,
     ),
     SystemBridgeSensorEntityDescription(
-        key="processes_load_idle",
-        name="Idle Load",
-        entity_registry_enabled_default=False,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:percent",
-        value=lambda bridge: round(bridge.processes.load.currentLoadIdle, 2),
-    ),
-    SystemBridgeSensorEntityDescription(
-        key="processes_load_system",
-        name="System Load",
-        entity_registry_enabled_default=False,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:percent",
-        value=lambda bridge: round(bridge.processes.load.currentLoadSystem, 2),
-    ),
-    SystemBridgeSensorEntityDescription(
-        key="processes_load_user",
-        name="User Load",
-        entity_registry_enabled_default=False,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:percent",
-        value=lambda bridge: round(bridge.processes.load.currentLoadUser, 2),
+        key="power_usage",
+        translation_key="power_usage",
+        state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=2,
+        value=lambda data: data.system.power_usage,
     ),
     SystemBridgeSensorEntityDescription(
         key="version",
-        name="Version",
-        icon="mdi:counter",
-        value=lambda bridge: bridge.information.version,
+        translation_key="version",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: data.system.version,
     ),
     SystemBridgeSensorEntityDescription(
         key="version_latest",
-        name="Latest Version",
-        icon="mdi:counter",
-        value=lambda bridge: bridge.information.updates.version.new,
+        translation_key="version_latest",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: data.system.version_latest,
+    ),
+)
+
+LOAD_AVERAGE_SENSOR_TYPES: tuple[SystemBridgeSensorEntityDescription, ...] = (
+    SystemBridgeSensorEntityDescription(
+        key="load_average",
+        translation_key="load_average",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value=lambda data: data.cpu.load_average,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="load_average_5",
+        translation_key="load_average_5",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value=lambda data: data.cpu.load_average_5,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="load_average_15",
+        translation_key="load_average_15",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value=lambda data: data.cpu.load_average_15,
     ),
 )
 
 BATTERY_SENSOR_TYPES: tuple[SystemBridgeSensorEntityDescription, ...] = (
     SystemBridgeSensorEntityDescription(
         key="battery",
-        name="Battery",
-        device_class=DEVICE_CLASS_BATTERY,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-        value=lambda bridge: bridge.battery.percent,
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        suggested_display_precision=2,
+        value=lambda data: data.battery.percentage if data.battery else None,
     ),
     SystemBridgeSensorEntityDescription(
         key="battery_time_remaining",
-        name="Battery Time Remaining",
-        device_class=DEVICE_CLASS_TIMESTAMP,
-        state_class=STATE_CLASS_MEASUREMENT,
-        value=lambda bridge: str(
-            datetime.now() + timedelta(minutes=bridge.battery.timeRemaining)
-        ),
+        translation_key="battery_time_remaining",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value=battery_time_remaining,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="battery_state",
+        translation_key="battery_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=BATTERY_STATE_OPTIONS,
+        value=lambda data: battery_state(data.battery.state if data.battery else None),
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="battery_power",
+        translation_key="battery_power",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=2,
+        value=lambda data: data.battery.power if data.battery else None,
+    ),
+    SystemBridgeSensorEntityDescription(
+        key="battery_voltage",
+        translation_key="battery_voltage",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=2,
+        value=lambda data: data.battery.voltage if data.battery else None,
     ),
 )
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant,
+    entry: SystemBridgeConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up System Bridge sensor based on a config entry."""
-    coordinator: SystemBridgeDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
 
-    entities = []
-    for description in BASE_SENSOR_TYPES:
-        entities.append(SystemBridgeSensor(coordinator, description))
+    entities = [
+        SystemBridgeSensor(coordinator, description, entry.data[CONF_PORT])
+        for description in BASE_SENSOR_TYPES
+    ]
 
-    for key, _ in coordinator.data.filesystem.fsSize.items():
-        uid = key.replace(":", "")
-        entities.append(
-            SystemBridgeSensor(
-                coordinator,
-                SystemBridgeSensorEntityDescription(
-                    key=f"filesystem_{uid}",
-                    name=f"{key} Space Used",
-                    state_class=STATE_CLASS_MEASUREMENT,
-                    native_unit_of_measurement=PERCENTAGE,
-                    icon="mdi:harddisk",
-                    value=lambda bridge, i=key: round(
-                        bridge.filesystem.fsSize[i]["use"], 2
-                    ),
-                ),
-            )
+    if (
+        coordinator.data.battery
+        and coordinator.data.battery.percentage is not None
+        and coordinator.data.battery.percentage > -1
+    ):
+        entities.extend(
+            SystemBridgeSensor(coordinator, description, entry.data[CONF_PORT])
+            for description in BATTERY_SENSOR_TYPES
         )
 
-    if coordinator.data.battery.hasBattery:
-        for description in BATTERY_SENSOR_TYPES:
-            entities.append(SystemBridgeSensor(coordinator, description))
+    if coordinator.data.cpu.load_average is not None:
+        entities.extend(
+            SystemBridgeSensor(coordinator, description, entry.data[CONF_PORT])
+            for description in LOAD_AVERAGE_SENSOR_TYPES
+        )
 
-    for index, _ in enumerate(coordinator.data.graphics.controllers):
-        if coordinator.data.graphics.controllers[index].name is not None:
-            # Remove vendor from name
-            name = (
-                coordinator.data.graphics.controllers[index]
-                .name.replace(coordinator.data.graphics.controllers[index].vendor, "")
-                .strip()
+    entities.append(
+        SystemBridgeSensor(
+            coordinator,
+            SystemBridgeSensorEntityDescription(
+                key="displays_connected",
+                translation_key="displays_connected",
+                state_class=SensorStateClass.MEASUREMENT,
+                value=lambda data: len(data.displays) if data.displays else None,
+            ),
+            entry.data[CONF_PORT],
+        )
+    )
+
+    if coordinator.data.cpu.per_cpu is not None:
+        for cpu in coordinator.data.cpu.per_cpu:
+            entities.extend(
+                [
+                    SystemBridgeSensor(
+                        coordinator,
+                        SystemBridgeSensorEntityDescription(
+                            key=f"processes_load_cpu_{cpu.id}",
+                            translation_key="processes_load_cpu",
+                            translation_placeholders={"cpu_id": str(cpu.id)},
+                            entity_registry_enabled_default=False,
+                            state_class=SensorStateClass.MEASUREMENT,
+                            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+                            suggested_display_precision=2,
+                            value=lambda data, k=cpu.id: cpu_usage_per_cpu(data, k),
+                        ),
+                        entry.data[CONF_PORT],
+                    ),
+                    SystemBridgeSensor(
+                        coordinator,
+                        SystemBridgeSensorEntityDescription(
+                            key=f"cpu_power_core_{cpu.id}",
+                            translation_key="cpu_power_core",
+                            translation_placeholders={"cpu_id": str(cpu.id)},
+                            entity_registry_enabled_default=False,
+                            device_class=SensorDeviceClass.POWER,
+                            native_unit_of_measurement=UnitOfPower.WATT,
+                            state_class=SensorStateClass.MEASUREMENT,
+                            suggested_display_precision=2,
+                            value=lambda data, k=cpu.id: cpu_power_per_cpu(data, k),
+                        ),
+                        entry.data[CONF_PORT],
+                    ),
+                ]
             )
-            entities = [
-                *entities,
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_core_clock_speed",
-                        name=f"{name} Clock Speed",
-                        entity_registry_enabled_default=False,
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=FREQUENCY_MEGAHERTZ,
-                        icon="mdi:speedometer",
-                        value=lambda bridge, i=index: bridge.graphics.controllers[
-                            i
-                        ].clockCore,
-                    ),
-                ),
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_memory_clock_speed",
-                        name=f"{name} Memory Clock Speed",
-                        entity_registry_enabled_default=False,
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=FREQUENCY_MEGAHERTZ,
-                        icon="mdi:speedometer",
-                        value=lambda bridge, i=index: bridge.graphics.controllers[
-                            i
-                        ].clockMemory,
-                    ),
-                ),
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_memory_free",
-                        name=f"{name} Memory Free",
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=DATA_GIGABYTES,
-                        icon="mdi:memory",
-                        value=lambda bridge, i=index: round(
-                            bridge.graphics.controllers[i].memoryFree / 10 ** 3, 2
-                        ),
-                    ),
-                ),
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_memory_used_percentage",
-                        name=f"{name} Memory Used %",
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=PERCENTAGE,
-                        icon="mdi:memory",
-                        value=lambda bridge, i=index: round(
-                            (
-                                bridge.graphics.controllers[i].memoryUsed
-                                / bridge.graphics.controllers[i].memoryTotal
-                            )
-                            * 100,
-                            2,
-                        ),
-                    ),
-                ),
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_memory_used",
-                        name=f"{name} Memory Used",
-                        entity_registry_enabled_default=False,
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=DATA_GIGABYTES,
-                        icon="mdi:memory",
-                        value=lambda bridge, i=index: round(
-                            bridge.graphics.controllers[i].memoryUsed / 10 ** 3, 2
-                        ),
-                    ),
-                ),
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_fan_speed",
-                        name=f"{name} Fan Speed",
-                        entity_registry_enabled_default=False,
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=PERCENTAGE,
-                        icon="mdi:fan",
-                        value=lambda bridge, i=index: bridge.graphics.controllers[
-                            i
-                        ].fanSpeed,
-                    ),
-                ),
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_power_usage",
-                        name=f"{name} Power Usage",
-                        entity_registry_enabled_default=False,
-                        device_class=DEVICE_CLASS_POWER,
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=POWER_WATT,
-                        value=lambda bridge, i=index: bridge.graphics.controllers[
-                            i
-                        ].powerDraw,
-                    ),
-                ),
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_temperature",
-                        name=f"{name} Temperature",
-                        entity_registry_enabled_default=False,
-                        device_class=DEVICE_CLASS_TEMPERATURE,
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=TEMP_CELSIUS,
-                        value=lambda bridge, i=index: bridge.graphics.controllers[
-                            i
-                        ].temperatureGpu,
-                    ),
-                ),
-                SystemBridgeSensor(
-                    coordinator,
-                    SystemBridgeSensorEntityDescription(
-                        key=f"gpu_{index}_usage_percentage",
-                        name=f"{name} Usage %",
-                        state_class=STATE_CLASS_MEASUREMENT,
-                        native_unit_of_measurement=PERCENTAGE,
-                        icon="mdi:percent",
-                        value=lambda bridge, i=index: bridge.graphics.controllers[
-                            i
-                        ].utilizationGpu,
-                    ),
-                ),
-            ]
-
-    for index, _ in enumerate(coordinator.data.processes.load.cpus):
-        entities = [
-            *entities,
-            SystemBridgeSensor(
-                coordinator,
-                SystemBridgeSensorEntityDescription(
-                    key=f"processes_load_cpu_{index}",
-                    name=f"Load CPU {index}",
-                    entity_registry_enabled_default=False,
-                    state_class=STATE_CLASS_MEASUREMENT,
-                    native_unit_of_measurement=PERCENTAGE,
-                    icon="mdi:percent",
-                    value=lambda bridge, index=index: round(
-                        bridge.processes.load.cpus[index].load, 2
-                    ),
-                ),
-            ),
-            SystemBridgeSensor(
-                coordinator,
-                SystemBridgeSensorEntityDescription(
-                    key=f"processes_load_cpu_{index}_idle",
-                    name=f"Idle Load CPU {index}",
-                    entity_registry_enabled_default=False,
-                    state_class=STATE_CLASS_MEASUREMENT,
-                    native_unit_of_measurement=PERCENTAGE,
-                    icon="mdi:percent",
-                    value=lambda bridge, index=index: round(
-                        bridge.processes.load.cpus[index].loadIdle, 2
-                    ),
-                ),
-            ),
-            SystemBridgeSensor(
-                coordinator,
-                SystemBridgeSensorEntityDescription(
-                    key=f"processes_load_cpu_{index}_system",
-                    name=f"System Load CPU {index}",
-                    entity_registry_enabled_default=False,
-                    state_class=STATE_CLASS_MEASUREMENT,
-                    native_unit_of_measurement=PERCENTAGE,
-                    icon="mdi:percent",
-                    value=lambda bridge, index=index: round(
-                        bridge.processes.load.cpus[index].loadSystem, 2
-                    ),
-                ),
-            ),
-            SystemBridgeSensor(
-                coordinator,
-                SystemBridgeSensorEntityDescription(
-                    key=f"processes_load_cpu_{index}_user",
-                    name=f"User Load CPU {index}",
-                    entity_registry_enabled_default=False,
-                    state_class=STATE_CLASS_MEASUREMENT,
-                    native_unit_of_measurement=PERCENTAGE,
-                    icon="mdi:percent",
-                    value=lambda bridge, index=index: round(
-                        bridge.processes.load.cpus[index].loadUser, 2
-                    ),
-                ),
-            ),
-        ]
 
     async_add_entities(entities)
 
+    known_dynamic_sensors: set[str] = set()
+    checked_displays: int | None = None
 
-class SystemBridgeSensor(SystemBridgeDeviceEntity, SensorEntity):
+    @callback
+    def _async_update_dynamic_sensors() -> None:
+        """Add sensors for disks, displays, GPUs and interfaces, removing gone ones."""
+        nonlocal checked_displays
+        data = coordinator.data
+        disk_descriptions = [
+            description
+            for disk in disk_devices(data)
+            for description in (
+                *disk_sensor_types(disk),
+                *partition_sensor_types(disk),
+            )
+        ]
+        display_descriptions = [
+            description
+            for display in data.displays
+            for description in display_sensor_types(display)
+        ]
+        gpu_descriptions = [
+            description for gpu in data.gpus for description in gpu_sensor_types(gpu)
+        ]
+
+        # GPUs, disks and partitions are removed as soon as they go, including
+        # those that went while Home Assistant wasn't running
+        known_dynamic_sensors.difference_update(
+            async_remove_gone_entities(
+                entry,
+                SENSOR_DOMAIN,
+                # Without disk data, the disks can't be told apart from gone ones
+                ("gpu_", "disk_device_", "space_used")
+                if data.disks is not None
+                else ("gpu_",),
+                {
+                    # A disk without I/O data has no sensors to add, but hasn't gone
+                    *(
+                        f"disk_{disk.name}_{rate}"
+                        for disk in disk_devices(data)
+                        for rate in ("read_rate", "write_rate")
+                    ),
+                    *(
+                        description.key
+                        for description in (*disk_descriptions, *gpu_descriptions)
+                    ),
+                },
+            )
+        )
+        # Displays come and go, so one is only removed once the first display
+        # list after a connection doesn't have it
+        if checked_displays != coordinator.display_connections:
+            checked_displays = coordinator.display_connections
+            known_dynamic_sensors.difference_update(
+                async_remove_gone_entities(
+                    entry,
+                    SENSOR_DOMAIN,
+                    ("display_",),
+                    {description.key for description in display_descriptions},
+                )
+            )
+
+        # Entities are named after the system, so new ones wait for its data
+        if data.system is None:
+            return
+        new_descriptions = [
+            description
+            for description in (
+                *disk_descriptions,
+                *display_descriptions,
+                *gpu_descriptions,
+                *(
+                    description
+                    for interface in network_interfaces(data)
+                    for description in network_interface_sensor_types(interface)
+                ),
+            )
+            if description.key not in known_dynamic_sensors
+        ]
+        if not new_descriptions:
+            return
+        known_dynamic_sensors.update(
+            description.key for description in new_descriptions
+        )
+        async_add_entities(
+            SystemBridgeSensor(coordinator, description, entry.data[CONF_PORT])
+            for description in new_descriptions
+        )
+
+    _async_update_dynamic_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_update_dynamic_sensors))
+
+    known_battery_sensors: set[str] = set()
+
+    @callback
+    def _async_add_battery_sensors() -> None:
+        """Add battery sensors not seen before."""
+        if not (battery_data := coordinator.data.battery):
+            return
+        new_descriptions = [
+            description
+            for battery in battery_data.batteries
+            for description in battery_info_sensor_types(battery)
+            if description.key not in known_battery_sensors
+        ]
+        if not new_descriptions:
+            return
+        known_battery_sensors.update(
+            description.key for description in new_descriptions
+        )
+        async_add_entities(
+            SystemBridgeSensor(coordinator, description, entry.data[CONF_PORT])
+            for description in new_descriptions
+        )
+
+    _async_add_battery_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_battery_sensors))
+
+
+class SystemBridgeSensor(SystemBridgeEntity, SensorEntity):
     """Define a System Bridge sensor."""
 
-    coordinator: SystemBridgeDataUpdateCoordinator
     entity_description: SystemBridgeSensorEntityDescription
 
     def __init__(
         self,
         coordinator: SystemBridgeDataUpdateCoordinator,
         description: SystemBridgeSensorEntityDescription,
+        api_port: int,
     ) -> None:
         """Initialize."""
         super().__init__(
             coordinator,
+            api_port,
             description.key,
-            description.name,
         )
         self.entity_description = description
 
     @property
+    @override
     def native_value(self) -> StateType:
         """Return the state."""
-        bridge: Bridge = self.coordinator.data
         try:
-            return cast(StateType, self.entity_description.value(bridge))
+            return cast(StateType, self.entity_description.value(self.coordinator.data))
         except TypeError:
             return None

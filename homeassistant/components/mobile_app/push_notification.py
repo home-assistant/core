@@ -1,12 +1,11 @@
 """Push notification handling."""
-from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
-from homeassistant.util.uuid import random_uuid_hex
+from homeassistant.util.uuid import secure_uuid_hex
 
 PUSH_CONFIRM_TIMEOUT = 10  # seconds
 
@@ -28,7 +27,7 @@ class PushChannel:
         self.support_confirm = support_confirm
         self._send_message = send_message
         self.on_teardown = on_teardown
-        self.pending_confirms = {}
+        self.pending_confirms: dict[str, dict] = {}
 
     @callback
     def async_send_notification(self, data, fallback_send):
@@ -37,7 +36,7 @@ class PushChannel:
             self._send_message(data)
             return
 
-        confirm_id = random_uuid_hex()
+        confirm_id = secure_uuid_hex()
         data["hass_confirm_id"] = confirm_id
 
         async def handle_push_failed(_=None):

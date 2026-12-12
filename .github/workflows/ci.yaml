@@ -1,4 +1,5 @@
 name: CI
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('CI: {0}', github.ref_name) || '' }}"
 
 # yamllint disable-line rule:truthy
 on:
@@ -8,504 +9,406 @@ on:
       - rc
       - master
   pull_request: ~
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Full run (regardless of changes)"
+        default: false
+        type: boolean
+      lint-only:
+        description: "Skip pytest"
+        default: false
+        type: boolean
+      skip-coverage:
+        description: "Skip coverage"
+        default: false
+        type: boolean
+      pylint-only:
+        description: "Only run pylint"
+        default: false
+        type: boolean
+      mypy-only:
+        description: "Only run mypy"
+        default: false
+        type: boolean
+      audit-licenses-only:
+        description: "Only run audit licenses"
+        default: false
+        type: boolean
 
 env:
-  CACHE_VERSION: 3
-  DEFAULT_PYTHON: 3.8
-  PRE_COMMIT_CACHE: ~/.cache/pre-commit
+  CACHE_VERSION: 1
+  MYPY_CACHE_VERSION: 1
+  HA_SHORT_VERSION: "2027.1"
+  ADDITIONAL_PYTHON_VERSIONS: "[]"
+  # LTS versions: 10.3, 10.6, 10.11, 11.4, 11.8, 12.3
+  # - 10.3 and 10.6 are the versions currently phased out until 2027.3
+  # - 10.11.2 is the oldest supported long term version (as of September 2026)
+  # - 11.4.9 is used in Alpine 3.23 (used in latest HA base images as of April 2026)
+  # - 11.8.8 is used in Alpine 3.24 (used in latest HA base images as of July 2026)
+  # - 12.3.3 is the latest supported long term version (as of September 2026),
+  #   the last mariadb entry is bumped by Renovate when a new LTS is released
+  # mysql 8.0.32 does not always behave the same as MariaDB
+  # and some queries that work on MariaDB do not work on MySQL
+  MARIADB_VERSIONS: "['mariadb:10.3.32','mariadb:10.6.10','mariadb:10.11.2','mariadb:11.4.9','mariadb:11.8.8','mariadb:12.3.3','mysql:8.0.32']"
+  # 12 is the oldest supported version
+  # 15 is a supported version
+  # 18 is the latest version
+  # Renovate keeps each entry on the latest release of its major version
+  POSTGRESQL_VERSIONS: "['postgres:12.22','postgres:15.20', 'postgres:18.7']"
+  # 3.40.1 is the oldest supported version (recorder MIN_VERSION_SQLITE),
+  # shipped in Debian 12 (bookworm)
+  # 3.53.4 is the latest (as of 25 Aug 2026) and the version shipped with
+  # HA OS and the official container images (Alpine 3.24); when bumping the
+  # latest, keep an entry for the version the container images ship
+  # The year is part of the sqlite.org amalgamation download URL
+  SQLITE_VERSIONS: '[{"version": "3.40.1", "year": "2022"}, {"version": "3.53.4", "year": "2026"}]'
+  RECORDER_TEST_DIRS: >-
+    tests/components/history
+    tests/components/logbook
+    tests/components/recorder
+    tests/components/sensor
+  UV_CACHE_DIR: /tmp/uv-cache
+  APT_CACHE_VERSION: 2
   SQLALCHEMY_WARN_20: 1
+  PYTHONASYNCIODEBUG: 1
+  HASS_CI: 1
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  # Separate job to pre-populate the base dependency cache
-  # This prevent upcoming jobs to do the same individually
-  prepare-base:
-    name: Prepare base dependencies
-    runs-on: ubuntu-latest
+  info:
+    name: Collect information & changes data
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # To check out the repository
+      pull-requests: read # For paths-filter to detect changed files
     outputs:
-      python-key: ${{ steps.generate-python-key.outputs.key }}
-      pre-commit-key: ${{ steps.generate-pre-commit-key.outputs.key }}
+      # In case of issues with the partial run, use the following line instead:
+      # test_full_suite: 'true'
+      core: ${{ steps.core.outputs.changes }}
+      integrations_glob: ${{ steps.info.outputs.integrations_glob }}
+      integrations: ${{ steps.integrations.outputs.changes }}
+      python_cache_key: ${{ steps.generate_python_cache_key.outputs.key }}
+      requirements: ${{ steps.core.outputs.requirements }}
+      mariadb_groups: ${{ steps.info.outputs.mariadb_groups }}
+      postgresql_groups: ${{ steps.info.outputs.postgresql_groups }}
+      sqlite_groups: ${{ steps.info.outputs.sqlite_groups }}
+      python_versions: ${{ steps.info.outputs.python_versions }}
+      default_python: ${{ steps.info.outputs.default_python }}
+      uv_version: ${{ steps.info.outputs.uv_version }}
+      test_full_suite: ${{ steps.info.outputs.test_full_suite }}
+      test_group_count: ${{ steps.info.outputs.test_group_count }}
+      test_groups: ${{ steps.info.outputs.test_groups }}
+      tests_glob: ${{ steps.info.outputs.tests_glob }}
+      tests: ${{ steps.info.outputs.tests }}
+      lint_only: ${{ steps.info.outputs.lint_only }}
+      skip_coverage: ${{ steps.info.outputs.skip_coverage }}
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        id: python
-        uses: actions/setup-python@v2.2.2
+        uses: actions/checkout@v7.0.1
         with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
+          persist-credentials: false
       - name: Generate partial Python venv restore key
-        id: generate-python-key
-        run: >-
-          echo "::set-output name=key::base-venv-${{ env.CACHE_VERSION }}-${{
-            hashFiles('requirements.txt') }}-${{
-            hashFiles('requirements_test.txt') }}-${{
-            hashFiles('homeassistant/package_constraints.txt') }}"
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: >-
-            ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            steps.generate-python-key.outputs.key }}
-          restore-keys: |
-            ${{ runner.os }}-${{ steps.python.outputs.python-version }}-base-venv-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}-${{ hashFiles('requirements_test.txt') }}-
-            ${{ runner.os }}-${{ steps.python.outputs.python-version }}-base-venv-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements.txt') }}-
-            ${{ runner.os }}-${{ steps.python.outputs.python-version }}-base-venv-${{ env.CACHE_VERSION }}-
-      - name: Create Python virtual environment
-        if: steps.cache-venv.outputs.cache-hit != 'true'
+        id: generate_python_cache_key
+        env:
+          HASH_REQUIREMENTS_TEST: ${{ hashFiles('requirements_test.txt', 'requirements_test_pre_commit.txt', 'packages/pytest-homeassistant/pyproject.toml') }}
+          HASH_REQUIREMENTS: ${{ hashFiles('requirements.txt') }}
+          HASH_REQUIREMENTS_ALL: ${{ hashFiles('requirements_all.txt') }}
+          HASH_PACKAGE_CONSTRAINTS: ${{ hashFiles('homeassistant/package_constraints.txt') }}
+          HASH_GEN_REQUIREMENTS: ${{ hashFiles('script/gen_requirements_all.py') }}
+          HASH_EDITABLE_PACKAGES: ${{ hashFiles('pyproject.toml', 'packages/hassfest/pyproject.toml', 'packages/hassfest/setup.py', '.github/actions/restore-or-build-venv/action.yml') }}
         run: |
-          python -m venv venv
-          . venv/bin/activate
-          pip install -U "pip<20.3" setuptools
-          pip install -r requirements.txt -r requirements_test.txt
-      - name: Generate partial pre-commit restore key
-        id: generate-pre-commit-key
-        run: >-
-          echo "::set-output name=key::pre-commit-${{ env.CACHE_VERSION }}-${{
-            hashFiles('.pre-commit-config.yaml') }}"
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
+          # Include HA_SHORT_VERSION to force the immediate creation
+          # of a new uv cache entry after a version bump.
+          echo "key=venv-${CACHE_VERSION}-${HA_SHORT_VERSION}-${HASH_REQUIREMENTS_TEST}-${HASH_REQUIREMENTS}-${HASH_REQUIREMENTS_ALL}-${HASH_PACKAGE_CONSTRAINTS}-${HASH_GEN_REQUIREMENTS}-${HASH_EDITABLE_PACKAGES}" >> $GITHUB_OUTPUT
+      - name: Filter for core changes
+        uses: dorny/paths-filter@v4.0.3
+        id: core
         with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: >-
-            ${{ runner.os }}-${{ steps.generate-pre-commit-key.outputs.key }}
-          restore-keys: |
-            ${{ runner.os }}-pre-commit-${{ env.CACHE_VERSION }}-
-      - name: Install pre-commit dependencies
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
+          filters: .core_files.yaml
+      - name: Create a list of integrations to filter for changes
         run: |
-          . venv/bin/activate
-          pre-commit install-hooks
+          python3 -m script.gen_integration_paths
+          echo "Result:"
+          cat .integration_paths.yaml
+      - name: Filter for integration changes
+        uses: dorny/paths-filter@v4.0.3
+        id: integrations
+        with:
+          filters: .integration_paths.yaml
+      - name: Collect additional information
+        id: info
+        env:
+          INTEGRATION_CHANGES: ${{ steps.integrations.outputs.changes }}
+          CORE_ANY: ${{ steps.core.outputs.any }}
+          INPUT_FULL: ${{ github.event.inputs.full }}
+          HAS_CI_FULL_RUN_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-full-run') }}
+          INPUT_LINT_ONLY: ${{ github.event.inputs.lint-only }}
+          INPUT_PYLINT_ONLY: ${{ github.event.inputs.pylint-only }}
+          INPUT_MYPY_ONLY: ${{ github.event.inputs.mypy-only }}
+          INPUT_AUDIT_LICENSES_ONLY: ${{ github.event.inputs.audit-licenses-only }}
+          REPO_FULL_NAME: ${{ github.event.repository.full_name }}
+          INPUT_SKIP_COVERAGE: ${{ github.event.inputs.skip-coverage }}
+          HAS_CI_SKIP_COVERAGE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-skip-coverage') }}
+        run: |
+          # Defaults
+          integrations_glob=""
+          mariadb_groups=${MARIADB_VERSIONS}
+          postgresql_groups=${POSTGRESQL_VERSIONS}
+          sqlite_groups=${SQLITE_VERSIONS}
+          test_full_suite="true"
+          test_groups="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"
+          test_group_count=10
+          tests="[]"
+          tests_glob=""
+          lint_only=""
+          skip_coverage=""
+          default_python=$(cat .python-version)
+          all_python_versions=$(jq -cn \
+            --arg default_python "${default_python}" \
+            --argjson additional_python_versions "${ADDITIONAL_PYTHON_VERSIONS}" \
+            '[$default_python] + $additional_python_versions')
 
-  lint-bandit:
-    name: Check bandit
-    runs-on: ubuntu-latest
-    needs: prepare-base
+          if [[ "${INTEGRATION_CHANGES}" != "[]" ]];
+          then
+            # Create a space-separated list of integrations
+            integrations_glob=$(echo "${INTEGRATION_CHANGES}" | jq -r '. | join(" ")')
+
+            # Create list of testable integrations
+            possible_integrations=$(echo "${INTEGRATION_CHANGES}" | jq -cSr '.[]')
+            tests=$(
+              for integration in ${possible_integrations};
+              do
+                if [[ -d "tests/components/${integration}" ]]; then
+                  echo -n "\"${integration}\",";
+                fi;
+              done
+            )
+
+            [[ ! -z "${tests}" ]] && tests="${tests::-1}"
+            tests="[${tests}]"
+            test_groups="${tests}"
+            # Test group count should be 1, we don't split partial tests
+            test_group_count=1
+
+            # Create a space-separated list of test integrations
+            tests_glob=$(echo "${tests}" | jq -r '. | join(" ")')
+
+            mariadb_groups="[]"
+            postgresql_groups="[]"
+            sqlite_groups="[]"
+            test_full_suite="false"
+          fi
+
+          # We need to run the full suite on certain branches.
+          # Or, in case core files are touched, for the full suite as well.
+          # Or, when the partial matrix would exceed the GitHub limit of 256 jobs.
+          if [[ "${GITHUB_REF}" == "refs/heads/dev" ]] \
+            || [[ "${GITHUB_REF}" == "refs/heads/master" ]] \
+            || [[ "${GITHUB_REF}" == "refs/heads/rc" ]] \
+            || [[ "${CORE_ANY}" == "true" ]] \
+            || [[ "${INPUT_FULL}" == "true" ]] \
+            || [[ "${HAS_CI_FULL_RUN_LABEL}" == "true" ]] \
+            || [[ $(jq -n --argjson tests "${tests}" --argjson python_versions "${all_python_versions}" \
+              '($tests | length) * ($python_versions | length) > 256') == "true" ]];
+          then
+            mariadb_groups=${MARIADB_VERSIONS}
+            postgresql_groups=${POSTGRESQL_VERSIONS}
+            sqlite_groups=${SQLITE_VERSIONS}
+            test_groups="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"
+            test_group_count=10
+            test_full_suite="true"
+          fi
+
+          if [[ "${INPUT_LINT_ONLY}" == "true" ]] \
+            || [[ "${INPUT_PYLINT_ONLY}" == "true" ]] \
+            || [[ "${INPUT_MYPY_ONLY}" == "true" ]] \
+            || [[ "${INPUT_AUDIT_LICENSES_ONLY}" == "true" ]] \
+            || [[ "${GITHUB_EVENT_NAME}" == "push" \
+              && "${REPO_FULL_NAME}" != "home-assistant/core" ]];
+          then
+            lint_only="true"
+            skip_coverage="true"
+          fi
+
+          if [[ "${INPUT_SKIP_COVERAGE}" == "true" ]] \
+            || [[ "${HAS_CI_SKIP_COVERAGE_LABEL}" == "true" ]];
+          then
+            skip_coverage="true"
+          fi
+
+          # Output & sent to GitHub Actions
+          echo "mariadb_groups: ${mariadb_groups}"
+          echo "mariadb_groups=${mariadb_groups}" >> $GITHUB_OUTPUT
+          echo "postgresql_groups: ${postgresql_groups}"
+          echo "postgresql_groups=${postgresql_groups}" >> $GITHUB_OUTPUT
+          echo "sqlite_groups: ${sqlite_groups}"
+          echo "sqlite_groups=${sqlite_groups}" >> $GITHUB_OUTPUT
+          echo "python_versions: ${all_python_versions}"
+          echo "python_versions=${all_python_versions}" >> $GITHUB_OUTPUT
+          echo "default_python: ${default_python}"
+          echo "default_python=${default_python}" >> $GITHUB_OUTPUT
+          uv_version=$(grep '^uv==' requirements.txt | cut -d'=' -f3)
+          echo "uv_version: ${uv_version}"
+          echo "uv_version=${uv_version}" >> $GITHUB_OUTPUT
+          echo "test_full_suite: ${test_full_suite}"
+          echo "test_full_suite=${test_full_suite}" >> $GITHUB_OUTPUT
+          echo "integrations_glob: ${integrations_glob}"
+          echo "integrations_glob=${integrations_glob}" >> $GITHUB_OUTPUT
+          echo "test_group_count: ${test_group_count}"
+          echo "test_group_count=${test_group_count}" >> $GITHUB_OUTPUT
+          echo "test_groups: ${test_groups}"
+          echo "test_groups=${test_groups}" >> $GITHUB_OUTPUT
+          echo "tests: ${tests}"
+          echo "tests=${tests}" >> $GITHUB_OUTPUT
+          echo "tests_glob: ${tests_glob}"
+          echo "tests_glob=${tests_glob}" >> $GITHUB_OUTPUT
+          echo "lint_only": ${lint_only}
+          echo "lint_only=${lint_only}" >> $GITHUB_OUTPUT
+          echo "skip_coverage: ${skip_coverage}"
+          echo "skip_coverage=${skip_coverage}" >> $GITHUB_OUTPUT
+
+  prek:
+    name: Run prek checks
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs: [info]
+    if: |
+      github.event.inputs.pylint-only != 'true'
+      && github.event.inputs.mypy-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
-        id: python
+        uses: actions/checkout@v7.0.1
         with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
+          persist-credentials: false
+      - name: Register problem matchers
         run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Run bandit
-        run: |
-          . venv/bin/activate
-          pre-commit run --hook-stage manual bandit --all-files --show-diff-on-failure
-
-  lint-black:
-    name: Check black
-    runs-on: ubuntu-latest
-    needs: prepare-base
-    steps:
-      - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
-        id: python
-        with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Run black
-        run: |
-          . venv/bin/activate
-          pre-commit run --hook-stage manual black --all-files --show-diff-on-failure
-
-  lint-codespell:
-    name: Check codespell
-    runs-on: ubuntu-latest
-    needs: prepare-base
-    steps:
-      - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
-        id: python
-        with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Register codespell problem matcher
-        run: |
+          echo "::add-matcher::.github/workflows/matchers/yamllint.json"
+          echo "::add-matcher::.github/workflows/matchers/check-json.json"
+          echo "::add-matcher::.github/workflows/matchers/check-executables-have-shebangs.json"
           echo "::add-matcher::.github/workflows/matchers/codespell.json"
-      - name: Run codespell
-        run: |
-          . venv/bin/activate
-          pre-commit run --show-diff-on-failure --hook-stage manual codespell --all-files
+      - name: Run prek
+        uses: j178/prek-action@v3.1.2
+        env:
+          PREK_SKIP: no-commit-to-branch,mypy,pylint,gen_requirements_all,hassfest,hassfest-metadata,hassfest-mypy-config,zizmor
+          RUFF_OUTPUT_FORMAT: github
 
-  lint-dockerfile:
-    name: Check Dockerfile
-    runs-on: ubuntu-latest
-    needs: prepare-base
+  lint-hadolint:
+    name: Check ${{ matrix.file }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs: [info]
+    if: |
+      github.event.inputs.pylint-only != 'true'
+      && github.event.inputs.mypy-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        file:
+          - Dockerfile
+          - Dockerfile.dev
+          - script/hassfest/docker/Dockerfile
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Register hadolint problem matcher
         run: |
           echo "::add-matcher::.github/workflows/matchers/hadolint.json"
-      - name: Check Dockerfile
-        uses: docker://hadolint/hadolint:v1.18.2
+      - name: Check ${{ matrix.file }}
+        uses: hadolint/hadolint-action@v3.5.0
         with:
-          args: hadolint Dockerfile
-      - name: Check Dockerfile.dev
-        uses: docker://hadolint/hadolint:v1.18.2
-        with:
-          args: hadolint Dockerfile.dev
+          dockerfile: ${{ matrix.file }}
+          no-color: true
 
-  lint-executable-shebangs:
-    name: Check executables
-    runs-on: ubuntu-latest
-    needs: prepare-base
+  base:
+    name: Prepare dependencies
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs: [info]
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        python-version: ${{ fromJson(needs.info.outputs.python_versions) }}
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python ${{ matrix.python-version }} and build venv
         id: python
+        uses: $/.github/actions/restore-or-build-venv
         with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Register check executables problem matcher
-        run: |
-          echo "::add-matcher::.github/workflows/matchers/check-executables-have-shebangs.json"
-      - name: Run executables check
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ matrix.python-version }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+          save: "true"
+      - name: Dump pip freeze
         run: |
           . venv/bin/activate
-          pre-commit run --hook-stage manual check-executables-have-shebangs --all-files
-
-  lint-flake8:
-    name: Check flake8
-    runs-on: ubuntu-latest
-    needs: prepare-base
-    steps:
-      - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
-        id: python
+          python --version
+          uv pip freeze >> pip_freeze.txt
+      - name: Upload pip_freeze artifact
+        uses: actions/upload-artifact@v7.0.2
         with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
+          name: pip-freeze-${{ matrix.python-version }}
+          path: pip_freeze.txt
+          overwrite: true
+      - name: Remove pip_freeze
+        run: rm pip_freeze.txt
+      - name: Check dirty
         run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Register flake8 problem matcher
-        run: |
-          echo "::add-matcher::.github/workflows/matchers/flake8.json"
-      - name: Run flake8
-        run: |
-          . venv/bin/activate
-          pre-commit run --hook-stage manual flake8 --all-files
-
-  lint-isort:
-    name: Check isort
-    runs-on: ubuntu-latest
-    needs: prepare-base
-    steps:
-      - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
-        id: python
-        with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Run isort
-        run: |
-          . venv/bin/activate
-          pre-commit run --hook-stage manual isort --all-files --show-diff-on-failure
-
-  lint-json:
-    name: Check JSON
-    runs-on: ubuntu-latest
-    needs: prepare-base
-    steps:
-      - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
-        id: python
-        with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Register check-json problem matcher
-        run: |
-          echo "::add-matcher::.github/workflows/matchers/check-json.json"
-      - name: Run check-json
-        run: |
-          . venv/bin/activate
-          pre-commit run --hook-stage manual check-json --all-files
-
-  lint-pyupgrade:
-    name: Check pyupgrade
-    runs-on: ubuntu-latest
-    needs: prepare-base
-    steps:
-      - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
-        id: python
-        with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Run pyupgrade
-        run: |
-          . venv/bin/activate
-          pre-commit run --hook-stage manual pyupgrade --all-files --show-diff-on-failure
-
-  # Disabled until we have the existing issues fixed
-  # lint-shellcheck:
-  #   name: Check ShellCheck
-  #   runs-on: ubuntu-latest
-  #   needs: prepare-base
-  #   steps:
-  #     - name: Check out code from GitHub
-  #       uses: actions/checkout@v2.3.4
-  #     - name: Run ShellCheck
-  #       uses: ludeeus/action-shellcheck@0.3.0
-
-  lint-yaml:
-    name: Check YAML
-    runs-on: ubuntu-latest
-    needs: prepare-base
-    steps:
-      - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
-        id: python
-        with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Restore pre-commit environment from cache
-        id: cache-precommit
-        uses: actions/cache@v2.1.6
-        with:
-          path: ${{ env.PRE_COMMIT_CACHE }}
-          key: ${{ runner.os }}-${{ needs.prepare-base.outputs.pre-commit-key }}
-      - name: Fail job if pre-commit cache restore failed
-        if: steps.cache-precommit.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore pre-commit environment from cache"
-          exit 1
-      - name: Register yamllint problem matcher
-        run: |
-          echo "::add-matcher::.github/workflows/matchers/yamllint.json"
-      - name: Run yamllint
-        run: |
-          . venv/bin/activate
-          pre-commit run --hook-stage manual yamllint --all-files --show-diff-on-failure
+          ./script/check_dirty
 
   hassfest:
     name: Check hassfest
-    runs-on: ubuntu-latest
-    needs: prepare-tests
-    strategy:
-      matrix:
-        python-version: [3.8]
-    container: homeassistant/ci-azure:${{ matrix.python-version }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+    if: |
+      github.event.inputs.pylint-only != 'true'
+      && github.event.inputs.mypy-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Restore full Python ${{ matrix.python-version }} virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
+        uses: actions/checkout@v7.0.1
         with:
-          path: venv
-          key: ${{ runner.os }}-${{ matrix.python-version }}-${{
-            needs.prepare-tests.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
+          persist-credentials: false
+      - name: Install additional OS dependencies
+        timeout-minutes: 10
+        uses: $/.github/actions/cache-apt-packages
+        with:
+          packages: libturbojpeg0
+          version: ${{ env.APT_CACHE_VERSION }}
+      - name: Set up Python and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Test hassfest package
         run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
+          . venv/bin/activate
+          pytest -c packages/hassfest/pyproject.toml packages/hassfest/tests
       - name: Run hassfest
         run: |
           . venv/bin/activate
@@ -513,231 +416,1275 @@ jobs:
 
   gen-requirements-all:
     name: Check all requirements
-    runs-on: ubuntu-latest
-    needs: prepare-base
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+    if: |
+      github.event.inputs.pylint-only != 'true'
+      && github.event.inputs.mypy-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Set up Python ${{ env.DEFAULT_PYTHON }}
-        uses: actions/setup-python@v2.2.2
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python and restore venv
         id: python
+        uses: $/.github/actions/restore-or-build-venv
         with:
-          python-version: ${{ env.DEFAULT_PYTHON }}
-      - name: Restore base Python virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
-        with:
-          path: venv
-          key: ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
-            needs.prepare-base.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
       - name: Run gen_requirements_all.py
         run: |
           . venv/bin/activate
           python -m script.gen_requirements_all validate
 
-  prepare-tests:
-    name: Prepare tests for Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: [3.8, 3.9]
-    outputs:
-      python-key: ${{ steps.generate-python-key.outputs.key }}
-    container: homeassistant/ci-azure:${{ matrix.python-version }}
+  build-pylint-package:
+    name: Build pylint-homeassistant package
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+    if: |
+      github.event.inputs.mypy-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
+      && needs.info.outputs.test_full_suite == 'true'
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Generate partial Python venv restore key
-        id: generate-python-key
-        run: >-
-          echo "::set-output name=key::venv-${{ env.CACHE_VERSION }}-${{
-            hashFiles('requirements_test.txt') }}-${{
-            hashFiles('requirements_all.txt') }}-${{
-            hashFiles('homeassistant/package_constraints.txt') }}"
-      - name: Restore full Python ${{ matrix.python-version }} virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
+        uses: actions/checkout@v7.0.1
         with:
-          path: venv
-          key: >-
-            ${{ runner.os }}-${{ matrix.python-version }}-${{
-            steps.generate-python-key.outputs.key }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.python-version }}-venv-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements_test.txt') }}-${{ hashFiles('requirements_all.txt') }}-
-            ${{ runner.os }}-${{ matrix.python-version }}-venv-${{ env.CACHE_VERSION }}-${{ hashFiles('requirements_test.txt') }}-
-            ${{ runner.os }}-${{ matrix.python-version }}-venv-${{ env.CACHE_VERSION }}-
-      - name: Create full Python ${{ matrix.python-version }} virtual environment
-        if: steps.cache-venv.outputs.cache-hit != 'true'
+          persist-credentials: false
+      - name: Set up Python
+        uses: $/.github/actions/setup-uv-python
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+      - name: Build source distribution and wheel
+        run: uv build packages/pylint-homeassistant --out-dir dist
+      - name: Install wheel in a clean environment
         run: |
-          # Temporary addition of cmake, needed to build some Python 3.9 packages
-          apt-get update
-          apt-get -y install cmake
+          uv venv "${RUNNER_TEMP}/package-venv"
+          uv pip install --python "${RUNNER_TEMP}/package-venv/bin/python" dist/*.whl
+      - name: Load installed Pylint plugin outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          "${RUNNER_TEMP}/package-venv/bin/pylint" \
+            --rcfile=/dev/null --load-plugins=pylint_homeassistant --list-msgs > /dev/null
 
-          python -m venv venv
-          . venv/bin/activate
-          pip install -U "pip<20.3" "setuptools<58" wheel
-          pip install -r requirements_all.txt
-          pip install -r requirements_test.txt
-          pip install -e .
-
-  pylint:
-    name: Check pylint
-    runs-on: ubuntu-latest
-    needs: prepare-tests
-    strategy:
-      matrix:
-        python-version: [3.8]
-    container: homeassistant/ci-azure:${{ matrix.python-version }}
+  gen-recorder-db-versions:
+    name: Check recorder database versions
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+    # Only run on push to the dev branch; this job reaches out to endoflife.date, and
+    # we do not want a new MariaDB/MySQL release to fail CI on PR runs or the rc/master
+    # branches.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Restore full Python ${{ matrix.python-version }} virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
+        uses: actions/checkout@v7.0.1
         with:
-          path: venv
-          key: ${{ runner.os }}-${{ matrix.python-version }}-${{
-            needs.prepare-tests.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
+          persist-credentials: false
+      - name: Set up Python
+        id: python
+        uses: $/.github/actions/setup-uv-python
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+      - name: Check MariaDB and MySQL versions are up to date
         run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Register pylint problem matcher
-        run: |
-          echo "::add-matcher::.github/workflows/matchers/pylint.json"
-      - name: Run pylint
-        run: |
-          . venv/bin/activate
-          pylint homeassistant
+          uv run --no-project python -m script.gen_recorder_db_versions validate
 
-  mypy:
-    name: Check mypy
-    runs-on: ubuntu-latest
-    needs: prepare-tests
-    strategy:
-      matrix:
-        python-version: [3.8]
-    container: homeassistant/ci-azure:${{ matrix.python-version }}
+  dependency-review:
+    name: Dependency review
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+    if: |
+      github.event.inputs.pylint-only != 'true'
+      && github.event.inputs.mypy-only != 'true'
+      && needs.info.outputs.requirements == 'true'
+      && github.event_name == 'pull_request'
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Restore full Python ${{ matrix.python-version }} virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
+        uses: actions/checkout@v7.0.1
         with:
-          path: venv
-          key: ${{ runner.os }}-${{ matrix.python-version }}-${{
-            needs.prepare-tests.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Register mypy problem matcher
-        run: |
-          echo "::add-matcher::.github/workflows/matchers/mypy.json"
-      - name: Run mypy
-        run: |
-          . venv/bin/activate
-          mypy homeassistant
+          persist-credentials: false
+      - name: Dependency review
+        uses: actions/dependency-review-action@v5.0.1
+        with:
+          license-check: false # We use our own license audit checks
 
-  pytest:
-    runs-on: ubuntu-latest
-    needs: prepare-tests
+  audit-licenses:
+    name: Audit licenses
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+    if: |
+      (github.event.inputs.pylint-only != 'true'
+        && github.event.inputs.mypy-only != 'true'
+        || github.event.inputs.audit-licenses-only == 'true')
+      && needs.info.outputs.requirements == 'true'
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
-        python-version: [3.8, 3.9]
-    name: >-
-      Run tests Python ${{ matrix.python-version }} (group ${{ matrix.group }})
-    container: homeassistant/ci-azure:${{ matrix.python-version }}
+        python-version: ${{ fromJson(needs.info.outputs.python_versions) }}
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Restore full Python ${{ matrix.python-version }} virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
+        uses: actions/checkout@v7.0.1
         with:
-          path: venv
-          key: ${{ runner.os }}-${{ matrix.python-version }}-${{
-            needs.prepare-tests.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
+          persist-credentials: false
+      - name: Set up Python ${{ matrix.python-version }} and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ matrix.python-version }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Extract license data
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
         run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
+          . venv/bin/activate
+          python -m script.licenses extract --output-file=licenses-${PYTHON_VERSION}.json
+      - name: Upload licenses
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: licenses-${{ github.run_number }}-${{ matrix.python-version }}
+          path: licenses-${{ matrix.python-version }}.json
+      - name: Check licenses
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          . venv/bin/activate
+          python -m script.licenses check licenses-${PYTHON_VERSION}.json
+
+  pylint:
+    name: Check pylint
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+    timeout-minutes: 20
+    if: |
+      github.event.inputs.mypy-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
+      || github.event.inputs.pylint-only == 'true'
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Register pylint problem matcher
+        run: |
+          echo "::add-matcher::.github/workflows/matchers/pylint.json"
+      - name: Run pylint (fully)
+        if: needs.info.outputs.test_full_suite == 'true'
+        run: |
+          . venv/bin/activate
+          python --version
+          pylint --jobs 0 --ignore-missing-annotations=y homeassistant
+      - name: Run pylint (partially)
+        if: needs.info.outputs.test_full_suite == 'false'
+        shell: bash
+        env:
+          INTEGRATIONS_GLOB: ${{ needs.info.outputs.integrations_glob }}
+        run: |
+          . venv/bin/activate
+          python --version
+          pylint --ignore-missing-annotations=y $(printf "homeassistant/components/%s " ${INTEGRATIONS_GLOB})
+
+  pylint-tests:
+    name: Check pylint on tests
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+    timeout-minutes: 20
+    if: |
+      (github.event.inputs.mypy-only != 'true'
+        && github.event.inputs.audit-licenses-only != 'true'
+        || github.event.inputs.pylint-only == 'true')
+      && (needs.info.outputs.tests_glob || needs.info.outputs.test_full_suite == 'true')
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Register pylint problem matcher
+        run: |
+          echo "::add-matcher::.github/workflows/matchers/pylint.json"
+      - name: Run pylint (fully)
+        if: needs.info.outputs.test_full_suite == 'true'
+        run: |
+          . venv/bin/activate
+          python --version
+          pylint --jobs 0 tests packages/pytest-homeassistant/pytest_homeassistant
+      - name: Run pylint (partially)
+        if: needs.info.outputs.test_full_suite == 'false'
+        shell: bash
+        env:
+          TESTS_GLOB: ${{ needs.info.outputs.tests_glob }}
+        run: |
+          . venv/bin/activate
+          python --version
+          pylint $(printf "tests/components/%s " ${TESTS_GLOB})
+
+  mypy:
+    name: Check mypy
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+    if: |
+      github.event.inputs.pylint-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
+      || github.event.inputs.mypy-only == 'true'
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate partial mypy restore key
+        id: generate-mypy-key
+        run: |
+          mypy_version=$(cat requirements_test.txt | grep 'mypy.*=' | cut -d '=' -f 3)
+          echo "version=${mypy_version}" >> $GITHUB_OUTPUT
+          echo "key=mypy-${MYPY_CACHE_VERSION}-${mypy_version}-${HA_SHORT_VERSION}-$(date -u '+%Y-%m-%dT%H:%M:%s')" >> $GITHUB_OUTPUT
+      - name: Set up Python and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Restore mypy cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .mypy_cache
+          key: >-
+            ${{ runner.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-${{
+            steps.generate-mypy-key.outputs.key }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-mypy-${{
+            env.MYPY_CACHE_VERSION }}-${{ steps.generate-mypy-key.outputs.version }}-${{
+            env.HA_SHORT_VERSION }}-
+      - name: Register mypy problem matcher
+        run: |
+          echo "::add-matcher::.github/workflows/matchers/mypy.json"
+      - name: Run mypy (fully)
+        if: needs.info.outputs.test_full_suite == 'true'
+        run: |
+          . venv/bin/activate
+          python --version
+          mypy --num-workers=4 homeassistant packages/pylint-homeassistant
+      - name: Run mypy (partially)
+        if: needs.info.outputs.test_full_suite == 'false'
+        shell: bash
+        env:
+          INTEGRATIONS_GLOB: ${{ needs.info.outputs.integrations_glob }}
+        run: |
+          . venv/bin/activate
+          python --version
+          mypy --num-workers=4 $(printf "homeassistant/components/%s " ${INTEGRATIONS_GLOB})
+
+  benchmarks:
+    name: Run benchmarks
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write # OIDC token CodSpeed mints (no CODSPEED_TOKEN secret)
+    needs:
+      - info
+      - base
+    # Run only when core code or the benchmark suite itself changed. Skipped on
+    # forks, where the OIDC token CodSpeed needs is unavailable. Pushes to dev
+    # that touch core refresh the CodSpeed baseline.
+    if: >-
+      needs.info.outputs.lint_only != 'true'
+      && (github.event_name != 'pull_request'
+        || !github.event.pull_request.head.repo.fork)
+      && (contains(fromJSON(needs.info.outputs.core), 'core')
+        || contains(fromJSON(needs.info.outputs.core), 'benchmarks'))
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Run benchmarks
+        uses: CodSpeedHQ/action@v5.8.1
+        with:
+          mode: simulation,memory
+          # No token: auth uses the OIDC id-token minted by the job permissions.
+          # Keep respx disabled: it imports httpx before it can be aliased to httpx2.
+          run: |
+            . venv/bin/activate
+            pytest benchmarks --codspeed --no-cov -o addopts="-p no:respx"
+
+  build-hassfest-package:
+    name: Build hassfest package
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+    if: |
+      github.event.inputs.pylint-only != 'true'
+      && github.event.inputs.mypy-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: $/.github/actions/setup-uv-python
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+      - name: Build hassfest source distribution and wheel
+        run: uv build packages/hassfest --out-dir dist/hassfest
+      - name: Install wheel in a clean environment
+        run: |
+          uv venv "${RUNNER_TEMP}/hassfest-venv"
+          uv pip install --python "${RUNNER_TEMP}/hassfest-venv/bin/python" \
+            dist/hassfest/*.whl
+      - name: Check installed package outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          "${RUNNER_TEMP}/hassfest-venv/bin/python" \
+            "${GITHUB_WORKSPACE}/packages/hassfest/tests/check_package.py"
+
+  build-pytest-package:
+    name: Build pytest-homeassistant package
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+    if: |
+      github.event.inputs.pylint-only != 'true'
+      && github.event.inputs.mypy-only != 'true'
+      && github.event.inputs.audit-licenses-only != 'true'
+      && needs.info.outputs.test_full_suite == 'true'
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: $/.github/actions/setup-uv-python
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+      - name: Build source distribution and wheel
+        run: uv build packages/pytest-homeassistant --out-dir dist
+      - name: Install wheel and matching Home Assistant in a clean environment
+        run: |
+          uv venv "${RUNNER_TEMP}/pytest-package-venv"
+          uv pip install --python "${RUNNER_TEMP}/pytest-package-venv/bin/python" . dist/*.whl
+          cp -R packages/pytest-homeassistant/tests/standalone "${RUNNER_TEMP}/pytest-package-tests"
+      - name: Test installed package outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          "${RUNNER_TEMP}/pytest-package-venv/bin/pytest" \
+            -c "${RUNNER_TEMP}/pytest-package-tests/pytest.ini" \
+            "${RUNNER_TEMP}/pytest-package-tests/integration_tests/test_plugin.py"
+      - name: Test optional helpers and fixtures
+        run: |
+          for wheel in dist/*.whl; do
+            uv pip install --python "${RUNNER_TEMP}/pytest-package-venv/bin/python" \
+              "${wheel}[bluetooth,infrared,radio-frequency]"
+          done
+          cd "${RUNNER_TEMP}"
+          "${RUNNER_TEMP}/pytest-package-venv/bin/python" - <<'PY'
+          import importlib
+
+          for module in (
+              "pytest_homeassistant.plugins",
+              "pytest_homeassistant.components.bluetooth",
+              "pytest_homeassistant.components.infrared.common",
+              "pytest_homeassistant.components.radio_frequency.common",
+          ):
+              importlib.import_module(module)
+          PY
+
+          "${RUNNER_TEMP}/pytest-package-venv/bin/pytest" \
+            -c "${RUNNER_TEMP}/pytest-package-tests/pytest.ini" \
+            "${RUNNER_TEMP}/pytest-package-tests/integration_tests/test_optional.py"
+
+  prepare-pytest-full:
+    name: Split tests for full run
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    if: |
+      needs.info.outputs.lint_only != 'true'
+      && needs.info.outputs.test_full_suite == 'true'
+    needs:
+      - info
+      - base
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install additional OS dependencies
+        timeout-minutes: 10
+        uses: $/.github/actions/cache-apt-packages
+        with:
+          packages: >-
+            bluez
+            ffmpeg
+            libturbojpeg0
+          version: ${{ env.APT_CACHE_VERSION }}
+          execute_install_scripts: true
+      - name: Set up Python and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ needs.info.outputs.default_python }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Restore pytest test counts cache
+        id: cache-pytest-counts
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: pytest_test_counts.json
+          # Primary key is a sentinel; restore-keys pick the most recent
+          # prefix match since the real (content-addressed) key isn't
+          # known until split_tests.py runs below. The keys leave out the
+          # requirements: split_tests.py recounts a file when it or a conftest
+          # or helper module on its path changes, and a count that shifts with
+          # a library update only makes the buckets slightly uneven.
+          key: >-
+            pytest-counts-${{ runner.os }}-${{ runner.arch }}-${{
+            steps.python.outputs.python-version }}-restore-sentinel
+          restore-keys: |
+            pytest-counts-${{ runner.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-
+      - name: Run split_tests.py
+        env:
+          TEST_GROUP_COUNT: ${{ needs.info.outputs.test_group_count }}
+        run: |
+          . venv/bin/activate
+          python -m script.split_tests \
+            --cache pytest_test_counts.json \
+            ${TEST_GROUP_COUNT} tests
+      - name: Hash pytest test counts cache
+        id: cache-pytest-counts-hash
+        run: |
+          echo "hash=$(sha256sum pytest_test_counts.json | cut -d' ' -f1)" \
+            >> "$GITHUB_OUTPUT"
+      - name: Save pytest test counts cache
+        # Content-addressed key: identical content reuses the same entry.
+        # Skip the save when the restore already matched that hash.
+        if: >-
+          !endsWith(
+            steps.cache-pytest-counts.outputs.cache-matched-key,
+            steps.cache-pytest-counts-hash.outputs.hash
+          )
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: pytest_test_counts.json
+          key: >-
+            pytest-counts-${{ runner.os }}-${{ runner.arch }}-${{
+            steps.python.outputs.python-version }}-${{
+            steps.cache-pytest-counts-hash.outputs.hash }}
+      - name: Upload pytest_buckets
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pytest_buckets
+          path: pytest_buckets.txt
+          overwrite: true
+
+  pytest-full:
+    name: Run tests Python ${{ matrix.python-version }} (${{ matrix.group }})
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+      - gen-requirements-all
+      - hassfest
+      - prek
+      - mypy
+      - prepare-pytest-full
+    if: |
+      needs.info.outputs.lint_only != 'true'
+      && needs.info.outputs.test_full_suite == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJson(needs.info.outputs.python_versions) }}
+        group: ${{ fromJson(needs.info.outputs.test_groups) }}
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install additional OS dependencies
+        timeout-minutes: 10
+        uses: $/.github/actions/cache-apt-packages
+        with:
+          packages: >-
+            bluez
+            ffmpeg
+            libturbojpeg0
+            libxml2-utils
+          version: ${{ env.APT_CACHE_VERSION }}
+          execute_install_scripts: true
+      - name: Set up Python ${{ matrix.python-version }} and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ matrix.python-version }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
       - name: Register Python problem matcher
         run: |
           echo "::add-matcher::.github/workflows/matchers/python.json"
-      - name: Install Pytest Annotation plugin
+      - name: Download pytest_buckets
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: pytest_buckets
+      - name: Compile English translations
         run: |
           . venv/bin/activate
-          # Ideally this should be part of our dependencies
-          # However this plugin is fairly new and doesn't run correctly
-          # on a non-GitHub environment.
-          pip install pytest-github-actions-annotate-failures
+          python3 -m script.translations develop --all
       - name: Run pytest
+        timeout-minutes: 60
+        id: pytest-full
+        env:
+          PYTHONDONTWRITEBYTECODE: 1
+          SKIP_COVERAGE: ${{ needs.info.outputs.skip_coverage }}
+          TEST_GROUP: ${{ matrix.group }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
         run: |
           . venv/bin/activate
-          pytest \
+          python --version
+          set -o pipefail
+          cov_params=()
+          if [[ "${SKIP_COVERAGE}" != "true" ]]; then
+            if [[ "${TEST_GROUP}" == "1" ]]; then
+              # Also report never-imported files as 0%. Listing every file
+              # is slow, so only one group does it.
+              cov_params+=(--cov="homeassistant")
+            else
+              cov_params+=(--cov)
+            fi
+            cov_params+=(--cov-report=xml)
+            cov_params+=(--junitxml=junit.xml -o junit_family=legacy)
+          fi
+
+          echo "Test group ${TEST_GROUP}: $(sed -n "${TEST_GROUP},1p" pytest_buckets.txt)"
+          python3 -b -X dev -m pytest \
             -qq \
             --timeout=9 \
-            --durations=10 \
-            -n auto \
+            --durations=0 \
+            --durations-min=1 \
+            --numprocesses logical \
+            --snapshot-details \
             --dist=loadfile \
-            --test-group-count 4 \
-            --test-group=${{ matrix.group }} \
-            --cov homeassistant \
-            --cov-report= \
+            ${cov_params[@]} \
             -o console_output_style=count \
             -p no:sugar \
-            tests
-      - name: Upload coverage artifact
-        uses: actions/upload-artifact@v2.2.4
+            --exclude-warning-annotations \
+            $(sed -n "${TEST_GROUP},1p" pytest_buckets.txt) \
+              2>&1 | tee pytest-${PYTHON_VERSION}-${TEST_GROUP}.txt
+      - name: Upload pytest output
+        if: success() || failure() && steps.pytest-full.conclusion == 'failure'
+        uses: actions/upload-artifact@v7.0.2
         with:
-          name: coverage-${{ matrix.python-version }}-group${{ matrix.group }}
-          path: .coverage
+          name: pytest-${{ github.run_number }}-${{ matrix.python-version }}-${{ matrix.group }}
+          path: pytest-*.txt
+          overwrite: true
+      - name: Upload coverage artifact
+        if: needs.info.outputs.skip_coverage != 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-${{ matrix.python-version }}-${{ matrix.group }}
+          path: coverage.xml
+          overwrite: true
+      - name: Beautify test results
+        # For easier identification of parsing errors
+        if: needs.info.outputs.skip_coverage != 'true'
+        run: |
+          xmllint --format "junit.xml" > "junit.xml-tmp"
+          mv "junit.xml-tmp" "junit.xml"
+      - name: Upload test results artifact
+        if: needs.info.outputs.skip_coverage != 'true' && !cancelled()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-results-full-${{ matrix.python-version }}-${{ matrix.group }}
+          path: junit.xml
+      - name: Remove pytest_buckets
+        run: rm pytest_buckets.txt
       - name: Check dirty
         run: |
           ./script/check_dirty
 
-  coverage:
-    name: Process test coverage
-    runs-on: ubuntu-latest
-    needs: ["prepare-tests", "pytest"]
+  pytest-mariadb:
+    name: Run ${{ matrix.mariadb-group }} tests Python ${{ matrix.python-version }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    services:
+      mariadb:
+        image: ${{ matrix.mariadb-group }} # zizmor: ignore[unpinned-images]
+        ports:
+          - 3306:3306
+        env:
+          MYSQL_ROOT_PASSWORD: password
+        options: >-
+          --health-cmd="if command -v mariadb-admin >/dev/null; then mariadb-admin ping -uroot -ppassword; else mysqladmin ping -uroot -ppassword; fi"
+          --health-interval=5s --health-timeout=2s --health-retries=3
+          --tmpfs /var/lib/mysql:size=2g,mode=0750
+    needs:
+      - info
+      - base
+      - gen-requirements-all
+      - hassfest
+      - prek
+      - mypy
+    if: |
+      needs.info.outputs.lint_only != 'true'
+      && needs.info.outputs.mariadb_groups != '[]'
     strategy:
+      fail-fast: false
       matrix:
-        python-version: [3.8]
-    container: homeassistant/ci-azure:${{ matrix.python-version }}
+        python-version: ${{ fromJson(needs.info.outputs.python_versions) }}
+        mariadb-group: ${{ fromJson(needs.info.outputs.mariadb_groups) }}
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v2.3.4
-      - name: Restore full Python ${{ matrix.python-version }} virtual environment
-        id: cache-venv
-        uses: actions/cache@v2.1.6
+        uses: actions/checkout@v7.0.1
         with:
-          path: venv
-          key: ${{ runner.os }}-${{ matrix.python-version }}-${{
-            needs.prepare-tests.outputs.python-key }}
-      - name: Fail job if Python cache restore failed
-        if: steps.cache-venv.outputs.cache-hit != 'true'
+          persist-credentials: false
+      - name: Install additional OS dependencies
+        timeout-minutes: 10
+        uses: $/.github/actions/cache-apt-packages
+        with:
+          packages: >-
+            bluez
+            ffmpeg
+            libturbojpeg0
+            libmariadb-dev-compat
+            libxml2-utils
+          version: ${{ env.APT_CACHE_VERSION }}
+          execute_install_scripts: true
+      - name: Set up Python ${{ matrix.python-version }} and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ matrix.python-version }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Register Python problem matcher
         run: |
-          echo "Failed to restore Python virtual environment from cache"
-          exit 1
-      - name: Download all coverage artifacts
-        uses: actions/download-artifact@v2
-      - name: Combine coverage results
+          echo "::add-matcher::.github/workflows/matchers/python.json"
+      - name: Install SQL Python libraries
         run: |
           . venv/bin/activate
-          coverage combine coverage*/.coverage*
-          coverage report --fail-under=94
-          coverage xml
+          uv pip install mysqlclient sqlalchemy_utils
+      - name: Compile English translations
+        run: |
+          . venv/bin/activate
+          python3 -m script.translations develop --all
+      - name: Run pytest (partially)
+        timeout-minutes: 20
+        id: pytest-partial
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: 1
+          MARIADB_GROUP: ${{ matrix.mariadb-group }}
+          SKIP_COVERAGE: ${{ needs.info.outputs.skip_coverage }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          . venv/bin/activate
+          python --version
+          set -o pipefail
+          mariadb=$(echo "${MARIADB_GROUP}" | sed "s/:/-/g")
+          echo "mariadb=${mariadb}" >> $GITHUB_OUTPUT
+          cov_params=()
+          if [[ "${SKIP_COVERAGE}" != "true" ]]; then
+            cov_params+=(--cov="homeassistant.components.recorder")
+            cov_params+=(--cov-report=xml)
+            cov_params+=(--cov-report=term-missing)
+            cov_params+=(--junitxml=junit.xml -o junit_family=legacy)
+          fi
+
+          python3 -b -X dev -m pytest \
+            -qq \
+            --timeout=20 \
+            --numprocesses logical \
+            --dist=loadfile \
+            --snapshot-details \
+            ${cov_params[@]} \
+            -o console_output_style=count \
+            --durations=0 \
+            --durations-min=10 \
+            -p no:sugar \
+            --exclude-warning-annotations \
+            --dburl=mysql://root:password@127.0.0.1/homeassistant-test \
+            ${RECORDER_TEST_DIRS} \
+              2>&1 | tee pytest-${PYTHON_VERSION}-${mariadb}.txt
+      - name: Upload pytest output
+        if: success() || failure() && steps.pytest-partial.conclusion == 'failure'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pytest-${{ github.run_number }}-${{ matrix.python-version }}-${{
+            steps.pytest-partial.outputs.mariadb }}
+          path: pytest-*.txt
+          overwrite: true
+      - name: Upload coverage artifact
+        if: needs.info.outputs.skip_coverage != 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-${{ matrix.python-version }}-${{
+            steps.pytest-partial.outputs.mariadb }}
+          path: coverage.xml
+          overwrite: true
+      - name: Beautify test results
+        # For easier identification of parsing errors
+        if: needs.info.outputs.skip_coverage != 'true'
+        run: |
+          xmllint --format "junit.xml" > "junit.xml-tmp"
+          mv "junit.xml-tmp" "junit.xml"
+      - name: Upload test results artifact
+        if: needs.info.outputs.skip_coverage != 'true' && !cancelled()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-results-mariadb-${{ matrix.python-version }}-${{
+            steps.pytest-partial.outputs.mariadb }}
+          path: junit.xml
+      - name: Check dirty
+        run: |
+          ./script/check_dirty
+
+  pytest-postgres:
+    name: Run ${{ matrix.postgresql-group }} tests Python ${{ matrix.python-version }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: ${{ matrix.postgresql-group }} # zizmor: ignore[unpinned-images]
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_PASSWORD: password
+          # 18+ images default PGDATA to /var/lib/postgresql/<major>/docker,
+          # which is not covered by the tmpfs below
+          PGDATA: /var/lib/postgresql/data
+        options: >-
+          --health-cmd="pg_isready -hlocalhost -Upostgres"
+          --health-interval=5s --health-timeout=2s --health-retries=3
+          --tmpfs /var/lib/postgresql/data:size=2g,mode=0700
+    needs:
+      - info
+      - base
+      - gen-requirements-all
+      - hassfest
+      - prek
+      - mypy
+    if: |
+      needs.info.outputs.lint_only != 'true'
+      && needs.info.outputs.postgresql_groups != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJson(needs.info.outputs.python_versions) }}
+        postgresql-group: ${{ fromJson(needs.info.outputs.postgresql_groups) }}
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install additional OS dependencies
+        timeout-minutes: 10
+        uses: $/.github/actions/cache-apt-packages
+        with:
+          packages: >-
+            bluez
+            ffmpeg
+            libturbojpeg0
+            libxml2-utils
+          version: ${{ env.APT_CACHE_VERSION }}
+          execute_install_scripts: true
+      - name: Set up PostgreSQL apt repository
+        run: sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+      - name: Cache PostgreSQL development headers
+        timeout-minutes: 10
+        uses: $/.github/actions/cache-apt-packages
+        with:
+          packages: postgresql-server-dev-14
+          version: ${{ env.APT_CACHE_VERSION }}
+      - name: Set up Python ${{ matrix.python-version }} and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ matrix.python-version }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Register Python problem matcher
+        run: |
+          echo "::add-matcher::.github/workflows/matchers/python.json"
+      - name: Install SQL Python libraries
+        run: |
+          . venv/bin/activate
+          uv pip install psycopg2 sqlalchemy_utils
+      - name: Compile English translations
+        run: |
+          . venv/bin/activate
+          python3 -m script.translations develop --all
+      - name: Run pytest (partially)
+        timeout-minutes: 20
+        id: pytest-partial
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: 1
+          POSTGRESQL_GROUP: ${{ matrix.postgresql-group }}
+          SKIP_COVERAGE: ${{ needs.info.outputs.skip_coverage }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          . venv/bin/activate
+          python --version
+          set -o pipefail
+          postgresql=$(echo "${POSTGRESQL_GROUP}" | sed "s/:/-/g")
+          echo "postgresql=${postgresql}" >> $GITHUB_OUTPUT
+          cov_params=()
+          if [[ "${SKIP_COVERAGE}" != "true" ]]; then
+            cov_params+=(--cov="homeassistant.components.recorder")
+            cov_params+=(--cov-report=xml)
+            cov_params+=(--cov-report=term-missing)
+            cov_params+=(--junitxml=junit.xml -o junit_family=legacy)
+          fi
+
+          python3 -b -X dev -m pytest \
+            -qq \
+            --timeout=9 \
+            --numprocesses logical \
+            --dist=loadfile \
+            --snapshot-details \
+            ${cov_params[@]} \
+            -o console_output_style=count \
+            --durations=0 \
+            --durations-min=10 \
+            -p no:sugar \
+            --exclude-warning-annotations \
+            --dburl=postgresql://postgres:password@127.0.0.1/homeassistant-test \
+            ${RECORDER_TEST_DIRS} \
+              2>&1 | tee pytest-${PYTHON_VERSION}-${postgresql}.txt
+      - name: Upload pytest output
+        if: success() || failure() && steps.pytest-partial.conclusion == 'failure'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pytest-${{ github.run_number }}-${{ matrix.python-version }}-${{
+            steps.pytest-partial.outputs.postgresql }}
+          path: pytest-*.txt
+          overwrite: true
+      - name: Upload coverage artifact
+        if: needs.info.outputs.skip_coverage != 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-${{ matrix.python-version }}-${{
+            steps.pytest-partial.outputs.postgresql }}
+          path: coverage.xml
+          overwrite: true
+      - name: Beautify test results
+        # For easier identification of parsing errors
+        if: needs.info.outputs.skip_coverage != 'true'
+        run: |
+          xmllint --format "junit.xml" > "junit.xml-tmp"
+          mv "junit.xml-tmp" "junit.xml"
+      - name: Upload test results artifact
+        if: needs.info.outputs.skip_coverage != 'true' && !cancelled()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-results-postgres-${{ matrix.python-version }}-${{
+            steps.pytest-partial.outputs.postgresql }}
+          path: junit.xml
+      - name: Check dirty
+        run: |
+          ./script/check_dirty
+
+  pytest-sqlite:
+    name: Run SQLite ${{ matrix.sqlite-group.version }} tests Python ${{ matrix.python-version }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - base
+      - gen-requirements-all
+      - hassfest
+      - prek
+      - mypy
+    if: |
+      needs.info.outputs.lint_only != 'true'
+      && needs.info.outputs.sqlite_groups != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJson(needs.info.outputs.python_versions) }}
+        sqlite-group: ${{ fromJson(needs.info.outputs.sqlite_groups) }}
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install additional OS dependencies
+        timeout-minutes: 10
+        uses: $/.github/actions/cache-apt-packages
+        with:
+          packages: >-
+            bluez
+            ffmpeg
+            libturbojpeg0
+            libxml2-utils
+          version: ${{ env.APT_CACHE_VERSION }}
+          execute_install_scripts: true
+      - name: Set up Python ${{ matrix.python-version }} and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ matrix.python-version }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Register Python problem matcher
+        run: |
+          echo "::add-matcher::.github/workflows/matchers/python.json"
+      - name: Restore vendored sqlite3 wheel cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/sqlite3-vendor-wheel
+          key: >-
+            sqlite3-vendor-wheel-${{ runner.os }}-${{ runner.arch }}-${{
+            steps.python.outputs.python-version }}-${{
+            matrix.sqlite-group.version }}-${{
+            hashFiles('script/vendor_sqlite3.py', 'script/sqlite3_vendor/**') }}
+      - name: Install sqlite3 module with SQLite ${{ matrix.sqlite-group.version }}
+        env:
+          SQLITE_VERSION: ${{ matrix.sqlite-group.version }}
+          SQLITE_YEAR: ${{ matrix.sqlite-group.year }}
+        run: |
+          . venv/bin/activate
+          python3 -m script.vendor_sqlite3 \
+            --version "${SQLITE_VERSION}" \
+            --year "${SQLITE_YEAR}" \
+            --wheel-dir ~/sqlite3-vendor-wheel
+      - name: Compile English translations
+        run: |
+          . venv/bin/activate
+          python3 -m script.translations develop --all
+      - name: Run pytest (partially)
+        timeout-minutes: 20
+        id: pytest-partial
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: 1
+          EXPECTED_SQLITE_VERSION: ${{ matrix.sqlite-group.version }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          . venv/bin/activate
+          python --version
+          set -o pipefail
+
+          # No coverage collection: these tests already run with coverage in
+          # the pytest-full job with the interpreter's own SQLite.
+          python3 -b -X dev -m pytest \
+            -qq \
+            --timeout=20 \
+            --numprocesses logical \
+            --dist=loadfile \
+            --snapshot-details \
+            -o console_output_style=count \
+            --durations=0 \
+            --durations-min=10 \
+            -p no:sugar \
+            -p tests.sqlite3_shim \
+            --exclude-warning-annotations \
+            ${RECORDER_TEST_DIRS} \
+              2>&1 | tee pytest-${PYTHON_VERSION}-sqlite-${EXPECTED_SQLITE_VERSION}.txt
+      - name: Upload pytest output
+        if: success() || failure() && steps.pytest-partial.conclusion == 'failure'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name:
+            pytest-${{ github.run_number }}-${{ matrix.python-version }}-sqlite-${{
+            matrix.sqlite-group.version }}
+          path: pytest-*.txt
+          overwrite: true
+      - name: Check dirty
+        run: |
+          ./script/check_dirty
+
+  coverage-full:
+    name: Upload test coverage to Codecov (full suite)
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    needs:
+      - info
+      - pytest-full
+      - pytest-postgres
+      - pytest-mariadb
+    timeout-minutes: 10
+    if: needs.info.outputs.skip_coverage != 'true'
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download all coverage artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: coverage-*
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v2.1.0
+        if: needs.info.outputs.test_full_suite == 'true'
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          fail_ci_if_error: true
+          flags: full-suite
+          token: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env]
+
+  pytest-partial:
+    name: Run tests Python ${{ matrix.python-version }} (${{ matrix.group }})
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    # Partial runs are short, so start the tests in parallel with the lint jobs
+    needs:
+      - info
+      - base
+    if: |
+      needs.info.outputs.lint_only != 'true'
+      && needs.info.outputs.tests_glob
+      && needs.info.outputs.test_full_suite == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJson(needs.info.outputs.python_versions) }}
+        group: ${{ fromJson(needs.info.outputs.test_groups) }}
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install additional OS dependencies
+        timeout-minutes: 10
+        uses: $/.github/actions/cache-apt-packages
+        with:
+          packages: >-
+            bluez
+            ffmpeg
+            libturbojpeg0
+            libxml2-utils
+          version: ${{ env.APT_CACHE_VERSION }}
+          execute_install_scripts: true
+      - name: Set up Python ${{ matrix.python-version }} and restore venv
+        id: python
+        uses: $/.github/actions/restore-or-build-venv
+        with:
+          uv-version: ${{ needs.info.outputs.uv_version }}
+          python-version: ${{ matrix.python-version }}
+          python-cache-key: ${{ needs.info.outputs.python_cache_key }}
+          uv-cache-dir: ${{ env.UV_CACHE_DIR }}
+          apt-cache-version: ${{ env.APT_CACHE_VERSION }}
+      - name: Register Python problem matcher
+        run: |
+          echo "::add-matcher::.github/workflows/matchers/python.json"
+      - name: Register pytest slow test problem matcher
+        run: |
+          echo "::add-matcher::.github/workflows/matchers/pytest-slow.json"
+      - name: Compile English translations
+        run: |
+          . venv/bin/activate
+          python3 -m script.translations develop --all
+      - name: Run pytest
+        timeout-minutes: 10
+        id: pytest-partial
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: 1
+          TEST_GROUP: ${{ matrix.group }}
+          SKIP_COVERAGE: ${{ needs.info.outputs.skip_coverage }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          . venv/bin/activate
+          python --version
+          set -o pipefail
+
+          if [[ ! -f "tests/components/${TEST_GROUP}/__init__.py" ]]; then
+            echo "::error:: missing file tests/components/${TEST_GROUP}/__init__.py"
+            exit 1
+          fi
+
+          cov_params=()
+          if [[ "${SKIP_COVERAGE}" != "true" ]]; then
+            cov_params+=(--cov="homeassistant.components.${TEST_GROUP}")
+            cov_params+=(--cov-report=xml)
+            cov_params+=(--cov-report=term-missing)
+            cov_params+=(--junitxml=junit.xml -o junit_family=legacy)
+          fi
+
+          python3 -b -X dev -m pytest \
+            -qq \
+            --timeout=9 \
+            --numprocesses logical \
+            --snapshot-details \
+            ${cov_params[@]} \
+            -o console_output_style=count \
+            --durations=0 \
+            --durations-min=1 \
+            -p no:sugar \
+            --exclude-warning-annotations \
+            tests/components/${TEST_GROUP} \
+              2>&1 | tee pytest-${PYTHON_VERSION}-${TEST_GROUP}.txt
+      - name: Upload pytest output
+        if: success() || failure() && steps.pytest-partial.conclusion == 'failure'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pytest-${{ github.run_number }}-${{ matrix.python-version }}-${{ matrix.group }}
+          path: pytest-*.txt
+          overwrite: true
+      - name: Upload coverage artifact
+        if: needs.info.outputs.skip_coverage != 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-${{ matrix.python-version }}-${{ matrix.group }}
+          path: coverage.xml
+          overwrite: true
+      - name: Beautify test results
+        # For easier identification of parsing errors
+        if: needs.info.outputs.skip_coverage != 'true'
+        run: |
+          xmllint --format "junit.xml" > "junit.xml-tmp"
+          mv "junit.xml-tmp" "junit.xml"
+      - name: Upload test results artifact
+        if: needs.info.outputs.skip_coverage != 'true' && !cancelled()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-results-partial-${{ matrix.python-version }}-${{ matrix.group }}
+          path: junit.xml
+      - name: Check dirty
+        run: |
+          ./script/check_dirty
+
+  coverage-partial:
+    name: Upload test coverage to Codecov (partial suite)
+    if: needs.info.outputs.skip_coverage != 'true'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    needs:
+      - info
+      - pytest-partial
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download all coverage artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: coverage-*
+      - name: Upload coverage to Codecov
+        if: needs.info.outputs.test_full_suite == 'false'
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env]
+
+  upload-test-results:
+    name: Upload test results to Codecov
+    runs-on: ubuntu-26.04
+    needs:
+      - info
+      - pytest-partial
+      - pytest-full
+      - pytest-postgres
+      - pytest-mariadb
+    timeout-minutes: 10
+    permissions:
+      id-token: write # For Codecov OIDC upload
+    # codecov/test-results-action currently doesn't support tokenless uploads
+    # therefore we can't run it on forks
+    if: |
+      (github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork)
+      && needs.info.outputs.skip_coverage != 'true' && !cancelled()
+    steps:
+      - name: Download all coverage artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: test-results-*
+      - name: Upload test results to Codecov
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          report_type: test_results
+          fail_ci_if_error: true
+          verbose: true
+          use_oidc: true

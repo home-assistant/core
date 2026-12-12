@@ -1,23 +1,31 @@
 """Freebox component constants."""
-from __future__ import annotations
 
-import socket
+import enum
+from typing import Literal
 
-from homeassistant.components.sensor import SensorEntityDescription
-from homeassistant.const import DATA_RATE_KILOBYTES_PER_SECOND, PERCENTAGE
+from homeassistant.const import Platform
 
 DOMAIN = "freebox"
-SERVICE_REBOOT = "reboot"
+
+CONF_REGISTRATION_NAME = "registration_name"
 
 APP_DESC = {
     "app_id": "hass",
     "app_name": "Home Assistant",
     "app_version": "0.106",
-    "device_name": socket.gethostname(),
 }
 API_VERSION = "v6"
 
-PLATFORMS = ["device_tracker", "sensor", "switch"]
+PLATFORMS = [
+    Platform.ALARM_CONTROL_PANEL,
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.CAMERA,
+    Platform.COVER,
+    Platform.DEVICE_TRACKER,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 DEFAULT_DEVICE_NAME = "Unknown device"
 
@@ -26,38 +34,20 @@ STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
 
 
-CONNECTION_SENSORS: tuple[SensorEntityDescription, ...] = (
-    SensorEntityDescription(
-        key="rate_down",
-        name="Freebox download speed",
-        native_unit_of_measurement=DATA_RATE_KILOBYTES_PER_SECOND,
-        icon="mdi:download-network",
-    ),
-    SensorEntityDescription(
-        key="rate_up",
-        name="Freebox upload speed",
-        native_unit_of_measurement=DATA_RATE_KILOBYTES_PER_SECOND,
-        icon="mdi:upload-network",
-    ),
-)
-CONNECTION_SENSORS_KEYS: list[str] = [desc.key for desc in CONNECTION_SENSORS]
+CONNECTION_SENSORS_KEYS = {
+    "bandwidth_down",
+    "bandwidth_up",
+    "media",
+    "rate_down",
+    "rate_up",
+    "state",
+    "type",
+}
+# Only returned by the API while the connection is up
+CONNECTION_IP_SENSORS_KEYS = {"ipv4", "ipv6"}
 
-CALL_SENSORS: tuple[SensorEntityDescription, ...] = (
-    SensorEntityDescription(
-        key="missed",
-        name="Freebox missed calls",
-        icon="mdi:phone-missed",
-    ),
-)
-
-DISK_PARTITION_SENSORS: tuple[SensorEntityDescription, ...] = (
-    SensorEntityDescription(
-        key="partition_free_space",
-        name="free space",
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:harddisk",
-    ),
-)
+type LanPortStatsFailed = Literal["failed"]
+LAN_PORT_STATS_FAILED: LanPortStatsFailed = "failed"
 
 # Icons
 DEVICE_ICONS = {
@@ -79,3 +69,44 @@ DEVICE_ICONS = {
     "vg_console": "mdi:gamepad-variant",
     "workstation": "mdi:desktop-tower-monitor",
 }
+
+ATTR_DETECTION = "detection"
+
+
+# Home
+class FreeboxHomeCategory(enum.StrEnum):
+    """Freebox Home categories."""
+
+    ALARM = "alarm"
+    BASIC_SHUTTER = "basic_shutter"
+    CAMERA = "camera"
+    DWS = "dws"
+    IOHOME = "iohome"
+    KFB = "kfb"
+    PIR = "pir"
+    RTS = "rts"
+    SHUTTER = "shutter"
+
+
+CATEGORY_TO_MODEL = {
+    FreeboxHomeCategory.PIR: "F-HAPIR01A",
+    FreeboxHomeCategory.CAMERA: "F-HACAM01A",
+    FreeboxHomeCategory.DWS: "F-HADWS01A",
+    FreeboxHomeCategory.KFB: "F-HAKFB01A",
+    FreeboxHomeCategory.ALARM: "F-MSEC07A",
+    FreeboxHomeCategory.RTS: "RTS",
+    FreeboxHomeCategory.BASIC_SHUTTER: "RTS",
+    FreeboxHomeCategory.IOHOME: "IOHome",
+}
+
+HOME_COMPATIBLE_CATEGORIES = [
+    FreeboxHomeCategory.ALARM,
+    FreeboxHomeCategory.BASIC_SHUTTER,
+    FreeboxHomeCategory.CAMERA,
+    FreeboxHomeCategory.DWS,
+    FreeboxHomeCategory.IOHOME,
+    FreeboxHomeCategory.KFB,
+    FreeboxHomeCategory.PIR,
+    FreeboxHomeCategory.RTS,
+    FreeboxHomeCategory.SHUTTER,
+]

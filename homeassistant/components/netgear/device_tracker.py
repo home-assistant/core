@@ -1,131 +1,109 @@
 """Support for Netgear routers."""
+
 import logging
+from typing import override
 
-import voluptuous as vol
+from homeassistant.components.device_tracker import ScannerEntity
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from homeassistant.components.device_tracker import (
-    PLATFORM_SCHEMA as PARENT_PLATFORM_SCHEMA,
-    SOURCE_TYPE_ROUTER,
-)
-from homeassistant.components.device_tracker.config_entry import ScannerEntity
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-from homeassistant.const import (
-    CONF_DEVICES,
-    CONF_EXCLUDE,
-    CONF_HOST,
-    CONF_PASSWORD,
-    CONF_PORT,
-    CONF_SSL,
-    CONF_USERNAME,
-)
-from homeassistant.core import callback
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import HomeAssistantType
-
-from .const import DEVICE_ICONS, DOMAIN
-from .router import NetgearDeviceEntity, NetgearRouter, async_setup_netgear_entry
+from .const import DEVICE_ICONS
+from .coordinator import NetgearConfigEntry, NetgearTrackerCoordinator
+from .entity import NetgearDeviceEntity
 
 _LOGGER = logging.getLogger(__name__)
 
-CONF_APS = "accesspoints"
-
-PLATFORM_SCHEMA = PARENT_PLATFORM_SCHEMA.extend(
-    {
-        vol.Optional(CONF_HOST): cv.string,
-        vol.Optional(CONF_SSL): cv.boolean,
-        vol.Optional(CONF_USERNAME): cv.string,
-        vol.Required(CONF_PASSWORD): cv.string,
-        vol.Optional(CONF_PORT): cv.port,
-        vol.Optional(CONF_DEVICES, default=[]): vol.All(cv.ensure_list, [cv.string]),
-        vol.Optional(CONF_EXCLUDE, default=[]): vol.All(cv.ensure_list, [cv.string]),
-        vol.Optional(CONF_APS, default=[]): vol.All(cv.ensure_list, [cv.string]),
-    }
-)
-
-
-async def async_get_scanner(hass, config):
-    """Import Netgear configuration from YAML."""
-    hass.async_create_task(
-        hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data=config,
-        )
-    )
-
-    _LOGGER.warning(
-        "Your Netgear configuration has been imported into the UI, "
-        "please remove it from configuration.yaml. "
-        "Loading Netgear via platform setup is now deprecated"
-    )
-
-    return None
-
 
 async def async_setup_entry(
-    hass: HomeAssistantType, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: NetgearConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up device tracker for Netgear component."""
+    router = entry.runtime_data.router
+    coordinator_tracker = entry.runtime_data.coordinator_tracker
+    tracked = set()
 
-    def generate_classes(router: NetgearRouter, device: dict):
-        return [NetgearScannerEntity(router, device)]
+    @callback
+    def new_device_callback() -> None:
+        """Add new devices if needed."""
+        if not coordinator_tracker.data:
+            return
 
-    async_setup_netgear_entry(hass, entry, async_add_entities, generate_classes)
+        new_entities = []
+
+        for mac, device in router.devices.items():
+            if mac in tracked:
+                continue
+
+            new_entities.append(NetgearScannerEntity(coordinator_tracker, device))
+            tracked.add(mac)
+
+        async_add_entities(new_entities)
+
+    entry.async_on_unload(coordinator_tracker.async_add_listener(new_device_callback))
+
+    coordinator_tracker.data = True
+    new_device_callback()
 
 
 class NetgearScannerEntity(NetgearDeviceEntity, ScannerEntity):
     """Representation of a device connected to a Netgear router."""
 
-    def __init__(self, router: NetgearRouter, device: dict) -> None:
+    _attr_has_entity_name = False
+
+    def __init__(
+        self,
+        coordinator: NetgearTrackerCoordinator,
+        device: dict,
+    ) -> None:
         """Initialize a Netgear device."""
-        super().__init__(router, device)
+        super().__init__(coordinator, device)
         self._hostname = self.get_hostname()
         self._icon = DEVICE_ICONS.get(device["device_type"], "mdi:help-network")
+        self._attr_name = self._device_name
 
-    def get_hostname(self):
+    def get_hostname(self) -> str | None:
         """Return the hostname of the given device or None if we don't know."""
-        hostname = self._device["name"]
-        if hostname == "--":
+        if (hostname := self._device["name"]) == "--":
             return None
 
         return hostname
 
     @callback
+    @override
     def async_update_device(self) -> None:
         """Update the Netgear device."""
         self._device = self._router.devices[self._mac]
         self._active = self._device["active"]
         self._icon = DEVICE_ICONS.get(self._device["device_type"], "mdi:help-network")
 
-        self.async_write_ha_state()
-
     @property
-    def is_connected(self):
+    @override
+    def is_connected(self) -> bool:
         """Return true if the device is connected to the router."""
         return self._active
 
     @property
-    def source_type(self) -> str:
-        """Return the source type."""
-        return SOURCE_TYPE_ROUTER
-
-    @property
+    @override
     def ip_address(self) -> str:
         """Return the IP address."""
         return self._device["ip"]
 
     @property
+    @override
     def mac_address(self) -> str:
         """Return the mac address."""
         return self._mac
 
     @property
-    def hostname(self) -> str:
+    @override
+    def hostname(self) -> str | None:
         """Return the hostname."""
         return self._hostname
 
     @property
+    @override
     def icon(self) -> str:
         """Return the icon."""
         return self._icon

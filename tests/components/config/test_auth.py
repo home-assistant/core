@@ -1,30 +1,40 @@
 """Test config entries API."""
+
 import pytest
+from pytest_homeassistant.common import CLIENT_ID, MockGroup, MockUser
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.auth import models as auth_models
 from homeassistant.components.config import auth as auth_config
-
-from tests.common import CLIENT_ID, MockGroup, MockUser
+from homeassistant.core import HomeAssistant
 
 
 @pytest.fixture(autouse=True)
-def setup_config(hass, aiohttp_client):
+async def setup_config(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
     """Fixture that sets up the auth provider homeassistant module."""
-    hass.loop.run_until_complete(auth_config.async_setup(hass))
+    auth_config.async_setup(hass)
 
 
-async def test_list_requires_admin(hass, hass_ws_client, hass_read_only_access_token):
+async def test_list_requires_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
     """Test get users requires auth."""
     client = await hass_ws_client(hass, hass_read_only_access_token)
 
-    await client.send_json({"id": 5, "type": auth_config.WS_TYPE_LIST})
+    await client.send_json({"id": 5, "type": "config/auth/list"})
 
     result = await client.receive_json()
     assert not result["success"], result
     assert result["error"]["code"] == "unauthorized"
 
 
-async def test_list(hass, hass_ws_client, hass_admin_user):
+async def test_list(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
     """Test get users."""
     group = MockGroup().add_to_hass(hass)
 
@@ -54,18 +64,19 @@ async def test_list(hass, hass_ws_client, hass_admin_user):
     access_token = hass.auth.async_create_access_token(refresh_token)
 
     client = await hass_ws_client(hass, access_token)
-    await client.send_json({"id": 5, "type": auth_config.WS_TYPE_LIST})
+    await client.send_json({"id": 5, "type": "config/auth/list"})
 
     result = await client.receive_json()
     assert result["success"], result
     data = result["result"]
-    assert len(data) == 4
+    assert len(data) == 5
     assert data[0] == {
         "id": hass_admin_user.id,
         "username": "admin",
         "name": "Mock User",
         "is_owner": False,
         "is_active": True,
+        "local_only": False,
         "system_generated": False,
         "group_ids": [group.id for group in hass_admin_user.groups],
         "credentials": [{"type": "homeassistant"}],
@@ -76,6 +87,7 @@ async def test_list(hass, hass_ws_client, hass_admin_user):
         "name": "Test Owner",
         "is_owner": True,
         "is_active": True,
+        "local_only": False,
         "system_generated": False,
         "group_ids": [group.id for group in owner.groups],
         "credentials": [{"type": "homeassistant"}],
@@ -86,6 +98,7 @@ async def test_list(hass, hass_ws_client, hass_admin_user):
         "name": "Test Hass.io",
         "is_owner": False,
         "is_active": True,
+        "local_only": False,
         "system_generated": True,
         "group_ids": [],
         "credentials": [],
@@ -96,32 +109,37 @@ async def test_list(hass, hass_ws_client, hass_admin_user):
         "name": "Inactive User",
         "is_owner": False,
         "is_active": False,
+        "local_only": False,
         "system_generated": False,
         "group_ids": [group.id for group in inactive.groups],
         "credentials": [],
     }
 
 
-async def test_delete_requires_admin(hass, hass_ws_client, hass_read_only_access_token):
+async def test_delete_requires_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
     """Test delete command requires an admin."""
     client = await hass_ws_client(hass, hass_read_only_access_token)
 
-    await client.send_json(
-        {"id": 5, "type": auth_config.WS_TYPE_DELETE, "user_id": "abcd"}
-    )
+    await client.send_json({"id": 5, "type": "config/auth/delete", "user_id": "abcd"})
 
     result = await client.receive_json()
     assert not result["success"], result
     assert result["error"]["code"] == "unauthorized"
 
 
-async def test_delete_unable_self_account(hass, hass_ws_client, hass_access_token):
+async def test_delete_unable_self_account(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_access_token: str
+) -> None:
     """Test we cannot delete our own account."""
     client = await hass_ws_client(hass, hass_access_token)
-    refresh_token = await hass.auth.async_validate_access_token(hass_access_token)
+    refresh_token = hass.auth.async_validate_access_token(hass_access_token)
 
     await client.send_json(
-        {"id": 5, "type": auth_config.WS_TYPE_DELETE, "user_id": refresh_token.user.id}
+        {"id": 5, "type": "config/auth/delete", "user_id": refresh_token.user.id}
     )
 
     result = await client.receive_json()
@@ -129,46 +147,80 @@ async def test_delete_unable_self_account(hass, hass_ws_client, hass_access_toke
     assert result["error"]["code"] == "no_delete_self"
 
 
-async def test_delete_unknown_user(hass, hass_ws_client, hass_access_token):
+async def test_delete_unknown_user(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_access_token: str
+) -> None:
     """Test we cannot delete an unknown user."""
     client = await hass_ws_client(hass, hass_access_token)
 
-    await client.send_json(
-        {"id": 5, "type": auth_config.WS_TYPE_DELETE, "user_id": "abcd"}
-    )
+    await client.send_json({"id": 5, "type": "config/auth/delete", "user_id": "abcd"})
 
     result = await client.receive_json()
     assert not result["success"], result
     assert result["error"]["code"] == "not_found"
 
 
-async def test_delete(hass, hass_ws_client, hass_access_token):
+async def test_delete_owner(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test that the owner cannot be deleted."""
+    owner = MockUser(id="abc", name="Test Owner", is_owner=True).add_to_hass(hass)
+
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 5, "type": "config/auth/delete", "user_id": owner.id})
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "cannot_delete_owner"
+    assert await hass.auth.async_get_user(owner.id) is owner
+
+
+async def test_delete_system_generated(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test that system generated users cannot be deleted."""
+    user = MockUser(id="abc", name="System", system_generated=True).add_to_hass(hass)
+
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 5, "type": "config/auth/delete", "user_id": user.id})
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "cannot_modify_system_generated"
+    assert await hass.auth.async_get_user(user.id) is user
+
+
+async def test_delete(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_access_token: str
+) -> None:
     """Test delete command works."""
     client = await hass_ws_client(hass, hass_access_token)
     test_user = MockUser(id="efg").add_to_hass(hass)
 
-    assert len(await hass.auth.async_get_users()) == 2
+    cur_users = len(await hass.auth.async_get_users())
 
     await client.send_json(
-        {"id": 5, "type": auth_config.WS_TYPE_DELETE, "user_id": test_user.id}
+        {"id": 5, "type": "config/auth/delete", "user_id": test_user.id}
     )
 
     result = await client.receive_json()
     assert result["success"], result
-    assert len(await hass.auth.async_get_users()) == 1
+    assert len(await hass.auth.async_get_users()) == cur_users - 1
 
 
-async def test_create(hass, hass_ws_client, hass_access_token):
+async def test_create(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_access_token: str
+) -> None:
     """Test create command works."""
     client = await hass_ws_client(hass, hass_access_token)
 
-    assert len(await hass.auth.async_get_users()) == 1
+    cur_users = len(await hass.auth.async_get_users())
 
     await client.send_json({"id": 5, "type": "config/auth/create", "name": "Paulus"})
 
     result = await client.receive_json()
     assert result["success"], result
-    assert len(await hass.auth.async_get_users()) == 2
+    assert len(await hass.auth.async_get_users()) == cur_users + 1
     data_user = result["result"]["user"]
     user = await hass.auth.async_get_user(data_user["id"])
     assert user is not None
@@ -180,11 +232,13 @@ async def test_create(hass, hass_ws_client, hass_access_token):
     assert not user.system_generated
 
 
-async def test_create_user_group(hass, hass_ws_client, hass_access_token):
+async def test_create_user_group(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_access_token: str
+) -> None:
     """Test create user with a group."""
     client = await hass_ws_client(hass, hass_access_token)
 
-    assert len(await hass.auth.async_get_users()) == 1
+    cur_users = len(await hass.auth.async_get_users())
 
     await client.send_json(
         {
@@ -197,7 +251,7 @@ async def test_create_user_group(hass, hass_ws_client, hass_access_token):
 
     result = await client.receive_json()
     assert result["success"], result
-    assert len(await hass.auth.async_get_users()) == 2
+    assert len(await hass.auth.async_get_users()) == cur_users + 1
     data_user = result["result"]["user"]
     user = await hass.auth.async_get_user(data_user["id"])
     assert user is not None
@@ -209,7 +263,11 @@ async def test_create_user_group(hass, hass_ws_client, hass_access_token):
     assert not user.system_generated
 
 
-async def test_create_requires_admin(hass, hass_ws_client, hass_read_only_access_token):
+async def test_create_requires_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
     """Test create command requires an admin."""
     client = await hass_ws_client(hass, hass_read_only_access_token)
 
@@ -220,7 +278,7 @@ async def test_create_requires_admin(hass, hass_ws_client, hass_read_only_access
     assert result["error"]["code"] == "unauthorized"
 
 
-async def test_update(hass, hass_ws_client):
+async def test_update(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
     """Test update command works."""
     client = await hass_ws_client(hass)
 
@@ -247,7 +305,11 @@ async def test_update(hass, hass_ws_client):
     assert data_user["group_ids"] == ["system-read-only"]
 
 
-async def test_update_requires_admin(hass, hass_ws_client, hass_read_only_access_token):
+async def test_update_requires_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
     """Test update command requires an admin."""
     client = await hass_ws_client(hass, hass_read_only_access_token)
 
@@ -268,7 +330,9 @@ async def test_update_requires_admin(hass, hass_ws_client, hass_read_only_access
     assert user.name == "Test user"
 
 
-async def test_update_system_generated(hass, hass_ws_client):
+async def test_update_system_generated(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
     """Test update command cannot update a system generated."""
     client = await hass_ws_client(hass)
 
@@ -289,7 +353,55 @@ async def test_update_system_generated(hass, hass_ws_client):
     assert user.name == "Test user"
 
 
-async def test_deactivate(hass, hass_ws_client):
+async def test_update_invalid_group(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test update command with a group that does not exist."""
+    client = await hass_ws_client(hass)
+
+    user = await hass.auth.async_create_user("Test user")
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "config/auth/update",
+            "user_id": user.id,
+            "name": "Updated name",
+            "group_ids": ["does-not-exist"],
+        }
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "invalid_format"
+    assert user.name == "Test user"
+    assert user.groups == []
+
+
+async def test_update_not_found(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test update command with an unknown user."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "config/auth/update",
+            "user_id": "non-existing-user",
+            "name": "Updated name",
+        }
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "not_found"
+    assert result["error"]["message"] == "User not found"
+
+
+async def test_deactivate(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
     """Test deactivation and reactivation of regular user."""
     client = await hass_ws_client(hass)
 
@@ -327,7 +439,9 @@ async def test_deactivate(hass, hass_ws_client):
     assert data_user["is_active"] is True
 
 
-async def test_deactivate_owner(hass, hass_ws_client):
+async def test_deactivate_owner(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
     """Test that owner cannot be deactivated."""
     user = MockUser(id="abc", name="Test Owner", is_owner=True).add_to_hass(hass)
 
@@ -344,7 +458,9 @@ async def test_deactivate_owner(hass, hass_ws_client):
     assert result["error"]["code"] == "cannot_deactivate_owner"
 
 
-async def test_deactivate_system_generated(hass, hass_ws_client):
+async def test_deactivate_system_generated(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
     """Test that owner cannot be deactivated."""
     client = await hass_ws_client(hass)
 

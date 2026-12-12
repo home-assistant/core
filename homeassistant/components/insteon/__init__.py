@@ -1,17 +1,23 @@
 """Support for INSTEON Modems (PLM and Hub)."""
-import asyncio
+
 from contextlib import suppress
 import logging
 
 from pyinsteon import async_close, async_connect, devices
+from pyinsteon.constants import ReadWriteMode
+from pyinsteon.managers.scene_manager import async_load_scene_states
 
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PLATFORM, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers.typing import ConfigType
 
 from . import api
 from .const import (
     CONF_CAT,
+    CONF_DEV_PATH,
     CONF_DIM_STEPS,
     CONF_HOUSECODE,
     CONF_OVERRIDE,
@@ -20,30 +26,30 @@ from .const import (
     CONF_X10,
     DOMAIN,
     INSTEON_PLATFORMS,
-    ON_OFF_EVENTS,
 )
-from .schemas import convert_yaml_to_config_flow
-from .utils import (
-    add_on_off_event_device,
-    async_register_services,
-    get_device_platforms,
-    register_new_device_callback,
-)
+from .ipdb import get_device_platforms
+from .services import async_setup_services
+from .utils import add_insteon_events, register_new_device_callback
 
 _LOGGER = logging.getLogger(__name__)
-OPTIONS = "options"
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_get_device_config(hass, config_entry):
     """Initiate the connection and services."""
-    # Make a copy of addresses due to edge case where the list of devices could change during status update
+    # Make a copy of addresses due to edge case where the list of devices could
+    # change during status update
     # Cannot be done concurrently due to issues with the underlying protocol.
     for address in list(devices):
+        if devices[address].is_battery:
+            continue
         with suppress(AttributeError):
             await devices[address].async_status()
 
-    await devices.async_load(id_devices=1)
-    for addr in devices:
+    load_aldb = 2 if devices.modem.aldb.read_write_mode == ReadWriteMode.UNKNOWN else 1
+    await devices.async_load(id_devices=1, load_modem_aldb=load_aldb)
+    for addr in list(devices):
         device = devices[addr]
         flags = True
         for name in device.operating_flags:
@@ -61,6 +67,7 @@ async def async_get_device_config(hass, config_entry):
             await device.async_read_config()
 
     await devices.async_save(workdir=hass.config.config_dir)
+    await async_load_scene_states(hass.config.config_dir)
 
 
 async def close_insteon_connection(*args):
@@ -68,34 +75,27 @@ async def close_insteon_connection(*args):
     await async_close()
 
 
-async def async_setup(hass, config):
-    """Set up the Insteon platform."""
-    if DOMAIN not in config:
-        return True
-
-    conf = config[DOMAIN]
-    data, options = convert_yaml_to_config_flow(conf)
-    if options:
-        hass.data[DOMAIN] = {}
-        hass.data[DOMAIN][OPTIONS] = options
-    # Create a config entry with the connection data
-    hass.async_create_task(
-        hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_IMPORT}, data=data
-        )
-    )
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the Insteon component."""
+    async_setup_services(hass)
     return True
 
 
-async def async_setup_entry(hass, entry):
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up an Insteon entry."""
+
+    api.async_load_api(hass)
+    await api.async_register_insteon_frontend(
+        hass, entry.options.get(CONF_DEV_PATH) or None
+    )
 
     if not devices.modem:
         try:
             await async_connect(**entry.data)
         except ConnectionError as exception:
-            _LOGGER.error("Could not connect to Insteon modem")
-            raise ConfigEntryNotReady from exception
+            raise ConfigEntryNotReady(
+                "Could not connect to Insteon modem"
+            ) from exception
 
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, close_insteon_connection)
@@ -104,19 +104,6 @@ async def async_setup_entry(hass, entry):
     await devices.async_load(
         workdir=hass.config.config_dir, id_devices=0, load_modem_aldb=0
     )
-
-    # If options existed in YAML and have not already been saved to the config entry
-    # add them now
-    if (
-        not entry.options
-        and entry.source == SOURCE_IMPORT
-        and hass.data.get(DOMAIN)
-        and hass.data[DOMAIN].get(OPTIONS)
-    ):
-        hass.config_entries.async_update_entry(
-            entry=entry,
-            options=hass.data[DOMAIN][OPTIONS],
-        )
 
     for device_override in entry.options.get(CONF_OVERRIDE, []):
         # Override the device default capabilities for a specific address
@@ -140,33 +127,33 @@ async def async_setup_entry(hass, entry):
         )
         device = devices.add_x10_device(housecode, unitcode, x10_type, steps)
 
-    for platform in INSTEON_PLATFORMS:
-        hass.async_create_task(
-            hass.config_entries.async_forward_entry_setup(entry, platform)
-        )
+    create_insteon_device(hass, devices.modem, entry.entry_id)
+
+    await hass.config_entries.async_forward_entry_setups(entry, INSTEON_PLATFORMS)
 
     for address in devices:
         device = devices[address]
         platforms = get_device_platforms(device)
-        if ON_OFF_EVENTS in platforms:
-            add_on_off_event_device(hass, device)
+        add_insteon_events(hass, device)
+        if not platforms:
+            create_insteon_device(hass, device, entry.entry_id)
 
     _LOGGER.debug("Insteon device count: %s", len(devices))
     register_new_device_callback(hass)
-    async_register_services(hass)
 
-    device_registry = await hass.helpers.device_registry.async_get_registry()
-    device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, str(devices.modem.address))},
-        manufacturer="Smart Home",
-        name=f"{devices.modem.description} {devices.modem.address}",
-        model=f"{devices.modem.model} ({devices.modem.cat!r}, 0x{devices.modem.subcat:02x})",
-        sw_version=f"{devices.modem.firmware:02x} Engine Version: {devices.modem.engine_version}",
+    entry.async_create_background_task(
+        hass, async_get_device_config(hass, entry), "insteon-get-device-config"
     )
 
-    api.async_load_api(hass)
 
-    asyncio.create_task(async_get_device_config(hass, entry))
-
-    return True
+def create_insteon_device(hass, device, config_entry_id):
+    """Create an Insteon device."""
+    device_registry = dr.async_get(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=config_entry_id,  # entry.entry_id,
+        identifiers={(DOMAIN, str(device.address))},
+        manufacturer="SmartLabs, Inc",
+        name=f"{device.description} {device.address}",
+        model=f"{device.model} ({device.cat!r}, 0x{device.subcat:02x})",
+        sw_version=f"{device.firmware:02x} Engine Version: {device.engine_version}",
+    )

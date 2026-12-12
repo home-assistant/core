@@ -1,166 +1,240 @@
 """Tests for the TotalConnect config flow."""
-from unittest.mock import patch
 
-from homeassistant import data_entry_flow
-from homeassistant.components.totalconnect.const import CONF_USERCODES, DOMAIN
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
-from homeassistant.const import CONF_PASSWORD
+from unittest.mock import AsyncMock, patch
 
-from .common import (
-    CONFIG_DATA,
-    CONFIG_DATA_NO_USERCODES,
-    RESPONSE_AUTHENTICATE,
-    RESPONSE_DISARMED,
-    RESPONSE_SUCCESS,
-    RESPONSE_USER_CODE_INVALID,
-    USERNAME,
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from total_connect_client.exceptions import AuthenticationError
+
+from homeassistant.components.totalconnect.const import (
+    AUTO_BYPASS,
+    CODE_REQUIRED,
+    CONF_USERCODES,
+    DOMAIN,
 )
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import CONF_LOCATION, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
-from tests.common import MockConfigEntry
+from . import setup_integration
+from .const import LOCATION_ID, PASSWORD, USERNAME
 
 
-async def test_user(hass):
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_full_flow(hass: HomeAssistant, mock_client: AsyncMock) -> None:
     """Test user step."""
-    # user starts with no data entered, so show the user form
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_USER},
-        data=None,
+        DOMAIN, context={"source": SOURCE_USER}
     )
 
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
+    )
 
-async def test_user_show_locations(hass):
-    """Test user locations form."""
-    # user/pass provided, so check if valid then ask for usercodes on locations form
-    responses = [
-        RESPONSE_AUTHENTICATE,
-        RESPONSE_DISARMED,
-        RESPONSE_USER_CODE_INVALID,
-        RESPONSE_SUCCESS,
-    ]
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "locations"
 
-    with patch("zeep.Client", autospec=True), patch(
-        "homeassistant.components.totalconnect.TotalConnectClient.TotalConnectClient.request",
-        side_effect=responses,
-    ) as mock_request, patch(
-        "homeassistant.components.totalconnect.TotalConnectClient.TotalConnectClient.get_zone_details",
-        return_value=True,
-    ), patch(
-        "homeassistant.components.totalconnect.async_setup_entry", return_value=True
-    ):
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_USER},
-            data=CONFIG_DATA_NO_USERCODES,
-        )
-
-        # first it should show the locations form
-        assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-        assert result["step_id"] == "locations"
-        # client should have sent two requests, authenticate and get status
-        assert mock_request.call_count == 2
-
-        # user enters an invalid usercode
-        result2 = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={CONF_USERCODES: "bad"},
-        )
-        assert result2["type"] == data_entry_flow.RESULT_TYPE_FORM
-        assert result2["step_id"] == "locations"
-        # client should have sent 3rd request to validate usercode
-        assert mock_request.call_count == 3
-
-        # user enters a valid usercode
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            user_input={CONF_USERCODES: "7890"},
-        )
-        assert result3["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
-        # client should have sent another request to validate usercode
-        assert mock_request.call_count == 4
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERCODES: "7890"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_PASSWORD: PASSWORD,
+        CONF_USERNAME: USERNAME,
+        CONF_USERCODES: {LOCATION_ID: "7890"},
+    }
+    assert result["title"] == "Total Connect"
+    assert result["options"] == {}
+    assert result["result"].unique_id == USERNAME
 
 
-async def test_abort_if_already_setup(hass):
-    """Test abort if the account is already setup."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        data=CONFIG_DATA,
-        unique_id=USERNAME,
-    ).add_to_hass(hass)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_login_errors(hass: HomeAssistant, mock_client: AsyncMock) -> None:
+    """Test login errors."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
 
-    # Should fail, same USERNAME (flow)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
     with patch(
-        "homeassistant.components.totalconnect.config_flow.TotalConnectClient.TotalConnectClient"
-    ) as client_mock:
-        client_mock.return_value.is_valid_credentials.return_value = True
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_USER},
-            data=CONFIG_DATA,
+        "homeassistant.components.totalconnect.config_flow.TotalConnectClient",
+    ) as client:
+        client.side_effect = AuthenticationError()
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
         )
 
-    assert result["type"] == data_entry_flow.RESULT_TYPE_ABORT
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "invalid_auth"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "locations"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERCODES: "7890"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_usercode_errors(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_location: AsyncMock
+) -> None:
+    """Test user step with usercode errors."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "locations"
+
+    mock_location.set_usercode.return_value = False
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERCODES: "7890"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "locations"
+    assert result["errors"] == {CONF_LOCATION: "usercode"}
+
+    mock_location.set_usercode.return_value = True
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERCODES: "7890"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_no_locations(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_location: AsyncMock
+) -> None:
+    """Test no locations found."""
+
+    mock_client.get_number_locations.return_value = 0
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_locations"
+
+
+async def test_abort_if_already_setup(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test abort if the account is already setup."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
 
-async def test_login_failed(hass):
-    """Test when we have errors during login."""
-    with patch(
-        "homeassistant.components.totalconnect.config_flow.TotalConnectClient.TotalConnectClient"
-    ) as client_mock:
-        client_mock.return_value.is_valid_credentials.return_value = False
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_USER},
-            data=CONFIG_DATA,
-        )
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test login errors."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reauth_flow(hass)
 
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["errors"] == {"base": "invalid_auth"}
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
 
-
-async def test_reauth(hass):
-    """Test reauth."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data=CONFIG_DATA,
-        unique_id=USERNAME,
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "abc"}
     )
-    entry.add_to_hass(hass)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_REAUTH}, data=entry.data
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+
+    assert mock_config_entry.data[CONF_PASSWORD] == "abc"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_errors(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test login errors."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
 
     with patch(
-        "homeassistant.components.totalconnect.config_flow.TotalConnectClient.TotalConnectClient"
-    ) as client_mock, patch(
-        "homeassistant.components.totalconnect.async_setup_entry", return_value=True
-    ):
-        # first test with an invalid password
-        client_mock.return_value.is_valid_credentials.return_value = False
+        "homeassistant.components.totalconnect.config_flow.TotalConnectClient",
+    ) as client:
+        client.side_effect = AuthenticationError()
 
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input={CONF_PASSWORD: "password"}
+            result["flow_id"], {CONF_PASSWORD: PASSWORD}
         )
-        assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-        assert result["step_id"] == "reauth_confirm"
-        assert result["errors"] == {"base": "invalid_auth"}
 
-        # now test with the password valid
-        client_mock.return_value.is_valid_credentials.return_value = True
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "invalid_auth"}
 
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input={CONF_PASSWORD: "password"}
-        )
-        assert result["type"] == data_entry_flow.RESULT_TYPE_ABORT
-        assert result["reason"] == "reauth_successful"
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: PASSWORD}
+    )
 
-    assert len(hass.config_entries.async_entries()) == 1
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_options_flow(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test config flow options."""
+    await setup_integration(hass, mock_config_entry)
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={AUTO_BYPASS: True, CODE_REQUIRED: False}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_config_entry.options == {AUTO_BYPASS: True, CODE_REQUIRED: False}

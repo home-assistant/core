@@ -1,290 +1,389 @@
 """Support for Renault sensors."""
-from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
+from datetime import datetime
+from typing import Any, override
 
-from renault_api.kamereon.enums import ChargeState, PlugState
 from renault_api.kamereon.models import (
     KamereonVehicleBatteryStatusData,
+    KamereonVehicleChargingSettingsData,
     KamereonVehicleCockpitData,
+    KamereonVehicleDataAttributes,
     KamereonVehicleHvacStatusData,
+    KamereonVehicleLocationData,
+    KamereonVehicleResStateData,
+    KamereonVehicleTyrePressureData,
 )
 
 from homeassistant.components.sensor import (
-    STATE_CLASS_MEASUREMENT,
-    STATE_CLASS_TOTAL_INCREASING,
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    DEVICE_CLASS_BATTERY,
-    DEVICE_CLASS_CURRENT,
-    DEVICE_CLASS_ENERGY,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_TEMPERATURE,
-    ELECTRIC_CURRENT_AMPERE,
-    ENERGY_KILO_WATT_HOUR,
-    LENGTH_KILOMETERS,
     PERCENTAGE,
-    POWER_KILO_WATT,
-    TEMP_CELSIUS,
-    TIME_MINUTES,
-    VOLUME_LITERS,
+    EntityCategory,
+    UnitOfEnergy,
+    UnitOfLength,
+    UnitOfPower,
+    UnitOfPressure,
+    UnitOfTemperature,
+    UnitOfTime,
+    UnitOfVolume,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.util.dt import as_utc, parse_datetime
 
-from .const import DEVICE_CLASS_CHARGE_STATE, DEVICE_CLASS_PLUG_STATE, DOMAIN
-from .renault_coordinator import T
-from .renault_entities import RenaultDataEntity, RenaultEntityDescription
-from .renault_hub import RenaultHub
+from . import RenaultConfigEntry
+from .entity import RenaultDataEntity, RenaultDataEntityDescription
 from .renault_vehicle import RenaultVehicleProxy
 
-
-@dataclass
-class RenaultSensorRequiredKeysMixin:
-    """Mixin for required keys."""
-
-    data_key: str
-    entity_class: type[RenaultSensor]
+# Coordinator is used to centralize the data updates
+PARALLEL_UPDATES = 0
 
 
-@dataclass
-class RenaultSensorEntityDescription(
-    SensorEntityDescription, RenaultEntityDescription, RenaultSensorRequiredKeysMixin
+@dataclass(frozen=True, kw_only=True)
+class RenaultSensorEntityDescription[T: KamereonVehicleDataAttributes](
+    SensorEntityDescription, RenaultDataEntityDescription
 ):
     """Class describing Renault sensor entities."""
 
-    icon_lambda: Callable[[RenaultSensor[T]], str] | None = None
     condition_lambda: Callable[[RenaultVehicleProxy], bool] | None = None
     requires_fuel: bool = False
-    value_lambda: Callable[[RenaultSensor[T]], StateType] | None = None
+    value_lambda: Callable[[RenaultSensor[T]], StateType | datetime]
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    config_entry: RenaultConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Renault entities from config entry."""
-    proxy: RenaultHub = hass.data[DOMAIN][config_entry.entry_id]
-    entities: list[RenaultSensor] = [
-        description.entity_class(vehicle, description)
-        for vehicle in proxy.vehicles.values()
-        for description in SENSOR_TYPES
-        if description.coordinator in vehicle.coordinators
-        and (not description.requires_fuel or vehicle.details.uses_fuel())
-        and (not description.condition_lambda or description.condition_lambda(vehicle))
-    ]
-    async_add_entities(entities)
+
+    @callback
+    def _async_add_vehicle(vehicle: RenaultVehicleProxy) -> None:
+        async_add_entities(
+            RenaultSensor(vehicle, description)
+            for description in SENSOR_TYPES
+            if description.coordinator in vehicle.coordinators
+            and (not description.requires_fuel or vehicle.details.uses_fuel())
+            and (
+                not description.condition_lambda
+                or description.condition_lambda(vehicle)
+            )
+        )
+
+    config_entry.async_on_unload(
+        config_entry.runtime_data.async_add_vehicle_listener(_async_add_vehicle)
+    )
 
 
-class RenaultSensor(RenaultDataEntity[T], SensorEntity):
+class RenaultSensor[T: KamereonVehicleDataAttributes](
+    RenaultDataEntity[T], SensorEntity
+):
     """Mixin for sensor specific attributes."""
 
-    entity_description: RenaultSensorEntityDescription
+    entity_description: RenaultSensorEntityDescription[T]
 
     @property
-    def data(self) -> StateType:
+    @override
+    def native_value(self) -> StateType | datetime:
         """Return the state of this entity."""
-        return self._get_data_attr(self.entity_description.data_key)
-
-    @property
-    def icon(self) -> str | None:
-        """Icon handling."""
-        if self.entity_description.icon_lambda is None:
-            return super().icon
-        return self.entity_description.icon_lambda(self)
-
-    @property
-    def native_value(self) -> StateType:
-        """Return the state of this entity."""
-        if self.data is None:
-            return None
-        if self.entity_description.value_lambda is None:
-            return self.data
         return self.entity_description.value_lambda(self)
 
 
-def _get_charging_power(entity: RenaultSensor[T]) -> StateType:
-    """Return the charging_power of this entity."""
-    return cast(float, entity.data) / 1000
-
-
-def _get_charge_state_formatted(entity: RenaultSensor[T]) -> str | None:
+def _get_charge_state_formatted(
+    entity: RenaultSensor[KamereonVehicleBatteryStatusData],
+) -> str | None:
     """Return the charging_status of this entity."""
-    data = cast(KamereonVehicleBatteryStatusData, entity.coordinator.data)
-    charging_status = data.get_charging_status() if data else None
+    charging_status = entity.coordinator.data.get_charging_status()
     return charging_status.name.lower() if charging_status else None
 
 
-def _get_charge_state_icon(entity: RenaultSensor[T]) -> str:
-    """Return the icon of this entity."""
-    if entity.data == ChargeState.CHARGE_IN_PROGRESS.value:
-        return "mdi:flash"
-    return "mdi:flash-off"
-
-
-def _get_plug_state_formatted(entity: RenaultSensor[T]) -> str | None:
+def _get_plug_state_formatted(
+    entity: RenaultSensor[KamereonVehicleBatteryStatusData],
+) -> str | None:
     """Return the plug_status of this entity."""
-    data = cast(KamereonVehicleBatteryStatusData, entity.coordinator.data)
-    plug_status = data.get_plug_status() if data else None
+    plug_status = entity.coordinator.data.get_plug_status()
     return plug_status.name.lower() if plug_status else None
 
 
-def _get_plug_state_icon(entity: RenaultSensor[T]) -> str:
-    """Return the icon of this entity."""
-    if entity.data == PlugState.PLUGGED.value:
-        return "mdi:power-plug"
-    return "mdi:power-plug-off"
+def _get_rounded_value(value: float | None) -> int | None:
+    """Return the rounded value of this entity."""
+    if value is None:
+        return None
+    return round(value)
 
 
-def _get_rounded_value(entity: RenaultSensor[T]) -> float:
-    """Return the icon of this entity."""
-    return round(cast(float, entity.data))
+def _get_utc_value(value: str | None) -> datetime | None:
+    """Return the UTC value of this entity."""
+    if (value is None) or (original_dt := parse_datetime(value)) is None:
+        return None
+    return as_utc(original_dt)
 
 
-SENSOR_TYPES: tuple[RenaultSensorEntityDescription, ...] = (
-    RenaultSensorEntityDescription(
+def _get_charging_settings_mode_formatted(
+    entity: RenaultSensor[KamereonVehicleChargingSettingsData],
+) -> str | None:
+    """Return the charging_settings mode of this entity."""
+    charging_mode = entity.coordinator.data.mode
+    return charging_mode.lower() if charging_mode else None
+
+
+SENSOR_TYPES: tuple[RenaultSensorEntityDescription[Any], ...] = (
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
         key="battery_level",
         coordinator="battery",
-        data_key="batteryLevel",
-        device_class=DEVICE_CLASS_BATTERY,
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        name="Battery Level",
+        device_class=SensorDeviceClass.BATTERY,
         native_unit_of_measurement=PERCENTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_lambda=lambda e: e.coordinator.data.batteryLevel,
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
         key="charge_state",
         coordinator="battery",
-        data_key="chargingStatus",
-        device_class=DEVICE_CLASS_CHARGE_STATE,
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        icon_lambda=_get_charge_state_icon,
-        name="Charge State",
+        translation_key="charge_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "not_in_charge",
+            "waiting_for_a_planned_charge",
+            "charge_ended",
+            "waiting_for_current_charge",
+            "energy_flap_opened",
+            "charge_in_progress",
+            "v2l_connected",
+            "v2g_charging_normal",
+            "v2g_charging_waiting",
+            "v2g_discharging",
+            "charge_error",
+            "unavailable",
+        ],
         value_lambda=_get_charge_state_formatted,
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
         key="charging_remaining_time",
         coordinator="battery",
-        data_key="chargingRemainingTime",
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        icon="mdi:timer",
-        name="Charging Remaining Time",
-        native_unit_of_measurement=TIME_MINUTES,
-        state_class=STATE_CLASS_MEASUREMENT,
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="charging_remaining_time",
+        value_lambda=lambda e: e.coordinator.data.chargingRemainingTime,
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
+        # For vehicles that DO NOT report charging power in watts, this seems to
+        # correspond to the maximum power that would be admissible by the car based
+        # on the battery state, regardless of the type of charger.
         key="charging_power",
         condition_lambda=lambda a: not a.details.reports_charging_power_in_watts(),
         coordinator="battery",
-        data_key="chargingInstantaneousPower",
-        device_class=DEVICE_CLASS_CURRENT,
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        name="Charging Power",
-        native_unit_of_measurement=ELECTRIC_CURRENT_AMPERE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="admissible_charging_power",
+        value_lambda=lambda e: e.coordinator.data.chargingInstantaneousPower,
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
+        # For vehicles that DO report charging power in watts, this is the power
+        # effectively being transferred to the car.
         key="charging_power",
         condition_lambda=lambda a: a.details.reports_charging_power_in_watts(),
         coordinator="battery",
-        data_key="chargingInstantaneousPower",
-        device_class=DEVICE_CLASS_POWER,
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        name="Charging Power",
-        native_unit_of_measurement=POWER_KILO_WATT,
-        state_class=STATE_CLASS_MEASUREMENT,
-        value_lambda=_get_charging_power,
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_lambda=lambda e: e.coordinator.data.chargingInstantaneousPower,
+        translation_key="charging_power",
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
         key="plug_state",
         coordinator="battery",
-        data_key="plugStatus",
-        device_class=DEVICE_CLASS_PLUG_STATE,
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        icon_lambda=_get_plug_state_icon,
-        name="Plug State",
+        translation_key="plug_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "unplugged",
+            "plugged",
+            "plugged_waiting_for_charge",
+            "plug_error",
+            "plug_unknown",
+        ],
         value_lambda=_get_plug_state_formatted,
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
         key="battery_autonomy",
         coordinator="battery",
-        data_key="batteryAutonomy",
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        icon="mdi:ev-station",
-        name="Battery Autonomy",
-        native_unit_of_measurement=LENGTH_KILOMETERS,
-        state_class=STATE_CLASS_MEASUREMENT,
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="battery_autonomy",
+        value_lambda=lambda e: e.coordinator.data.batteryAutonomy,
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
         key="battery_available_energy",
         coordinator="battery",
-        data_key="batteryAvailableEnergy",
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        device_class=DEVICE_CLASS_ENERGY,
-        name="Battery Available Energy",
-        native_unit_of_measurement=ENERGY_KILO_WATT_HOUR,
-        state_class=STATE_CLASS_MEASUREMENT,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL,
+        translation_key="battery_available_energy",
+        value_lambda=lambda e: e.coordinator.data.batteryAvailableEnergy,
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
         key="battery_temperature",
         coordinator="battery",
-        data_key="batteryTemperature",
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        entity_class=RenaultSensor[KamereonVehicleBatteryStatusData],
-        name="Battery Temperature",
-        native_unit_of_measurement=TEMP_CELSIUS,
-        state_class=STATE_CLASS_MEASUREMENT,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="battery_temperature",
+        value_lambda=lambda e: e.coordinator.data.batteryTemperature,
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleBatteryStatusData](
+        key="battery_last_activity",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        coordinator="battery",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_registry_enabled_default=False,
+        value_lambda=lambda e: _get_utc_value(e.coordinator.data.timestamp),
+        translation_key="battery_last_activity",
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleCockpitData](
         key="mileage",
         coordinator="cockpit",
-        data_key="totalMileage",
-        entity_class=RenaultSensor[KamereonVehicleCockpitData],
-        icon="mdi:sign-direction",
-        name="Mileage",
-        native_unit_of_measurement=LENGTH_KILOMETERS,
-        state_class=STATE_CLASS_TOTAL_INCREASING,
-        value_lambda=_get_rounded_value,
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_lambda=lambda e: _get_rounded_value(e.coordinator.data.totalMileage),
+        translation_key="mileage",
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleCockpitData](
         key="fuel_autonomy",
         coordinator="cockpit",
-        data_key="fuelAutonomy",
-        entity_class=RenaultSensor[KamereonVehicleCockpitData],
-        icon="mdi:gas-station",
-        name="Fuel Autonomy",
-        native_unit_of_measurement=LENGTH_KILOMETERS,
-        state_class=STATE_CLASS_MEASUREMENT,
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.MEASUREMENT,
         requires_fuel=True,
-        value_lambda=_get_rounded_value,
+        value_lambda=lambda e: _get_rounded_value(e.coordinator.data.fuelAutonomy),
+        translation_key="fuel_autonomy",
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleCockpitData](
         key="fuel_quantity",
         coordinator="cockpit",
-        data_key="fuelQuantity",
-        entity_class=RenaultSensor[KamereonVehicleCockpitData],
-        icon="mdi:fuel",
-        name="Fuel Quantity",
-        native_unit_of_measurement=VOLUME_LITERS,
-        state_class=STATE_CLASS_MEASUREMENT,
+        device_class=SensorDeviceClass.VOLUME,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        state_class=SensorStateClass.TOTAL,
         requires_fuel=True,
-        value_lambda=_get_rounded_value,
+        value_lambda=lambda e: _get_rounded_value(e.coordinator.data.fuelQuantity),
+        translation_key="fuel_quantity",
     ),
-    RenaultSensorEntityDescription(
+    RenaultSensorEntityDescription[KamereonVehicleHvacStatusData](
         key="outside_temperature",
         coordinator="hvac_status",
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        data_key="externalTemperature",
-        entity_class=RenaultSensor[KamereonVehicleHvacStatusData],
-        name="Outside Temperature",
-        native_unit_of_measurement=TEMP_CELSIUS,
-        state_class=STATE_CLASS_MEASUREMENT,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="outside_temperature",
+        value_lambda=lambda e: e.coordinator.data.externalTemperature,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleHvacStatusData](
+        key="inside_temperature",
+        coordinator="hvac_status",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="inside_temperature",
+        value_lambda=lambda e: e.coordinator.data.internalTemperature,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleHvacStatusData](
+        key="hvac_soc_threshold",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        coordinator="hvac_status",
+        native_unit_of_measurement=PERCENTAGE,
+        translation_key="hvac_soc_threshold",
+        value_lambda=lambda e: e.coordinator.data.socThreshold,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleHvacStatusData](
+        key="hvac_last_activity",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        coordinator="hvac_status",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_registry_enabled_default=False,
+        translation_key="hvac_last_activity",
+        value_lambda=lambda e: _get_utc_value(e.coordinator.data.lastUpdateTime),
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleLocationData](
+        key="location_last_activity",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        coordinator="location",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_registry_enabled_default=False,
+        translation_key="location_last_activity",
+        value_lambda=lambda e: _get_utc_value(e.coordinator.data.lastUpdateTime),
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleResStateData](
+        key="res_state",
+        coordinator="res_state",
+        translation_key="res_state",
+        value_lambda=lambda e: e.coordinator.data.details,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleResStateData](
+        key="res_state_code",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        coordinator="res_state",
+        entity_registry_enabled_default=False,
+        translation_key="res_state_code",
+        value_lambda=lambda e: e.coordinator.data.code,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleChargingSettingsData](
+        key="charging_settings_mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        coordinator="charging_settings",
+        translation_key="charging_settings_mode",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "always",
+            "delayed",
+            "delegated",
+            "scheduled",
+        ],
+        value_lambda=_get_charging_settings_mode_formatted,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleTyrePressureData](
+        key="front_left_pressure",
+        coordinator="pressure",
+        device_class=SensorDeviceClass.PRESSURE,
+        native_unit_of_measurement=UnitOfPressure.MBAR,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="front_left_pressure",
+        value_lambda=lambda e: e.coordinator.data.flPressure,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleTyrePressureData](
+        key="front_right_pressure",
+        coordinator="pressure",
+        device_class=SensorDeviceClass.PRESSURE,
+        native_unit_of_measurement=UnitOfPressure.MBAR,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="front_right_pressure",
+        value_lambda=lambda e: e.coordinator.data.frPressure,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleTyrePressureData](
+        key="rear_left_pressure",
+        coordinator="pressure",
+        device_class=SensorDeviceClass.PRESSURE,
+        native_unit_of_measurement=UnitOfPressure.MBAR,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="rear_left_pressure",
+        value_lambda=lambda e: e.coordinator.data.rlPressure,
+    ),
+    RenaultSensorEntityDescription[KamereonVehicleTyrePressureData](
+        key="rear_right_pressure",
+        coordinator="pressure",
+        device_class=SensorDeviceClass.PRESSURE,
+        native_unit_of_measurement=UnitOfPressure.MBAR,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="rear_right_pressure",
+        value_lambda=lambda e: e.coordinator.data.rrPressure,
     ),
 )

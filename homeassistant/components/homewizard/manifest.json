@@ -1,0 +1,24 @@
+{
+  "domain": "homewizard",
+  "name": "HomeWizard",
+  "categories": [
+    "energy.meters_monitoring",
+    "water.meters_leak_detection",
+    "plugs_switches"
+  ],
+  "codeowners": ["@DCSBL", "@lexpostma"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "dhcp": [
+    {
+      "registered_devices": true
+    }
+  ],
+  "documentation": "https://www.home-assistant.io/integrations/homewizard",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "loggers": ["homewizard_energy"],
+  "quality_scale": "platinum",
+  "requirements": ["python-homewizard-energy==10.5.0"],
+  "zeroconf": ["_hwenergy._tcp.local.", "_homewizard._tcp.local."]
+}

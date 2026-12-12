@@ -1,6 +1,9 @@
 """Broadlink entities."""
 
+from typing import override
+
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN
@@ -16,11 +19,14 @@ class BroadlinkEntity(Entity):
         self._device = device
         self._coordinator = device.update_manager.coordinator
 
-    async def async_added_to_hass(self):
+    @override
+    async def async_added_to_hass(self) -> None:
         """Call when the entity is added to hass."""
         self.async_on_remove(self._coordinator.async_add_listener(self._recv_data))
+        if self._coordinator.data:
+            self._update_state(self._coordinator.data)
 
-    async def async_update(self):
+    async def async_update(self) -> None:
         """Update the state of the entity."""
         await self._coordinator.async_request_refresh()
 
@@ -46,18 +52,24 @@ class BroadlinkEntity(Entity):
         """
 
     @property
-    def available(self):
-        """Return True if the remote is available."""
-        return self._device.update_manager.available
+    @override
+    def available(self) -> bool:
+        """Return True if the entity is available."""
+        return self._device.available
 
     @property
-    def device_info(self):
+    @override
+    def device_info(self) -> DeviceInfo:
         """Return device info."""
-        return {
-            "identifiers": {(DOMAIN, self._device.unique_id)},
-            "connections": {(dr.CONNECTION_NETWORK_MAC, self._device.mac_address)},
-            "manufacturer": self._device.api.manufacturer,
-            "model": self._device.api.model,
-            "name": self._device.name,
-            "sw_version": self._device.fw_version,
-        }
+        device = self._device
+
+        return DeviceInfo(
+            connections={(dr.CONNECTION_NETWORK_MAC, device.mac_address)},
+            identifiers={(DOMAIN, device.unique_id)},
+            manufacturer=device.api.manufacturer,
+            model=device.api.model,
+            name=device.name,
+            sw_version=str(device.fw_version)
+            if device.fw_version is not None
+            else None,
+        )

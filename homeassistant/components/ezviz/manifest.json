@@ -1,10 +1,13 @@
 {
   "domain": "ezviz",
-  "name": "Ezviz",
-  "documentation": "https://www.home-assistant.io/integrations/ezviz",
-  "dependencies": ["ffmpeg"],
-  "codeowners": ["@RenierM26", "@baqs"],
-  "requirements": ["pyezviz==0.1.8.9"],
+  "name": "EZVIZ",
+  "categories": ["security_safety.cameras"],
+  "codeowners": ["@RenierM26"],
   "config_flow": true,
-  "iot_class": "cloud_polling"
+  "connectivity": ["cloud", "network"],
+  "dependencies": ["ffmpeg"],
+  "documentation": "https://www.home-assistant.io/integrations/ezviz",
+  "iot_class": "cloud_polling",
+  "loggers": ["paho_mqtt", "pyezvizapi"],
+  "requirements": ["pyezvizapi==2.6.0"]
 }

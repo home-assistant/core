@@ -1,50 +1,58 @@
-"""Support KNX devices."""
-from __future__ import annotations
+"""The KNX integration."""
 
-import asyncio
+import contextlib
 import logging
+from pathlib import Path
 from typing import Final
 
-import voluptuous as vol
-from xknx import XKNX
-from xknx.core.telegram_queue import TelegramQueue
-from xknx.dpt import DPTArray, DPTBase, DPTBinary
+import probatio
 from xknx.exceptions import XKNXException
-from xknx.io import ConnectionConfig, ConnectionType
-from xknx.telegram import AddressFilter, Telegram
-from xknx.telegram.address import parse_device_group_address
-from xknx.telegram.apci import GroupValueRead, GroupValueResponse, GroupValueWrite
 
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_PORT,
-    EVENT_HOMEASSISTANT_STOP,
-    SERVICE_RELOAD,
-)
-from homeassistant.core import Event, HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import discovery
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.entity_platform import async_get_platforms
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.reload import async_integration_yaml_config
-from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    CONF_KNX_DEFAULT_RATE_LIMIT,
+    CONF_KNX_DEFAULT_STATE_UPDATER,
     CONF_KNX_EXPOSE,
-    CONF_KNX_INDIVIDUAL_ADDRESS,
-    CONF_KNX_ROUTING,
-    CONF_KNX_TUNNELING,
+    CONF_KNX_KNXKEY_FILENAME,
+    CONF_KNX_RATE_LIMIT,
+    CONF_KNX_STATE_UPDATER,
+    CONF_KNX_TELEGRAM_DB_BACKEND,
+    CONF_KNX_TELEGRAM_DB_LOAD_HOURS,
+    CONF_KNX_TELEGRAM_DB_RETENTION_DAYS,
+    DATA_HASS_CONFIG,
     DOMAIN,
-    KNX_ADDRESS,
-    SupportedPlatforms,
+    KNX_MODULE_KEY,
+    KNX_TELEGRAM_BACKEND_SQLITE,
+    KNX_TELEGRAM_DB_PATH_SQLITE,
+    KNX_TELEGRAM_DB_RETENTION_DEFAULT,
+    KNX_TELEGRAM_LOAD_HOURS_DEFAULT,
+    SUPPORTED_PLATFORMS_UI,
+    SUPPORTED_PLATFORMS_YAML,
 )
-from .expose import KNXExposeSensor, KNXExposeTime, create_knx_exposure
+from .device import async_remove_ui_entities_of_device
+from .expose import create_combined_knx_exposure
+from .knx_module import KNXModule
+from .llm_api import async_register_llm_api
+from .project import (
+    STORAGE_KEY as PROJECT_STORAGE_KEY,
+    async_set_project as async_set_project,  # for other integrations
+)
 from .schema import (
     BinarySensorSchema,
+    ButtonSchema,
     ClimateSchema,
-    ConnectionSchema,
     CoverSchema,
+    DateSchema,
+    DateTimeSchema,
+    EventSchema,
     ExposeSchema,
     FanSchema,
     LightSchema,
@@ -55,44 +63,31 @@ from .schema import (
     SelectSchema,
     SensorSchema,
     SwitchSchema,
+    TextSchema,
+    TimeSchema,
     WeatherSchema,
-    ga_validator,
-    sensor_type_validator,
 )
+from .services import async_setup_services
+from .storage.config_store import STORAGE_KEY as CONFIG_STORAGE_KEY
+from .websocket import register_panel
+
+_KNX_YAML_CONFIG: Final = "knx_yaml_config"
 
 _LOGGER = logging.getLogger(__name__)
 
-
-CONF_KNX_FIRE_EVENT: Final = "fire_event"
-CONF_KNX_EVENT_FILTER: Final = "event_filter"
-
-SERVICE_KNX_SEND: Final = "send"
-SERVICE_KNX_ATTR_PAYLOAD: Final = "payload"
-SERVICE_KNX_ATTR_TYPE: Final = "type"
-SERVICE_KNX_ATTR_REMOVE: Final = "remove"
-SERVICE_KNX_EVENT_REGISTER: Final = "event_register"
-SERVICE_KNX_EXPOSURE_REGISTER: Final = "exposure_register"
-SERVICE_KNX_READ: Final = "read"
-
-CONFIG_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: vol.All(
-            # deprecated since 2021.4
-            cv.deprecated("config_file"),
-            # deprecated since 2021.2
-            cv.deprecated(CONF_KNX_FIRE_EVENT),
-            cv.deprecated("fire_event_filter", replacement_key=CONF_KNX_EVENT_FILTER),
-            vol.Schema(
+        DOMAIN: probatio.All(
+            probatio.Schema(
                 {
-                    **ConnectionSchema.SCHEMA,
-                    vol.Optional(CONF_KNX_FIRE_EVENT): cv.boolean,
-                    vol.Optional(CONF_KNX_EVENT_FILTER, default=[]): vol.All(
-                        cv.ensure_list, [cv.string]
-                    ),
+                    **EventSchema.SCHEMA,
                     **ExposeSchema.platform_node(),
                     **BinarySensorSchema.platform_node(),
+                    **ButtonSchema.platform_node(),
                     **ClimateSchema.platform_node(),
                     **CoverSchema.platform_node(),
+                    **DateSchema.platform_node(),
+                    **DateTimeSchema.platform_node(),
                     **FanSchema.platform_node(),
                     **LightSchema.platform_node(),
                     **NotifySchema.platform_node(),
@@ -102,355 +97,195 @@ CONFIG_SCHEMA = vol.Schema(
                     **SensorSchema.platform_node(),
                     **SwitchSchema.platform_node(),
                     **LockSchema.platform_node(),
+                    **TextSchema.platform_node(),
+                    **TimeSchema.platform_node(),
                     **WeatherSchema.platform_node(),
                 }
             ),
         )
     },
-    extra=vol.ALLOW_EXTRA,
-)
-
-SERVICE_KNX_SEND_SCHEMA = vol.Any(
-    vol.Schema(
-        {
-            vol.Required(KNX_ADDRESS): vol.All(
-                cv.ensure_list,
-                [ga_validator],
-            ),
-            vol.Required(SERVICE_KNX_ATTR_PAYLOAD): cv.match_all,
-            vol.Required(SERVICE_KNX_ATTR_TYPE): sensor_type_validator,
-        }
-    ),
-    vol.Schema(
-        # without type given payload is treated as raw bytes
-        {
-            vol.Required(KNX_ADDRESS): vol.All(
-                cv.ensure_list,
-                [ga_validator],
-            ),
-            vol.Required(SERVICE_KNX_ATTR_PAYLOAD): vol.Any(
-                cv.positive_int, [cv.positive_int]
-            ),
-        }
-    ),
-)
-
-SERVICE_KNX_READ_SCHEMA = vol.Schema(
-    {
-        vol.Required(KNX_ADDRESS): vol.All(
-            cv.ensure_list,
-            [ga_validator],
-        )
-    }
-)
-
-SERVICE_KNX_EVENT_REGISTER_SCHEMA = vol.Schema(
-    {
-        vol.Required(KNX_ADDRESS): vol.All(
-            cv.ensure_list,
-            [ga_validator],
-        ),
-        vol.Optional(SERVICE_KNX_ATTR_REMOVE, default=False): cv.boolean,
-    }
-)
-
-SERVICE_KNX_EXPOSURE_REGISTER_SCHEMA = vol.Any(
-    ExposeSchema.EXPOSE_SENSOR_SCHEMA.extend(
-        {
-            vol.Optional(SERVICE_KNX_ATTR_REMOVE, default=False): cv.boolean,
-        }
-    ),
-    vol.Schema(
-        # for removing only `address` is required
-        {
-            vol.Required(KNX_ADDRESS): ga_validator,
-            vol.Required(SERVICE_KNX_ATTR_REMOVE): vol.All(cv.boolean, True),
-        },
-        extra=vol.ALLOW_EXTRA,
-    ),
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the KNX integration."""
-    try:
-        knx_module = KNXModule(hass, config)
-        hass.data[DOMAIN] = knx_module
-        await knx_module.start()
-    except XKNXException as ex:
-        _LOGGER.warning("Could not connect to KNX interface: %s", ex)
-        hass.components.persistent_notification.async_create(
-            f"Could not connect to KNX interface: <br><b>{ex}</b>", title="KNX"
-        )
+    """Start the KNX integration."""
+    hass.data[DATA_HASS_CONFIG] = config
+    if (conf := config.get(DOMAIN)) is not None:
+        hass.data[_KNX_YAML_CONFIG] = dict(conf)
 
-    if CONF_KNX_EXPOSE in config[DOMAIN]:
-        for expose_config in config[DOMAIN][CONF_KNX_EXPOSE]:
-            knx_module.exposures.append(
-                create_knx_exposure(hass, knx_module.xknx, expose_config)
-            )
-
-    for platform in SupportedPlatforms:
-        if platform.value not in config[DOMAIN]:
-            continue
-        hass.async_create_task(
-            discovery.async_load_platform(
-                hass,
-                platform.value,
-                DOMAIN,
-                {
-                    "platform_config": config[DOMAIN][platform.value],
-                },
-                config,
-            )
-        )
-
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_KNX_SEND,
-        knx_module.service_send_to_knx_bus,
-        schema=SERVICE_KNX_SEND_SCHEMA,
-    )
-
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_KNX_READ,
-        knx_module.service_read_to_knx_bus,
-        schema=SERVICE_KNX_READ_SCHEMA,
-    )
-
-    async_register_admin_service(
-        hass,
-        DOMAIN,
-        SERVICE_KNX_EVENT_REGISTER,
-        knx_module.service_event_register_modify,
-        schema=SERVICE_KNX_EVENT_REGISTER_SCHEMA,
-    )
-
-    async_register_admin_service(
-        hass,
-        DOMAIN,
-        SERVICE_KNX_EXPOSURE_REGISTER,
-        knx_module.service_exposure_register_modify,
-        schema=SERVICE_KNX_EXPOSURE_REGISTER_SCHEMA,
-    )
-
-    async def reload_service_handler(service_call: ServiceCall) -> None:
-        """Remove all KNX components and load new ones from config."""
-
-        # First check for config file. If for some reason it is no longer there
-        # or knx is no longer mentioned, stop the reload.
-        config = await async_integration_yaml_config(hass, DOMAIN)
-
-        if not config or DOMAIN not in config:
-            return
-
-        await knx_module.xknx.stop()
-
-        await asyncio.gather(
-            *(platform.async_reset() for platform in async_get_platforms(hass, DOMAIN))
-        )
-
-        await async_setup(hass, config)
-
-    async_register_admin_service(
-        hass, DOMAIN, SERVICE_RELOAD, reload_service_handler, schema=vol.Schema({})
-    )
-
+    async_setup_services(hass)
     return True
 
 
-class KNXModule:
-    """Representation of KNX Object."""
-
-    def __init__(self, hass: HomeAssistant, config: ConfigType) -> None:
-        """Initialize KNX module."""
-        self.hass = hass
-        self.config = config
-        self.connected = False
-        self.exposures: list[KNXExposeSensor | KNXExposeTime] = []
-        self.service_exposures: dict[str, KNXExposeSensor | KNXExposeTime] = {}
-
-        self.init_xknx()
-        self._knx_event_callback: TelegramQueue.Callback = self.register_callback()
-
-    def init_xknx(self) -> None:
-        """Initialize XKNX object."""
-        self.xknx = XKNX(
-            own_address=self.config[DOMAIN][CONF_KNX_INDIVIDUAL_ADDRESS],
-            rate_limit=self.config[DOMAIN][ConnectionSchema.CONF_KNX_RATE_LIMIT],
-            multicast_group=self.config[DOMAIN][ConnectionSchema.CONF_KNX_MCAST_GRP],
-            multicast_port=self.config[DOMAIN][ConnectionSchema.CONF_KNX_MCAST_PORT],
-            connection_config=self.connection_config(),
-            state_updater=self.config[DOMAIN][ConnectionSchema.CONF_KNX_STATE_UPDATER],
-        )
-
-    async def start(self) -> None:
-        """Start XKNX object. Connect to tunneling or Routing device."""
-        await self.xknx.start()
-        self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.stop)
-        self.connected = True
-
-    async def stop(self, event: Event) -> None:
-        """Stop XKNX object. Disconnect from tunneling or Routing device."""
-        await self.xknx.stop()
-
-    def connection_config(self) -> ConnectionConfig:
-        """Return the connection_config."""
-        if CONF_KNX_TUNNELING in self.config[DOMAIN]:
-            return self.connection_config_tunneling()
-        if CONF_KNX_ROUTING in self.config[DOMAIN]:
-            return self.connection_config_routing()
-        return ConnectionConfig(auto_reconnect=True)
-
-    def connection_config_routing(self) -> ConnectionConfig:
-        """Return the connection_config if routing is configured."""
-        local_ip = None
-        # all configuration values are optional
-        if self.config[DOMAIN][CONF_KNX_ROUTING] is not None:
-            local_ip = self.config[DOMAIN][CONF_KNX_ROUTING].get(
-                ConnectionSchema.CONF_KNX_LOCAL_IP
-            )
-        return ConnectionConfig(
-            connection_type=ConnectionType.ROUTING, local_ip=local_ip
-        )
-
-    def connection_config_tunneling(self) -> ConnectionConfig:
-        """Return the connection_config if tunneling is configured."""
-        gateway_ip = self.config[DOMAIN][CONF_KNX_TUNNELING][CONF_HOST]
-        gateway_port = self.config[DOMAIN][CONF_KNX_TUNNELING][CONF_PORT]
-        local_ip = self.config[DOMAIN][CONF_KNX_TUNNELING].get(
-            ConnectionSchema.CONF_KNX_LOCAL_IP
-        )
-        route_back = self.config[DOMAIN][CONF_KNX_TUNNELING][
-            ConnectionSchema.CONF_KNX_ROUTE_BACK
-        ]
-        return ConnectionConfig(
-            connection_type=ConnectionType.TUNNELING,
-            gateway_ip=gateway_ip,
-            gateway_port=gateway_port,
-            local_ip=local_ip,
-            route_back=route_back,
-            auto_reconnect=True,
-        )
-
-    async def telegram_received_cb(self, telegram: Telegram) -> None:
-        """Call invoked after a KNX telegram was received."""
-        data = None
-        # Not all telegrams have serializable data.
-        if (
-            isinstance(telegram.payload, (GroupValueWrite, GroupValueResponse))
-            and telegram.payload.value is not None
-        ):
-            data = telegram.payload.value.value
-
-        self.hass.bus.async_fire(
-            "knx_event",
-            {
-                "data": data,
-                "destination": str(telegram.destination_address),
-                "direction": telegram.direction.value,
-                "source": str(telegram.source_address),
-                "telegramtype": telegram.payload.__class__.__name__,
-            },
-        )
-
-    def register_callback(self) -> TelegramQueue.Callback:
-        """Register callback within XKNX TelegramQueue."""
-        address_filters = list(
-            map(AddressFilter, self.config[DOMAIN][CONF_KNX_EVENT_FILTER])
-        )
-        return self.xknx.telegram_queue.register_telegram_received_cb(
-            self.telegram_received_cb,
-            address_filters=address_filters,
-            group_addresses=[],
-            match_for_outgoing=True,
-        )
-
-    async def service_event_register_modify(self, call: ServiceCall) -> None:
-        """Service for adding or removing a GroupAddress to the knx_event filter."""
-        attr_address = call.data[KNX_ADDRESS]
-        group_addresses = map(parse_device_group_address, attr_address)
-
-        if call.data.get(SERVICE_KNX_ATTR_REMOVE):
-            for group_address in group_addresses:
-                try:
-                    self._knx_event_callback.group_addresses.remove(group_address)
-                except ValueError:
-                    _LOGGER.warning(
-                        "Service event_register could not remove event for '%s'",
-                        str(group_address),
-                    )
-            return
-
-        for group_address in group_addresses:
-            if group_address in self._knx_event_callback.group_addresses:
-                continue
-            self._knx_event_callback.group_addresses.append(group_address)
-            _LOGGER.debug(
-                "Service event_register registered event for '%s'",
-                str(group_address),
-            )
-
-    async def service_exposure_register_modify(self, call: ServiceCall) -> None:
-        """Service for adding or removing an exposure to KNX bus."""
-        group_address = call.data[KNX_ADDRESS]
-
-        if call.data.get(SERVICE_KNX_ATTR_REMOVE):
-            try:
-                removed_exposure = self.service_exposures.pop(group_address)
-            except KeyError as err:
-                raise HomeAssistantError(
-                    f"Could not find exposure for '{group_address}' to remove."
-                ) from err
-            else:
-                removed_exposure.shutdown()
-            return
-
-        if group_address in self.service_exposures:
-            replaced_exposure = self.service_exposures.pop(group_address)
-            _LOGGER.warning(
-                "Service exposure_register replacing already registered exposure for '%s' - %s",
-                group_address,
-                replaced_exposure.device.name,
-            )
-            replaced_exposure.shutdown()
-        exposure = create_knx_exposure(self.hass, self.xknx, call.data)  # type: ignore[arg-type]
-        self.service_exposures[group_address] = exposure
-        _LOGGER.debug(
-            "Service exposure_register registered exposure for '%s' - %s",
-            group_address,
-            exposure.device.name,
-        )
-
-    async def service_send_to_knx_bus(self, call: ServiceCall) -> None:
-        """Service for sending an arbitrary KNX message to the KNX bus."""
-        attr_address = call.data[KNX_ADDRESS]
-        attr_payload = call.data[SERVICE_KNX_ATTR_PAYLOAD]
-        attr_type = call.data.get(SERVICE_KNX_ATTR_TYPE)
-
-        payload: DPTBinary | DPTArray
-        if attr_type is not None:
-            transcoder = DPTBase.parse_transcoder(attr_type)
-            if transcoder is None:
-                raise ValueError(f"Invalid type for knx.send service: {attr_type}")
-            payload = DPTArray(transcoder.to_knx(attr_payload))
-        elif isinstance(attr_payload, int):
-            payload = DPTBinary(attr_payload)
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Load a config entry."""
+    # `_KNX_YAML_CONFIG` is only set in async_setup.
+    # It's None when reloading the integration or no `knx` key in configuration.yaml
+    config = hass.data.pop(_KNX_YAML_CONFIG, None)
+    if config is None:
+        _conf = await async_integration_yaml_config(hass, DOMAIN)
+        if not _conf or DOMAIN not in _conf:
+            # generate defaults
+            config = CONFIG_SCHEMA({DOMAIN: {}})[DOMAIN]
         else:
-            payload = DPTArray(attr_payload)
+            config = _conf[DOMAIN]
+    try:
+        knx_module = KNXModule(hass, config, entry)
+        await knx_module.start()
+    except XKNXException as ex:
+        raise ConfigEntryNotReady from ex
 
-        for address in attr_address:
-            telegram = Telegram(
-                destination_address=parse_device_group_address(address),
-                payload=GroupValueWrite(payload),
-            )
-            await self.xknx.telegrams.put(telegram)
+    hass.data[KNX_MODULE_KEY] = knx_module
 
-    async def service_read_to_knx_bus(self, call: ServiceCall) -> None:
-        """Service for sending a GroupValueRead telegram to the KNX bus."""
-        for address in call.data[KNX_ADDRESS]:
-            telegram = Telegram(
-                destination_address=parse_device_group_address(address),
-                payload=GroupValueRead(),
-            )
-            await self.xknx.telegrams.put(telegram)
+    entry.async_on_unload(async_register_llm_api(hass, knx_module))
+
+    if (time_server := knx_module.config_store.get_time_server()) is not None:
+        knx_module.ui_time_server_controller.start(
+            knx_module.xknx, time_server)
+    knx_module.ui_expose_controller.start(
+        hass, knx_module.xknx, knx_module.config_store.get_exposes()
+    )
+    if CONF_KNX_EXPOSE in config:
+        knx_module.yaml_exposures.extend(
+            create_combined_knx_exposure(
+                hass, knx_module.xknx, config[CONF_KNX_EXPOSE])
+        )
+
+    configured_platforms_yaml = {
+        platform for platform in SUPPORTED_PLATFORMS_YAML if platform in config
+    }
+    await hass.config_entries.async_forward_entry_setups(
+        entry,
+        {
+            # always forward sensor for system entities
+            # (telegram counter, etc.)
+            Platform.SENSOR,
+            # forward all platforms that support UI entity
+            # management
+            *SUPPORTED_PLATFORMS_UI,
+            # forward yaml-only managed platforms on demand
+            *configured_platforms_yaml,
+        },
+    )
+
+    await register_panel(hass)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Migrate old entry."""
+    _LOGGER.debug("Migrating from version %s", entry.version)
+
+    if entry.version == 1:
+        new_data = {**entry.data}
+        new_options = {**entry.options}
+        new_data.pop("telegram_log_size", None)
+
+        for key in (
+            CONF_KNX_STATE_UPDATER,
+            CONF_KNX_RATE_LIMIT,
+            CONF_KNX_TELEGRAM_DB_LOAD_HOURS,
+            CONF_KNX_TELEGRAM_DB_RETENTION_DAYS,
+        ):
+            if key in new_data:
+                new_options[key] = new_data.pop(key)
+
+        new_options.setdefault(
+            CONF_KNX_TELEGRAM_DB_RETENTION_DAYS, KNX_TELEGRAM_DB_RETENTION_DEFAULT
+        )
+        new_options.setdefault(
+            CONF_KNX_TELEGRAM_DB_LOAD_HOURS, KNX_TELEGRAM_LOAD_HOURS_DEFAULT
+        )
+        new_options.setdefault(CONF_KNX_STATE_UPDATER,
+                               CONF_KNX_DEFAULT_STATE_UPDATER)
+        new_options.setdefault(CONF_KNX_RATE_LIMIT,
+                               CONF_KNX_DEFAULT_RATE_LIMIT)
+
+        new_options[CONF_KNX_TELEGRAM_DB_BACKEND] = KNX_TELEGRAM_BACKEND_SQLITE
+
+        hass.config_entries.async_update_entry(
+            entry, data=new_data, options=new_options, version=2, minor_version=2
+        )
+        _LOGGER.info("Migration to version 2 successful")
+
+    if entry.version == 2 and entry.minor_version < 2:
+        # version 2.2 introduced in 2026.8
+        new_options = {**entry.options}
+        if CONF_KNX_TELEGRAM_DB_BACKEND not in new_options:
+            new_options[CONF_KNX_TELEGRAM_DB_BACKEND] = KNX_TELEGRAM_BACKEND_SQLITE
+        hass.config_entries.async_update_entry(
+            entry, options=new_options, minor_version=2
+        )
+        _LOGGER.info("Migration to version 2.2 successful")
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Unloading the KNX platforms."""
+    knx_module = hass.data.get(KNX_MODULE_KEY)
+    if not knx_module:
+        #  if not loaded directly return
+        return
+
+    for exposure in knx_module.yaml_exposures:
+        exposure.async_remove()
+    for exposure in knx_module.service_exposures.values():
+        exposure.async_remove()
+    knx_module.ui_time_server_controller.stop()
+    knx_module.ui_expose_controller.stop()
+
+    configured_platforms_yaml = {
+        platform
+        for platform in SUPPORTED_PLATFORMS_YAML
+        if platform in knx_module.config_yaml
+    }
+    await hass.config_entries.async_unload_platforms_or_raise(
+        entry,
+        {
+            # always unload system entities
+            # (telegram counter, etc.)
+            Platform.SENSOR,
+            # unload all platforms that support UI entity
+            # management
+            *SUPPORTED_PLATFORMS_UI,
+            # unload yaml-only managed platforms if configured
+            *configured_platforms_yaml,
+        },
+    )
+    await knx_module.stop()
+    hass.data.pop(DOMAIN)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove a config entry."""
+
+    def remove_files(storage_dir: Path, knxkeys_filename: str | None) -> None:
+        """Remove KNX files."""
+        if knxkeys_filename is not None:
+            with contextlib.suppress(FileNotFoundError):
+                (storage_dir / knxkeys_filename).unlink()
+        with contextlib.suppress(FileNotFoundError):
+            (storage_dir / CONFIG_STORAGE_KEY).unlink()
+        with contextlib.suppress(FileNotFoundError):
+            (storage_dir / PROJECT_STORAGE_KEY).unlink()
+        with contextlib.suppress(FileNotFoundError):
+            (storage_dir / KNX_TELEGRAM_DB_PATH_SQLITE).unlink()
+        with contextlib.suppress(FileNotFoundError):
+            (storage_dir / f"{KNX_TELEGRAM_DB_PATH_SQLITE}-wal").unlink()
+        with contextlib.suppress(FileNotFoundError):
+            (storage_dir / f"{KNX_TELEGRAM_DB_PATH_SQLITE}-shm").unlink()
+
+        with contextlib.suppress(FileNotFoundError, OSError):
+            (storage_dir / DOMAIN).rmdir()
+
+    storage_dir = Path(hass.config.path(STORAGE_DIR))
+    knxkeys_filename = entry.data.get(CONF_KNX_KNXKEY_FILENAME)
+    await hass.async_add_executor_job(remove_files, storage_dir, knxkeys_filename)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: AnyDeviceEntry
+) -> bool:
+    """Remove a config entry from a device."""
+    return await async_remove_ui_entities_of_device(
+        hass, hass.data[KNX_MODULE_KEY], device_entry
+    )

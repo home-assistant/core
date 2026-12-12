@@ -1,99 +1,105 @@
 """Support for deCONZ devices."""
-from homeassistant.const import (
-    CONF_API_KEY,
-    CONF_HOST,
-    CONF_PORT,
-    EVENT_HOMEASSISTANT_STOP,
-)
-from homeassistant.core import callback
-from homeassistant.helpers.entity_registry import async_migrate_entries
 
-from .config_flow import get_master_gateway
-from .const import CONF_GROUP_ID_BASE, CONF_MASTER_GATEWAY, DOMAIN
-from .gateway import DeconzGateway
-from .services import async_setup_services, async_unload_services
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+
+from .const import CONF_MASTER_GATEWAY, DOMAIN, PLATFORMS
+from .deconz_event import async_setup_events, async_unload_events
+from .errors import AuthenticationRequired, CannotConnect
+from .hub import DeconzHub, get_deconz_api
+from .services import async_setup_services
+from .util import get_master_hub
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+type DeconzConfigEntry = ConfigEntry[DeconzHub]
 
 
-async def async_setup_entry(hass, config_entry):
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up services."""
+    async_setup_services(hass)
+    return True
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, config_entry: DeconzConfigEntry
+) -> None:
     """Set up a deCONZ bridge for a config entry.
 
     Load config, group, light and sensor data for server information.
     Start websocket for push notification of state changes from deCONZ.
     """
-    hass.data.setdefault(DOMAIN, {})
-
-    await async_update_group_unique_id(hass, config_entry)
-
     if not config_entry.options:
-        await async_update_master_gateway(hass, config_entry)
+        await async_update_master_hub(hass, config_entry)
 
-    gateway = DeconzGateway(hass, config_entry)
+    try:
+        api = await get_deconz_api(hass, config_entry)
+    except CannotConnect as err:
+        raise ConfigEntryNotReady from err
+    except AuthenticationRequired as err:
+        raise ConfigEntryAuthFailed from err
 
-    if not await gateway.async_setup():
-        return False
-
-    hass.data[DOMAIN][config_entry.entry_id] = gateway
-
-    await gateway.async_update_device_registry()
-
-    await async_setup_services(hass)
+    hub = DeconzHub(hass, config_entry, api)
+    config_entry.runtime_data = hub
+    await hub.async_update_device_registry()
 
     config_entry.async_on_unload(
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, gateway.shutdown)
+        config_entry.add_update_listener(hub.async_config_entry_updated)
     )
 
-    return True
+    await async_setup_events(hub)
+    await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+
+    api.start()
+
+    config_entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, hub.shutdown)
+    )
 
 
-async def async_unload_entry(hass, config_entry):
+async def async_unload_entry(
+    hass: HomeAssistant, config_entry: DeconzConfigEntry
+) -> None:
     """Unload deCONZ config entry."""
-    gateway = hass.data[DOMAIN].pop(config_entry.entry_id)
+    hub = config_entry.runtime_data
+    async_unload_events(hub)
 
-    if not hass.data[DOMAIN]:
-        await async_unload_services(hass)
+    other_loaded_entries: list[DeconzConfigEntry] = [
+        e
+        for e in hass.config_entries.async_loaded_entries(DOMAIN)
+        # exclude the config entry being unloaded
+        if e.entry_id != config_entry.entry_id
+    ]
+    if other_loaded_entries and hub.master:
+        await async_update_master_hub(hass, config_entry, master=False)
+        new_master_hub = next(iter(other_loaded_entries)).runtime_data
+        await async_update_master_hub(hass, new_master_hub.config_entry, master=True)
 
-    elif gateway.master:
-        await async_update_master_gateway(hass, config_entry)
-        new_master_gateway = next(iter(hass.data[DOMAIN].values()))
-        await async_update_master_gateway(hass, new_master_gateway.config_entry)
-
-    return await gateway.async_reset()
+    await hub.async_reset()
 
 
-async def async_update_master_gateway(hass, config_entry):
-    """Update master gateway boolean.
+async def async_update_master_hub(
+    hass: HomeAssistant,
+    config_entry: DeconzConfigEntry,
+    *,
+    master: bool | None = None,
+) -> None:
+    """Update master hub boolean.
 
     Called by setup_entry and unload_entry.
     Makes sure there is always one master available.
     """
-    master = not get_master_gateway(hass)
+    if master is None:
+        try:
+            master_hub = get_master_hub(hass)
+            master = master_hub.config_entry == config_entry
+        except ValueError:
+            master = True
+
     options = {**config_entry.options, CONF_MASTER_GATEWAY: master}
 
     hass.config_entries.async_update_entry(config_entry, options=options)
-
-
-async def async_update_group_unique_id(hass, config_entry) -> None:
-    """Update unique ID entities based on deCONZ groups."""
-    if not (old_unique_id := config_entry.data.get(CONF_GROUP_ID_BASE)):
-        return
-
-    new_unique_id: str = config_entry.unique_id
-
-    @callback
-    def update_unique_id(entity_entry):
-        """Update unique ID of entity entry."""
-        if f"{old_unique_id}-" not in entity_entry.unique_id:
-            return None
-        return {
-            "new_unique_id": entity_entry.unique_id.replace(
-                old_unique_id, new_unique_id
-            )
-        }
-
-    await async_migrate_entries(hass, config_entry.entry_id, update_unique_id)
-    data = {
-        CONF_API_KEY: config_entry.data[CONF_API_KEY],
-        CONF_HOST: config_entry.data[CONF_HOST],
-        CONF_PORT: config_entry.data[CONF_PORT],
-    }
-    hass.config_entries.async_update_entry(config_entry, data=data)

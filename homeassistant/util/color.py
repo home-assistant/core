@@ -1,5 +1,4 @@
 """Color util methods."""
-from __future__ import annotations
 
 import colorsys
 import math
@@ -7,7 +6,7 @@ from typing import NamedTuple
 
 import attr
 
-# mypy: disallow-any-generics
+from .scaling import scale_to_ranged_value
 
 
 class RGBColor(NamedTuple):
@@ -174,7 +173,7 @@ COLORS = {
     "yellow": RGBColor(255, 255, 0),
     "yellowgreen": RGBColor(154, 205, 50),
     # And...
-    "homeassistant": RGBColor(3, 169, 244),
+    "homeassistant": RGBColor(24, 188, 242),
 }
 
 
@@ -182,8 +181,8 @@ COLORS = {
 class XYPoint:
     """Represents a CIE 1931 XY coordinate pair."""
 
-    x: float = attr.ib()  # pylint: disable=invalid-name
-    y: float = attr.ib()  # pylint: disable=invalid-name
+    x: float = attr.ib()
+    y: float = attr.ib()
 
 
 @attr.s()
@@ -207,9 +206,6 @@ def color_name_to_rgb(color_name: str) -> RGBColor:
     return hex_value
 
 
-# pylint: disable=invalid-name
-
-
 def color_RGB_to_xy(
     iR: int, iG: int, iB: int, Gamut: GamutType | None = None
 ) -> tuple[float, float]:
@@ -218,7 +214,7 @@ def color_RGB_to_xy(
 
 
 # Taken from:
-# http://www.developers.meethue.com/documentation/color-conversions-rgb-xy
+# https://github.com/PhilipsHue/PhilipsHueSDK-iOS-OSX/blob/00187a3/ApplicationDesignNotes/RGB%20to%20xy%20Color%20conversion.md
 # License: Code is given as is. Use at your own risk and discretion.
 def color_RGB_to_xy_brightness(
     iR: int, iG: int, iB: int, Gamut: GamutType | None = None
@@ -246,7 +242,7 @@ def color_RGB_to_xy_brightness(
     y = Y / (X + Y + Z)
 
     # Brightness
-    Y = 1 if Y > 1 else Y
+    Y = min(Y, 1)
     brightness = round(Y * 255)
 
     # Check if the given xy value is within the color-reach of the lamp.
@@ -268,7 +264,7 @@ def color_xy_to_RGB(
 
 
 # Converted to Python from Obj-C, original source from:
-# http://www.developers.meethue.com/documentation/color-conversions-rgb-xy
+# https://github.com/PhilipsHue/PhilipsHueSDK-iOS-OSX/blob/00187a3/ApplicationDesignNotes/RGB%20to%20xy%20Color%20conversion.md
 def color_xy_brightness_to_RGB(
     vX: float, vY: float, ibrightness: int, Gamut: GamutType | None = None
 ) -> tuple[int, int, int]:
@@ -284,8 +280,8 @@ def color_xy_brightness_to_RGB(
 
     Y = brightness
 
-    if vY == 0.0:
-        vY += 0.00000000001
+    # Avoid overflowing Y / vY to inf (and NaN below) for zero or tiny y.
+    vY = max(vY, 1e-11)
 
     X = (Y / vY) * vX
     Z = (Y / vY) * (1 - vX - vY)
@@ -296,22 +292,20 @@ def color_xy_brightness_to_RGB(
     b = X * 0.051713 - Y * 0.121364 + Z * 1.011530
 
     # Apply reverse gamma correction.
-    r, g, b = map(
-        lambda x: (12.92 * x)
-        if (x <= 0.0031308)
-        else ((1.0 + 0.055) * pow(x, (1.0 / 2.4)) - 0.055),
-        [r, g, b],
+    r, g, b = (
+        12.92 * x if (x <= 0.0031308) else ((1.0 + 0.055) * pow(x, (1.0 / 2.4)) - 0.055)
+        for x in (r, g, b)
     )
 
     # Bring all negative components to zero.
-    r, g, b = map(lambda x: max(0, x), [r, g, b])
+    r, g, b = (max(0, x) for x in (r, g, b))
 
     # If one component is greater than 1, weight components by that value.
     max_component = max(r, g, b)
     if max_component > 1:
-        r, g, b = map(lambda x: x / max_component, [r, g, b])
+        r, g, b = (x / max_component for x in (r, g, b))
 
-    ir, ig, ib = map(lambda x: int(x * 255), [r, g, b])
+    ir, ig, ib = (int(x * 255) for x in (r, g, b))
 
     return (ir, ig, ib)
 
@@ -323,7 +317,7 @@ def color_hsb_to_RGB(fH: float, fS: float, fB: float) -> tuple[int, int, int]:
         return fV, fV, fV
 
     r = g = b = 0
-    h = fH / 60
+    h = (fH % 360) / 60
     f = h - float(math.floor(h))
     p = fB * (1 - fS)
     q = fB * (1 - fS * f)
@@ -381,7 +375,7 @@ def color_hsv_to_RGB(iH: float, iS: float, iV: float) -> tuple[int, int, int]:
     Val is scaled 0-100
     """
     fRGB = colorsys.hsv_to_rgb(iH / 360, iS / 100, iV / 100)
-    return (int(fRGB[0] * 255), int(fRGB[1] * 255), int(fRGB[2] * 255))
+    return (round(fRGB[0] * 255), round(fRGB[1] * 255), round(fRGB[2] * 255))
 
 
 def color_hs_to_RGB(iH: float, iS: float) -> tuple[int, int, int]:
@@ -404,8 +398,8 @@ def color_hs_to_xy(
     return color_RGB_to_xy(*color_hs_to_RGB(iH, iS), Gamut)
 
 
-def _match_max_scale(
-    input_colors: tuple[int, ...], output_colors: tuple[int, ...]
+def match_max_scale(
+    input_colors: tuple[int, ...], output_colors: tuple[float, ...]
 ) -> tuple[int, ...]:
     """Match the maximum value of the output to the input."""
     max_in = max(input_colors)
@@ -414,7 +408,7 @@ def _match_max_scale(
         factor = 0.0
     else:
         factor = max_in / max_out
-    return tuple(int(round(i * factor)) for i in output_colors)
+    return tuple(round(i * factor) for i in output_colors)
 
 
 def color_rgb_to_rgbw(r: int, g: int, b: int) -> tuple[int, int, int, int]:
@@ -426,7 +420,7 @@ def color_rgb_to_rgbw(r: int, g: int, b: int) -> tuple[int, int, int, int]:
 
     # Match the output maximum value to the input. This ensures the full
     # channel range is used.
-    return _match_max_scale((r, g, b), rgbw)  # type: ignore
+    return match_max_scale((r, g, b), rgbw)  # type: ignore[return-value]
 
 
 def color_rgbw_to_rgb(r: int, g: int, b: int, w: int) -> tuple[int, int, int]:
@@ -436,21 +430,25 @@ def color_rgbw_to_rgb(r: int, g: int, b: int, w: int) -> tuple[int, int, int]:
 
     # Match the output maximum value to the input. This ensures the
     # output doesn't overflow.
-    return _match_max_scale((r, g, b, w), rgb)  # type: ignore
+    return match_max_scale((r, g, b, w), rgb)  # type: ignore[return-value]
 
 
 def color_rgb_to_rgbww(
-    r: int, g: int, b: int, min_mireds: int, max_mireds: int
+    r: int, g: int, b: int, min_kelvin: int, max_kelvin: int
 ) -> tuple[int, int, int, int, int]:
     """Convert an rgb color to an rgbww representation."""
     # Find the color temperature when both white channels have equal brightness
+    max_mireds = color_temperature_kelvin_to_mired(min_kelvin)
+    min_mireds = color_temperature_kelvin_to_mired(max_kelvin)
     mired_range = max_mireds - min_mireds
     mired_midpoint = min_mireds + mired_range / 2
     color_temp_kelvin = color_temperature_mired_to_kelvin(mired_midpoint)
     w_r, w_g, w_b = color_temperature_to_rgb(color_temp_kelvin)
 
     # Find the ratio of the midpoint white in the input rgb channels
-    white_level = min(r / w_r, g / w_g, b / w_b)
+    white_level = min(
+        r / w_r if w_r else 0, g / w_g if w_g else 0, b / w_b if w_b else 0
+    )
 
     # Subtract the white portion from the rgb channels.
     rgb = (r - w_r * white_level, g - w_g * white_level, b - w_b * white_level)
@@ -458,21 +456,26 @@ def color_rgb_to_rgbww(
 
     # Match the output maximum value to the input. This ensures the full
     # channel range is used.
-    return _match_max_scale((r, g, b), rgbww)  # type: ignore
+    return match_max_scale((r, g, b), rgbww)  # type: ignore[return-value]
 
 
 def color_rgbww_to_rgb(
-    r: int, g: int, b: int, cw: int, ww: int, min_mireds: int, max_mireds: int
+    r: int, g: int, b: int, cw: int, ww: int, min_kelvin: int, max_kelvin: int
 ) -> tuple[int, int, int]:
     """Convert an rgbww color to an rgb representation."""
     # Calculate color temperature of the white channels
+    max_mireds = color_temperature_kelvin_to_mired(min_kelvin)
+    min_mireds = color_temperature_kelvin_to_mired(max_kelvin)
     mired_range = max_mireds - min_mireds
     try:
         ct_ratio = ww / (cw + ww)
     except ZeroDivisionError:
         ct_ratio = 0.5
     color_temp_mired = min_mireds + ct_ratio * mired_range
-    color_temp_kelvin = color_temperature_mired_to_kelvin(color_temp_mired)
+    if color_temp_mired:
+        color_temp_kelvin = color_temperature_mired_to_kelvin(color_temp_mired)
+    else:
+        color_temp_kelvin = 0
     w_r, w_g, w_b = color_temperature_to_rgb(color_temp_kelvin)
     white_level = max(cw, ww) / 255
 
@@ -481,12 +484,12 @@ def color_rgbww_to_rgb(
 
     # Match the output maximum value to the input. This ensures the
     # output doesn't overflow.
-    return _match_max_scale((r, g, b, cw, ww), rgb)  # type: ignore
+    return match_max_scale((r, g, b, cw, ww), rgb)  # type: ignore[return-value]
 
 
 def color_rgb_to_hex(r: int, g: int, b: int) -> str:
-    """Return a RGB color from a hex color string."""
-    return f"{round(r):02x}{round(g):02x}{round(b):02x}"
+    """Return a hex color string from RGB integer values."""
+    return f"{r:02x}{g:02x}{b:02x}"
 
 
 def rgb_hex_to_rgb_list(hex_string: str) -> list[int]:
@@ -505,8 +508,7 @@ def color_temperature_to_hs(color_temperature_kelvin: float) -> tuple[float, flo
 def color_temperature_to_rgb(
     color_temperature_kelvin: float,
 ) -> tuple[float, float, float]:
-    """
-    Return an RGB color from a color temperature in Kelvin.
+    """Return an RGB color from a color temperature in Kelvin.
 
     This is a rough approximation based on the formula provided by T. Helland
     http://www.tannerhelland.com/4435/convert-temperature-rgb-algorithm-code/
@@ -528,9 +530,71 @@ def color_temperature_to_rgb(
     return red, green, blue
 
 
-def _clamp(color_component: float, minimum: float = 0, maximum: float = 255) -> float:
+def color_temperature_to_rgbww(
+    temperature: int, brightness: int, min_kelvin: int, max_kelvin: int
+) -> tuple[int, int, int, int, int]:
+    """Convert color temperature in kelvin to rgbcw.
+
+    Returns a (r, g, b, cw, ww) tuple.
     """
-    Clamp the given color component value between the given min and max values.
+    max_mireds = color_temperature_kelvin_to_mired(min_kelvin)
+    min_mireds = color_temperature_kelvin_to_mired(max_kelvin)
+    temperature = color_temperature_kelvin_to_mired(
+        min(max(temperature, min_kelvin), max_kelvin)
+    )
+    if not (mired_range := max_mireds - min_mireds):
+        # The range is a single color temperature, use the warm channel
+        return (0, 0, 0, 0, brightness)
+    cold = ((max_mireds - temperature) / mired_range) * brightness
+    warm = brightness - cold
+    return (0, 0, 0, round(cold), round(warm))
+
+
+def rgbww_to_color_temperature(
+    rgbww: tuple[int, int, int, int, int], min_kelvin: int, max_kelvin: int
+) -> tuple[int, int]:
+    """Convert rgbcw to color temperature in kelvin.
+
+    Returns a tuple (color_temperature, brightness).
+    """
+    _, _, _, cold, warm = rgbww
+    return _white_levels_to_color_temperature(cold, warm, min_kelvin, max_kelvin)
+
+
+def _white_levels_to_color_temperature(
+    cold: int, warm: int, min_kelvin: int, max_kelvin: int
+) -> tuple[int, int]:
+    """Convert whites to color temperature in kelvin.
+
+    Returns a tuple (color_temperature, brightness).
+    """
+    max_mireds = color_temperature_kelvin_to_mired(min_kelvin)
+    min_mireds = color_temperature_kelvin_to_mired(max_kelvin)
+    brightness = warm / 255 + cold / 255
+    if brightness == 0:
+        # Return the warmest color if brightness is 0
+        return (min_kelvin, 0)
+    return round(
+        color_temperature_mired_to_kelvin(
+            ((cold / 255 / brightness) * (min_mireds - max_mireds)) + max_mireds
+        )
+    ), min(255, round(brightness * 255))
+
+
+def color_xy_to_temperature(x: float, y: float) -> int:
+    """Convert an xy color to a color temperature in Kelvin.
+
+    Uses McCamy's approximation (https://doi.org/10.1002/col.5080170211),
+    close enough for uses between 2000 K and 10000 K.
+    """
+    n = (x - 0.3320) / (0.1858 - y)
+    CCT = 437 * (n**3) + 3601 * (n**2) + 6861 * n + 5517
+
+    return int(CCT)
+
+
+def _clamp(color_component: float, minimum: float = 0, maximum: float = 255) -> float:
+    """Clamp the given color component value between the given min and max values.
 
     The range defined by the minimum and maximum values is inclusive, i.e. given a
     color_component of 0 and a minimum of 10, the returned value is 10.
@@ -592,8 +656,7 @@ def get_distance_between_two_points(one: XYPoint, two: XYPoint) -> float:
 
 
 def get_closest_point_to_line(A: XYPoint, B: XYPoint, P: XYPoint) -> XYPoint:
-    """
-    Find the closest point from P to a line defined by A and B.
+    """Find the closest point from P to a line defined by A and B.
 
     This point will be reproducible by the lamp
     as it is on the edge of the gamut.
@@ -615,8 +678,7 @@ def get_closest_point_to_line(A: XYPoint, B: XYPoint, P: XYPoint) -> XYPoint:
 def get_closest_point_to_point(
     xy_tuple: tuple[float, float], Gamut: GamutType
 ) -> tuple[float, float]:
-    """
-    Get the closest matching color within the gamut of the light.
+    """Get the closest matching color within the gamut of the light.
 
     Should only be used if the supplied color is outside of the color gamut.
     """
@@ -670,20 +732,43 @@ def check_valid_gamut(Gamut: GamutType) -> bool:
     not_on_line = cross_product(v1, v2) > 0.0001
 
     # Check if all six coordinates of the gamut lie between 0 and 1.
-    red_valid = (
-        Gamut.red.x >= 0 and Gamut.red.x <= 1 and Gamut.red.y >= 0 and Gamut.red.y <= 1
-    )
-    green_valid = (
-        Gamut.green.x >= 0
-        and Gamut.green.x <= 1
-        and Gamut.green.y >= 0
-        and Gamut.green.y <= 1
-    )
-    blue_valid = (
-        Gamut.blue.x >= 0
-        and Gamut.blue.x <= 1
-        and Gamut.blue.y >= 0
-        and Gamut.blue.y <= 1
-    )
+    red_valid = 0 <= Gamut.red.x <= 1 and 0 <= Gamut.red.y <= 1
+    green_valid = 0 <= Gamut.green.x <= 1 and 0 <= Gamut.green.y <= 1
+    blue_valid = 0 <= Gamut.blue.x <= 1 and 0 <= Gamut.blue.y <= 1
 
     return not_on_line and red_valid and green_valid and blue_valid
+
+
+def brightness_to_value(low_high_range: tuple[float, float], brightness: int) -> float:
+    """Given a brightness_scale convert a brightness to a single value.
+
+    Do not include 0 if the light is off for value 0.
+
+    Given a brightness low_high_range of (1,100) this function
+    will return:
+
+    255: 100.0
+    127: ~49.8039
+    10: ~3.9216
+    """
+    return scale_to_ranged_value((1, 255), low_high_range, brightness)
+
+
+def value_to_brightness(low_high_range: tuple[float, float], value: float) -> int:
+    """Given a brightness_scale convert a single value to a brightness.
+
+    Do not include 0 if the light is off for value 0.
+
+    Given a brightness low_high_range of (1,100) this function
+    will return:
+
+    100: 255
+    50: 128
+    4: 10
+
+    The value will be clamped between 1..255 to ensure valid value.
+    """
+    return min(
+        255,
+        max(1, round(scale_to_ranged_value(low_high_range, (1, 255), value))),
+    )

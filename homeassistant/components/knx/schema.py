@@ -1,202 +1,211 @@
-"""Voluptuous schemas for the KNX integration."""
-from __future__ import annotations
+"""Probatio schemas for the KNX integration."""
 
 from abc import ABC
 from collections import OrderedDict
-from typing import Any, ClassVar
+from datetime import timedelta
+from typing import ClassVar, Final
 
-import voluptuous as vol
-from xknx import XKNX
-from xknx.devices.climate import SetpointShiftMode
+import probatio
+from xknx.devices.climate import FanSpeedMode, SetpointShiftMode
 from xknx.dpt import DPTBase, DPTNumeric
-from xknx.exceptions import CouldNotParseAddress
-from xknx.io import DEFAULT_MCAST_GRP, DEFAULT_MCAST_PORT
-from xknx.telegram.address import IndividualAddress, parse_device_group_address
+from xknx.dpt.dpt_20 import HVACControllerMode, HVACOperationMode
+from xknx.exceptions import ConversionError, CouldNotParseTelegram
 
 from homeassistant.components.binary_sensor import (
-    DEVICE_CLASSES as BINARY_SENSOR_DEVICE_CLASSES,
+    DEVICE_CLASSES_SCHEMA as BINARY_SENSOR_DEVICE_CLASSES_SCHEMA,
 )
-from homeassistant.components.climate.const import HVAC_MODE_HEAT, HVAC_MODES
-from homeassistant.components.cover import DEVICE_CLASSES as COVER_DEVICE_CLASSES
-from homeassistant.components.sensor import CONF_STATE_CLASS, STATE_CLASSES_SCHEMA
+from homeassistant.components.climate import FAN_OFF, HVACMode
+from homeassistant.components.cover import (
+    DEVICE_CLASSES_SCHEMA as COVER_DEVICE_CLASSES_SCHEMA,
+)
+from homeassistant.components.number import (
+    DEVICE_CLASSES_SCHEMA as NUMBER_DEVICE_CLASSES_SCHEMA,
+    NumberMode,
+)
+from homeassistant.components.sensor import (
+    CONF_STATE_CLASS as CONF_SENSOR_STATE_CLASS,
+    DEVICE_CLASSES_SCHEMA as SENSOR_DEVICE_CLASSES_SCHEMA,
+    STATE_CLASSES_SCHEMA,
+)
+from homeassistant.components.switch import (
+    DEVICE_CLASSES_SCHEMA as SWITCH_DEVICE_CLASSES_SCHEMA,
+)
+from homeassistant.components.text import TextMode
 from homeassistant.const import (
+    CONF_DEVICE,
     CONF_DEVICE_CLASS,
+    CONF_ENTITY_CATEGORY,
     CONF_ENTITY_ID,
-    CONF_HOST,
+    CONF_EVENT,
+    CONF_ID,
+    CONF_MODE,
     CONF_NAME,
-    CONF_PORT,
+    CONF_PAYLOAD,
     CONF_TYPE,
+    CONF_UNIQUE_ID,
+    CONF_UNIT_OF_MEASUREMENT,
+    CONF_VALUE_TEMPLATE,
+    Platform,
 )
-import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers import config_validation as cv
+from homeassistant.util import slugify
 
 from .const import (
+    CONF_CONTEXT_TIMEOUT,
+    CONF_DEFAULT_ENTITY_ID,
+    CONF_IGNORE_INTERNAL_STATE,
     CONF_INVERT,
     CONF_KNX_EXPOSE,
-    CONF_KNX_INDIVIDUAL_ADDRESS,
-    CONF_KNX_ROUTING,
-    CONF_KNX_TUNNELING,
+    CONF_PAYLOAD_LENGTH,
     CONF_RESET_AFTER,
     CONF_RESPOND_TO_READ,
     CONF_STATE_ADDRESS,
     CONF_SYNC_STATE,
-    CONTROLLER_MODES,
+    CONF_VALUE,
     KNX_ADDRESS,
-    PRESET_MODES,
+    UI_DEVICE_ID_PREFIX,
+    ClimateConf,
     ColorTempModes,
-    SupportedPlatforms,
+    CoverConf,
+    FanConf,
+    FanZeroMode,
+    NumberConf,
+    SceneConf,
+    SelectConf,
+)
+from .dpt import get_supported_dpts
+from .validation import (
+    backwards_compatible_xknx_climate_enum_member,
+    dpt_base_type_validator,
+    entity_category_validator,
+    ga_list_validator,
+    ga_validator,
+    numeric_type_validator,
+    sensor_entity_type_validator,
+    sensor_type_validator,
+    string_type_validator,
+    sync_state_no_false_validator,
+    sync_state_validator,
+    validate_number_attributes,
+    validate_sensor_attributes,
 )
 
-##################
-# KNX VALIDATORS
-##################
 
-
-def ga_validator(value: Any) -> str | int:
-    """Validate that value is parsable as GroupAddress or InternalGroupAddress."""
-    if isinstance(value, (str, int)):
-        try:
-            parse_device_group_address(value)
-            return value
-        except CouldNotParseAddress:
-            pass
-    raise vol.Invalid(
-        f"value '{value}' is not a valid KNX group address '<main>/<middle>/<sub>', '<main>/<sub>' "
-        "or '<free>' (eg.'1/2/3', '9/234', '123'), nor xknx internal address 'i-<string>'."
+##################
+# KNX SUB VALIDATORS
+##################
+def _number_limit_sub_validator(config: dict) -> dict:
+    """Validate min, max, and step values for a number entity."""
+    transcoder = DPTNumeric.parse_transcoder(config[CONF_TYPE])
+    assert transcoder is not None  # already checked by numeric_type_validator
+    validate_number_attributes(
+        transcoder,
+        min_config=config.get(NumberConf.MIN),
+        max_config=config.get(NumberConf.MAX),
+        step_config=config.get(NumberConf.STEP),
+        device_class=config.get(CONF_DEVICE_CLASS),
+        unit_of_measurement=config.get(CONF_UNIT_OF_MEASUREMENT),
     )
+    return config
 
 
-ga_list_validator = vol.All(cv.ensure_list, [ga_validator])
-
-ia_validator = vol.Any(
-    cv.matches_regex(IndividualAddress.ADDRESS_RE.pattern),
-    vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
-    msg="value does not match pattern for KNX individual address '<area>.<line>.<device>' (eg.'1.1.100')",
-)
+def _max_payload_value(payload_length: int) -> int:
+    if payload_length == 0:
+        return 0x3F
+    return int(256**payload_length) - 1
 
 
-def number_limit_sub_validator(entity_config: OrderedDict) -> OrderedDict:
-    """Validate a number entity configurations dependent on configured value type."""
-    value_type = entity_config[CONF_TYPE]
-    min_config: float | None = entity_config.get(NumberSchema.CONF_MIN)
-    max_config: float | None = entity_config.get(NumberSchema.CONF_MAX)
-    step_config: float | None = entity_config.get(NumberSchema.CONF_STEP)
-    dpt_class = DPTNumeric.parse_transcoder(value_type)
+def button_payload_sub_validator(entity_config: OrderedDict) -> OrderedDict:
+    """Validate a button entity payload configuration.
 
-    if dpt_class is None:
-        raise vol.Invalid(f"'type: {value_type}' is not a valid numeric sensor type.")
-    # Inifinity is not supported by Home Assistant frontend so user defined
-    # config is required if if xknx DPTNumeric subclass defines it as limit.
-    if min_config is None and dpt_class.value_min == float("-inf"):
-        raise vol.Invalid(f"'min' key required for value type '{value_type}'")
-    if min_config is not None and min_config < dpt_class.value_min:
-        raise vol.Invalid(
-            f"'min: {min_config}' undercuts possible minimum"
-            f" of value type '{value_type}': {dpt_class.value_min}"
+    Returns raw payload and length from value and type (DPT), if given.
+    """
+    if _type := entity_config.get(CONF_TYPE):
+        _payload = entity_config[CONF_VALUE]
+        if (transcoder := DPTBase.parse_transcoder(_type)) is None:
+            raise probatio.Invalid(f"'type: {_type}' is not a valid sensor type.")
+        entity_config[CONF_PAYLOAD_LENGTH] = transcoder.payload_length
+        try:
+            _dpt_payload = transcoder.to_knx(_payload)
+            _raw_payload = transcoder.validate_payload(_dpt_payload)
+        except (ConversionError, CouldNotParseTelegram) as ex:
+            raise probatio.Invalid(
+                f"'payload: {_payload}' not valid for 'type: {_type}'"
+            ) from ex
+        entity_config[CONF_PAYLOAD] = int.from_bytes(_raw_payload, byteorder="big")
+        return entity_config
+
+    _payload = entity_config[CONF_PAYLOAD]
+    _payload_length = entity_config[CONF_PAYLOAD_LENGTH]
+    if _payload > (max_payload := _max_payload_value(_payload_length)):
+        raise probatio.Invalid(
+            f"'payload: {_payload}' exceeds possible maximum for "
+            f"payload_length {_payload_length}: {max_payload}"
         )
-
-    if max_config is None and dpt_class.value_max == float("inf"):
-        raise vol.Invalid(f"'max' key required for value type '{value_type}'")
-    if max_config is not None and max_config > dpt_class.value_max:
-        raise vol.Invalid(
-            f"'max: {max_config}' exceeds possible maximum"
-            f" of value type '{value_type}': {dpt_class.value_max}"
-        )
-
-    if step_config is not None and step_config < dpt_class.resolution:
-        raise vol.Invalid(
-            f"'step: {step_config}' undercuts possible minimum step"
-            f" of value type '{value_type}': {dpt_class.resolution}"
-        )
-
     return entity_config
-
-
-def numeric_type_validator(value: Any) -> str | int:
-    """Validate that value is parsable as numeric sensor type."""
-    if isinstance(value, (str, int)) and DPTNumeric.parse_transcoder(value) is not None:
-        return value
-    raise vol.Invalid(f"value '{value}' is not a valid numeric sensor type.")
 
 
 def select_options_sub_validator(entity_config: OrderedDict) -> OrderedDict:
     """Validate a select entity options configuration."""
     options_seen = set()
     payloads_seen = set()
-    payload_length = entity_config[SelectSchema.CONF_PAYLOAD_LENGTH]
-    if payload_length == 0:
-        max_payload = 0x3F
-    else:
-        max_payload = 256 ** payload_length - 1
+    payload_length = entity_config[CONF_PAYLOAD_LENGTH]
 
-    for opt in entity_config[SelectSchema.CONF_OPTIONS]:
-        option = opt[SelectSchema.CONF_OPTION]
-        payload = opt[SelectSchema.CONF_PAYLOAD]
-        if payload > max_payload:
-            raise vol.Invalid(
+    for opt in entity_config[SelectConf.OPTIONS]:
+        option = opt[SelectConf.OPTION]
+        payload = opt[CONF_PAYLOAD]
+        if payload > (max_payload := _max_payload_value(payload_length)):
+            raise probatio.Invalid(
                 f"'payload: {payload}' for 'option: {option}' exceeds possible"
                 f" maximum of 'payload_length: {payload_length}': {max_payload}"
             )
         if option in options_seen:
-            raise vol.Invalid(f"duplicate item for 'option' not allowed: {option}")
+            raise probatio.Invalid(f"duplicate item for 'option' not allowed: {option}")
         options_seen.add(option)
         if payload in payloads_seen:
-            raise vol.Invalid(f"duplicate item for 'payload' not allowed: {payload}")
+            raise probatio.Invalid(
+                f"duplicate item for 'payload' not allowed: {payload}"
+            )
         payloads_seen.add(payload)
     return entity_config
 
 
-def sensor_type_validator(value: Any) -> str | int:
-    """Validate that value is parsable as sensor type."""
-    if isinstance(value, (str, int)) and DPTBase.parse_transcoder(value) is not None:
-        return value
-    raise vol.Invalid(f"value '{value}' is not a valid sensor type.")
+def _sensor_attribute_sub_validator(config: dict) -> dict:
+    """Validate state_class, device_class and unit compatibility."""
+    transcoder: type[DPTBase] = DPTBase.parse_transcoder(  # type: ignore[assignment]
+        config[CONF_TYPE]
+    )
+    dpt_metadata = get_supported_dpts()[transcoder.dpt_number_str()]
+    validate_sensor_attributes(
+        dpt_metadata,
+        state_class=config.get(CONF_SENSOR_STATE_CLASS),
+        device_class=config.get(CONF_DEVICE_CLASS),
+        unit_of_measurement=config.get(CONF_UNIT_OF_MEASUREMENT),
+    )
+    return config
 
 
-sync_state_validator = vol.Any(
-    vol.All(vol.Coerce(int), vol.Range(min=2, max=1440)),
-    cv.boolean,
-    cv.matches_regex(r"^(init|expire|every)( \d*)?$"),
-)
+#########
+# EVENT
+#########
 
 
-##############
-# CONNECTION
-##############
+class EventSchema:
+    """Probatio schema for KNX events."""
 
-
-class ConnectionSchema:
-    """Voluptuous schema for KNX connection."""
-
-    CONF_KNX_LOCAL_IP = "local_ip"
-    CONF_KNX_MCAST_GRP = "multicast_group"
-    CONF_KNX_MCAST_PORT = "multicast_port"
-    CONF_KNX_RATE_LIMIT = "rate_limit"
-    CONF_KNX_ROUTE_BACK = "route_back"
-    CONF_KNX_STATE_UPDATER = "state_updater"
-
-    TUNNELING_SCHEMA = vol.Schema(
+    KNX_EVENT_FILTER_SCHEMA = probatio.Schema(
         {
-            vol.Optional(CONF_PORT, default=DEFAULT_MCAST_PORT): cv.port,
-            vol.Required(CONF_HOST): cv.string,
-            vol.Optional(CONF_KNX_LOCAL_IP): cv.string,
-            vol.Optional(CONF_KNX_ROUTE_BACK, default=False): cv.boolean,
+            probatio.Required(KNX_ADDRESS): probatio.All(
+                probatio.EnsureList(), [cv.string]
+            ),
+            probatio.Optional(CONF_TYPE): dpt_base_type_validator,
         }
     )
 
-    ROUTING_SCHEMA = vol.Maybe(vol.Schema({vol.Optional(CONF_KNX_LOCAL_IP): cv.string}))
-
     SCHEMA = {
-        vol.Exclusive(CONF_KNX_ROUTING, "connection_type"): ROUTING_SCHEMA,
-        vol.Exclusive(CONF_KNX_TUNNELING, "connection_type"): TUNNELING_SCHEMA,
-        vol.Optional(
-            CONF_KNX_INDIVIDUAL_ADDRESS, default=XKNX.DEFAULT_ADDRESS
-        ): ia_validator,
-        vol.Optional(CONF_KNX_MCAST_GRP, default=DEFAULT_MCAST_GRP): cv.string,
-        vol.Optional(CONF_KNX_MCAST_PORT, default=DEFAULT_MCAST_PORT): cv.port,
-        vol.Optional(CONF_KNX_STATE_UPDATER, default=True): cv.boolean,
-        vol.Optional(CONF_KNX_RATE_LIMIT, default=20): vol.All(
-            vol.Coerce(int), vol.Range(min=1, max=100)
-        ),
+        probatio.Optional(CONF_EVENT, default=[]): probatio.All(
+            probatio.EnsureList(), [KNX_EVENT_FILTER_SCHEMA]
+        )
     }
 
 
@@ -205,70 +214,173 @@ class ConnectionSchema:
 #############
 
 
-class KNXPlatformSchema(ABC):
-    """Voluptuous schema for KNX platform entity configuration."""
+def _unique_id_duplicate_validator(entities: list[dict]) -> list[dict]:
+    """Validate that user-defined unique_ids are unique within a platform.
 
-    PLATFORM_NAME: ClassVar[str]
-    ENTITY_SCHEMA: ClassVar[vol.Schema]
+    The same unique_id on different platforms is allowed - the entity registry
+    scopes uniqueness per (entity domain, integration).
+    """
+    seen: set[str] = set()
+    for entity in entities:
+        if (unique_id := entity.get(CONF_UNIQUE_ID)) is None:
+            continue
+        if unique_id in seen:
+            raise probatio.Invalid(f"duplicate 'unique_id' not allowed: {unique_id}")
+        seen.add(unique_id)
+    return entities
+
+
+class KNXPlatformSchema(ABC):
+    """Probatio schema for KNX platform entity configuration."""
+
+    PLATFORM: ClassVar[Platform | str]
+    ENTITY_SCHEMA: ClassVar[probatio.Schema | probatio.All | probatio.Any]
 
     @classmethod
-    def platform_node(cls) -> dict[vol.Optional, vol.All]:
+    def platform_node(cls) -> dict[probatio.Optional, probatio.All]:
         """Return a schema node for the platform."""
         return {
-            vol.Optional(cls.PLATFORM_NAME): vol.All(
-                cv.ensure_list, [cls.ENTITY_SCHEMA]
+            probatio.Optional(str(cls.PLATFORM)): probatio.All(
+                probatio.EnsureList(),
+                [cls.ENTITY_SCHEMA],
+                _unique_id_duplicate_validator,
             )
         }
 
 
+def _device_id(value: str) -> str:
+    """Normalize a YAML device id.
+
+    A value matching the identifier of a device created in the UI (see
+    `UI_DEVICE_ID_PREFIX`) is passed through verbatim, so it keeps linking to
+    that device. Any other value is slugified so ids that only differ in
+    case or whitespace resolve to the same device instead of silently
+    creating a separate one.
+    """
+    value = value.strip()
+    if value.startswith(UI_DEVICE_ID_PREFIX):
+        return value
+    return slugify(value)
+
+
+def _entity_base_schema(platform: Platform) -> probatio.Schema:
+    """Return a base schema for KNX entities."""
+    return probatio.Schema(
+        {
+            probatio.Optional(CONF_NAME, default=""): cv.string,
+            probatio.Optional(CONF_DEVICE): probatio.Schema(
+                {
+                    probatio.Required(CONF_ID): probatio.All(
+                        cv.string, _device_id, probatio.NonEmpty()
+                    ),
+                    probatio.Optional(CONF_NAME): cv.string,
+                }
+            ),
+            probatio.Optional(CONF_DEFAULT_ENTITY_ID): probatio.All(
+                cv.entity_id, cv.entity_domain(platform)
+            ),
+            probatio.Optional(CONF_ENTITY_CATEGORY): entity_category_validator(
+                platform
+            ),
+            probatio.Optional(CONF_UNIQUE_ID): probatio.All(
+                cv.string, probatio.NonEmpty()
+            ),
+        }
+    )
+
+
 class BinarySensorSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX binary sensors."""
+    """Probatio schema for KNX binary sensors."""
 
-    PLATFORM_NAME = SupportedPlatforms.BINARY_SENSOR.value
+    PLATFORM = Platform.BINARY_SENSOR
 
-    CONF_STATE_ADDRESS = CONF_STATE_ADDRESS
-    CONF_SYNC_STATE = CONF_SYNC_STATE
-    CONF_INVERT = CONF_INVERT
-    CONF_IGNORE_INTERNAL_STATE = "ignore_internal_state"
-    CONF_CONTEXT_TIMEOUT = "context_timeout"
-    CONF_RESET_AFTER = CONF_RESET_AFTER
-
-    DEFAULT_NAME = "KNX Binary Sensor"
-
-    ENTITY_SCHEMA = vol.All(
-        # deprecated since September 2020
-        cv.deprecated("significant_bit"),
-        cv.deprecated("automation"),
-        vol.Schema(
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
             {
-                vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-                vol.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
-                vol.Optional(CONF_IGNORE_INTERNAL_STATE, default=False): cv.boolean,
-                vol.Optional(CONF_INVERT, default=False): cv.boolean,
-                vol.Required(CONF_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_CONTEXT_TIMEOUT): vol.All(
-                    vol.Coerce(float), vol.Range(min=0, max=10)
+                probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
+                probatio.Optional(
+                    CONF_IGNORE_INTERNAL_STATE, default=False
+                ): cv.boolean,
+                probatio.Optional(CONF_INVERT, default=False): cv.boolean,
+                probatio.Required(CONF_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_CONTEXT_TIMEOUT): probatio.All(
+                    probatio.Coerce(float), probatio.Range(min=0, max=10)
                 ),
-                vol.Optional(CONF_DEVICE_CLASS): vol.In(BINARY_SENSOR_DEVICE_CLASSES),
-                vol.Optional(CONF_RESET_AFTER): cv.positive_float,
+                probatio.Optional(
+                    CONF_DEVICE_CLASS
+                ): BINARY_SENSOR_DEVICE_CLASSES_SCHEMA,
+                probatio.Optional(CONF_RESET_AFTER): cv.positive_float,
             }
         ),
     )
 
 
-class ClimateSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX climate devices."""
+class ButtonSchema(KNXPlatformSchema):
+    """Probatio schema for KNX buttons."""
 
-    PLATFORM_NAME = SupportedPlatforms.CLIMATE.value
+    PLATFORM = Platform.BUTTON
+
+    payload_or_value_msg = f"Please use only one of `{CONF_PAYLOAD}` or `{CONF_VALUE}`"
+    length_or_type_msg = (
+        f"Please use only one of `{CONF_PAYLOAD_LENGTH}` or `{CONF_TYPE}`"
+    )
+
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
+            {
+                probatio.Required(KNX_ADDRESS): ga_validator,
+                probatio.Exclusive(
+                    CONF_PAYLOAD, "payload_or_value", msg=payload_or_value_msg
+                ): object,
+                probatio.Exclusive(
+                    CONF_VALUE, "payload_or_value", msg=payload_or_value_msg
+                ): object,
+                probatio.Exclusive(
+                    CONF_PAYLOAD_LENGTH, "length_or_type", msg=length_or_type_msg
+                ): object,
+                probatio.Exclusive(
+                    CONF_TYPE, "length_or_type", msg=length_or_type_msg
+                ): object,
+            }
+        ),
+        probatio.Any(
+            probatio.Schema(
+                # encoded value
+                {
+                    probatio.Required(CONF_VALUE): probatio.Any(int, float, str),
+                    probatio.Required(CONF_TYPE): sensor_type_validator,
+                },
+                extra=probatio.ALLOW_EXTRA,
+            ),
+            probatio.Schema(
+                # raw payload - default is DPT 1 style True
+                {
+                    probatio.Optional(CONF_PAYLOAD, default=1): cv.positive_int,
+                    probatio.Optional(CONF_PAYLOAD_LENGTH, default=0): probatio.All(
+                        probatio.Coerce(int), probatio.Range(min=0, max=14)
+                    ),
+                    probatio.Optional(CONF_VALUE): None,
+                    probatio.Optional(CONF_TYPE): None,
+                },
+                extra=probatio.ALLOW_EXTRA,
+            ),
+        ),
+        # calculate raw CONF_PAYLOAD and CONF_PAYLOAD_LENGTH
+        # from CONF_VALUE and CONF_TYPE if given and check payload size
+        button_payload_sub_validator,
+    )
+
+
+class ClimateSchema(KNXPlatformSchema):
+    """Probatio schema for KNX climate devices."""
+
+    PLATFORM = Platform.CLIMATE
 
     CONF_ACTIVE_STATE_ADDRESS = "active_state_address"
     CONF_SETPOINT_SHIFT_ADDRESS = "setpoint_shift_address"
     CONF_SETPOINT_SHIFT_STATE_ADDRESS = "setpoint_shift_state_address"
     CONF_SETPOINT_SHIFT_MODE = "setpoint_shift_mode"
-    CONF_SETPOINT_SHIFT_MAX = "setpoint_shift_max"
-    CONF_SETPOINT_SHIFT_MIN = "setpoint_shift_min"
     CONF_TEMPERATURE_ADDRESS = "temperature_address"
-    CONF_TEMPERATURE_STEP = "temperature_step"
     CONF_TARGET_TEMPERATURE_ADDRESS = "target_temperature_address"
     CONF_TARGET_TEMPERATURE_STATE_ADDRESS = "target_temperature_state_address"
     CONF_OPERATION_MODE_ADDRESS = "operation_mode_address"
@@ -286,98 +398,129 @@ class ClimateSchema(KNXPlatformSchema):
     CONF_OPERATION_MODE_NIGHT_ADDRESS = "operation_mode_night_address"
     CONF_OPERATION_MODE_COMFORT_ADDRESS = "operation_mode_comfort_address"
     CONF_OPERATION_MODE_STANDBY_ADDRESS = "operation_mode_standby_address"
-    CONF_OPERATION_MODES = "operation_modes"
-    CONF_CONTROLLER_MODES = "controller_modes"
-    CONF_DEFAULT_CONTROLLER_MODE = "default_controller_mode"
     CONF_ON_OFF_ADDRESS = "on_off_address"
     CONF_ON_OFF_STATE_ADDRESS = "on_off_state_address"
-    CONF_ON_OFF_INVERT = "on_off_invert"
-    CONF_MIN_TEMP = "min_temp"
-    CONF_MAX_TEMP = "max_temp"
+    CONF_FAN_SPEED_ADDRESS = "fan_speed_address"
+    CONF_FAN_SPEED_STATE_ADDRESS = "fan_speed_state_address"
+    CONF_HUMIDITY_STATE_ADDRESS = "humidity_state_address"
+    CONF_SWING_ADDRESS = "swing_address"
+    CONF_SWING_STATE_ADDRESS = "swing_state_address"
+    CONF_SWING_HORIZONTAL_ADDRESS = "swing_horizontal_address"
+    CONF_SWING_HORIZONTAL_STATE_ADDRESS = "swing_horizontal_state_address"
 
-    DEFAULT_NAME = "KNX Climate"
     DEFAULT_SETPOINT_SHIFT_MODE = "DPT6010"
     DEFAULT_SETPOINT_SHIFT_MAX = 6
     DEFAULT_SETPOINT_SHIFT_MIN = -6
     DEFAULT_TEMPERATURE_STEP = 0.1
     DEFAULT_ON_OFF_INVERT = False
+    DEFAULT_FAN_SPEED_MODE = "percent"
 
-    ENTITY_SCHEMA = vol.All(
-        # deprecated since September 2020
-        cv.deprecated("setpoint_shift_step", replacement_key=CONF_TEMPERATURE_STEP),
-        # deprecated since 2021.6
-        cv.deprecated("create_temperature_sensors"),
-        vol.Schema(
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
             {
-                vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-                vol.Optional(
-                    CONF_SETPOINT_SHIFT_MAX, default=DEFAULT_SETPOINT_SHIFT_MAX
-                ): vol.All(int, vol.Range(min=0, max=32)),
-                vol.Optional(
-                    CONF_SETPOINT_SHIFT_MIN, default=DEFAULT_SETPOINT_SHIFT_MIN
-                ): vol.All(int, vol.Range(min=-32, max=0)),
-                vol.Optional(
-                    CONF_TEMPERATURE_STEP, default=DEFAULT_TEMPERATURE_STEP
-                ): vol.All(float, vol.Range(min=0, max=2)),
-                vol.Required(CONF_TEMPERATURE_ADDRESS): ga_list_validator,
-                vol.Required(CONF_TARGET_TEMPERATURE_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_TARGET_TEMPERATURE_ADDRESS): ga_list_validator,
-                vol.Inclusive(
+                probatio.Optional(
+                    ClimateConf.SETPOINT_SHIFT_MAX, default=DEFAULT_SETPOINT_SHIFT_MAX
+                ): probatio.All(int, probatio.Range(min=0, max=32)),
+                probatio.Optional(
+                    ClimateConf.SETPOINT_SHIFT_MIN, default=DEFAULT_SETPOINT_SHIFT_MIN
+                ): probatio.All(int, probatio.Range(min=-32, max=0)),
+                probatio.Optional(
+                    ClimateConf.TEMPERATURE_STEP, default=DEFAULT_TEMPERATURE_STEP
+                ): probatio.All(float, probatio.Range(min=0, max=2)),
+                probatio.Required(CONF_TEMPERATURE_ADDRESS): ga_list_validator,
+                probatio.Required(
+                    CONF_TARGET_TEMPERATURE_STATE_ADDRESS
+                ): ga_list_validator,
+                probatio.Optional(CONF_TARGET_TEMPERATURE_ADDRESS): ga_list_validator,
+                probatio.Inclusive(
                     CONF_SETPOINT_SHIFT_ADDRESS,
                     "setpoint_shift",
-                    msg="'setpoint_shift_address' and 'setpoint_shift_state_address' "
-                    "are required for setpoint_shift configuration",
+                    msg=(
+                        "'setpoint_shift_address' and 'setpoint_shift_state_address' "
+                        "are required for setpoint_shift configuration"
+                    ),
                 ): ga_list_validator,
-                vol.Inclusive(
+                probatio.Inclusive(
                     CONF_SETPOINT_SHIFT_STATE_ADDRESS,
                     "setpoint_shift",
-                    msg="'setpoint_shift_address' and 'setpoint_shift_state_address' "
-                    "are required for setpoint_shift configuration",
+                    msg=(
+                        "'setpoint_shift_address' and 'setpoint_shift_state_address' "
+                        "are required for setpoint_shift configuration"
+                    ),
                 ): ga_list_validator,
-                vol.Optional(CONF_SETPOINT_SHIFT_MODE): vol.Maybe(
-                    vol.All(vol.Upper, cv.enum(SetpointShiftMode))
+                probatio.Optional(CONF_SETPOINT_SHIFT_MODE): probatio.Maybe(
+                    probatio.All(probatio.Upper, cv.enum(SetpointShiftMode))
                 ),
-                vol.Optional(CONF_ACTIVE_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_COMMAND_VALUE_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_OPERATION_MODE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_OPERATION_MODE_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_CONTROLLER_STATUS_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_CONTROLLER_STATUS_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_CONTROLLER_MODE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_CONTROLLER_MODE_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_HEAT_COOL_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_HEAT_COOL_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(
+                probatio.Optional(CONF_ACTIVE_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_COMMAND_VALUE_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_OPERATION_MODE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_OPERATION_MODE_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_CONTROLLER_STATUS_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    CONF_CONTROLLER_STATUS_STATE_ADDRESS
+                ): ga_list_validator,
+                probatio.Optional(CONF_CONTROLLER_MODE_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    CONF_CONTROLLER_MODE_STATE_ADDRESS
+                ): ga_list_validator,
+                probatio.Optional(CONF_HEAT_COOL_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_HEAT_COOL_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(
                     CONF_OPERATION_MODE_FROST_PROTECTION_ADDRESS
                 ): ga_list_validator,
-                vol.Optional(CONF_OPERATION_MODE_NIGHT_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_OPERATION_MODE_COMFORT_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_OPERATION_MODE_STANDBY_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_ON_OFF_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_ON_OFF_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(
-                    CONF_ON_OFF_INVERT, default=DEFAULT_ON_OFF_INVERT
+                probatio.Optional(CONF_OPERATION_MODE_NIGHT_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    CONF_OPERATION_MODE_COMFORT_ADDRESS
+                ): ga_list_validator,
+                probatio.Optional(
+                    CONF_OPERATION_MODE_STANDBY_ADDRESS
+                ): ga_list_validator,
+                probatio.Optional(CONF_ON_OFF_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_ON_OFF_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    ClimateConf.ON_OFF_INVERT, default=DEFAULT_ON_OFF_INVERT
                 ): cv.boolean,
-                vol.Optional(CONF_OPERATION_MODES): vol.All(
-                    cv.ensure_list, [vol.In(PRESET_MODES)]
+                probatio.Optional(ClimateConf.OPERATION_MODES): probatio.All(
+                    probatio.EnsureList(),
+                    [backwards_compatible_xknx_climate_enum_member(HVACOperationMode)],
                 ),
-                vol.Optional(CONF_CONTROLLER_MODES): vol.All(
-                    cv.ensure_list, [vol.In(CONTROLLER_MODES)]
+                probatio.Optional(ClimateConf.CONTROLLER_MODES): probatio.All(
+                    probatio.EnsureList(),
+                    [backwards_compatible_xknx_climate_enum_member(HVACControllerMode)],
                 ),
-                vol.Optional(
-                    CONF_DEFAULT_CONTROLLER_MODE, default=HVAC_MODE_HEAT
-                ): vol.In(HVAC_MODES),
-                vol.Optional(CONF_MIN_TEMP): vol.Coerce(float),
-                vol.Optional(CONF_MAX_TEMP): vol.Coerce(float),
+                probatio.Optional(
+                    ClimateConf.DEFAULT_CONTROLLER_MODE, default=HVACMode.HEAT
+                ): probatio.Coerce(HVACMode),
+                probatio.Optional(ClimateConf.MIN_TEMP): probatio.Coerce(float),
+                probatio.Optional(ClimateConf.MAX_TEMP): probatio.Coerce(float),
+                probatio.Optional(CONF_FAN_SPEED_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_FAN_SPEED_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(ClimateConf.FAN_MAX_STEP, default=3): cv.byte,
+                probatio.Optional(
+                    ClimateConf.FAN_SPEED_MODE, default=DEFAULT_FAN_SPEED_MODE
+                ): probatio.All(probatio.Upper, cv.enum(FanSpeedMode)),
+                probatio.Optional(
+                    ClimateConf.FAN_ZERO_MODE, default=FAN_OFF
+                ): probatio.Coerce(FanZeroMode),
+                probatio.Optional(CONF_SWING_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_SWING_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_SWING_HORIZONTAL_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    CONF_SWING_HORIZONTAL_STATE_ADDRESS
+                ): ga_list_validator,
+                probatio.Optional(CONF_HUMIDITY_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    CONF_SYNC_STATE, default=True
+                ): sync_state_no_false_validator,
             }
         ),
     )
 
 
 class CoverSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX covers."""
+    """Probatio schema for KNX covers."""
 
-    PLATFORM_NAME = SupportedPlatforms.COVER.value
+    PLATFORM = Platform.COVER
 
     CONF_MOVE_LONG_ADDRESS = "move_long_address"
     CONF_MOVE_SHORT_ADDRESS = "move_short_address"
@@ -386,113 +529,177 @@ class CoverSchema(KNXPlatformSchema):
     CONF_POSITION_STATE_ADDRESS = "position_state_address"
     CONF_ANGLE_ADDRESS = "angle_address"
     CONF_ANGLE_STATE_ADDRESS = "angle_state_address"
-    CONF_TRAVELLING_TIME_DOWN = "travelling_time_down"
-    CONF_TRAVELLING_TIME_UP = "travelling_time_up"
-    CONF_INVERT_POSITION = "invert_position"
-    CONF_INVERT_ANGLE = "invert_angle"
 
     DEFAULT_TRAVEL_TIME = 25
-    DEFAULT_NAME = "KNX Cover"
 
-    ENTITY_SCHEMA = vol.All(
-        vol.Schema(
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
             {
-                vol.Required(
-                    vol.Any(CONF_MOVE_LONG_ADDRESS, CONF_POSITION_ADDRESS),
-                    msg=f"At least one of '{CONF_MOVE_LONG_ADDRESS}' or '{CONF_POSITION_ADDRESS}' is required.",
-                ): object,
-            },
-            extra=vol.ALLOW_EXTRA,
-        ),
-        vol.Schema(
-            {
-                vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-                vol.Optional(CONF_MOVE_LONG_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_MOVE_SHORT_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_STOP_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_POSITION_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_POSITION_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_ANGLE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_ANGLE_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(
-                    CONF_TRAVELLING_TIME_DOWN, default=DEFAULT_TRAVEL_TIME
+                probatio.Optional(CONF_MOVE_LONG_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_MOVE_SHORT_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_STOP_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_POSITION_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_POSITION_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_ANGLE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_ANGLE_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    CoverConf.TRAVELLING_TIME_DOWN, default=DEFAULT_TRAVEL_TIME
                 ): cv.positive_float,
-                vol.Optional(
-                    CONF_TRAVELLING_TIME_UP, default=DEFAULT_TRAVEL_TIME
+                probatio.Optional(
+                    CoverConf.TRAVELLING_TIME_UP, default=DEFAULT_TRAVEL_TIME
                 ): cv.positive_float,
-                vol.Optional(CONF_INVERT_POSITION, default=False): cv.boolean,
-                vol.Optional(CONF_INVERT_ANGLE, default=False): cv.boolean,
-                vol.Optional(CONF_DEVICE_CLASS): vol.In(COVER_DEVICE_CLASSES),
+                probatio.Optional(CoverConf.INVERT_UPDOWN, default=False): cv.boolean,
+                probatio.Optional(CoverConf.INVERT_POSITION, default=False): cv.boolean,
+                probatio.Optional(CoverConf.INVERT_ANGLE, default=False): cv.boolean,
+                probatio.Optional(
+                    CoverConf.OPEN_TILT_POSITION, default=100
+                ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=100)),
+                probatio.Optional(CONF_DEVICE_CLASS): COVER_DEVICE_CLASSES_SCHEMA,
+                probatio.Optional(
+                    CONF_SYNC_STATE, default=True
+                ): sync_state_no_false_validator,
             }
         ),
+        probatio.Any(
+            probatio.Schema(
+                {probatio.Required(CONF_MOVE_LONG_ADDRESS): object},
+                extra=probatio.ALLOW_EXTRA,
+            ),
+            probatio.Schema(
+                {probatio.Required(CONF_POSITION_ADDRESS): object},
+                extra=probatio.ALLOW_EXTRA,
+            ),
+            msg=(
+                f"At least one of '{CONF_MOVE_LONG_ADDRESS}' or"
+                f" '{CONF_POSITION_ADDRESS}' is required."
+            ),
+        ),
+    )
+
+
+class DateSchema(KNXPlatformSchema):
+    """Probatio schema for KNX date."""
+
+    PLATFORM = Platform.DATE
+
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
+        {
+            probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+            probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
+            probatio.Required(KNX_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+        }
+    )
+
+
+class DateTimeSchema(KNXPlatformSchema):
+    """Probatio schema for KNX date."""
+
+    PLATFORM = Platform.DATETIME
+
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
+        {
+            probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+            probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
+            probatio.Required(KNX_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+        }
     )
 
 
 class ExposeSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX exposures."""
+    """Probatio schema for KNX exposures."""
 
-    PLATFORM_NAME = CONF_KNX_EXPOSE
+    PLATFORM = CONF_KNX_EXPOSE
 
     CONF_KNX_EXPOSE_TYPE = CONF_TYPE
     CONF_KNX_EXPOSE_ATTRIBUTE = "attribute"
     CONF_KNX_EXPOSE_BINARY = "binary"
+    CONF_KNX_EXPOSE_COOLDOWN = "cooldown"
+    CONF_KNX_EXPOSE_SEND_ON_INIT = "send_on_init"
+    CONF_KNX_EXPOSE_PERIODIC_SEND = "periodic_send"
     CONF_KNX_EXPOSE_DEFAULT = "default"
-    EXPOSE_TIME_TYPES = [
-        "time",
-        "date",
-        "datetime",
-    ]
+    CONF_TIME = "time"
+    CONF_DATE = "date"
+    CONF_DATETIME = "datetime"
+    EXPOSE_TIME_TYPES: Final = [CONF_TIME, CONF_DATE, CONF_DATETIME]
 
-    EXPOSE_TIME_SCHEMA = vol.Schema(
+    EXPOSE_TIME_SCHEMA = probatio.Schema(
         {
-            vol.Required(CONF_KNX_EXPOSE_TYPE): vol.All(
-                cv.string, str.lower, vol.In(EXPOSE_TIME_TYPES)
+            probatio.Required(CONF_KNX_EXPOSE_TYPE): probatio.All(
+                cv.string, str.lower, probatio.In(EXPOSE_TIME_TYPES)
             ),
-            vol.Required(KNX_ADDRESS): ga_validator,
+            probatio.Required(KNX_ADDRESS): ga_validator,
         }
     )
-    EXPOSE_SENSOR_SCHEMA = vol.Schema(
+    EXPOSE_SENSOR_SCHEMA = probatio.Schema(
         {
-            vol.Required(CONF_KNX_EXPOSE_TYPE): vol.Any(
+            probatio.Optional(
+                CONF_KNX_EXPOSE_COOLDOWN, default=timedelta(0)
+            ): cv.positive_time_period,
+            probatio.Optional(CONF_KNX_EXPOSE_SEND_ON_INIT, default=False): cv.boolean,
+            probatio.Optional(
+                CONF_KNX_EXPOSE_PERIODIC_SEND, default=timedelta(0)
+            ): cv.positive_time_period,
+            probatio.Optional(CONF_RESPOND_TO_READ, default=True): cv.boolean,
+            probatio.Required(CONF_KNX_EXPOSE_TYPE): probatio.Any(
                 CONF_KNX_EXPOSE_BINARY, sensor_type_validator
             ),
-            vol.Required(KNX_ADDRESS): ga_validator,
-            vol.Required(CONF_ENTITY_ID): cv.entity_id,
-            vol.Optional(CONF_KNX_EXPOSE_ATTRIBUTE): cv.string,
-            vol.Optional(CONF_KNX_EXPOSE_DEFAULT): cv.match_all,
+            probatio.Required(KNX_ADDRESS): ga_validator,
+            probatio.Required(CONF_ENTITY_ID): cv.entity_id,
+            probatio.Optional(CONF_KNX_EXPOSE_ATTRIBUTE): cv.string,
+            probatio.Optional(CONF_KNX_EXPOSE_DEFAULT): cv.match_all,
+            probatio.Optional(CONF_VALUE_TEMPLATE): cv.template,
         }
     )
-    ENTITY_SCHEMA = vol.Any(EXPOSE_SENSOR_SCHEMA, EXPOSE_TIME_SCHEMA)
+    ENTITY_SCHEMA = probatio.Any(EXPOSE_SENSOR_SCHEMA, EXPOSE_TIME_SCHEMA)
 
 
 class FanSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX fans."""
+    """Probatio schema for KNX fans."""
 
-    PLATFORM_NAME = SupportedPlatforms.FAN.value
+    PLATFORM = Platform.FAN
 
     CONF_STATE_ADDRESS = CONF_STATE_ADDRESS
     CONF_OSCILLATION_ADDRESS = "oscillation_address"
     CONF_OSCILLATION_STATE_ADDRESS = "oscillation_state_address"
-    CONF_MAX_STEP = "max_step"
+    CONF_SWITCH_ADDRESS = "switch_address"
+    CONF_SWITCH_STATE_ADDRESS = "switch_state_address"
 
-    DEFAULT_NAME = "KNX Fan"
-
-    ENTITY_SCHEMA = vol.Schema(
-        {
-            vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-            vol.Required(KNX_ADDRESS): ga_list_validator,
-            vol.Optional(CONF_STATE_ADDRESS): ga_list_validator,
-            vol.Optional(CONF_OSCILLATION_ADDRESS): ga_list_validator,
-            vol.Optional(CONF_OSCILLATION_STATE_ADDRESS): ga_list_validator,
-            vol.Optional(CONF_MAX_STEP): cv.byte,
-        }
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
+            {
+                probatio.Optional(KNX_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_SWITCH_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_SWITCH_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_OSCILLATION_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_OSCILLATION_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(FanConf.MAX_STEP): cv.byte,
+                probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
+            }
+        ),
+        probatio.Any(
+            probatio.Schema(
+                {probatio.Required(KNX_ADDRESS): object},
+                extra=probatio.ALLOW_EXTRA,
+            ),
+            probatio.Schema(
+                {probatio.Required(CONF_SWITCH_ADDRESS): object},
+                extra=probatio.ALLOW_EXTRA,
+            ),
+            msg=(
+                f"At least one of '{KNX_ADDRESS}' or"
+                f" '{CONF_SWITCH_ADDRESS}' is required."
+            ),
+        ),
     )
 
 
 class LightSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX lights."""
+    """Probatio schema for KNX lights."""
 
-    PLATFORM_NAME = SupportedPlatforms.LIGHT.value
+    PLATFORM = Platform.LIGHT
 
     CONF_STATE_ADDRESS = CONF_STATE_ADDRESS
     CONF_BRIGHTNESS_ADDRESS = "brightness_address"
@@ -513,7 +720,6 @@ class LightSchema(KNXPlatformSchema):
     CONF_MIN_KELVIN = "min_kelvin"
     CONF_MAX_KELVIN = "max_kelvin"
 
-    DEFAULT_NAME = "KNX Light"
     DEFAULT_COLOR_TEMP_MODE = "absolute"
     DEFAULT_MIN_KELVIN = 2700  # 370 mireds
     DEFAULT_MAX_KELVIN = 6000  # 166 mireds
@@ -529,99 +735,110 @@ class LightSchema(KNXPlatformSchema):
         " are required for hs_color configuration"
     )
     HS_COLOR_SCHEMA = {
-        vol.Optional(CONF_HUE_ADDRESS): ga_list_validator,
-        vol.Optional(CONF_HUE_STATE_ADDRESS): ga_list_validator,
-        vol.Optional(CONF_SATURATION_ADDRESS): ga_list_validator,
-        vol.Optional(CONF_SATURATION_STATE_ADDRESS): ga_list_validator,
+        probatio.Optional(CONF_HUE_ADDRESS): ga_list_validator,
+        probatio.Optional(CONF_HUE_STATE_ADDRESS): ga_list_validator,
+        probatio.Optional(CONF_SATURATION_ADDRESS): ga_list_validator,
+        probatio.Optional(CONF_SATURATION_STATE_ADDRESS): ga_list_validator,
     }
 
-    INDIVIDUAL_COLOR_SCHEMA = vol.Schema(
+    INDIVIDUAL_COLOR_SCHEMA = probatio.Schema(
         {
-            vol.Optional(KNX_ADDRESS): ga_list_validator,
-            vol.Optional(CONF_STATE_ADDRESS): ga_list_validator,
-            vol.Required(CONF_BRIGHTNESS_ADDRESS): ga_list_validator,
-            vol.Optional(CONF_BRIGHTNESS_STATE_ADDRESS): ga_list_validator,
+            probatio.Optional(KNX_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+            probatio.Required(CONF_BRIGHTNESS_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_BRIGHTNESS_STATE_ADDRESS): ga_list_validator,
         }
     )
 
-    ENTITY_SCHEMA = vol.All(
-        vol.Schema(
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
             {
-                vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-                vol.Optional(KNX_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_BRIGHTNESS_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_BRIGHTNESS_STATE_ADDRESS): ga_list_validator,
-                vol.Exclusive(CONF_INDIVIDUAL_COLORS, "color"): {
-                    vol.Inclusive(
+                probatio.Optional(KNX_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_BRIGHTNESS_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_BRIGHTNESS_STATE_ADDRESS): ga_list_validator,
+                probatio.Exclusive(CONF_INDIVIDUAL_COLORS, "color"): {
+                    probatio.Inclusive(
                         CONF_RED,
                         "individual_colors",
-                        msg="'red', 'green' and 'blue' are required for individual colors configuration",
+                        msg=(
+                            "'red', 'green' and 'blue' are required for individual"
+                            " colors configuration"
+                        ),
                     ): INDIVIDUAL_COLOR_SCHEMA,
-                    vol.Inclusive(
+                    probatio.Inclusive(
                         CONF_GREEN,
                         "individual_colors",
-                        msg="'red', 'green' and 'blue' are required for individual colors configuration",
+                        msg=(
+                            "'red', 'green' and 'blue' are required for individual"
+                            " colors configuration"
+                        ),
                     ): INDIVIDUAL_COLOR_SCHEMA,
-                    vol.Inclusive(
+                    probatio.Inclusive(
                         CONF_BLUE,
                         "individual_colors",
-                        msg="'red', 'green' and 'blue' are required for individual colors configuration",
+                        msg=(
+                            "'red', 'green' and 'blue' are required for individual"
+                            " colors configuration"
+                        ),
                     ): INDIVIDUAL_COLOR_SCHEMA,
-                    vol.Optional(CONF_WHITE): INDIVIDUAL_COLOR_SCHEMA,
+                    probatio.Optional(CONF_WHITE): INDIVIDUAL_COLOR_SCHEMA,
                 },
-                vol.Exclusive(CONF_COLOR_ADDRESS, "color"): ga_list_validator,
-                vol.Optional(CONF_COLOR_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_COLOR_TEMP_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_COLOR_TEMP_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(
+                probatio.Exclusive(CONF_COLOR_ADDRESS, "color"): ga_list_validator,
+                probatio.Optional(CONF_COLOR_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_COLOR_TEMP_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_COLOR_TEMP_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(
                     CONF_COLOR_TEMP_MODE, default=DEFAULT_COLOR_TEMP_MODE
-                ): vol.All(vol.Upper, cv.enum(ColorTempModes)),
+                ): probatio.All(probatio.Upper, cv.enum(ColorTempModes)),
                 **HS_COLOR_SCHEMA,
-                vol.Exclusive(CONF_RGBW_ADDRESS, "color"): ga_list_validator,
-                vol.Optional(CONF_RGBW_STATE_ADDRESS): ga_list_validator,
-                vol.Exclusive(CONF_XYY_ADDRESS, "color"): ga_list_validator,
-                vol.Optional(CONF_XYY_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_MIN_KELVIN, default=DEFAULT_MIN_KELVIN): vol.All(
-                    vol.Coerce(int), vol.Range(min=1)
-                ),
-                vol.Optional(CONF_MAX_KELVIN, default=DEFAULT_MAX_KELVIN): vol.All(
-                    vol.Coerce(int), vol.Range(min=1)
-                ),
+                probatio.Exclusive(CONF_RGBW_ADDRESS, "color"): ga_list_validator,
+                probatio.Optional(CONF_RGBW_STATE_ADDRESS): ga_list_validator,
+                probatio.Exclusive(CONF_XYY_ADDRESS, "color"): ga_list_validator,
+                probatio.Optional(CONF_XYY_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    CONF_MIN_KELVIN, default=DEFAULT_MIN_KELVIN
+                ): probatio.All(probatio.Coerce(int), probatio.Range(min=1)),
+                probatio.Optional(
+                    CONF_MAX_KELVIN, default=DEFAULT_MAX_KELVIN
+                ): probatio.All(probatio.Coerce(int), probatio.Range(min=1)),
+                probatio.Optional(
+                    CONF_SYNC_STATE, default=True
+                ): sync_state_no_false_validator,
             }
         ),
-        vol.Any(
-            vol.Schema(
-                {vol.Required(KNX_ADDRESS): object},
-                extra=vol.ALLOW_EXTRA,
+        probatio.Any(
+            probatio.Schema(
+                {probatio.Required(KNX_ADDRESS): object},
+                extra=probatio.ALLOW_EXTRA,
             ),
-            vol.Schema(  # brightness addresses are required in INDIVIDUAL_COLOR_SCHEMA
-                {vol.Required(CONF_INDIVIDUAL_COLORS): object},
-                extra=vol.ALLOW_EXTRA,
+            probatio.Schema(  # brightness addresses are required in INDIVIDUAL_COLOR_SCHEMA
+                {probatio.Required(CONF_INDIVIDUAL_COLORS): object},
+                extra=probatio.ALLOW_EXTRA,
             ),
             msg="either 'address' or 'individual_colors' is required",
         ),
-        vol.Any(
-            vol.Schema(  # 'brightness' is non-optional for hs-color
+        probatio.Any(
+            probatio.Schema(  # 'brightness' is non-optional for hs-color
                 {
-                    vol.Inclusive(
+                    probatio.Inclusive(
                         CONF_BRIGHTNESS_ADDRESS, "hs_color", msg=_hs_color_inclusion_msg
                     ): object,
-                    vol.Inclusive(
+                    probatio.Inclusive(
                         CONF_HUE_ADDRESS, "hs_color", msg=_hs_color_inclusion_msg
                     ): object,
-                    vol.Inclusive(
+                    probatio.Inclusive(
                         CONF_SATURATION_ADDRESS, "hs_color", msg=_hs_color_inclusion_msg
                     ): object,
                 },
-                extra=vol.ALLOW_EXTRA,
+                extra=probatio.ALLOW_EXTRA,
             ),
-            vol.Schema(  # hs-colors not used
+            probatio.Schema(  # hs-colors not used
                 {
-                    vol.Optional(CONF_HUE_ADDRESS): None,
-                    vol.Optional(CONF_SATURATION_ADDRESS): None,
+                    probatio.Optional(CONF_HUE_ADDRESS): None,
+                    probatio.Optional(CONF_SATURATION_ADDRESS): None,
                 },
-                extra=vol.ALLOW_EXTRA,
+                extra=probatio.ALLOW_EXTRA,
             ),
             msg=_hs_color_inclusion_msg,
         ),
@@ -629,94 +846,85 @@ class LightSchema(KNXPlatformSchema):
 
 
 class NotifySchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX notifications."""
+    """Probatio schema for KNX notifications."""
 
-    PLATFORM_NAME = SupportedPlatforms.NOTIFY.value
+    PLATFORM = Platform.NOTIFY
 
-    DEFAULT_NAME = "KNX Notify"
-
-    ENTITY_SCHEMA = vol.Schema(
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
         {
-            vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-            vol.Required(KNX_ADDRESS): ga_validator,
+            probatio.Optional(CONF_TYPE, default="latin_1"): string_type_validator,
+            probatio.Required(KNX_ADDRESS): ga_validator,
         }
     )
 
 
 class NumberSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX numbers."""
+    """Probatio schema for KNX numbers."""
 
-    PLATFORM_NAME = SupportedPlatforms.NUMBER.value
+    PLATFORM = Platform.NUMBER
 
-    CONF_MAX = "max"
-    CONF_MIN = "min"
-    CONF_STEP = "step"
-    DEFAULT_NAME = "KNX Number"
-
-    ENTITY_SCHEMA = vol.All(
-        vol.Schema(
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
             {
-                vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-                vol.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
-                vol.Required(CONF_TYPE): numeric_type_validator,
-                vol.Required(KNX_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_STATE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_MAX): vol.Coerce(float),
-                vol.Optional(CONF_MIN): vol.Coerce(float),
-                vol.Optional(CONF_STEP): cv.positive_float,
+                probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+                probatio.Optional(CONF_MODE, default=NumberMode.AUTO): probatio.Coerce(
+                    NumberMode
+                ),
+                probatio.Required(CONF_TYPE): numeric_type_validator,
+                probatio.Required(KNX_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(NumberConf.MAX): probatio.Coerce(float),
+                probatio.Optional(NumberConf.MIN): probatio.Coerce(float),
+                probatio.Optional(NumberConf.STEP): cv.positive_float,
+                probatio.Optional(CONF_DEVICE_CLASS): NUMBER_DEVICE_CLASSES_SCHEMA,
+                probatio.Optional(CONF_UNIT_OF_MEASUREMENT): cv.string,
+                probatio.Optional(
+                    CONF_SYNC_STATE, default=True
+                ): sync_state_no_false_validator,
             }
         ),
-        number_limit_sub_validator,
+        _number_limit_sub_validator,
     )
 
 
 class SceneSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX scenes."""
+    """Probatio schema for KNX scenes."""
 
-    PLATFORM_NAME = SupportedPlatforms.SCENE.value
+    PLATFORM = Platform.SCENE
 
     CONF_SCENE_NUMBER = "scene_number"
 
-    DEFAULT_NAME = "KNX SCENE"
-    ENTITY_SCHEMA = vol.Schema(
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
         {
-            vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-            vol.Required(KNX_ADDRESS): ga_list_validator,
-            vol.Required(CONF_SCENE_NUMBER): vol.All(
-                vol.Coerce(int), vol.Range(min=1, max=64)
+            probatio.Required(KNX_ADDRESS): ga_list_validator,
+            probatio.Required(SceneConf.SCENE_NUMBER): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=64)
             ),
         }
     )
 
 
 class SelectSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX selects."""
+    """Probatio schema for KNX selects."""
 
-    PLATFORM_NAME = SupportedPlatforms.SELECT.value
+    PLATFORM = Platform.SELECT
 
-    CONF_OPTION = "option"
-    CONF_OPTIONS = "options"
-    CONF_PAYLOAD = "payload"
-    CONF_PAYLOAD_LENGTH = "payload_length"
-    DEFAULT_NAME = "KNX Select"
-
-    ENTITY_SCHEMA = vol.All(
-        vol.Schema(
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
             {
-                vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-                vol.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
-                vol.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
-                vol.Required(CONF_PAYLOAD_LENGTH): vol.All(
-                    vol.Coerce(int), vol.Range(min=0, max=14)
+                probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
+                probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+                probatio.Required(CONF_PAYLOAD_LENGTH): probatio.All(
+                    probatio.Coerce(int), probatio.Range(min=0, max=14)
                 ),
-                vol.Required(CONF_OPTIONS): [
+                probatio.Required(SelectConf.OPTIONS): [
                     {
-                        vol.Required(CONF_OPTION): vol.Coerce(str),
-                        vol.Required(CONF_PAYLOAD): cv.positive_int,
+                        probatio.Required(SelectConf.OPTION): probatio.Coerce(str),
+                        probatio.Required(CONF_PAYLOAD): cv.positive_int,
                     }
                 ],
-                vol.Required(KNX_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+                probatio.Required(KNX_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
             }
         ),
         select_options_sub_validator,
@@ -724,43 +932,84 @@ class SelectSchema(KNXPlatformSchema):
 
 
 class SensorSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX sensors."""
+    """Probatio schema for KNX sensors."""
 
-    PLATFORM_NAME = SupportedPlatforms.SENSOR.value
+    PLATFORM = Platform.SENSOR
 
     CONF_ALWAYS_CALLBACK = "always_callback"
     CONF_STATE_ADDRESS = CONF_STATE_ADDRESS
     CONF_SYNC_STATE = CONF_SYNC_STATE
-    DEFAULT_NAME = "KNX Sensor"
 
-    ENTITY_SCHEMA = vol.Schema(
-        {
-            vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-            vol.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
-            vol.Optional(CONF_ALWAYS_CALLBACK, default=False): cv.boolean,
-            vol.Optional(CONF_STATE_CLASS): STATE_CLASSES_SCHEMA,
-            vol.Required(CONF_TYPE): sensor_type_validator,
-            vol.Required(CONF_STATE_ADDRESS): ga_list_validator,
-        }
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
+            {
+                probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
+                probatio.Optional(CONF_ALWAYS_CALLBACK, default=False): cv.boolean,
+                probatio.Optional(CONF_SENSOR_STATE_CLASS): STATE_CLASSES_SCHEMA,
+                probatio.Required(CONF_TYPE): sensor_entity_type_validator,
+                probatio.Required(CONF_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_DEVICE_CLASS): SENSOR_DEVICE_CLASSES_SCHEMA,
+                probatio.Optional(CONF_UNIT_OF_MEASUREMENT): cv.string,
+            }
+        ),
+        _sensor_attribute_sub_validator,
     )
 
 
 class SwitchSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX switches."""
+    """Probatio schema for KNX switches."""
 
-    PLATFORM_NAME = SupportedPlatforms.SWITCH.value
+    PLATFORM = Platform.SWITCH
 
     CONF_INVERT = CONF_INVERT
     CONF_STATE_ADDRESS = CONF_STATE_ADDRESS
 
-    DEFAULT_NAME = "KNX Switch"
-    ENTITY_SCHEMA = vol.Schema(
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
         {
-            vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-            vol.Optional(CONF_INVERT, default=False): cv.boolean,
-            vol.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
-            vol.Required(KNX_ADDRESS): ga_list_validator,
-            vol.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_INVERT, default=False): cv.boolean,
+            probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+            probatio.Required(KNX_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_DEVICE_CLASS): SWITCH_DEVICE_CLASSES_SCHEMA,
+            probatio.Optional(
+                CONF_SYNC_STATE, default=True
+            ): sync_state_no_false_validator,
+        }
+    )
+
+
+class TextSchema(KNXPlatformSchema):
+    """Probatio schema for KNX text."""
+
+    PLATFORM = Platform.TEXT
+
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
+        {
+            probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+            probatio.Optional(CONF_TYPE, default="latin_1"): string_type_validator,
+            probatio.Optional(CONF_MODE, default=TextMode.TEXT): probatio.Coerce(
+                TextMode
+            ),
+            probatio.Required(KNX_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+            probatio.Optional(
+                CONF_SYNC_STATE, default=True
+            ): sync_state_no_false_validator,
+        }
+    )
+
+
+class TimeSchema(KNXPlatformSchema):
+    """Probatio schema for KNX time."""
+
+    PLATFORM = Platform.TIME
+
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
+        {
+            probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+            probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
+            probatio.Required(KNX_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
         }
     )
 
@@ -786,9 +1035,9 @@ class LockSchema(KNXPlatformSchema):
 
 
 class WeatherSchema(KNXPlatformSchema):
-    """Voluptuous schema for KNX weather station."""
+    """Probatio schema for KNX weather station."""
 
-    PLATFORM_NAME = SupportedPlatforms.WEATHER.value
+    PLATFORM = Platform.WEATHER
 
     CONF_SYNC_STATE = CONF_SYNC_STATE
     CONF_KNX_TEMPERATURE_ADDRESS = "address_temperature"
@@ -805,28 +1054,21 @@ class WeatherSchema(KNXPlatformSchema):
     CONF_KNX_AIR_PRESSURE_ADDRESS = "address_air_pressure"
     CONF_KNX_HUMIDITY_ADDRESS = "address_humidity"
 
-    DEFAULT_NAME = "KNX Weather Station"
-
-    ENTITY_SCHEMA = vol.All(
-        # deprecated since 2021.6
-        cv.deprecated("create_sensors"),
-        vol.Schema(
-            {
-                vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-                vol.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
-                vol.Required(CONF_KNX_TEMPERATURE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_BRIGHTNESS_SOUTH_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_BRIGHTNESS_EAST_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_BRIGHTNESS_WEST_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_BRIGHTNESS_NORTH_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_WIND_SPEED_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_WIND_BEARING_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_RAIN_ALARM_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_FROST_ALARM_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_WIND_ALARM_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_DAY_NIGHT_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_AIR_PRESSURE_ADDRESS): ga_list_validator,
-                vol.Optional(CONF_KNX_HUMIDITY_ADDRESS): ga_list_validator,
-            }
-        ),
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
+        {
+            probatio.Optional(CONF_SYNC_STATE, default=True): sync_state_validator,
+            probatio.Required(CONF_KNX_TEMPERATURE_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_BRIGHTNESS_SOUTH_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_BRIGHTNESS_EAST_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_BRIGHTNESS_WEST_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_BRIGHTNESS_NORTH_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_WIND_SPEED_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_WIND_BEARING_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_RAIN_ALARM_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_FROST_ALARM_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_WIND_ALARM_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_DAY_NIGHT_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_AIR_PRESSURE_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_KNX_HUMIDITY_ADDRESS): ga_list_validator,
+        }
     )

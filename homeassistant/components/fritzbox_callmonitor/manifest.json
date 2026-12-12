@@ -1,9 +1,13 @@
 {
   "domain": "fritzbox_callmonitor",
-  "name": "AVM FRITZ!Box Call Monitor",
-  "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/fritzbox_callmonitor",
-  "requirements": ["fritzconnection==1.6.0"],
+  "name": "FRITZ!Box Call Monitor",
+  "categories": ["messaging_notifications.email_sms_calls"],
   "codeowners": [],
-  "iot_class": "local_polling"
+  "config_flow": true,
+  "connectivity": ["network"],
+  "documentation": "https://www.home-assistant.io/integrations/fritzbox_callmonitor",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "loggers": ["fritzconnection"],
+  "requirements": ["fritzconnection[qr]==1.15.1"]
 }

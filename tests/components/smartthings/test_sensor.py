@@ -1,239 +1,209 @@
-"""
-Test for the SmartThings sensors platform.
+"""Test for the SmartThings sensors platform."""
 
-The only mocking required is of the underlying SmartThings API object so
-real HTTP calls are not initiated during testing.
-"""
-from pysmartthings import ATTRIBUTES, CAPABILITIES, Attribute, Capability
+from unittest.mock import AsyncMock
 
-from homeassistant.components.sensor import (
-    DEVICE_CLASSES,
-    DOMAIN as SENSOR_DOMAIN,
-    STATE_CLASSES,
+from pysmartthings import Attribute, Capability
+from pysmartthings.models import HealthStatus
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from . import (
+    set_attribute_value,
+    setup_integration,
+    snapshot_smartthings_entities,
+    trigger_health_update,
+    trigger_update,
 )
-from homeassistant.components.smartthings import sensor
-from homeassistant.components.smartthings.const import DOMAIN, SIGNAL_SMARTTHINGS_UPDATE
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    PERCENTAGE,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
+
+
+async def test_all_entities(
+    hass: HomeAssistant,
+    snapshot: SnapshotAssertion,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test all entities."""
+    await setup_integration(hass, mock_config_entry)
+
+    snapshot_smartthings_entities(hass, entity_registry, snapshot, Platform.SENSOR)
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+async def test_state_update(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test state update."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.theater_ac_office_granit_temperature").state == "25"
+
+    await trigger_update(
+        hass,
+        devices,
+        "96a5ef74-5832-a84b-f1f7-ca799957065d",
+        Capability.TEMPERATURE_MEASUREMENT,
+        Attribute.TEMPERATURE,
+        20,
+    )
+
+    assert hass.states.get("sensor.theater_ac_office_granit_temperature").state == "20"
+
+
+@pytest.mark.parametrize("device_fixture", ["multipurpose_sensor"])
+async def test_three_axis_none_value(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test three axis coordinate sensors handle a None value."""
+    set_attribute_value(devices, Capability.THREE_AXIS, Attribute.THREE_AXIS, None)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.theater_deck_door_x_coordinate").state == (
+        STATE_UNKNOWN
+    )
+    assert hass.states.get("sensor.theater_deck_door_y_coordinate").state == (
+        STATE_UNKNOWN
+    )
+    assert hass.states.get("sensor.theater_deck_door_z_coordinate").state == (
+        STATE_UNKNOWN
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+async def test_availability(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test availability."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.theater_ac_office_granit_temperature").state == "25"
+
+    await trigger_health_update(
+        hass, devices, "96a5ef74-5832-a84b-f1f7-ca799957065d", HealthStatus.OFFLINE
+    )
+
+    assert (
+        hass.states.get("sensor.theater_ac_office_granit_temperature").state
+        == STATE_UNAVAILABLE
+    )
+
+    await trigger_health_update(
+        hass, devices, "96a5ef74-5832-a84b-f1f7-ca799957065d", HealthStatus.ONLINE
+    )
+
+    assert hass.states.get("sensor.theater_ac_office_granit_temperature").state == "25"
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+async def test_availability_at_start(
+    hass: HomeAssistant,
+    unavailable_device: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test unavailable at boot."""
+    await setup_integration(hass, mock_config_entry)
+    assert (
+        hass.states.get("sensor.theater_ac_office_granit_temperature").state
+        == STATE_UNAVAILABLE
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_vc_stick_01001"])
+@pytest.mark.parametrize(
+    ("reported_state", "expected_state"),
+    [
+        ("usingVacuum", "using_vacuum"),
+        ("emptyingDustbin", "emptying_dustbin"),
+        ("UVCleaning", "uv_cleaning"),
+        ("UVPaused", "uv_paused"),
+        ("ready", "ready"),
+    ],
 )
-from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+async def test_stick_cleaner_operating_state_is_mapped(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    reported_state: str,
+    expected_state: str,
+) -> None:
+    """Test the stick cleaner states are mapped onto the entity options."""
+    await setup_integration(hass, mock_config_entry)
 
-from .conftest import setup_platform
-
-
-async def test_mapping_integrity():
-    """Test ensures the map dicts have proper integrity."""
-    for capability, maps in sensor.CAPABILITY_TO_SENSORS.items():
-        assert capability in CAPABILITIES, capability
-        for sensor_map in maps:
-            assert sensor_map.attribute in ATTRIBUTES, sensor_map.attribute
-            if sensor_map.device_class:
-                assert (
-                    sensor_map.device_class in DEVICE_CLASSES
-                ), sensor_map.device_class
-            if sensor_map.state_class:
-                assert sensor_map.state_class in STATE_CLASSES, sensor_map.state_class
-
-
-async def test_entity_state(hass, device_factory):
-    """Tests the state attributes properly match the sensor types."""
-    device = device_factory("Sensor 1", [Capability.battery], {Attribute.battery: 100})
-    await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    state = hass.states.get("sensor.sensor_1_battery")
-    assert state.state == "100"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert state.attributes[ATTR_FRIENDLY_NAME] == f"{device.label} Battery"
-
-
-async def test_entity_three_axis_state(hass, device_factory):
-    """Tests the state attributes properly match the three axis types."""
-    device = device_factory(
-        "Three Axis", [Capability.three_axis], {Attribute.three_axis: [100, 75, 25]}
+    await trigger_update(
+        hass,
+        devices,
+        "e1f93c0c-6fe0-c65a-a314-c8f7b163c86b",
+        Capability.SAMSUNG_CE_STICK_CLEANER_STATUS,
+        Attribute.OPERATING_STATE,
+        reported_state,
     )
-    await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    state = hass.states.get("sensor.three_axis_x_coordinate")
-    assert state.state == "100"
-    assert state.attributes[ATTR_FRIENDLY_NAME] == f"{device.label} X Coordinate"
-    state = hass.states.get("sensor.three_axis_y_coordinate")
-    assert state.state == "75"
-    assert state.attributes[ATTR_FRIENDLY_NAME] == f"{device.label} Y Coordinate"
-    state = hass.states.get("sensor.three_axis_z_coordinate")
-    assert state.state == "25"
-    assert state.attributes[ATTR_FRIENDLY_NAME] == f"{device.label} Z Coordinate"
+
+    assert (state := hass.states.get("sensor.stick_vacuum"))
+    assert state.state == expected_state
 
 
-async def test_entity_three_axis_invalid_state(hass, device_factory):
-    """Tests the state attributes properly match the three axis types."""
-    device = device_factory(
-        "Three Axis", [Capability.three_axis], {Attribute.three_axis: []}
+@pytest.mark.parametrize("device_fixture", ["da_wm_wm_000001"])
+async def test_partial_power_consumption_report(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a partial report with a negative energy value does not crash."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.theater_washer_energy").state == "352.8"
+    assert hass.states.get("sensor.theater_washer_power").state == "0"
+
+    await trigger_update(
+        hass,
+        devices,
+        "f984b91d-f250-9d42-3436-33f09a422a47",
+        Capability.POWER_CONSUMPTION_REPORT,
+        Attribute.POWER_CONSUMPTION,
+        {"energy": -1},
     )
-    await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    state = hass.states.get("sensor.three_axis_x_coordinate")
-    assert state.state == STATE_UNKNOWN
-    state = hass.states.get("sensor.three_axis_y_coordinate")
-    assert state.state == STATE_UNKNOWN
-    state = hass.states.get("sensor.three_axis_z_coordinate")
-    assert state.state == STATE_UNKNOWN
+
+    assert hass.states.get("sensor.theater_washer_energy").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.theater_washer_power").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.theater_washer_energy_saved").state == STATE_UNKNOWN
 
 
-async def test_entity_and_device_attributes(hass, device_factory):
-    """Test the attributes of the entity are correct."""
-    # Arrange
-    device = device_factory("Sensor 1", [Capability.battery], {Attribute.battery: 100})
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-    # Act
-    await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    # Assert
-    entry = entity_registry.async_get("sensor.sensor_1_battery")
-    assert entry
-    assert entry.unique_id == f"{device.device_id}.{Attribute.battery}"
-    entry = device_registry.async_get_device({(DOMAIN, device.device_id)})
-    assert entry
-    assert entry.name == device.label
-    assert entry.model == device.device_type_name
-    assert entry.manufacturer == "Unavailable"
+@pytest.mark.parametrize("device_fixture", ["da_wm_wm_000001"])
+async def test_negative_power_consumption_values(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test negative values are unknown only for always increasing sensors."""
+    await setup_integration(hass, mock_config_entry)
 
-
-async def test_energy_sensors_for_switch_device(hass, device_factory):
-    """Test the attributes of the entity are correct."""
-    # Arrange
-    device = device_factory(
-        "Switch_1",
-        [Capability.switch, Capability.power_meter, Capability.energy_meter],
-        {Attribute.switch: "off", Attribute.power: 355, Attribute.energy: 11.422},
-    )
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-    # Act
-    await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    # Assert
-    state = hass.states.get("sensor.switch_1_energy_meter")
-    assert state
-    assert state.state == "11.422"
-    entry = entity_registry.async_get("sensor.switch_1_energy_meter")
-    assert entry
-    assert entry.unique_id == f"{device.device_id}.{Attribute.energy}"
-    entry = device_registry.async_get_device({(DOMAIN, device.device_id)})
-    assert entry
-    assert entry.name == device.label
-    assert entry.model == device.device_type_name
-    assert entry.manufacturer == "Unavailable"
-
-    state = hass.states.get("sensor.switch_1_power_meter")
-    assert state
-    assert state.state == "355"
-    entry = entity_registry.async_get("sensor.switch_1_power_meter")
-    assert entry
-    assert entry.unique_id == f"{device.device_id}.{Attribute.power}"
-    entry = device_registry.async_get_device({(DOMAIN, device.device_id)})
-    assert entry
-    assert entry.name == device.label
-    assert entry.model == device.device_type_name
-    assert entry.manufacturer == "Unavailable"
-
-
-async def test_power_consumption_sensor(hass, device_factory):
-    """Test the attributes of the entity are correct."""
-    # Arrange
-    device = device_factory(
-        "refrigerator",
-        [Capability.power_consumption_report],
+    await trigger_update(
+        hass,
+        devices,
+        "f984b91d-f250-9d42-3436-33f09a422a47",
+        Capability.POWER_CONSUMPTION_REPORT,
+        Attribute.POWER_CONSUMPTION,
         {
-            Attribute.power_consumption: {
-                "energy": 1412002,
-                "deltaEnergy": 25,
-                "power": 109,
-                "powerEnergy": 24.304498331745464,
-                "persistedEnergy": 0,
-                "energySaved": 0,
-                "start": "2021-07-30T16:45:25Z",
-                "end": "2021-07-30T16:58:33Z",
-            }
+            "energy": 352800,
+            "power": 0,
+            "energySaved": -5,
+            "deltaEnergy": -200,
+            "powerEnergy": -300,
         },
     )
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-    # Act
-    await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    # Assert
-    state = hass.states.get("sensor.refrigerator_energy")
-    assert state
-    assert state.state == "1412.002"
-    entry = entity_registry.async_get("sensor.refrigerator_energy")
-    assert entry
-    assert entry.unique_id == f"{device.device_id}.energy_meter"
-    entry = device_registry.async_get_device({(DOMAIN, device.device_id)})
-    assert entry
-    assert entry.name == device.label
-    assert entry.model == device.device_type_name
-    assert entry.manufacturer == "Unavailable"
 
-    state = hass.states.get("sensor.refrigerator_power")
-    assert state
-    assert state.state == "109"
-    entry = entity_registry.async_get("sensor.refrigerator_power")
-    assert entry
-    assert entry.unique_id == f"{device.device_id}.power_meter"
-    entry = device_registry.async_get_device({(DOMAIN, device.device_id)})
-    assert entry
-    assert entry.name == device.label
-    assert entry.model == device.device_type_name
-    assert entry.manufacturer == "Unavailable"
-
-    device = device_factory(
-        "vacuum",
-        [Capability.power_consumption_report],
-        {Attribute.power_consumption: {}},
-    )
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-    # Act
-    await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    # Assert
-    state = hass.states.get("sensor.vacuum_energy")
-    assert state
-    assert state.state == "unknown"
-    entry = entity_registry.async_get("sensor.vacuum_energy")
-    assert entry
-    assert entry.unique_id == f"{device.device_id}.energy_meter"
-    entry = device_registry.async_get_device({(DOMAIN, device.device_id)})
-    assert entry
-    assert entry.name == device.label
-    assert entry.model == device.device_type_name
-    assert entry.manufacturer == "Unavailable"
-
-
-async def test_update_from_signal(hass, device_factory):
-    """Test the binary_sensor updates when receiving a signal."""
-    # Arrange
-    device = device_factory("Sensor 1", [Capability.battery], {Attribute.battery: 100})
-    await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    device.status.apply_attribute_update(
-        "main", Capability.battery, Attribute.battery, 75
-    )
-    # Act
-    async_dispatcher_send(hass, SIGNAL_SMARTTHINGS_UPDATE, [device.device_id])
-    # Assert
-    await hass.async_block_till_done()
-    state = hass.states.get("sensor.sensor_1_battery")
-    assert state is not None
-    assert state.state == "75"
-
-
-async def test_unload_config_entry(hass, device_factory):
-    """Test the binary_sensor is removed when the config entry is unloaded."""
-    # Arrange
-    device = device_factory("Sensor 1", [Capability.battery], {Attribute.battery: 100})
-    config_entry = await setup_platform(hass, SENSOR_DOMAIN, devices=[device])
-    config_entry.state = ConfigEntryState.LOADED
-    # Act
-    await hass.config_entries.async_forward_entry_unload(config_entry, "sensor")
-    # Assert
-    assert hass.states.get("sensor.sensor_1_battery").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.theater_washer_energy_saved").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.theater_washer_energy_difference").state == "-0.2"
+    assert hass.states.get("sensor.theater_washer_power_energy").state == "-0.3"

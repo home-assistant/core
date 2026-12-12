@@ -1,177 +1,190 @@
 """The motion_blinds component."""
-from datetime import timedelta
+
+import asyncio
+from dataclasses import dataclass, field
 import logging
-from socket import timeout
 
-from motionblinds import MotionMulticast, ParseException
+from motionblinds import DEVICE_TYPES_GATEWAY, DEVICE_TYPES_WIFI, AsyncMotionMulticast
 
-from homeassistant import config_entries, core
 from homeassistant.const import CONF_API_KEY, CONF_HOST, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
-    ATTR_AVAILABLE,
+    CONF_BLIND_TYPE_LIST,
+    CONF_INTERFACE,
+    DEFAULT_INTERFACE,
     DOMAIN,
-    KEY_COORDINATOR,
-    KEY_GATEWAY,
-    KEY_MULTICAST_LISTENER,
-    MANUFACTURER,
     PLATFORMS,
-    UPDATE_INTERVAL,
-    UPDATE_INTERVAL_FAST,
 )
+from .coordinator import DataUpdateCoordinatorMotionBlinds, MotionBlindsConfigEntry
+from .entity import gateway_device_info
 from .gateway import ConnectMotionGateway
+from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class DataUpdateCoordinatorMotionBlinds(DataUpdateCoordinator):
-    """Class to manage fetching data from single endpoint."""
+@dataclass
+class MotionBlindsData:
+    """Multicast listener shared by every gateway."""
 
-    def __init__(
-        self,
-        hass,
-        logger,
-        gateway,
-        *,
-        name,
-        update_interval=None,
-        update_method=None,
-    ) -> None:
-        """Initialize global data updater."""
-        super().__init__(
-            hass,
-            logger,
-            name=name,
-            update_method=update_method,
-            update_interval=update_interval,
-        )
+    setup_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    multicast: AsyncMotionMulticast | None = None
+    unsub_stop: CALLBACK_TYPE | None = None
 
-        self._gateway = gateway
 
-    def update_gateway(self):
-        """Call all updates using one async_add_executor_job."""
-        data = {}
+# One multicast listener serves every gateway, so it is shared between config
+# entries rather than owned by any one of them.
+MOTION_BLINDS_DATA: HassKey[MotionBlindsData] = HassKey(DOMAIN)
 
-        try:
-            self._gateway.Update()
-        except (timeout, ParseException):
-            # let the error be logged and handled by the motionblinds library
-            data[KEY_GATEWAY] = {ATTR_AVAILABLE: False}
-            return data
-        else:
-            data[KEY_GATEWAY] = {ATTR_AVAILABLE: True}
 
-        for blind in self._gateway.device_list.values():
-            try:
-                blind.Update()
-            except (timeout, ParseException):
-                # let the error be logged and handled by the motionblinds library
-                data[blind.mac] = {ATTR_AVAILABLE: False}
-            else:
-                data[blind.mac] = {ATTR_AVAILABLE: True}
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-        return data
 
-    async def _async_update_data(self):
-        """Fetch the latest data from the gateway and blinds."""
-        data = await self.hass.async_add_executor_job(self.update_gateway)
-
-        all_available = all(device[ATTR_AVAILABLE] for device in data.values())
-        if all_available:
-            self.update_interval = timedelta(seconds=UPDATE_INTERVAL)
-        else:
-            self.update_interval = timedelta(seconds=UPDATE_INTERVAL_FAST)
-
-        return data
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the Motionblinds integration."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(
-    hass: core.HomeAssistant, entry: config_entries.ConfigEntry
-):
+    hass: HomeAssistant, entry: MotionBlindsConfigEntry
+) -> None:
     """Set up the motion_blinds components from a config entry."""
-    hass.data.setdefault(DOMAIN, {})
+    if (motion_data := hass.data.get(MOTION_BLINDS_DATA)) is None:
+        motion_data = hass.data[MOTION_BLINDS_DATA] = MotionBlindsData()
     host = entry.data[CONF_HOST]
     key = entry.data[CONF_API_KEY]
+    multicast_interface = entry.data.get(CONF_INTERFACE, DEFAULT_INTERFACE)
+    blind_type_list = entry.data.get(CONF_BLIND_TYPE_LIST)
 
     # Create multicast Listener
-    if KEY_MULTICAST_LISTENER not in hass.data[DOMAIN]:
-        multicast = MotionMulticast()
-        hass.data[DOMAIN][KEY_MULTICAST_LISTENER] = multicast
-        # start listening for local pushes (only once)
-        await hass.async_add_executor_job(multicast.Start_listen)
+    async with motion_data.setup_lock:
+        if (multicast := motion_data.multicast) is None:
+            # check multicast interface
+            check_multicast_class = ConnectMotionGateway(
+                hass, interface=multicast_interface
+            )
+            working_interface = await check_multicast_class.async_check_interface(
+                host, key
+            )
+            if working_interface != multicast_interface:
+                data = {**entry.data, CONF_INTERFACE: working_interface}
+                hass.config_entries.async_update_entry(entry, data=data)
+                _LOGGER.debug(
+                    (
+                        "Motionblinds interface updated from %s to %s, "
+                        "this should only occur after a network change"
+                    ),
+                    multicast_interface,
+                    working_interface,
+                )
 
-        # register stop callback to shutdown listening for local pushes
-        def stop_motion_multicast(event):
-            """Stop multicast thread."""
-            _LOGGER.debug("Shutting down Motion Listener")
-            multicast.Stop_listen()
+            multicast = motion_data.multicast = AsyncMotionMulticast(
+                interface=working_interface
+            )
+            # start listening for local pushes (only once)
+            await multicast.Start_listen()
 
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_motion_multicast)
+            # register stop callback to shutdown listening for local pushes
+            @callback
+            def stop_motion_multicast(event: Event) -> None:
+                """Stop multicast thread."""
+                _LOGGER.debug("Shutting down Motion Listener")
+                multicast.Stop_listen()
+
+            motion_data.unsub_stop = hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STOP, stop_motion_multicast
+            )
 
     # Connect to motion gateway
-    multicast = hass.data[DOMAIN][KEY_MULTICAST_LISTENER]
     connect_gateway_class = ConnectMotionGateway(hass, multicast)
-    if not await connect_gateway_class.async_connect_gateway(host, key):
-        raise ConfigEntryNotReady
+    if not await connect_gateway_class.async_connect_gateway(
+        host, key, blind_type_list
+    ):
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"host": host},
+        )
     motion_gateway = connect_gateway_class.gateway_device
 
     coordinator = DataUpdateCoordinatorMotionBlinds(
-        hass,
-        _LOGGER,
-        motion_gateway,
-        # Name of the data. For logging purposes.
-        name=entry.title,
-        # Polling interval. Will only be polled if there are subscribers.
-        update_interval=timedelta(seconds=UPDATE_INTERVAL),
+        hass, entry, _LOGGER, motion_gateway
     )
+
+    # store blind type list for next time
+    if entry.data.get(CONF_BLIND_TYPE_LIST) != motion_gateway.blind_type_list:
+        data = {
+            **entry.data,
+            CONF_BLIND_TYPE_LIST: motion_gateway.blind_type_list,
+        }
+        hass.config_entries.async_update_entry(entry, data=data)
 
     # Fetch initial data so we have data when entities subscribe
     await coordinator.async_config_entry_first_refresh()
 
-    hass.data[DOMAIN][entry.entry_id] = {
-        KEY_GATEWAY: motion_gateway,
-        KEY_COORDINATOR: coordinator,
-    }
+    entry.runtime_data = coordinator
 
-    if motion_gateway.firmware is not None:
-        version = f"{motion_gateway.firmware}, protocol: {motion_gateway.protocol}"
-    else:
-        version = f"Protocol: {motion_gateway.protocol}"
+    # Register the gateway device up front so child blinds can resolve it as their
+    # via_device parent regardless of the order platforms are set up in. The any()
+    # is the exact complement of the children's linking condition, so the gateway is
+    # still registered if it self-reports an unexpected device_type while RF (non
+    # Wi-Fi) blinds depend on it.
+    if motion_gateway.device_type in DEVICE_TYPES_GATEWAY or any(
+        blind.device_type not in DEVICE_TYPES_WIFI
+        for blind in motion_gateway.device_list.values()
+    ):
+        dr.async_get(hass).async_get_or_create_from_info(
+            config_entry_id=entry.entry_id,
+            device_info=gateway_device_info(motion_gateway),
+        )
 
-    device_registry = await dr.async_get_registry(hass)
-    device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        connections={(dr.CONNECTION_NETWORK_MAC, motion_gateway.mac)},
-        identifiers={(DOMAIN, entry.unique_id)},
-        manufacturer=MANUFACTURER,
-        name=entry.title,
-        model="Wi-Fi bridge",
-        sw_version=version,
-    )
-
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
-
-    return True
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
 async def async_unload_entry(
-    hass: core.HomeAssistant, config_entry: config_entries.ConfigEntry
-):
+    hass: HomeAssistant, config_entry: MotionBlindsConfigEntry
+) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(
-        config_entry, PLATFORMS
+    motion_data = hass.data[MOTION_BLINDS_DATA]
+    try:
+        await hass.config_entries.async_unload_platforms_or_raise(
+            config_entry, PLATFORMS
+        )
+
+        if motion_data.multicast is not None:
+            motion_data.multicast.Unregister_motion_gateway(
+                config_entry.data[CONF_HOST]
+            )
+    finally:
+        if not hass.config_entries.async_loaded_entries(DOMAIN):
+            # No motion gateways left, stop Motion multicast
+            if motion_data.unsub_stop is not None:
+                motion_data.unsub_stop()
+                motion_data.unsub_stop = None
+            _LOGGER.debug("Shutting down Motion Listener")
+            if motion_data.multicast is not None:
+                motion_data.multicast.Stop_listen()
+                motion_data.multicast = None
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: MotionBlindsConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
+) -> bool:
+    """Allow removing devices that are no longer connected to the gateway."""
+    if (runtime_data := getattr(config_entry, "runtime_data", None)) is None:
+        return False
+
+    gateway = runtime_data.gateway
+    return not any(
+        identifier[0] == DOMAIN
+        and (identifier[1] == gateway.mac or identifier[1] in gateway.device_list)
+        for identifier in device_entry.identifiers
     )
-
-    if unload_ok:
-        hass.data[DOMAIN].pop(config_entry.entry_id)
-
-    if len(hass.data[DOMAIN]) == 1:
-        # No motion gateways left, stop Motion multicast
-        _LOGGER.debug("Shutting down Motion Listener")
-        multicast = hass.data[DOMAIN].pop(KEY_MULTICAST_LISTENER)
-        await hass.async_add_executor_job(multicast.Stop_listen)
-
-    return unload_ok

@@ -1,126 +1,83 @@
 """Sensor for Last.fm account status."""
-import hashlib
-import logging
-import re
 
-import pylast as lastfm
-from pylast import WSError
-import voluptuous as vol
+from typing import Any, override
 
-from homeassistant.components.sensor import PLATFORM_SCHEMA, SensorEntity
-from homeassistant.const import ATTR_ATTRIBUTION, CONF_API_KEY
-import homeassistant.helpers.config_validation as cv
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-_LOGGER = logging.getLogger(__name__)
-
-ATTR_LAST_PLAYED = "last_played"
-ATTR_PLAY_COUNT = "play_count"
-ATTR_TOP_PLAYED = "top_played"
-ATTRIBUTION = "Data provided by Last.fm"
-
-STATE_NOT_SCROBBLING = "Not Scrobbling"
-
-CONF_USERS = "users"
-
-ICON = "mdi:radio-fm"
-
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Required(CONF_API_KEY): cv.string,
-        vol.Required(CONF_USERS, default=[]): vol.All(cv.ensure_list, [cv.string]),
-    }
+from .const import (
+    ATTR_LAST_PLAYED,
+    ATTR_PLAY_COUNT,
+    ATTR_TOP_PLAYED,
+    CONF_USERS,
+    STATE_NOT_SCROBBLING,
 )
+from .coordinator import LastFMConfigEntry, LastFMDataUpdateCoordinator
+from .entity import LastFmEntity
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Set up the Last.fm sensor platform."""
-    api_key = config[CONF_API_KEY]
-    users = config.get(CONF_USERS)
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: LastFMConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Initialize the entries."""
 
-    lastfm_api = lastfm.LastFMNetwork(api_key=api_key)
-
-    entities = []
-    for username in users:
-        try:
-            lastfm_api.get_user(username).get_image()
-            entities.append(LastfmSensor(username, lastfm_api))
-        except WSError as error:
-            _LOGGER.error(error)
-            return
-
-    add_entities(entities, True)
+    coordinator = entry.runtime_data
+    async_add_entities(
+        (
+            LastFmSensor(coordinator, username, entry.entry_id)
+            for username in entry.options[CONF_USERS]
+        ),
+    )
 
 
-class LastfmSensor(SensorEntity):
+class LastFmSensor(LastFmEntity, SensorEntity):
     """A class for the Last.fm account."""
 
-    def __init__(self, user, lastfm_api):
+    _attr_translation_key = "lastfm"
+    _attr_name = None
+
+    def __init__(
+        self,
+        coordinator: LastFMDataUpdateCoordinator,
+        username: str,
+        entry_id: str,
+    ) -> None:
         """Initialize the sensor."""
-        self._unique_id = hashlib.sha256(user.encode("utf-8")).hexdigest()
-        self._user = lastfm_api.get_user(user)
-        self._name = user
-        self._lastfm = lastfm_api
-        self._state = "Not Scrobbling"
-        self._playcount = None
-        self._lastplayed = None
-        self._topplayed = None
-        self._cover = None
+        super().__init__(coordinator, username, entry_id)
+        self._attr_unique_id = self._user_hash
 
     @property
-    def unique_id(self):
-        """Return the unique ID of the sensor."""
-        return self._unique_id
+    @override
+    def entity_picture(self) -> str | None:
+        """Return user avatar."""
+        if self.user_data and self.user_data.image is not None:
+            return self.user_data.image
+        return None
 
     @property
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
+    @override
+    def native_value(self) -> str:
+        """Return value of sensor."""
+        if self.user_data and self.user_data.now_playing is not None:
+            return self.user_data.now_playing
+        return STATE_NOT_SCROBBLING
 
     @property
-    def native_value(self):
-        """Return the state of the sensor."""
-        return self._state
-
-    def update(self):
-        """Update device state."""
-        self._cover = self._user.get_image()
-        self._playcount = self._user.get_playcount()
-
-        recent_tracks = self._user.get_recent_tracks(limit=2)
-        if recent_tracks:
-            last = recent_tracks[0]
-            self._lastplayed = f"{last.track.artist} - {last.track.title}"
-
-        top_tracks = self._user.get_top_tracks(limit=1)
-        if top_tracks:
-            top = top_tracks[0]
-            toptitle = re.search("', '(.+?)',", str(top))
-            topartist = re.search("'(.+?)',", str(top))
-            self._topplayed = f"{topartist.group(1)} - {toptitle.group(1)}"
-
-        now_playing = self._user.get_now_playing()
-        if now_playing is None:
-            self._state = STATE_NOT_SCROBBLING
-            return
-
-        self._state = f"{now_playing.artist} - {now_playing.title}"
-
-    @property
-    def extra_state_attributes(self):
-        """Return the state attributes."""
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return state attributes."""
+        play_count = None
+        last_track = None
+        top_track = None
+        if self.user_data:
+            play_count = self.user_data.play_count
+            last_track = self.user_data.last_track
+            top_track = self.user_data.top_track
         return {
-            ATTR_ATTRIBUTION: ATTRIBUTION,
-            ATTR_LAST_PLAYED: self._lastplayed,
-            ATTR_PLAY_COUNT: self._playcount,
-            ATTR_TOP_PLAYED: self._topplayed,
+            ATTR_PLAY_COUNT: play_count,
+            ATTR_LAST_PLAYED: last_track,
+            ATTR_TOP_PLAYED: top_track,
         }
-
-    @property
-    def entity_picture(self):
-        """Avatar of the user."""
-        return self._cover
-
-    @property
-    def icon(self):
-        """Return the icon to use in the frontend."""
-        return ICON

@@ -1,18 +1,31 @@
 """Config flow for ONVIF."""
-from __future__ import annotations
 
+from collections.abc import Mapping
+import logging
 from pprint import pformat
+from typing import Any, override
 from urllib.parse import urlparse
 
-from onvif.exceptions import ONVIFError
-import voluptuous as vol
+from onvif.util import is_auth_error, stringify_onvif_error
+import probatio
 from wsdiscovery.discovery import ThreadedWSDiscovery as WSDiscovery
+from wsdiscovery.qname import QName
 from wsdiscovery.scope import Scope
 from wsdiscovery.service import Service
-from zeep.exceptions import Fault
+from zeep.exceptions import Fault, TransportError, XMLParseError, XMLSyntaxError
 
-from homeassistant import config_entries
 from homeassistant.components.ffmpeg import CONF_EXTRA_ARGUMENTS
+from homeassistant.components.stream import (
+    CONF_RTSP_TRANSPORT,
+    CONF_USE_WALLCLOCK_AS_TIMESTAMPS,
+    RTSP_TRANSPORTS,
+)
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_NAME,
@@ -20,34 +33,49 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_USERNAME,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import AbortFlow, SectionConfig, section
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .const import (
     CONF_DEVICE_ID,
-    CONF_RTSP_TRANSPORT,
+    CONF_ENABLE_WEBHOOKS,
+    CONF_HARDWARE,
+    CONF_MORE_OPTIONS,
     DEFAULT_ARGUMENTS,
+    DEFAULT_ENABLE_WEBHOOKS,
     DEFAULT_PORT,
     DOMAIN,
+    GET_CAPABILITIES_EXCEPTIONS,
     LOGGER,
-    RTSP_TRANS_PROTOCOLS,
 )
-from .device import get_device
+from .device import ONVIFConfigEntry, get_device, get_mac_address
 
 CONF_MANUAL_INPUT = "Manually configure ONVIF device"
 
 
 def wsdiscovery() -> list[Service]:
     """Get ONVIF Profile S devices from network."""
-    discovery = WSDiscovery(ttl=4)
-    discovery.start()
-    services = discovery.searchServices(
-        scopes=[Scope("onvif://www.onvif.org/Profile/Streaming")]
-    )
-    discovery.stop()
-    return services
+    discovery = WSDiscovery(ttl=4, relates_to=True)
+    try:
+        discovery.start()
+        return discovery.searchServices(
+            types=[
+                QName(
+                    "http://www.onvif.org/ver10/network/wsdl",
+                    "NetworkVideoTransmitter",
+                    "dp0",
+                )
+            ],
+            scopes=[Scope("onvif://www.onvif.org/Profile/Streaming")],
+            timeout=10,
+        )
+    finally:
+        discovery.stop()
 
 
-async def async_discovery(hass) -> bool:
+async def async_discovery(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Return if there are devices that can be discovered."""
     LOGGER.debug("Starting ONVIF discovery")
     services = await hass.async_add_executor_job(wsdiscovery)
@@ -60,11 +88,14 @@ async def async_discovery(hass) -> bool:
             CONF_NAME: service.getEPR(),
             CONF_HOST: url.hostname,
             CONF_PORT: url.port or 80,
+            CONF_HARDWARE: None,
         }
         for scope in service.getScopes():
             scope_str = scope.getValue()
             if scope_str.lower().startswith("onvif://www.onvif.org/name"):
                 device[CONF_NAME] = scope_str.split("/")[-1]
+            if scope_str.lower().startswith("onvif://www.onvif.org/hardware"):
+                device[CONF_HARDWARE] = scope_str.split("/")[-1]
             if scope_str.lower().startswith("onvif://www.onvif.org/mac"):
                 device[CONF_DEVICE_ID] = scope_str.split("/")[-1]
         devices.append(device)
@@ -72,24 +103,31 @@ async def async_discovery(hass) -> bool:
     return devices
 
 
-class OnvifFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
+class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle a ONVIF config flow."""
 
     VERSION = 1
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry):
+    @override
+    def async_get_options_flow(
+        config_entry: ONVIFConfigEntry,
+    ) -> OnvifOptionsFlowHandler:
         """Get the options flow for this handler."""
         return OnvifOptionsFlowHandler(config_entry)
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the ONVIF config flow."""
-        self.device_id = None
-        self.devices = []
-        self.onvif_config = {}
+        self.device_id: str | None = None
+        self.devices: list[dict[str, Any]] = []
+        self.discovered_name: str | None = None
+        self.onvif_config: dict[str, Any] = {}
 
-    async def async_step_user(self, user_input=None):
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Handle user flow."""
         if user_input:
             if user_input["auto"]:
@@ -98,26 +136,161 @@ class OnvifFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema({vol.Required("auto", default=True): bool}),
+            data_schema=probatio.Schema(
+                {probatio.Required("auto", default=True): bool}
+            ),
         )
 
-    async def async_step_device(self, user_input=None):
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle re-authentication of an existing config entry."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm reauth."""
+        errors: dict[str, str] | None = {}
+        reauth_entry = self._get_reauth_entry()
+        description_placeholders: dict[str, str] | None = None
+        if user_input is not None:
+            self.onvif_config = reauth_entry.data | user_input
+            errors, description_placeholders = await self.async_setup_profiles(
+                configure_unique_id=False
+            )
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    reauth_entry, data=self.onvif_config
+                )
+
+        username = (user_input or {}).get(CONF_USERNAME) or reauth_entry.data[
+            CONF_USERNAME
+        ]
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_USERNAME, default=username): str,
+                    probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
+                }
+            ),
+            errors=errors,
+            description_placeholders=description_placeholders,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the device connection."""
+        errors: dict[str, str] = {}
+        description_placeholders: dict[str, str] = {}
+        reconfigure_entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            self.onvif_config = reconfigure_entry.data | user_input
+            # An earlier attempt in this flow may have reached a different device
+            self.device_id = None
+            errors, description_placeholders = await self.async_setup_profiles(
+                configure_unique_id=False
+            )
+            if not errors:
+                if not self._is_same_device(reconfigure_entry):
+                    return self.async_abort(reason="unique_id_mismatch")
+                result = self.async_update_and_abort(
+                    reconfigure_entry, data_updates=user_input
+                )
+                # The update listener only handles options, so reload explicitly
+                self.hass.config_entries.async_schedule_reload(
+                    reconfigure_entry.entry_id
+                )
+                return result
+
+        suggested_values = {
+            key: value
+            for key, value in (user_input or reconfigure_entry.data).items()
+            if key != CONF_PASSWORD
+        }
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(
+                    {
+                        probatio.Required(CONF_HOST): str,
+                        probatio.Required(CONF_PORT): int,
+                        probatio.Optional(CONF_USERNAME, default=""): str,
+                        probatio.Optional(
+                            probatio.Secret(CONF_PASSWORD), default=""
+                        ): str,
+                    }
+                ),
+                suggested_values,
+            ),
+            errors=errors,
+            description_placeholders=description_placeholders,
+        )
+
+    @callback
+    def _is_same_device(self, entry: ONVIFConfigEntry) -> bool:
+        """Return whether the reached device belongs to the config entry."""
+        if self.device_id == entry.unique_id:
+            return True
+        # Entries created from WS-Discovery are keyed on the scope MAC, while
+        # their devices are registered with the MAC or serial the camera reports.
+        return any(
+            (DOMAIN, self.device_id) in device.identifiers
+            for device in dr.async_entries_for_config_entry(
+                dr.async_get(self.hass), entry.entry_id
+            )
+        )
+
+    @override
+    async def async_step_dhcp(
+        self, discovery_info: DhcpServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle dhcp discovery."""
+        hass = self.hass
+        mac = discovery_info.macaddress
+        registry = dr.async_get(self.hass)
+        if not (
+            devices := registry.async_get_devices(
+                connections={(dr.CONNECTION_NETWORK_MAC, mac)}
+            )
+        ):
+            return self.async_abort(reason="no_devices_found")
+        for device in devices:
+            if (
+                not (
+                    entry := hass.config_entries.async_get_entry(device.config_entry_id)
+                )
+                or entry.domain != DOMAIN
+                or entry.state is ConfigEntryState.LOADED
+            ):
+                continue
+            if hass.config_entries.async_update_entry(
+                entry, data=entry.data | {CONF_HOST: discovery_info.ip}
+            ):
+                hass.async_create_task(
+                    self.hass.config_entries.async_reload(entry.entry_id)
+                )
+        return self.async_abort(reason="already_configured")
+
+    async def async_step_device(
+        self, user_input: dict[str, str] | None = None
+    ) -> ConfigFlowResult:
         """Handle WS-Discovery.
 
         Let user choose between discovered devices and manual configuration.
         If no device is found allow user to manually input configuration.
         """
         if user_input:
-
-            if CONF_MANUAL_INPUT == user_input[CONF_HOST]:
+            if user_input[CONF_HOST] == CONF_MANUAL_INPUT:
                 return await self.async_step_configure()
 
             for device in self.devices:
-                name = f"{device[CONF_NAME]} ({device[CONF_HOST]})"
-                if name == user_input[CONF_HOST]:
+                if device[CONF_HOST] == user_input[CONF_HOST]:
                     self.device_id = device[CONF_DEVICE_ID]
+                    self.discovered_name = device[CONF_NAME]
                     self.onvif_config = {
-                        CONF_NAME: device[CONF_NAME],
                         CONF_HOST: device[CONF_HOST],
                         CONF_PORT: device[CONF_PORT],
                     }
@@ -133,31 +306,40 @@ class OnvifFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if not configured:
                 self.devices.append(device)
 
-        LOGGER.debug("Discovered ONVIF devices %s", pformat(self.devices))
+        if LOGGER.isEnabledFor(logging.DEBUG):
+            LOGGER.debug("Discovered ONVIF devices %s", pformat(self.devices))
 
         if self.devices:
-            names = [
-                f"{device[CONF_NAME]} ({device[CONF_HOST]})" for device in self.devices
-            ]
-
-            names.append(CONF_MANUAL_INPUT)
+            devices = {CONF_MANUAL_INPUT: CONF_MANUAL_INPUT}
+            for device in self.devices:
+                description = f"{device[CONF_NAME]} ({device[CONF_HOST]})"
+                if hardware := device[CONF_HARDWARE]:
+                    description += f" [{hardware}]"
+                devices[device[CONF_HOST]] = description
 
             return self.async_show_form(
                 step_id="device",
-                data_schema=vol.Schema({vol.Optional(CONF_HOST): vol.In(names)}),
+                data_schema=probatio.Schema(
+                    {probatio.Optional(CONF_HOST): probatio.In(devices)}
+                ),
             )
 
         return await self.async_step_configure()
 
-    async def async_step_configure(self, user_input=None):
+    async def async_step_configure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Device configuration."""
-        errors = {}
+        errors: dict[str, str] = {}
+        description_placeholders: dict[str, str] = {}
         if user_input:
             self.onvif_config = user_input
-            try:
-                return await self.async_setup_profiles()
-            except Fault:
-                errors["base"] = "cannot_connect"
+            if self.discovered_name:
+                self.onvif_config[CONF_NAME] = self.discovered_name
+            errors, description_placeholders = await self.async_setup_profiles()
+            if not errors:
+                title = f"{self.onvif_config[CONF_NAME]} - {self.device_id}"
+                return self.async_create_entry(title=title, data=self.onvif_config)
 
         def conf(name, default=None):
             return self.onvif_config.get(name, default)
@@ -168,23 +350,32 @@ class OnvifFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         # and https://github.com/home-assistant/core/issues/35904
         return self.async_show_form(
             step_id="configure",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_NAME, default=conf(CONF_NAME)): str,
-                    vol.Required(CONF_HOST, default=conf(CONF_HOST)): str,
-                    vol.Required(CONF_PORT, default=conf(CONF_PORT, DEFAULT_PORT)): int,
-                    vol.Optional(CONF_USERNAME, default=conf(CONF_USERNAME, "")): str,
-                    vol.Optional(CONF_PASSWORD, default=conf(CONF_PASSWORD, "")): str,
+                    probatio.Required(CONF_HOST, default=conf(CONF_HOST)): str,
+                    probatio.Required(
+                        CONF_PORT, default=conf(CONF_PORT, DEFAULT_PORT)
+                    ): int,
+                    probatio.Optional(
+                        CONF_USERNAME, default=conf(CONF_USERNAME, "")
+                    ): str,
+                    probatio.Optional(
+                        probatio.Secret(CONF_PASSWORD), default=conf(CONF_PASSWORD, "")
+                    ): str,
                 }
             ),
             errors=errors,
+            description_placeholders=description_placeholders,
         )
 
-    async def async_setup_profiles(self):
+    async def async_setup_profiles(
+        self, configure_unique_id: bool = True
+    ) -> tuple[dict[str, str], dict[str, str]]:
         """Fetch ONVIF device profiles."""
-        LOGGER.debug(
-            "Fetching profiles from ONVIF device %s", pformat(self.onvif_config)
-        )
+        if LOGGER.isEnabledFor(logging.DEBUG):
+            LOGGER.debug(
+                "Fetching profiles from ONVIF device %s", pformat(self.onvif_config)
+            )
 
         device = get_device(
             self.hass,
@@ -196,111 +387,164 @@ class OnvifFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         try:
             await device.update_xaddrs()
-            device_mgmt = device.create_devicemgmt_service()
-
+            device_mgmt = await device.create_devicemgmt_service()
+            device_info = None
+            if CONF_NAME not in self.onvif_config:
+                try:
+                    device_info = await device_mgmt.GetDeviceInformation()
+                except (XMLParseError, XMLSyntaxError, TransportError) as err:
+                    LOGGER.debug(
+                        "%s: Could not get device information: %s",
+                        self.onvif_config[CONF_HOST],
+                        err,
+                    )
+                    self.onvif_config[CONF_NAME] = self.onvif_config[CONF_HOST]
+                else:
+                    self.onvif_config[CONF_NAME] = (
+                        f"{device_info.Manufacturer} {device_info.Model}"
+                    )
             # Get the MAC address to use as the unique ID for the config flow
             if not self.device_id:
                 try:
                     network_interfaces = await device_mgmt.GetNetworkInterfaces()
-                    interface = next(
-                        filter(lambda interface: interface.Enabled, network_interfaces),
-                        None,
-                    )
-                    if interface:
-                        self.device_id = interface.Info.HwAddress
+                    self.device_id = get_mac_address(network_interfaces)
                 except Fault as fault:
                     if "not implemented" not in fault.message:
-                        raise fault
-
+                        raise
                     LOGGER.debug(
-                        "Couldn't get network interfaces from ONVIF deivice '%s'. Error: %s",
-                        self.onvif_config[CONF_NAME],
-                        fault,
+                        "%s: Could not get network interfaces: %s",
+                        self.onvif_config[CONF_HOST],
+                        stringify_onvif_error(fault),
                     )
-
             # If no network interfaces are exposed, fallback to serial number
             if not self.device_id:
-                device_info = await device_mgmt.GetDeviceInformation()
+                device_info = device_info or await device_mgmt.GetDeviceInformation()
                 self.device_id = device_info.SerialNumber
 
             if not self.device_id:
-                return self.async_abort(reason="no_mac")
+                raise AbortFlow(reason="no_mac")
 
-            await self.async_set_unique_id(self.device_id, raise_on_progress=False)
-            self._abort_if_unique_id_configured(
-                updates={
-                    CONF_HOST: self.onvif_config[CONF_HOST],
-                    CONF_PORT: self.onvif_config[CONF_PORT],
-                    CONF_NAME: self.onvif_config[CONF_NAME],
-                }
-            )
-
+            if configure_unique_id:
+                # pylint: disable-next=home-assistant-flow-call-in-try
+                await self.async_set_unique_id(self.device_id, raise_on_progress=False)
+                # pylint: disable-next=home-assistant-flow-call-in-try
+                self._abort_if_unique_id_configured(
+                    updates={
+                        CONF_HOST: self.onvif_config[CONF_HOST],
+                        CONF_PORT: self.onvif_config[CONF_PORT],
+                        CONF_USERNAME: self.onvif_config[CONF_USERNAME],
+                        CONF_PASSWORD: self.onvif_config[CONF_PASSWORD],
+                    }
+                )
             # Verify there is an H264 profile
-            media_service = device.create_media_service()
+            media_service = await device.create_media_service()
             profiles = await media_service.GetProfiles()
-            h264 = any(
+        except AttributeError:  # Likely an empty document or 404 from the wrong port
+            LOGGER.debug(
+                "No ONVIF service found at %s:%s",
+                self.onvif_config[CONF_HOST],
+                self.onvif_config[CONF_PORT],
+                exc_info=True,
+            )
+            return {CONF_PORT: "no_onvif_service"}, {}
+        except Fault as err:
+            stringified_error = stringify_onvif_error(err)
+            description_placeholders = {"error": stringified_error}
+            if is_auth_error(err):
+                LOGGER.debug(
+                    "%s: Could not authenticate with camera: %s",
+                    self.onvif_config[CONF_HOST],
+                    stringified_error,
+                )
+                return {CONF_PASSWORD: "auth_failed"}, description_placeholders
+            LOGGER.debug(
+                "%s: Could not determine camera capabilities: %s",
+                self.onvif_config[CONF_HOST],
+                stringified_error,
+                exc_info=True,
+            )
+            return {"base": "onvif_error"}, description_placeholders
+        except GET_CAPABILITIES_EXCEPTIONS as err:
+            LOGGER.debug(
+                "%s: Could not determine camera capabilities: %s",
+                self.onvif_config[CONF_HOST],
+                stringify_onvif_error(err),
+                exc_info=True,
+            )
+            return {"base": "onvif_error"}, {"error": stringify_onvif_error(err)}
+        else:
+            if not any(
                 profile.VideoEncoderConfiguration
                 and profile.VideoEncoderConfiguration.Encoding == "H264"
                 for profile in profiles
-            )
-
-            if not h264:
-                return self.async_abort(reason="no_h264")
-
-            title = f"{self.onvif_config[CONF_NAME]} - {self.device_id}"
-            return self.async_create_entry(title=title, data=self.onvif_config)
-
-        except ONVIFError as err:
-            LOGGER.error(
-                "Couldn't setup ONVIF device '%s'. Error: %s",
-                self.onvif_config[CONF_NAME],
-                err,
-            )
-            return self.async_abort(reason="onvif_error")
-
+            ):
+                raise AbortFlow(reason="no_h264")
+            return {}, {}
         finally:
             await device.close()
 
-    async def async_step_import(self, user_input):
-        """Handle import."""
-        return await self.async_step_configure(user_input)
 
-
-class OnvifOptionsFlowHandler(config_entries.OptionsFlow):
+class OnvifOptionsFlowHandler(OptionsFlow):
     """Handle ONVIF options."""
 
-    def __init__(self, config_entry):
+    def __init__(self, config_entry: ONVIFConfigEntry) -> None:
         """Initialize ONVIF options flow."""
-        self.config_entry = config_entry
         self.options = dict(config_entry.options)
 
-    async def async_step_init(self, user_input=None):
+    async def async_step_init(self, user_input: None = None) -> ConfigFlowResult:
         """Manage the ONVIF options."""
         return await self.async_step_onvif_devices()
 
-    async def async_step_onvif_devices(self, user_input=None):
+    async def async_step_onvif_devices(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Manage the ONVIF devices options."""
         if user_input is not None:
+            more_options = user_input.pop(CONF_MORE_OPTIONS, {})
             self.options[CONF_EXTRA_ARGUMENTS] = user_input[CONF_EXTRA_ARGUMENTS]
             self.options[CONF_RTSP_TRANSPORT] = user_input[CONF_RTSP_TRANSPORT]
+            self.options[CONF_ENABLE_WEBHOOKS] = user_input[CONF_ENABLE_WEBHOOKS]
+            self.options[CONF_USE_WALLCLOCK_AS_TIMESTAMPS] = more_options.get(
+                CONF_USE_WALLCLOCK_AS_TIMESTAMPS,
+                self.config_entry.options.get(CONF_USE_WALLCLOCK_AS_TIMESTAMPS, False),
+            )
             return self.async_create_entry(title="", data=self.options)
 
         return self.async_show_form(
             step_id="onvif_devices",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Optional(
+                    probatio.Optional(
                         CONF_EXTRA_ARGUMENTS,
                         default=self.config_entry.options.get(
                             CONF_EXTRA_ARGUMENTS, DEFAULT_ARGUMENTS
                         ),
                     ): str,
-                    vol.Optional(
+                    probatio.Optional(
                         CONF_RTSP_TRANSPORT,
                         default=self.config_entry.options.get(
-                            CONF_RTSP_TRANSPORT, RTSP_TRANS_PROTOCOLS[0]
+                            CONF_RTSP_TRANSPORT, next(iter(RTSP_TRANSPORTS))
                         ),
-                    ): vol.In(RTSP_TRANS_PROTOCOLS),
+                    ): probatio.In(RTSP_TRANSPORTS),
+                    probatio.Optional(
+                        CONF_ENABLE_WEBHOOKS,
+                        default=self.config_entry.options.get(
+                            CONF_ENABLE_WEBHOOKS, DEFAULT_ENABLE_WEBHOOKS
+                        ),
+                    ): bool,
+                    probatio.Required(CONF_MORE_OPTIONS): section(
+                        probatio.Schema(
+                            {
+                                probatio.Optional(
+                                    CONF_USE_WALLCLOCK_AS_TIMESTAMPS,
+                                    default=self.config_entry.options.get(
+                                        CONF_USE_WALLCLOCK_AS_TIMESTAMPS, False
+                                    ),
+                                ): bool,
+                            }
+                        ),
+                        SectionConfig(collapsed=True),
+                    ),
                 }
             ),
         )

@@ -1,78 +1,75 @@
 """Support for deCONZ siren."""
 
-from pydeconz.light import Siren
+from typing import Any, override
+
+from pydeconz.models.event import EventType
+from pydeconz.models.light.siren import Siren
 
 from homeassistant.components.siren import (
-    ATTR_DURATION,
-    DOMAIN,
-    SUPPORT_DURATION,
-    SUPPORT_TURN_OFF,
-    SUPPORT_TURN_ON,
+    DOMAIN as SIREN_DOMAIN,
     SirenEntity,
+    SirenEntityFeature,
+    SirenServiceArgument,
 )
-from homeassistant.core import callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import NEW_LIGHT
-from .deconz_device import DeconzDevice
-from .gateway import get_gateway_from_config_entry
+from . import DeconzConfigEntry
+from .entity import DeconzDevice
 
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: DeconzConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up sirens for deCONZ component."""
-    gateway = get_gateway_from_config_entry(hass, config_entry)
-    gateway.entities[DOMAIN] = set()
+    hub = config_entry.runtime_data
+    hub.entities[SIREN_DOMAIN] = set()
 
     @callback
-    def async_add_siren(lights=gateway.api.lights.values()):
+    def async_add_siren(_: EventType, siren_id: str) -> None:
         """Add siren from deCONZ."""
-        entities = []
+        siren = hub.api.lights.sirens[siren_id]
+        async_add_entities([DeconzSiren(siren, hub)])
 
-        for light in lights:
-
-            if (
-                isinstance(light, Siren)
-                and light.unique_id not in gateway.entities[DOMAIN]
-            ):
-                entities.append(DeconzSiren(light, gateway))
-
-        if entities:
-            async_add_entities(entities)
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass, gateway.async_signal_new_device(NEW_LIGHT), async_add_siren
-        )
+    hub.register_platform_add_device_callback(
+        async_add_siren,
+        hub.api.lights.sirens,
     )
 
-    async_add_siren()
 
-
-class DeconzSiren(DeconzDevice, SirenEntity):
+class DeconzSiren(DeconzDevice[Siren], SirenEntity):
     """Representation of a deCONZ siren."""
 
-    TYPE = DOMAIN
-
-    def __init__(self, device, gateway) -> None:
-        """Set up siren."""
-        super().__init__(device, gateway)
-
-        self._attr_supported_features = (
-            SUPPORT_TURN_ON | SUPPORT_TURN_OFF | SUPPORT_DURATION
-        )
+    TYPE = SIREN_DOMAIN
+    _attr_supported_features = (
+        SirenEntityFeature.TURN_ON
+        | SirenEntityFeature.TURN_OFF
+        | SirenEntityFeature.DURATION
+    )
 
     @property
-    def is_on(self):
+    @override
+    def is_on(self) -> bool:
         """Return true if siren is on."""
         return self._device.is_on
 
-    async def async_turn_on(self, **kwargs):
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on siren."""
-        data = {}
-        if (duration := kwargs.get(ATTR_DURATION)) is not None:
-            data["duration"] = duration * 10
-        await self._device.turn_on(**data)
+        if (duration := kwargs.get(SirenServiceArgument.DURATION)) is not None:
+            duration *= 10
+        await self.hub.api.lights.sirens.set_state(
+            id=self._device.resource_id,
+            on=True,
+            duration=duration,
+        )
 
-    async def async_turn_off(self, **kwargs):
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off siren."""
-        await self._device.turn_off()
+        await self.hub.api.lights.sirens.set_state(
+            id=self._device.resource_id,
+            on=False,
+        )

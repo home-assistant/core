@@ -1,0 +1,201 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "compressor_state": {
+        "default": "mdi:hvac",
+        "state": {
+          "off": "mdi:hvac-off"
+        }
+      },
+      "cooling_enabled": {
+        "default": "mdi:snowflake-thermometer"
+      },
+      "cooling_state": {
+        "default": "mdi:snowflake",
+        "state": {
+          "off": "mdi:snowflake-off"
+        }
+      },
+      "dhw_state": {
+        "default": "mdi:water-pump",
+        "state": {
+          "off": "mdi:water-pump-off"
+        }
+      },
+      "flame_state": {
+        "default": "mdi:fire",
+        "state": {
+          "off": "mdi:fire-off"
+        }
+      },
+      "heating_state": {
+        "default": "mdi:radiator",
+        "state": {
+          "off": "mdi:radiator-off"
+        }
+      },
+      "plugwise_notification": {
+        "default": "mdi:mailbox-up-outline",
+        "state": {
+          "off": "mdi:mailbox-outline"
+        }
+      },
+      "slave_boiler_state": {
+        "default": "mdi:fire",
+        "state": {
+          "off": "mdi:circle-off-outline"
+        }
+      }
+    },
+    "climate": {
+      "plugwise": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "asleep": "mdi:weather-night",
+              "away": "mdi:account-arrow-right",
+              "home": "mdi:home",
+              "no_frost": "mdi:snowflake-melt",
+              "vacation": "mdi:beach"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "asleep_preset_cooling_temperature": {
+        "default": "mdi:weather-night"
+      },
+      "asleep_preset_temperature": {
+        "default": "mdi:weather-night"
+      },
+      "away_preset_cooling_temperature": {
+        "default": "mdi:account-arrow-right"
+      },
+      "away_preset_temperature": {
+        "default": "mdi:account-arrow-right"
+      },
+      "home_preset_cooling_temperature": {
+        "default": "mdi:home"
+      },
+      "home_preset_temperature": {
+        "default": "mdi:home"
+      },
+      "no_frost_preset_cooling_temperature": {
+        "default": "mdi:snowflake-melt"
+      },
+      "no_frost_preset_temperature": {
+        "default": "mdi:snowflake-melt"
+      },
+      "vacation_preset_cooling_temperature": {
+        "default": "mdi:beach"
+      },
+      "vacation_preset_temperature": {
+        "default": "mdi:beach"
+      }
+    },
+    "select": {
+      "dhw_mode": {
+        "default": "mdi:shower",
+        "state": {
+          "auto": "mdi:auto-mode",
+          "boost": "mdi:rocket-launch",
+          "comfort": "mdi:sofa",
+          "eco": "mdi:leaf",
+          "off": "mdi:circle-off-outline"
+        }
+      },
+      "gateway_mode": {
+        "default": "mdi:cog-outline",
+        "state": {
+          "away": "mdi:pause",
+          "full": "mdi:home",
+          "vacation": "mdi:beach"
+        }
+      },
+      "regulation_mode": {
+        "default": "mdi:hvac",
+        "state": {
+          "bleeding_cold": "mdi:water-circle",
+          "bleeding_hot": "mdi:fire-circle",
+          "cooling": "mdi:snowflake",
+          "heating": "mdi:radiator",
+          "off": "mdi:circle-off-outline"
+        }
+      },
+      "select_schedule": {
+        "default": "mdi:calendar-clock",
+        "state": {
+          "off": "mdi:circle-off-outline"
+        }
+      }
+    },
+    "sensor": {
+      "burner_operation_time": {
+        "default": "mdi:fire-circle"
+      },
+      "burner_starts": {
+        "default": "mdi:fire"
+      },
+      "dhw_burner_operation_time": {
+        "default": "mdi:fire-circle"
+      },
+      "dhw_burner_starts": {
+        "default": "mdi:fire"
+      },
+      "dhw_flow": {
+        "default": "mdi:water-pump"
+      },
+      "dhw_pump_operation_time": {
+        "default": "mdi:pump"
+      },
+      "dhw_pump_starts": {
+        "default": "mdi:pump"
+      },
+      "failed_burner_flame_ignitions": {
+        "default": "mdi:fire-alert"
+      },
+      "failed_burner_starts": {
+        "default": "mdi:fire-alert"
+      },
+      "fault_flags": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "gas_consumed_interval": {
+        "default": "mdi:meter-gas"
+      },
+      "heating_pump_operation_time": {
+        "default": "mdi:pump"
+      },
+      "heating_pump_starts": {
+        "default": "mdi:pump"
+      },
+      "maximum_modulation_level": {
+        "default": "mdi:percent"
+      },
+      "modulation_level": {
+        "default": "mdi:percent"
+      },
+      "oem_diagnostic_code": {
+        "default": "mdi:information-outline"
+      },
+      "oem_fault_code": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "valve_position": {
+        "default": "mdi:valve"
+      }
+    },
+    "switch": {
+      "cooling_ena_switch": {
+        "default": "mdi:snowflake-thermometer"
+      },
+      "dhw_cm_switch": {
+        "default": "mdi:water-plus"
+      },
+      "lock": {
+        "default": "mdi:lock"
+      }
+    }
+  }
+}

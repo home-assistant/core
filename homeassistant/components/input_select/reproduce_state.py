@@ -1,24 +1,15 @@
 """Reproduce an Input select state."""
-from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
 import logging
-from types import MappingProxyType
 from typing import Any
 
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.select import SelectEntityCapabilityAttribute
+from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 
-from . import (
-    ATTR_OPTION,
-    ATTR_OPTIONS,
-    DOMAIN,
-    SERVICE_SELECT_OPTION,
-    SERVICE_SET_OPTIONS,
-)
-
-ATTR_GROUP = [ATTR_OPTION, ATTR_OPTIONS]
+from .const import DOMAIN, InputSelectService, InputSelectServiceArgument
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,38 +22,38 @@ async def _async_reproduce_state(
     reproduce_options: dict[str, Any] | None = None,
 ) -> None:
     """Reproduce a single state."""
-    cur_state = hass.states.get(state.entity_id)
-
     # Return if we can't find entity
-    if cur_state is None:
+    if (cur_state := hass.states.get(state.entity_id)) is None:
         _LOGGER.warning("Unable to find entity %s", state.entity_id)
         return
 
     # Return if we are already at the right state.
-    if cur_state.state == state.state and all(
-        check_attr_equal(cur_state.attributes, state.attributes, attr)
-        for attr in ATTR_GROUP
-    ):
+    if cur_state.state == state.state and cur_state.attributes.get(
+        SelectEntityCapabilityAttribute.OPTIONS
+    ) == state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS):
         return
 
     # Set service data
-    service_data = {ATTR_ENTITY_ID: state.entity_id}
+    service_data: dict[str, Any] = {TargetKey.ENTITY_ID: state.entity_id}
 
-    # If options are specified, call SERVICE_SET_OPTIONS
-    if ATTR_OPTIONS in state.attributes:
-        service = SERVICE_SET_OPTIONS
-        service_data[ATTR_OPTIONS] = state.attributes[ATTR_OPTIONS]
+    # If options are specified, call set_options
+    if SelectEntityCapabilityAttribute.OPTIONS in state.attributes:
+        service = InputSelectService.SET_OPTIONS
+        service_data[InputSelectServiceArgument.OPTIONS] = state.attributes[
+            SelectEntityCapabilityAttribute.OPTIONS
+        ]
 
         await hass.services.async_call(
             DOMAIN, service, service_data, context=context, blocking=True
         )
 
-        # Remove ATTR_OPTIONS from service_data so we can reuse service_data in next call
-        del service_data[ATTR_OPTIONS]
+        # Remove options from service_data so we can
+        # reuse service_data in next call
+        del service_data[InputSelectServiceArgument.OPTIONS]
 
-    # Call SERVICE_SELECT_OPTION
-    service = SERVICE_SELECT_OPTION
-    service_data[ATTR_OPTION] = state.state
+    # Call select_option
+    service = InputSelectService.SELECT_OPTION
+    service_data[InputSelectServiceArgument.OPTION] = state.state
 
     await hass.services.async_call(
         DOMAIN, service, service_data, context=context, blocking=True
@@ -86,10 +77,3 @@ async def async_reproduce_states(
             for state in states
         )
     )
-
-
-def check_attr_equal(
-    attr1: MappingProxyType, attr2: MappingProxyType, attr_str: str
-) -> bool:
-    """Return true if the given attributes are equal."""
-    return attr1.get(attr_str) == attr2.get(attr_str)

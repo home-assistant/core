@@ -1,0 +1,37 @@
+{
+  "conditions": {
+    "is_being_held": {
+      "condition": "mdi:gesture-tap-hold"
+    }
+  },
+  "entity_component": {
+    "_": {
+      "default": "mdi:button-pointer"
+    },
+    "identify": {
+      "default": "mdi:crosshairs-question"
+    },
+    "restart": {
+      "default": "mdi:restart"
+    },
+    "update": {
+      "default": "mdi:package-up"
+    }
+  },
+  "services": {
+    "press": {
+      "service": "mdi:gesture-tap-button"
+    }
+  },
+  "triggers": {
+    "held": {
+      "trigger": "mdi:gesture-tap-hold"
+    },
+    "hold_ended": {
+      "trigger": "mdi:gesture-tap-hold"
+    },
+    "pressed": {
+      "trigger": "mdi:gesture-tap-button"
+    }
+  }
+}

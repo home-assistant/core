@@ -1,155 +1,184 @@
 """Support for Efergy sensors."""
-from __future__ import annotations
+
+import dataclasses
+from re import sub
+from typing import cast
 
 from pyefergy import Efergy
-import voluptuous as vol
+from pyefergy.exceptions import ConnectError, DataError, ServiceError
 
 from homeassistant.components.sensor import (
-    PLATFORM_SCHEMA,
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant.const import (
-    CONF_CURRENCY,
-    CONF_MONITORED_VARIABLES,
-    CONF_TYPE,
-    DEVICE_CLASS_ENERGY,
-    DEVICE_CLASS_MONETARY,
-    DEVICE_CLASS_POWER,
-    ENERGY_KILO_WATT_HOUR,
-    POWER_WATT,
-)
+from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
 
-CONF_APPTOKEN = "app_token"
-CONF_UTC_OFFSET = "utc_offset"
+from . import EfergyConfigEntry
+from .const import CONF_CURRENT_VALUES, LOGGER
+from .entity import EfergyEntity
 
-CONF_PERIOD = "period"
-
-CONF_INSTANT = "instant_readings"
-CONF_AMOUNT = "amount"
-CONF_BUDGET = "budget"
-CONF_COST = "cost"
-CONF_CURRENT_VALUES = "current_values"
-
-DEFAULT_PERIOD = "year"
-DEFAULT_UTC_OFFSET = "0"
-
-SENSOR_TYPES: dict[str, SensorEntityDescription] = {
-    CONF_INSTANT: SensorEntityDescription(
-        key=CONF_INSTANT,
-        name="Energy Usage",
-        device_class=DEVICE_CLASS_POWER,
-        native_unit_of_measurement=POWER_WATT,
+SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
+    SensorEntityDescription(
+        key="instant_readings",
+        translation_key="instant_readings",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
     ),
-    CONF_AMOUNT: SensorEntityDescription(
-        key=CONF_AMOUNT,
-        name="Energy Consumed",
-        device_class=DEVICE_CLASS_ENERGY,
-        native_unit_of_measurement=ENERGY_KILO_WATT_HOUR,
+    SensorEntityDescription(
+        key="energy_day",
+        translation_key="energy_day",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_registry_enabled_default=False,
     ),
-    CONF_BUDGET: SensorEntityDescription(
-        key=CONF_BUDGET,
-        name="Energy Budget",
+    SensorEntityDescription(
+        key="energy_week",
+        translation_key="energy_week",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_registry_enabled_default=False,
     ),
-    CONF_COST: SensorEntityDescription(
-        key=CONF_COST,
-        name="Energy Cost",
-        device_class=DEVICE_CLASS_MONETARY,
+    SensorEntityDescription(
+        key="energy_month",
+        translation_key="energy_month",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
     ),
-    CONF_CURRENT_VALUES: SensorEntityDescription(
+    SensorEntityDescription(
+        key="energy_year",
+        translation_key="energy_year",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="budget",
+        translation_key="budget",
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="cost_day",
+        translation_key="cost_day",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="cost_week",
+        translation_key="cost_week",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="cost_month",
+        translation_key="cost_month",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    SensorEntityDescription(
+        key="cost_year",
+        translation_key="cost_year",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
         key=CONF_CURRENT_VALUES,
-        name="Per-Device Usage",
-        device_class=DEVICE_CLASS_POWER,
-        native_unit_of_measurement=POWER_WATT,
+        translation_key="power_usage",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
     ),
-}
-
-TYPES_SCHEMA = vol.In(SENSOR_TYPES)
-
-SENSORS_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_TYPE): TYPES_SCHEMA,
-        vol.Optional(CONF_CURRENCY, default=""): cv.string,
-        vol.Optional(CONF_PERIOD, default=DEFAULT_PERIOD): cv.string,
-    }
-)
-
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Required(CONF_APPTOKEN): cv.string,
-        vol.Optional(CONF_UTC_OFFSET, default=DEFAULT_UTC_OFFSET): cv.string,
-        vol.Required(CONF_MONITORED_VARIABLES): [SENSORS_SCHEMA],
-    }
 )
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType = None,
+    entry: EfergyConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Efergy sensor."""
-    api = Efergy(
-        config[CONF_APPTOKEN],
-        async_get_clientsession(hass),
-        utc_offset=config[CONF_UTC_OFFSET],
-    )
-
-    dev = []
-    sensors = await api.get_sids()
-    for variable in config[CONF_MONITORED_VARIABLES]:
-        if variable[CONF_TYPE] == CONF_CURRENT_VALUES:
-            for sensor in sensors:
-                dev.append(
-                    EfergySensor(
-                        api,
-                        variable[CONF_PERIOD],
-                        variable[CONF_CURRENCY],
-                        SENSOR_TYPES[variable[CONF_TYPE]],
-                        sid=sensor["sid"],
-                    )
+    """Set up Efergy sensors."""
+    api = entry.runtime_data
+    sensors = []
+    for description in SENSOR_TYPES:
+        if description.key != CONF_CURRENT_VALUES:
+            sensors.append(
+                EfergySensor(
+                    api,
+                    description,
+                    entry.entry_id,
+                    period=sub("^energy_|^cost_", "", description.key),
+                    currency=hass.config.currency,
                 )
-        dev.append(
-            EfergySensor(
-                api,
-                variable[CONF_PERIOD],
-                variable[CONF_CURRENCY],
-                SENSOR_TYPES[variable[CONF_TYPE]],
             )
-        )
+        else:
+            description = dataclasses.replace(
+                description,
+                entity_registry_enabled_default=len(api.sids) > 1,
+            )
+            sensors.extend(
+                EfergySensor(
+                    api,
+                    description,
+                    entry.entry_id,
+                    sid=sid,
+                )
+                for sid in api.sids
+            )
+    async_add_entities(sensors, True)
 
-    add_entities(dev, True)
 
-
-class EfergySensor(SensorEntity):
+class EfergySensor(EfergyEntity, SensorEntity):
     """Implementation of an Efergy sensor."""
+
+    _attr_has_entity_name = True
 
     def __init__(
         self,
         api: Efergy,
-        period: str,
-        currency: str,
         description: SensorEntityDescription,
-        sid: str = None,
+        server_unique_id: str,
+        period: str | None = None,
+        currency: str | None = None,
+        sid: int | None = None,
     ) -> None:
         """Initialize the sensor."""
+        super().__init__(api, server_unique_id)
         self.entity_description = description
+        if description.key == CONF_CURRENT_VALUES:
+            assert sid is not None
+            self._attr_translation_placeholders = {"sid": str(sid)}
+        self._attr_unique_id = (
+            f"{server_unique_id}/{description.key}_{'' if sid is None else sid}"
+        )
+        if "cost" in description.key:
+            self._attr_native_unit_of_measurement = currency
         self.sid = sid
-        self.api = api
         self.period = period
-        if sid:
-            self._attr_name = f"efergy_{sid}"
-        if description.key == CONF_COST:
-            self._attr_native_unit_of_measurement = f"{currency}/{period}"
 
     async def async_update(self) -> None:
         """Get the Efergy monitor data from the web service."""
-        self._attr_native_value = await self.api.async_get_reading(
-            self.entity_description.key, period=self.period, sid=self.sid
-        )
+        try:
+            data = await self.api.async_get_reading(
+                self.entity_description.key, period=self.period, sid=self.sid
+            )
+            self._attr_native_value = cast(StateType, data)
+        except (ConnectError, DataError, ServiceError) as ex:
+            if self._attr_available:
+                self._attr_available = False
+                LOGGER.error("Error getting data: %s", ex)
+            return
+        if not self._attr_available:
+            self._attr_available = True
+            LOGGER.debug("Connection has resumed")

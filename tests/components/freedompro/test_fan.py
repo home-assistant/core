@@ -1,55 +1,71 @@
 """Tests for the Freedompro fan."""
+
+from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import ANY, patch
 
-from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_TURN_ON,
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
 )
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, STATE_OFF, STATE_ON
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.components.fan import (
+    DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
+    FanService,
+    FanServiceArgument,
+)
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.util.dt import utcnow
 
-from tests.common import async_fire_time_changed
-from tests.components.freedompro.const import DEVICES_STATE
+from .conftest import get_states_response_for_uid
 
-uid = "3WRRJR6RCZQZSND8VP0YTO3YXCSOFPKBMW8T51TU-LQ*ILYH1E3DWZOVMNEUIMDYMNLOW-LFRQFDPWWJOVHVDOS"
+uid = (
+    "3WRRJR6RCZQZSND8VP0YTO3YXCSOFPKBMW8T51TU"
+    "-LQ*ILYH1E3DWZOVMNEUIMDYMNLOW-LFRQFDPWWJOVHVDOS"
+)
 
 
-async def test_fan_get_state(hass, init_integration):
+@pytest.fixture(autouse=True)
+def platforms_only_fan() -> Generator[None]:
+    """Only set up the fan platform."""
+    with patch("homeassistant.components.freedompro.PLATFORMS", [Platform.FAN]):
+        yield
+
+
+async def test_fan_get_state(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test states of the fan."""
-    init_integration
-    registry = er.async_get(hass)
-    registry_device = dr.async_get(hass)
 
-    device = registry_device.async_get_device({("freedompro", uid)})
+    device = device_registry.async_get_device_by_identifier(
+        ("freedompro", uid), init_integration.entry_id
+    )
     assert device is not None
     assert device.identifiers == {("freedompro", uid)}
     assert device.manufacturer == "Freedompro"
     assert device.name == "bedroom"
     assert device.model == "fan"
 
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
+
     entity_id = "fan.bedroom"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
-    assert state.attributes.get("friendly_name") == "bedroom"
-
-    entry = registry.async_get(entity_id)
-    assert entry
-    assert entry.unique_id == uid
-
-    get_states_response = list(DEVICES_STATE)
-    for state_response in get_states_response:
-        if state_response["uid"] == uid:
-            state_response["state"]["on"] = True
-            state_response["state"]["rotationSpeed"] = 50
+    states_response = get_states_response_for_uid(uid)
+    states_response[0]["state"]["on"] = True
+    states_response[0]["state"]["rotationSpeed"] = 50
     with patch(
-        "homeassistant.components.freedompro.get_states",
-        return_value=get_states_response,
+        "homeassistant.components.freedompro.coordinator.get_states",
+        return_value=states_response,
     ):
         async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
         await hass.async_block_till_done()
@@ -58,102 +74,149 @@ async def test_fan_get_state(hass, init_integration):
         assert state
         assert state.attributes.get("friendly_name") == "bedroom"
 
-        entry = registry.async_get(entity_id)
+        entry = entity_registry.async_get(entity_id)
         assert entry
         assert entry.unique_id == uid
 
         assert state.state == STATE_ON
-        assert state.attributes[ATTR_PERCENTAGE] == 50
+        assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
-async def test_fan_set_off(hass, init_integration):
+async def test_fan_set_off(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test turn off the fan."""
-    init_integration
-    registry = er.async_get(hass)
 
     entity_id = "fan.bedroom"
+
+    states_response = get_states_response_for_uid(uid)
+    states_response[0]["state"]["on"] = True
+    states_response[0]["state"]["rotationSpeed"] = 50
+    with patch(
+        "homeassistant.components.freedompro.coordinator.get_states",
+        return_value=states_response,
+    ):
+        await async_update_entity(hass, entity_id)
+        async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
+        await hass.async_block_till_done()
+
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert state.attributes.get("friendly_name") == "bedroom"
 
-    entry = registry.async_get(entity_id)
+    entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.unique_id == uid
 
     with patch("homeassistant.components.freedompro.fan.put_state") as mock_put_state:
-        assert await hass.services.async_call(
+        await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: [entity_id]},
+            FanService.TURN_OFF,
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_put_state.assert_called_once_with(ANY, ANY, ANY, '{"on": false}')
 
+    states_response[0]["state"]["on"] = False
+    states_response[0]["state"]["rotationSpeed"] = 0
+    with patch(
+        "homeassistant.components.freedompro.coordinator.get_states",
+        return_value=states_response,
+    ):
+        await async_update_entity(hass, entity_id)
+        async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
+        await hass.async_block_till_done()
+
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.state == STATE_ON
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
+    assert state.state == STATE_OFF
 
 
-async def test_fan_set_on(hass, init_integration):
+async def test_fan_set_on(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test turn on the fan."""
-    init_integration
-    registry = er.async_get(hass)
 
     entity_id = "fan.bedroom"
     state = hass.states.get(entity_id)
     assert state
-    assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.state == STATE_OFF
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.attributes.get("friendly_name") == "bedroom"
 
-    entry = registry.async_get(entity_id)
+    entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.unique_id == uid
 
     with patch("homeassistant.components.freedompro.fan.put_state") as mock_put_state:
-        assert await hass.services.async_call(
+        await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            FanService.TURN_ON,
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_put_state.assert_called_once_with(ANY, ANY, ANY, '{"on": true}')
 
-    await hass.async_block_till_done()
+    states_response = get_states_response_for_uid(uid)
+    states_response[0]["state"]["on"] = True
+    states_response[0]["state"]["rotationSpeed"] = 50
+    with patch(
+        "homeassistant.components.freedompro.coordinator.get_states",
+        return_value=states_response,
+    ):
+        async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
+        await hass.async_block_till_done()
+
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert state.state == STATE_ON
 
 
-async def test_fan_set_percent(hass, init_integration):
+async def test_fan_set_percent(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test turn on the fan."""
-    init_integration
-    registry = er.async_get(hass)
 
     entity_id = "fan.bedroom"
     state = hass.states.get(entity_id)
     assert state
-    assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.state == STATE_OFF
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.attributes.get("friendly_name") == "bedroom"
 
-    entry = registry.async_get(entity_id)
+    entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.unique_id == uid
 
     with patch("homeassistant.components.freedompro.fan.put_state") as mock_put_state:
-        assert await hass.services.async_call(
+        await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_ENTITY_ID: [entity_id], ATTR_PERCENTAGE: 40},
+            FanService.SET_PERCENTAGE,
+            {TargetKey.ENTITY_ID: [entity_id], FanServiceArgument.PERCENTAGE: 40},
             blocking=True,
         )
     mock_put_state.assert_called_once_with(ANY, ANY, ANY, '{"rotationSpeed": 40}')
 
+    states_response = get_states_response_for_uid(uid)
+    states_response[0]["state"]["on"] = True
+    states_response[0]["state"]["rotationSpeed"] = 40
+    with patch(
+        "homeassistant.components.freedompro.coordinator.get_states",
+        return_value=states_response,
+    ):
+        async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
+        await hass.async_block_till_done()
+
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 40
     assert state.state == STATE_ON

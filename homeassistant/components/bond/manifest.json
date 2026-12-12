@@ -1,11 +1,28 @@
 {
   "domain": "bond",
   "name": "Bond",
+  "categories": [
+    "climate.fans_ventilation",
+    "buttons_remotes",
+    "blinds_curtains"
+  ],
+  "codeowners": ["@bdraco", "@prystupa", "@joshs85", "@marciogranzotto"],
   "config_flow": true,
+  "connectivity": ["infrared", "network", "rf"],
+  "dhcp": [
+    {
+      "hostname": "bond-*",
+      "macaddress": "3C6A2C1*"
+    },
+    {
+      "hostname": "bond-*",
+      "macaddress": "F44E38*"
+    }
+  ],
   "documentation": "https://www.home-assistant.io/integrations/bond",
-  "requirements": ["bond-api==0.1.13"],
-  "zeroconf": ["_bond._tcp.local."],
-  "codeowners": ["@prystupa", "@joshs85"],
-  "quality_scale": "platinum",
-  "iot_class": "local_push"
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "loggers": ["bond_async"],
+  "requirements": ["bond-async==0.2.1"],
+  "zeroconf": ["_bond._tcp.local."]
 }

@@ -1,15 +1,36 @@
 {
   "domain": "shelly",
   "name": "Shelly",
-  "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/shelly",
-  "requirements": ["aioshelly==1.0.1"],
-  "zeroconf": [
+  "bluetooth": [
     {
-      "type": "_http._tcp.local.",
-      "name": "shelly*"
+      "local_name": "Shelly*"
+    },
+    {
+      "manufacturer_id": 2985
     }
   ],
-  "codeowners": ["@balloob", "@bieniu", "@thecode", "@chemelli74"],
-  "iot_class": "local_push"
+  "categories": [
+    "plugs_switches",
+    "lighting.bulbs_lamps",
+    "energy.meters_monitoring"
+  ],
+  "codeowners": ["@bieniu", "@thecode", "@chemelli74", "@bdraco"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "dependencies": ["bluetooth", "http", "network"],
+  "documentation": "https://www.home-assistant.io/integrations/shelly",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "loggers": ["aioshelly"],
+  "quality_scale": "platinum",
+  "requirements": ["aioshelly==14.8.1"],
+  "zeroconf": [
+    {
+      "name": "shelly*",
+      "type": "_http._tcp.local."
+    },
+    {
+      "type": "_shelly._tcp.local."
+    }
+  ]
 }

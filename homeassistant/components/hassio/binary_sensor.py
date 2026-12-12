@@ -1,25 +1,60 @@
 """Binary sensor platform for Hass.io addons."""
-from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import override
+
+from aiohasupervisor.models import AddonState
+from aiohasupervisor.models.mounts import MountState
 
 from homeassistant.components.binary_sensor import (
-    DEVICE_CLASS_UPDATE,
+    BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import ADDONS_COORDINATOR
-from .const import ATTR_UPDATE_AVAILABLE, DATA_KEY_ADDONS, DATA_KEY_OS
-from .entity import HassioAddonEntity, HassioOSEntity
+from .const import ADDONS_COORDINATOR, MAIN_COORDINATOR
+from .entity import HassioAddonEntity, HassioMountEntity
 
-ENTITY_DESCRIPTIONS = (
-    BinarySensorEntityDescription(
-        device_class=DEVICE_CLASS_UPDATE,
+
+@dataclass(frozen=True, kw_only=True)
+class HassioAddonBinarySensorEntityDescription(BinarySensorEntityDescription):
+    """Hass.io add-on binary sensor entity description."""
+
+    value_fn: Callable[[HassioAddonBinarySensor], bool]
+
+
+@dataclass(frozen=True, kw_only=True)
+class HassioMountBinarySensorEntityDescription(BinarySensorEntityDescription):
+    """Hass.io mount binary sensor entity description."""
+
+    value_fn: Callable[[HassioMountBinarySensor], bool]
+
+
+ADDON_ENTITY_DESCRIPTIONS = (
+    HassioAddonBinarySensorEntityDescription(
+        device_class=BinarySensorDeviceClass.RUNNING,
         entity_registry_enabled_default=False,
-        key=ATTR_UPDATE_AVAILABLE,
-        name="Update Available",
+        key="state",
+        value_fn=lambda entity: (
+            entity.coordinator.data.addons[entity.addon_slug].addon.state
+            == AddonState.STARTED
+        ),
+    ),
+)
+
+MOUNT_ENTITY_DESCRIPTIONS = (
+    HassioMountBinarySensorEntityDescription(
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_registry_enabled_default=False,
+        key="state",
+        translation_key="mount",
+        value_fn=lambda entity: (
+            entity.coordinator.data.mounts[entity.mount_name].state == MountState.ACTIVE
+        ),
     ),
 )
 
@@ -27,49 +62,55 @@ ENTITY_DESCRIPTIONS = (
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Binary sensor set up for Hass.io config entry."""
-    coordinator = hass.data[ADDONS_COORDINATOR]
+    addons_coordinator = hass.data[ADDONS_COORDINATOR]
+    coordinator = hass.data[MAIN_COORDINATOR]
 
-    entities = []
-
-    for entity_description in ENTITY_DESCRIPTIONS:
-        for addon in coordinator.data[DATA_KEY_ADDONS].values():
-            entities.append(
+    async_add_entities(
+        [
+            *[
                 HassioAddonBinarySensor(
                     addon=addon,
+                    coordinator=addons_coordinator,
+                    entity_description=entity_description,
+                )
+                for addon in addons_coordinator.data.addons.values()
+                for entity_description in ADDON_ENTITY_DESCRIPTIONS
+            ],
+            *[
+                HassioMountBinarySensor(
+                    mount=mount,
                     coordinator=coordinator,
                     entity_description=entity_description,
                 )
-            )
-
-        if coordinator.is_hass_os:
-            entities.append(
-                HassioOSBinarySensor(
-                    coordinator=coordinator,
-                    entity_description=entity_description,
-                )
-            )
-
-    async_add_entities(entities)
+                for mount in coordinator.data.mounts.values()
+                for entity_description in MOUNT_ENTITY_DESCRIPTIONS
+            ],
+        ]
+    )
 
 
 class HassioAddonBinarySensor(HassioAddonEntity, BinarySensorEntity):
-    """Binary sensor to track whether an update is available for a Hass.io add-on."""
+    """Binary sensor for Hass.io add-ons."""
+
+    entity_description: HassioAddonBinarySensorEntityDescription
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if the binary sensor is on."""
-        return self.coordinator.data[DATA_KEY_ADDONS][self._addon_slug][
-            self.entity_description.key
-        ]
+        return self.entity_description.value_fn(self)
 
 
-class HassioOSBinarySensor(HassioOSEntity, BinarySensorEntity):
-    """Binary sensor to track whether an update is available for Hass.io OS."""
+class HassioMountBinarySensor(HassioMountEntity, BinarySensorEntity):
+    """Binary sensor for Hass.io mount."""
+
+    entity_description: HassioMountBinarySensorEntityDescription
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if the binary sensor is on."""
-        return self.coordinator.data[DATA_KEY_OS][self.entity_description.key]
+        return self.entity_description.value_fn(self)

@@ -1,23 +1,60 @@
 {
   "config": {
-    "step": {
-      "user": {
-        "title": "Setup Dexcom integration",
-        "description": "Enter Dexcom Share credentials",
-        "data": {
-          "username": "[%key:common::config_flow::data::username%]",
-          "password": "[%key:common::config_flow::data::password%]",
-          "server": "Server"
-        }
-      }
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
-    "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]"
+        },
+        "description": "The Dexcom Share password for {username} is no longer valid. Please enter the new password.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
+      "user": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "server": "Server",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "description": "Enter Dexcom Share credentials",
+        "title": "Set up Dexcom integration"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "glucose_reading_time": {
+        "name": "Glucose reading time"
+      },
+      "glucose_trend": {
+        "name": "Glucose trend",
+        "state": {
+          "falling": "Falling",
+          "falling_quickly": "Falling quickly",
+          "falling_slightly": "Falling slightly",
+          "rising": "Rising",
+          "rising_quickly": "Rising quickly",
+          "rising_slightly": "Rising slightly",
+          "steady": "Steady"
+        }
+      },
+      "glucose_value": {
+        "name": "Glucose value"
+      }
+    }
+  },
+  "exceptions": {
+    "account_error": {
+      "message": "Failed to log in to Dexcom, the account credentials are invalid"
+    },
+    "session_error": {
+      "message": "Failed to fetch data from Dexcom, the session could not be established"
     }
   },
   "options": {

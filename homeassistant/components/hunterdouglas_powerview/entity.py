@@ -1,91 +1,104 @@
-"""The nexia integration base entity."""
+"""The powerview integration base entity."""
 
-from aiopvapi.resources.shade import ATTR_TYPE
+import logging
+from typing import Any, override
 
-import homeassistant.helpers.device_registry as dr
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from aiopvapi.resources.shade import BaseShade, ShadePosition
+from aiopvapi.resources.shade_data import PowerviewShadeData
 
-from .const import (
-    DEVICE_FIRMWARE,
-    DEVICE_MAC_ADDRESS,
-    DEVICE_MODEL,
-    DEVICE_NAME,
-    DEVICE_SERIAL_NUMBER,
-    DOMAIN,
-    FIRMWARE,
-    FIRMWARE_BUILD,
-    FIRMWARE_REVISION,
-    FIRMWARE_SUB_REVISION,
-    MANUFACTURER,
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
 )
 
+from .const import DOMAIN, MANUFACTURER
+from .coordinator import PowerviewShadeUpdateCoordinator
+from .model import PowerviewDeviceInfo
 
-class HDEntity(CoordinatorEntity):
+_LOGGER = logging.getLogger(__name__)
+
+
+class HDEntity[CoordinatorT: DataUpdateCoordinator[Any]](
+    CoordinatorEntity[CoordinatorT]
+):
     """Base class for hunter douglas entities."""
 
-    def __init__(self, coordinator, device_info, room_name, unique_id):
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: CoordinatorT,
+        device_info: PowerviewDeviceInfo,
+        configuration_url: str,
+        powerview_id: str,
+    ) -> None:
         """Initialize the entity."""
         super().__init__(coordinator)
-        self._room_name = room_name
-        self._unique_id = unique_id
+        self._attr_unique_id = f"{device_info.serial_number}_{powerview_id}"
         self._device_info = device_info
+        self._configuration_url = configuration_url
 
     @property
-    def unique_id(self):
-        """Return the unique id."""
-        return self._unique_id
-
-    @property
-    def device_info(self):
+    @override
+    def device_info(self) -> DeviceInfo:
         """Return the device_info of the device."""
-        firmware = self._device_info[DEVICE_FIRMWARE]
-        sw_version = f"{firmware[FIRMWARE_REVISION]}.{firmware[FIRMWARE_SUB_REVISION]}.{firmware[FIRMWARE_BUILD]}"
-        return {
-            "identifiers": {(DOMAIN, self._device_info[DEVICE_SERIAL_NUMBER])},
-            "connections": {
-                (dr.CONNECTION_NETWORK_MAC, self._device_info[DEVICE_MAC_ADDRESS])
-            },
-            "name": self._device_info[DEVICE_NAME],
-            "suggested_area": self._room_name,
-            "model": self._device_info[DEVICE_MODEL],
-            "sw_version": sw_version,
-            "manufacturer": MANUFACTURER,
-        }
+        return DeviceInfo(
+            connections={(dr.CONNECTION_NETWORK_MAC, self._device_info.mac_address)},
+            identifiers={(DOMAIN, self._device_info.serial_number)},
+            manufacturer=MANUFACTURER,
+            model=self._device_info.model,
+            name=self._device_info.name,
+            sw_version=self._device_info.firmware,
+            configuration_url=self._configuration_url,
+        )
 
 
-class ShadeEntity(HDEntity):
+class ShadeEntity(HDEntity[PowerviewShadeUpdateCoordinator]):
     """Base class for hunter douglas shade entities."""
 
-    def __init__(self, coordinator, device_info, room_name, shade, shade_name):
+    def __init__(
+        self,
+        coordinator: PowerviewShadeUpdateCoordinator,
+        device_info: PowerviewDeviceInfo,
+        room_name: str,
+        shade: BaseShade,
+        shade_name: str,
+    ) -> None:
         """Initialize the shade."""
-        super().__init__(coordinator, device_info, room_name, shade.id)
+        super().__init__(coordinator, device_info, shade.url, shade.id)
+        self._room_name = room_name
         self._shade_name = shade_name
         self._shade = shade
+        self._is_hard_wired = not shade.is_battery_powered()
 
     @property
-    def device_info(self):
+    def data(self) -> PowerviewShadeData:
+        """Return the PowerviewShadeData."""
+        return self.coordinator.data
+
+    @property
+    def positions(self) -> ShadePosition:
+        """Return the PowerviewShadeData."""
+        return self.data.get_shade_position(self._shade.id)
+
+    @property
+    @override
+    def device_info(self) -> DeviceInfo:
         """Return the device_info of the device."""
-
-        device_info = {
-            "identifiers": {(DOMAIN, self._shade.id)},
-            "name": self._shade_name,
-            "suggested_area": self._room_name,
-            "manufacturer": MANUFACTURER,
-            "model": str(self._shade.raw_data[ATTR_TYPE]),
-            "via_device": (DOMAIN, self._device_info[DEVICE_SERIAL_NUMBER]),
-        }
-
-        for shade in self._shade.shade_types:
-            if shade.shade_type == device_info["model"]:
-                device_info["model"] = shade.description
-                break
-
-        if FIRMWARE not in self._shade.raw_data:
-            return device_info
-
-        firmware = self._shade.raw_data[FIRMWARE]
-        sw_version = f"{firmware[FIRMWARE_REVISION]}.{firmware[FIRMWARE_SUB_REVISION]}.{firmware[FIRMWARE_BUILD]}"
-
-        device_info["sw_version"] = sw_version
-
-        return device_info
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._shade.id)},
+            name=self._shade_name,
+            suggested_area=self._room_name,
+            manufacturer=MANUFACTURER,
+            # aiopvapi returns the integer type id for unknown shade types
+            model=str(self._shade.type_name),
+            sw_version=self._shade.firmware,
+            via_device_id=dr.async_get_device_id_by_identifier(
+                self.coordinator.hass,
+                (DOMAIN, self._device_info.serial_number),
+                config_entry_id=self.coordinator.config_entry.entry_id,
+            ),
+            configuration_url=self._configuration_url,
+        )

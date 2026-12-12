@@ -1,10 +1,20 @@
 """Support the UPB PIM."""
 
+import logging
+
 import upb_lib
 
-from homeassistant.const import ATTR_COMMAND, CONF_FILE_PATH, CONF_HOST
-from homeassistant.core import callback
-from homeassistant.helpers.entity import Entity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    ATTR_COMMAND,
+    CONF_DEVICE,
+    CONF_FILE_PATH,
+    CONF_HOST,
+    Platform,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     ATTR_ADDRESS,
@@ -13,26 +23,38 @@ from .const import (
     DOMAIN,
     EVENT_UPB_SCENE_CHANGED,
 )
+from .services import async_setup_services
 
-PLATFORMS = ["light", "scene"]
+_LOGGER = logging.getLogger(__name__)
+PLATFORMS = [Platform.LIGHT, Platform.SCENE]
+
+type UpbConfigEntry = ConfigEntry[upb_lib.UpbPim]
 
 
-async def async_setup_entry(hass, config_entry):
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the Universal Powerline Bus (UPB) integration."""
+    async_setup_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, config_entry: UpbConfigEntry) -> None:
     """Set up a new config_entry for UPB PIM."""
 
-    url = config_entry.data[CONF_HOST]
+    url = config_entry.data[CONF_DEVICE]
     file = config_entry.data[CONF_FILE_PATH]
 
     upb = upb_lib.UpbPim({"url": url, "UPStartExportFile": file})
-    upb.connect()
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][config_entry.entry_id] = {"upb": upb}
+    await upb.load_upstart_file()
+    await upb.async_connect()
+    config_entry.runtime_data = upb
 
-    hass.config_entries.async_setup_platforms(config_entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
     def _element_changed(element, changeset):
-        change = changeset.get("last_change")
-        if change is None:
+        if (change := changeset.get("last_change")) is None:
             return
         if change.get("command") is None:
             return
@@ -51,81 +73,36 @@ async def async_setup_entry(hass, config_entry):
         element = upb.links[link]
         element.add_callback(_element_changed)
 
-    return True
 
-
-async def async_unload_entry(hass, config_entry):
+async def async_unload_entry(hass: HomeAssistant, config_entry: UpbConfigEntry) -> None:
     """Unload the config_entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(
-        config_entry, PLATFORMS
-    )
-    if unload_ok:
-        upb = hass.data[DOMAIN][config_entry.entry_id]["upb"]
-        upb.disconnect()
-        hass.data[DOMAIN].pop(config_entry.entry_id)
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
+    config_entry.runtime_data.disconnect()
 
 
-class UpbEntity(Entity):
-    """Base class for all UPB entities."""
+async def async_migrate_entry(hass: HomeAssistant, entry: UpbConfigEntry) -> None:
+    """Migrate entry."""
 
-    def __init__(self, element, unique_id, upb):
-        """Initialize the base of all UPB devices."""
-        self._upb = upb
-        self._element = element
-        element_type = "link" if element.addr.is_link else "device"
-        self._unique_id = f"{unique_id}_{element_type}_{element.addr}"
+    _LOGGER.debug("Migrating from version %s.%s", entry.version, entry.minor_version)
 
-    @property
-    def name(self):
-        """Name of the element."""
-        return self._element.name
+    if entry.version == 1:
+        # 1.1 -> 1.2: Unique ID from integer to string
+        if entry.minor_version == 1:
+            hass.config_entries.async_update_entry(
+                entry, unique_id=str(entry.unique_id), minor_version=2
+            )
 
-    @property
-    def unique_id(self):
-        """Return unique id of the element."""
-        return self._unique_id
+        # 1.2 -> 1.3: Migrate from legacy CONF_HOST URL to CONF_DEVICE
+        if entry.minor_version < 3:
+            # upb-lib is backward compatible with the older URL formats,
+            # but we need to move to CONF_DEVICE
+            device = entry.data[CONF_HOST]
+            file_path = entry.data[CONF_FILE_PATH]
 
-    @property
-    def should_poll(self) -> bool:
-        """Don't poll this device."""
-        return False
+            hass.config_entries.async_update_entry(
+                entry,
+                data={CONF_DEVICE: device, CONF_FILE_PATH: file_path},
+                minor_version=3,
+            )
 
-    @property
-    def extra_state_attributes(self):
-        """Return the default attributes of the element."""
-        return self._element.as_dict()
-
-    @property
-    def available(self):
-        """Is the entity available to be updated."""
-        return self._upb.is_connected()
-
-    def _element_changed(self, element, changeset):
-        pass
-
-    @callback
-    def _element_callback(self, element, changeset):
-        """Handle callback from an UPB element that has changed."""
-        self._element_changed(element, changeset)
-        self.async_write_ha_state()
-
-    async def async_added_to_hass(self):
-        """Register callback for UPB changes and update entity state."""
-        self._element.add_callback(self._element_callback)
-        self._element_callback(self._element, {})
-
-
-class UpbAttachedEntity(UpbEntity):
-    """Base class for UPB attached entities."""
-
-    @property
-    def device_info(self):
-        """Device info for the entity."""
-        return {
-            "name": self._element.name,
-            "identifiers": {(DOMAIN, self._element.index)},
-            "sw_version": self._element.version,
-            "manufacturer": self._element.manufacturer,
-            "model": self._element.product,
-        }
+    _LOGGER.debug("Migration successful")

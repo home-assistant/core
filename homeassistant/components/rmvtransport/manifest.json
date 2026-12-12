@@ -1,12 +1,12 @@
 {
   "domain": "rmvtransport",
   "name": "RMV",
+  "categories": ["vehicles_transport.public_transport"],
+  "codeowners": ["@cgtobi"],
+  "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/rmvtransport",
-  "requirements": [
-    "PyRMVtransport==0.3.2"
-  ],
-  "codeowners": [
-    "@cgtobi"
-  ],
-  "iot_class": "cloud_polling"
+  "iot_class": "cloud_polling",
+  "loggers": ["RMVtransport"],
+  "quality_scale": "legacy",
+  "requirements": ["PyRMVtransport==0.3.3"]
 }

@@ -1,740 +1,1518 @@
 """Tests for the SmartThings config flow module."""
-from unittest.mock import AsyncMock, Mock, patch
-from uuid import uuid4
 
-from aiohttp import ClientResponseError
-from pysmartthings import APIResponseError
-from pysmartthings.installedapp import format_install_url
+import asyncio
+from http import HTTPStatus
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import DEFAULT, AsyncMock, patch
 
-from homeassistant import config_entries, data_entry_flow
-from homeassistant.components.smartthings import smartapp
+from pysmartthings import (
+    SmartThingsAuthenticationFailedError,
+    SmartThingsConnectionError,
+    SmartThingsForbiddenError,
+    SmartThingsQuotaExceededError,
+)
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
+
+from homeassistant.components.application_credentials import (
+    DATA_COMPONENT as APPLICATION_CREDENTIALS_DATA_COMPONENT,
+    ClientCredential,
+    async_import_client_credential,
+)
+from homeassistant.components.smartthings import OLD_DATA
+from homeassistant.components.smartthings.app_ledger import (
+    STORAGE_KEY,
+    SmartThingsAppLedger,
+)
 from homeassistant.components.smartthings.const import (
     CONF_APP_ID,
-    CONF_INSTALLED_APP_ID,
     CONF_LOCATION_ID,
+    CONF_PAT_TOKEN,
+    CONF_SUBSCRIPTION_ID,
     DOMAIN,
+    HOME_ASSISTANT_CLOUD_CLIENT_ID,
+    MANAGE_PLANS_URL,
+    PAT_TOKEN_URL,
+    REQUESTED_SCOPES,
 )
-from homeassistant.config import async_process_ha_core_config
-from homeassistant.const import (
-    CONF_ACCESS_TOKEN,
-    CONF_CLIENT_ID,
-    CONF_CLIENT_SECRET,
-    HTTP_FORBIDDEN,
-    HTTP_NOT_FOUND,
-    HTTP_UNAUTHORIZED,
+from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER, ConfigEntryState
+from homeassistant.const import CONF_ID, CONF_TOKEN
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ImplementationUnavailableError,
+    UnknownImplementationError,
 )
+from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from tests.common import MockConfigEntry
+from . import setup_integration
+
+REDIRECT_URI = "https://example.com/auth/external/callback"
+OTHER_REDIRECT_URI = "https://other.example.com/auth/external/callback"
 
 
-async def test_import_shows_user_step(hass):
-    """Test import source shows the user form."""
-    # Webhook confirmation shown
+@pytest.fixture
+def use_cloud(hass: HomeAssistant) -> None:
+    """Set up the cloud component."""
+    hass.config.components.add("cloud")
+
+
+@pytest.fixture
+async def without_stored_credentials(hass: HomeAssistant) -> None:
+    """Remove stored credentials, so the flow prompts for a PAT."""
+    credentials = hass.data[APPLICATION_CREDENTIALS_DATA_COMPONENT]
+    for item in list(credentials.async_items()):
+        await credentials.async_delete_item(item[CONF_ID])
+
+
+@pytest.fixture
+async def with_provisioned_credential(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    without_stored_credentials: None,
+    ledger_redirect_uri: str,
+) -> None:
+    """Store the credential of an app provisioned for the given redirect URI."""
+    hass_storage[STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORAGE_KEY,
+        "data": {"apps": {"existing-app-id": ledger_redirect_uri}},
+    }
+    await async_import_client_credential(
+        hass,
+        DOMAIN,
+        ClientCredential("PROVISIONED_CLIENT_ID", "PROVISIONED_CLIENT_SECRET"),
+        f"{DOMAIN}_existing-app-id",
+    )
+
+
+@pytest.fixture
+async def with_generic_credential(hass: HomeAssistant, setup_credentials: None) -> None:
+    """Import a generic, already-configured application credential."""
+    await async_import_client_credential(
+        hass,
+        DOMAIN,
+        ClientCredential("CLIENT_ID", "CLIENT_SECRET"),
+        DOMAIN,
+    )
+
+
+@pytest.mark.usefixtures("current_request_with_host", "with_generic_credential")
+async def test_pat_implementation_auto_selects_stored_credential(
+    hass: HomeAssistant,
+) -> None:
+    """Check a stored credential is used automatically, without prompting for a PAT."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_IMPORT}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-
-
-async def test_entry_created(hass, app, app_oauth_client, location, smartthings_mock):
-    """Test local webhook, new app, install event creates entry."""
-    token = str(uuid4())
-    installed_app_id = str(uuid4())
-    refresh_token = str(uuid4())
-    smartthings_mock.apps.return_value = []
-    smartthings_mock.create_app.return_value = (app, app_oauth_client)
-    smartthings_mock.locations.return_value = [location]
-    request = Mock()
-    request.installed_app_id = installed_app_id
-    request.auth_token = token
-    request.location_id = location.location_id
-    request.refresh_token = refresh_token
-
-    # Webhook confirmation shown
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token and advance to location screen
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "select_location"
-
-    # Select location and advance to external auth
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_LOCATION_ID: location.location_id}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_EXTERNAL_STEP
-    assert result["step_id"] == "authorize"
-    assert result["url"] == format_install_url(app.app_id, location.location_id)
-
-    # Complete external auth and advance to install
-    await smartapp.smartapp_install(hass, request, None, app)
-
-    # Finish
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
-    assert result["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
-    assert result["data"]["app_id"] == app.app_id
-    assert result["data"]["installed_app_id"] == installed_app_id
-    assert result["data"]["location_id"] == location.location_id
-    assert result["data"]["access_token"] == token
-    assert result["data"]["refresh_token"] == request.refresh_token
-    assert result["data"][CONF_CLIENT_SECRET] == app_oauth_client.client_secret
-    assert result["data"][CONF_CLIENT_ID] == app_oauth_client.client_id
-    assert result["title"] == location.name
-    entry = next(
-        (entry for entry in hass.config_entries.async_entries(DOMAIN)),
-        None,
-    )
-    assert entry.unique_id == smartapp.format_unique_id(
-        app.app_id, location.location_id
+        DOMAIN, context={"source": SOURCE_USER}
     )
 
-
-async def test_entry_created_from_update_event(
-    hass, app, app_oauth_client, location, smartthings_mock
-):
-    """Test local webhook, new app, update event creates entry."""
-    token = str(uuid4())
-    installed_app_id = str(uuid4())
-    refresh_token = str(uuid4())
-    smartthings_mock.apps.return_value = []
-    smartthings_mock.create_app.return_value = (app, app_oauth_client)
-    smartthings_mock.locations.return_value = [location]
-    request = Mock()
-    request.installed_app_id = installed_app_id
-    request.auth_token = token
-    request.location_id = location.location_id
-    request.refresh_token = refresh_token
-
-    # Webhook confirmation shown
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token and advance to location screen
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "select_location"
-
-    # Select location and advance to external auth
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_LOCATION_ID: location.location_id}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_EXTERNAL_STEP
-    assert result["step_id"] == "authorize"
-    assert result["url"] == format_install_url(app.app_id, location.location_id)
-
-    # Complete external auth and advance to install
-    await smartapp.smartapp_update(hass, request, None, app)
-
-    # Finish
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
-    assert result["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
-    assert result["data"]["app_id"] == app.app_id
-    assert result["data"]["installed_app_id"] == installed_app_id
-    assert result["data"]["location_id"] == location.location_id
-    assert result["data"]["access_token"] == token
-    assert result["data"]["refresh_token"] == request.refresh_token
-    assert result["data"][CONF_CLIENT_SECRET] == app_oauth_client.client_secret
-    assert result["data"][CONF_CLIENT_ID] == app_oauth_client.client_id
-    assert result["title"] == location.name
-    entry = next(
-        (entry for entry in hass.config_entries.async_entries(DOMAIN)),
-        None,
-    )
-    assert entry.unique_id == smartapp.format_unique_id(
-        app.app_id, location.location_id
-    )
-
-
-async def test_entry_created_existing_app_new_oauth_client(
-    hass, app, app_oauth_client, location, smartthings_mock
-):
-    """Test entry is created with an existing app and generation of a new oauth client."""
-    token = str(uuid4())
-    installed_app_id = str(uuid4())
-    refresh_token = str(uuid4())
-    smartthings_mock.apps.return_value = [app]
-    smartthings_mock.generate_app_oauth.return_value = app_oauth_client
-    smartthings_mock.locations.return_value = [location]
-    request = Mock()
-    request.installed_app_id = installed_app_id
-    request.auth_token = token
-    request.location_id = location.location_id
-    request.refresh_token = refresh_token
-
-    # Webhook confirmation shown
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token and advance to location screen
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "select_location"
-
-    # Select location and advance to external auth
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_LOCATION_ID: location.location_id}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_EXTERNAL_STEP
-    assert result["step_id"] == "authorize"
-    assert result["url"] == format_install_url(app.app_id, location.location_id)
-
-    # Complete external auth and advance to install
-    await smartapp.smartapp_install(hass, request, None, app)
-
-    # Finish
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
-    assert result["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
-    assert result["data"]["app_id"] == app.app_id
-    assert result["data"]["installed_app_id"] == installed_app_id
-    assert result["data"]["location_id"] == location.location_id
-    assert result["data"]["access_token"] == token
-    assert result["data"]["refresh_token"] == request.refresh_token
-    assert result["data"][CONF_CLIENT_SECRET] == app_oauth_client.client_secret
-    assert result["data"][CONF_CLIENT_ID] == app_oauth_client.client_id
-    assert result["title"] == location.name
-    entry = next(
-        (entry for entry in hass.config_entries.async_entries(DOMAIN)),
-        None,
-    )
-    assert entry.unique_id == smartapp.format_unique_id(
-        app.app_id, location.location_id
-    )
-
-
-async def test_entry_created_existing_app_copies_oauth_client(
-    hass, app, location, smartthings_mock
-):
-    """Test entry is created with an existing app and copies the oauth client from another entry."""
-    token = str(uuid4())
-    installed_app_id = str(uuid4())
-    refresh_token = str(uuid4())
-    oauth_client_id = str(uuid4())
-    oauth_client_secret = str(uuid4())
-    smartthings_mock.apps.return_value = [app]
-    smartthings_mock.locations.return_value = [location]
-    request = Mock()
-    request.installed_app_id = installed_app_id
-    request.auth_token = token
-    request.location_id = location.location_id
-    request.refresh_token = refresh_token
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={
-            CONF_APP_ID: app.app_id,
-            CONF_CLIENT_ID: oauth_client_id,
-            CONF_CLIENT_SECRET: oauth_client_secret,
-            CONF_LOCATION_ID: str(uuid4()),
-            CONF_INSTALLED_APP_ID: str(uuid4()),
-            CONF_ACCESS_TOKEN: token,
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
         },
     )
-    entry.add_to_hass(hass)
-
-    # Webhook confirmation shown
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert result["url"] == (
+        "https://api.smartthings.com/oauth/authorize"
+        "?response_type=code&client_id=CLIENT_ID"
+        "&redirect_uri=https://example.com/auth/external/callback"
+        f"&state={state}"
+        "&scope=r:devices:*+w:devices:*+x:devices:*+r:hubs:*+"
+        "r:locations:*+w:locations:*+x:locations:*+r:scenes:*+"
+        "x:scenes:*+r:rules:*+w:rules:*+sse+r:installedapps:*+"
+        "w:installedapps:*"
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
 
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-    # Assert access token is defaulted to an existing entry for convenience.
-    assert result["data_schema"]({}) == {CONF_ACCESS_TOKEN: token}
 
-    # Enter token and advance to location screen
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "select_location"
-
-    # Select location and advance to external auth
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_LOCATION_ID: location.location_id}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_EXTERNAL_STEP
-    assert result["step_id"] == "authorize"
-    assert result["url"] == format_install_url(app.app_id, location.location_id)
-
-    # Complete external auth and advance to install
-    await smartapp.smartapp_install(hass, request, None, app)
-
-    # Finish
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
-    assert result["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
-    assert result["data"]["app_id"] == app.app_id
-    assert result["data"]["installed_app_id"] == installed_app_id
-    assert result["data"]["location_id"] == location.location_id
-    assert result["data"]["access_token"] == token
-    assert result["data"]["refresh_token"] == request.refresh_token
-    assert result["data"][CONF_CLIENT_SECRET] == oauth_client_secret
-    assert result["data"][CONF_CLIENT_ID] == oauth_client_id
-    assert result["title"] == location.name
-    entry = next(
-        (
-            entry
-            for entry in hass.config_entries.async_entries(DOMAIN)
-            if entry.data[CONF_INSTALLED_APP_ID] == installed_app_id
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+@pytest.mark.parametrize(
+    ("error", "reason", "placeholders"),
+    [
+        pytest.param(
+            SmartThingsQuotaExceededError("Quota exceeded"),
+            "quota_exceeded",
+            {"manage_plans_url": MANAGE_PLANS_URL},
+            id="quota_exceeded",
         ),
-        None,
-    )
-    assert entry.unique_id == smartapp.format_unique_id(
-        app.app_id, location.location_id
-    )
-
-
-async def test_entry_created_with_cloudhook(
-    hass, app, app_oauth_client, location, smartthings_mock
-):
-    """Test cloud, new app, install event creates entry."""
-    hass.config.components.add("cloud")
-    # Unload the endpoint so we can reload it under the cloud.
-    await smartapp.unload_smartapp_endpoint(hass)
-    token = str(uuid4())
-    installed_app_id = str(uuid4())
-    refresh_token = str(uuid4())
-    smartthings_mock.apps.return_value = []
-    smartthings_mock.create_app = AsyncMock(return_value=(app, app_oauth_client))
-    smartthings_mock.locations = AsyncMock(return_value=[location])
-    request = Mock()
-    request.installed_app_id = installed_app_id
-    request.auth_token = token
-    request.location_id = location.location_id
-    request.refresh_token = refresh_token
-
-    with patch.object(
-        hass.components.cloud, "async_active_subscription", Mock(return_value=True)
-    ), patch.object(
-        hass.components.cloud,
-        "async_create_cloudhook",
-        AsyncMock(return_value="http://cloud.test"),
-    ) as mock_create_cloudhook:
-
-        await smartapp.setup_smartapp_endpoint(hass)
-
-        # Webhook confirmation shown
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": config_entries.SOURCE_USER}
-        )
-        assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-        assert result["step_id"] == "user"
-        assert result["description_placeholders"][
-            "webhook_url"
-        ] == smartapp.get_webhook_url(hass)
-        assert mock_create_cloudhook.call_count == 1
-
-        # Advance to PAT screen
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-        assert result["step_id"] == "pat"
-        assert "token_url" in result["description_placeholders"]
-        assert "component_url" in result["description_placeholders"]
-
-        # Enter token and advance to location screen
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_ACCESS_TOKEN: token}
-        )
-        assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-        assert result["step_id"] == "select_location"
-
-        # Select location and advance to external auth
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LOCATION_ID: location.location_id}
-        )
-        assert result["type"] == data_entry_flow.RESULT_TYPE_EXTERNAL_STEP
-        assert result["step_id"] == "authorize"
-        assert result["url"] == format_install_url(app.app_id, location.location_id)
-
-        # Complete external auth and advance to install
-        await smartapp.smartapp_install(hass, request, None, app)
-
-        # Finish
-        result = await hass.config_entries.flow.async_configure(result["flow_id"])
-        assert result["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
-        assert result["data"]["app_id"] == app.app_id
-        assert result["data"]["installed_app_id"] == installed_app_id
-        assert result["data"]["location_id"] == location.location_id
-        assert result["data"]["access_token"] == token
-        assert result["data"]["refresh_token"] == request.refresh_token
-        assert result["data"][CONF_CLIENT_SECRET] == app_oauth_client.client_secret
-        assert result["data"][CONF_CLIENT_ID] == app_oauth_client.client_id
-        assert result["title"] == location.name
-        entry = next(
-            (entry for entry in hass.config_entries.async_entries(DOMAIN)),
+        pytest.param(
+            SmartThingsForbiddenError("Forbidden"),
+            "entitlement_required",
             None,
-        )
-        assert entry.unique_id == smartapp.format_unique_id(
-            app.app_id, location.location_id
-        )
+            id="forbidden",
+        ),
+    ],
+)
+async def test_stored_credential_location_fetch_error(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    error: Exception,
+    reason: str,
+    placeholders: dict[str, str] | None,
+) -> None:
+    """Check a failed location fetch after OAuth aborts with guidance."""
+    mock_smartthings.get_locations.side_effect = error
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "client_id=CLIENT_ID" in result["url"]
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": REDIRECT_URI}
+    )
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": "mock-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert result["description_placeholders"] == placeholders
 
 
-async def test_invalid_webhook_aborts(hass):
-    """Test flow aborts if webhook is invalid."""
-    # Webhook confirmation shown
-    await async_process_ha_core_config(
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_pat_flow_records_app_before_storing_credential(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_smartthings: AsyncMock,
+) -> None:
+    """Check a created app is tracked even if storing its credential fails."""
+    mock_smartthings.list_apps.return_value = []
+
+    with patch(
+        "homeassistant.components.smartthings.config_flow.async_get_implementations",
+        return_value={},
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        assert result["step_id"] == "pat"
+
+        with (
+            patch.object(
+                SmartThingsAppLedger,
+                "async_replace_credential",
+                side_effect=HomeAssistantError,
+            ),
+            pytest.raises(HomeAssistantError),
+        ):
+            await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
+            )
+
+    assert hass_storage[STORAGE_KEY]["data"]["apps"] == {"mock-app-id": REDIRECT_URI}
+
+
+@pytest.mark.usefixtures("current_request_with_host", "without_stored_credentials")
+@pytest.mark.parametrize(
+    ("ledger_apps", "expected_app_id", "expected_client_id"),
+    [
+        pytest.param(
+            {"existing-app-id": REDIRECT_URI},
+            "existing-app-id",
+            "regenerated-client-id",
+            id="owned_app_reused",
+        ),
+        pytest.param(
+            {},
+            "mock-app-id",
+            "mock-client-id",
+            id="app_of_other_instance_not_reused",
+        ),
+        pytest.param(
+            {"existing-app-id": "https://old.example.com/auth/external/callback"},
+            "mock-app-id",
+            "mock-client-id",
+            id="redirect_uri_changed",
+        ),
+    ],
+)
+async def test_pat_flow_only_reuses_owned_app(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_smartthings: AsyncMock,
+    ledger_apps: dict[str, str],
+    expected_app_id: str,
+    expected_client_id: str,
+) -> None:
+    """Check an existing app is only reused if this instance provisioned it."""
+    hass_storage[STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORAGE_KEY,
+        "data": {"apps": ledger_apps},
+    }
+    mock_smartthings.list_apps.return_value = [
+        SimpleNamespace(app_id="existing-app-id", app_name="homeassistant.existing")
+    ]
+    mock_smartthings.regenerate_oauth.return_value = SimpleNamespace(
+        client_id="regenerated-client-id",
+        client_secret="regenerated-client-secret",
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["step_id"] == "pat"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
+    )
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert f"client_id={expected_client_id}" in result["url"]
+    assert hass_storage[STORAGE_KEY]["data"]["apps"][expected_app_id] == REDIRECT_URI
+
+
+@pytest.mark.usefixtures("current_request_with_host", "with_provisioned_credential")
+@pytest.mark.parametrize("ledger_redirect_uri", [REDIRECT_URI])
+async def test_pat_flow_reuses_owned_app_when_provider_unavailable(
+    hass: HomeAssistant,
+    mock_smartthings: AsyncMock,
+) -> None:
+    """Check an owned app's credentials are regenerated while a provider is down."""
+    mock_smartthings.list_apps.return_value = [
+        SimpleNamespace(app_id="existing-app-id", app_name="homeassistant.existing")
+    ]
+    mock_smartthings.regenerate_oauth.return_value = SimpleNamespace(
+        client_id="regenerated-client-id",
+        client_secret="regenerated-client-secret",
+    )
+
+    # The first two lookups fail, the one after importing the credential succeeds.
+    with patch(
+        "homeassistant.components.smartthings.config_flow.async_get_implementations",
+        wraps=config_entry_oauth2_flow.async_get_implementations,
+        side_effect=[
+            ImplementationUnavailableError(),
+            ImplementationUnavailableError(),
+            DEFAULT,
+        ],
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        assert result["step_id"] == "pat"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
+        )
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "client_id=regenerated-client-id" in result["url"]
+    credentials = hass.data[APPLICATION_CREDENTIALS_DATA_COMPONENT]
+    assert [item["client_id"] for item in credentials.async_items()] == [
+        "regenerated-client-id"
+    ]
+
+
+@pytest.mark.usefixtures("current_request_with_host", "with_provisioned_credential")
+@pytest.mark.parametrize("ledger_redirect_uri", [REDIRECT_URI])
+async def test_pat_flow_does_not_rotate_app_in_use(
+    hass: HomeAssistant,
+    mock_smartthings: AsyncMock,
+    mock_config_entry_with_app_id: MockConfigEntry,
+) -> None:
+    """Check an app in use gets a new app instead of rotating its secret."""
+    mock_config_entry_with_app_id.add_to_hass(hass)
+    mock_smartthings.list_apps.return_value = [
+        SimpleNamespace(app_id="existing-app-id", app_name="homeassistant.existing")
+    ]
+
+    with patch(
+        "homeassistant.components.smartthings.config_flow.async_get_implementations",
+        wraps=config_entry_oauth2_flow.async_get_implementations,
+        side_effect=[
+            ImplementationUnavailableError(),
+            ImplementationUnavailableError(),
+            DEFAULT,
+        ],
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
+        )
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "client_id=mock-client-id" in result["url"]
+    mock_smartthings.regenerate_oauth.assert_not_called()
+    credentials = hass.data[APPLICATION_CREDENTIALS_DATA_COMPONENT]
+    assert {item["client_id"] for item in credentials.async_items()} == {
+        "PROVISIONED_CLIENT_ID",
+        "mock-client-id",
+    }
+
+
+@pytest.mark.usefixtures("current_request_with_host", "without_stored_credentials")
+async def test_concurrent_pat_flows_share_app(
+    hass: HomeAssistant,
+    mock_smartthings: AsyncMock,
+) -> None:
+    """Check concurrent PAT flows share one app without rotating its credentials."""
+    apps: list[SimpleNamespace] = []
+
+    async def list_apps() -> list[SimpleNamespace]:
+        # Yield, so the other flow can run while this one is provisioning.
+        await asyncio.sleep(0)
+        return list(apps)
+
+    async def create_app(**kwargs: Any) -> SimpleNamespace:
+        apps.append(SimpleNamespace(app_id="mock-app-id", app_name=kwargs["app_name"]))
+        return SimpleNamespace(
+            app_id="mock-app-id",
+            client_id="mock-client-id",
+            client_secret="mock-client-secret",
+        )
+
+    mock_smartthings.list_apps.side_effect = list_apps
+    mock_smartthings.create_app.side_effect = create_app
+
+    flow_ids = []
+    for _ in range(2):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        assert result["step_id"] == "pat"
+        flow_ids.append(result["flow_id"])
+
+    results = await asyncio.gather(
+        *(
+            hass.config_entries.flow.async_configure(
+                flow_id, {CONF_PAT_TOKEN: "pat-token"}
+            )
+            for flow_id in flow_ids
+        )
+    )
+
+    for result in results:
+        assert result["type"] is FlowResultType.EXTERNAL_STEP
+        assert "client_id=mock-client-id" in result["url"]
+    mock_smartthings.create_app.assert_awaited_once()
+    mock_smartthings.regenerate_oauth.assert_not_called()
+
+
+@pytest.mark.usefixtures(
+    "current_request_with_host", "without_stored_credentials", "mock_setup_entry"
+)
+@pytest.mark.parametrize(
+    ("error", "expected_error"),
+    [
+        (SmartThingsAuthenticationFailedError("Invalid token"), "invalid_pat"),
+        (SmartThingsForbiddenError("Forbidden"), "entitlement_required"),
+        (SmartThingsConnectionError("Timeout"), "cannot_connect"),
+        (SmartThingsQuotaExceededError("Quota exceeded"), "quota_exceeded"),
+    ],
+)
+async def test_pat_provisioning_error_and_retry(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    error: Exception,
+    expected_error: str,
+) -> None:
+    """Check provisioning errors are shown on the PAT form and can be retried."""
+    mock_smartthings.list_apps.side_effect = error
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["step_id"] == "pat"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pat"
+    assert result["errors"] == {"base": expected_error}
+    assert result["description_placeholders"] == {
+        "token_url": PAT_TOKEN_URL,
+        "manage_plans_url": MANAGE_PLANS_URL,
+    }
+
+    mock_smartthings.list_apps.side_effect = None
+    mock_smartthings.list_apps.return_value = []
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
+    )
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "client_id=mock-client-id" in result["url"]
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": REDIRECT_URI}
+    )
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": "mock-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["app_id"] == "mock-app-id"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "with_provisioned_credential")
+@pytest.mark.parametrize(
+    ("ledger_redirect_uri", "result_type", "step_id"),
+    [
+        pytest.param(
+            REDIRECT_URI, FlowResultType.EXTERNAL_STEP, "auth", id="same_redirect_uri"
+        ),
+        pytest.param(
+            OTHER_REDIRECT_URI, FlowResultType.FORM, "pat", id="redirect_uri_changed"
+        ),
+    ],
+)
+async def test_stale_provisioned_credential_not_reused(
+    hass: HomeAssistant,
+    result_type: FlowResultType,
+    step_id: str,
+) -> None:
+    """Check a provisioned app is only reused for the redirect URI it was created with."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is result_type
+    assert result["step_id"] == step_id
+
+
+@pytest.mark.usefixtures("current_request_with_host", "with_provisioned_credential")
+@pytest.mark.parametrize(
+    ("ledger_redirect_uri", "result_type", "step_id"),
+    [
+        pytest.param(
+            REDIRECT_URI, FlowResultType.MENU, "reauth_method", id="same_redirect_uri"
+        ),
+        pytest.param(
+            OTHER_REDIRECT_URI, FlowResultType.FORM, "pat", id="redirect_uri_changed"
+        ),
+    ],
+)
+async def test_reauthentication_stale_provisioned_credential(
+    hass: HomeAssistant,
+    mock_config_entry_with_app_id: MockConfigEntry,
+    result_type: FlowResultType,
+    step_id: str,
+) -> None:
+    """Check reauth only reuses a provisioned app for its original redirect URI."""
+    mock_config_entry_with_app_id.add_to_hass(hass)
+
+    result = await mock_config_entry_with_app_id.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is result_type
+    assert result["step_id"] == step_id
+
+
+@pytest.mark.usefixtures(
+    "current_request_with_host", "with_provisioned_credential", "devices"
+)
+@pytest.mark.parametrize("ledger_redirect_uri", [REDIRECT_URI])
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+async def test_reauthentication_new_app(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_config_entry_with_app_id: MockConfigEntry,
+) -> None:
+    """Check reauth can replace the app of a loaded entry with a new one."""
+    await setup_integration(hass, mock_config_entry_with_app_id)
+    assert mock_config_entry_with_app_id.state is ConfigEntryState.LOADED
+    old_subscription_id = mock_config_entry_with_app_id.data[CONF_SUBSCRIPTION_ID]
+    mock_smartthings.list_apps.return_value = [
+        SimpleNamespace(app_id="existing-app-id", app_name="homeassistant.existing")
+    ]
+
+    result = await mock_config_entry_with_app_id.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.MENU
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "new_app"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pat"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "client_id=mock-client-id" in result["url"]
+    # Rotating the secret of the app in use would break the entry until reauth ends.
+    mock_smartthings.regenerate_oauth.assert_not_called()
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": REDIRECT_URI}
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": " ".join(REQUESTED_SCOPES),
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry_with_app_id.state is ConfigEntryState.LOADED
+    mock_smartthings.delete_subscription.assert_called_with(old_subscription_id)
+    assert mock_config_entry_with_app_id.data["auth_implementation"] == (
+        f"{DOMAIN}_mock-app-id"
+    )
+    assert mock_config_entry_with_app_id.data[CONF_APP_ID] == "mock-app-id"
+    implementations = await config_entry_oauth2_flow.async_get_implementations(
+        hass, DOMAIN
+    )
+    assert set(implementations) == {f"{DOMAIN}_mock-app-id"}
+
+
+@pytest.mark.usefixtures("current_request_with_host", "with_provisioned_credential")
+@pytest.mark.parametrize("ledger_redirect_uri", [REDIRECT_URI])
+async def test_reauthentication_new_app_reuses_unused_app(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_smartthings: AsyncMock,
+    mock_config_entry_with_app_id: MockConfigEntry,
+) -> None:
+    """Check a replacement reuses an app left over from an abandoned attempt."""
+    mock_config_entry_with_app_id.add_to_hass(hass)
+    hass_storage[STORAGE_KEY]["data"]["apps"]["spare-app-id"] = REDIRECT_URI
+    await async_import_client_credential(
         hass,
-        {"external_url": "http://example.local:8123"},
+        DOMAIN,
+        ClientCredential("SPARE_CLIENT_ID", "SPARE_CLIENT_SECRET"),
+        f"{DOMAIN}_spare-app-id",
     )
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_ABORT
-    assert result["reason"] == "invalid_webhook_url"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-    assert "component_url" in result["description_placeholders"]
+    mock_smartthings.list_apps.return_value = [
+        SimpleNamespace(app_id="existing-app-id", app_name="homeassistant.existing"),
+        SimpleNamespace(app_id="spare-app-id", app_name="homeassistant.spare"),
+    ]
 
-
-async def test_invalid_token_shows_error(hass):
-    """Test an error is shown for invalid token formats."""
-    token = "123456789"
-
-    # Webhook confirmation shown
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-
-    # Advance to PAT screen
+    result = await mock_config_entry_with_app_id.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
+        result["flow_id"], {"next_step_id": "new_app"}
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
+    )
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "client_id=SPARE_CLIENT_ID" in result["url"]
+    mock_smartthings.create_app.assert_not_called()
+    mock_smartthings.regenerate_oauth.assert_not_called()
+
+
+@pytest.mark.usefixtures("current_request_with_host", "without_stored_credentials")
+@pytest.mark.parametrize(
+    "patch_kwargs",
+    [
+        pytest.param(
+            {"side_effect": ImplementationUnavailableError()}, id="unavailable"
+        ),
+        pytest.param({"side_effect": UnknownImplementationError()}, id="unknown"),
+        pytest.param(
+            {
+                "return_value": SimpleNamespace(
+                    domain=DOMAIN, client_id=HOME_ASSISTANT_CLOUD_CLIENT_ID
+                )
+            },
+            id="cloud_client_id",
+        ),
+    ],
+)
+async def test_reauthentication_implementation_error_restarts_flow(
+    hass: HomeAssistant,
+    mock_config_entry_with_app_id: MockConfigEntry,
+    patch_kwargs: dict[str, Any],
+) -> None:
+    """Check reauth falls back to the user step without a usable implementation."""
+    mock_config_entry_with_app_id.add_to_hass(hass)
+
+    result = await mock_config_entry_with_app_id.start_reauth_flow(hass)
+    with patch(
+        "homeassistant.components.smartthings.config_flow.async_get_config_entry_implementation",
+        **patch_kwargs,
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "pat"
-    assert result["data_schema"]({}) == {CONF_ACCESS_TOKEN: token}
-    assert result["errors"] == {CONF_ACCESS_TOKEN: "token_invalid_format"}
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
 
 
-async def test_unauthorized_token_shows_error(hass, smartthings_mock):
-    """Test an error is shown for unauthorized token formats."""
-    token = str(uuid4())
-    request_info = Mock(real_url="http://example.com")
-    smartthings_mock.apps.side_effect = ClientResponseError(
-        request_info=request_info, history=None, status=HTTP_UNAUTHORIZED
+@pytest.mark.usefixtures("current_request_with_host", "with_generic_credential")
+async def test_cloud_implementation_not_offered(
+    hass: HomeAssistant,
+) -> None:
+    """Check the cloud implementation is skipped in favor of a stored credential."""
+    implementations = await config_entry_oauth2_flow.async_get_implementations(
+        hass, DOMAIN
     )
+    with patch(
+        "homeassistant.components.smartthings.config_flow.async_get_implementations",
+        return_value={
+            "cloud": SimpleNamespace(domain="cloud", name="Nabu Casa Cloud"),
+            **implementations,
+        },
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
 
-    # Webhook confirmation shown
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "client_id=CLIENT_ID" in result["url"]
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud", "mock_setup_entry")
+async def test_full_flow(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+) -> None:
+    """Check a full flow."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert result["data_schema"]({}) == {CONF_ACCESS_TOKEN: token}
-    assert result["errors"] == {CONF_ACCESS_TOKEN: "token_unauthorized"}
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-
-async def test_forbidden_token_shows_error(hass, smartthings_mock):
-    """Test an error is shown for forbidden token formats."""
-    token = str(uuid4())
-    request_info = Mock(real_url="http://example.com")
-    smartthings_mock.apps.side_effect = ClientResponseError(
-        request_info=request_info, history=None, status=HTTP_FORBIDDEN
+        DOMAIN, context={"source": SOURCE_USER}
     )
 
-    # Webhook confirmation shown
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
+    )
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert result["url"] == (
+        "https://api.smartthings.com/oauth/authorize"
+        "?response_type=code&client_id=CLIENT_ID"
+        "&redirect_uri=https://example.com/auth/external/callback"
+        f"&state={state}"
+        "&scope=r:devices:*+w:devices:*+x:devices:*+r:hubs:*+"
+        "r:locations:*+w:locations:*+x:locations:*+r:scenes:*+"
+        "x:scenes:*+r:rules:*+w:rules:*+sse+r:installedapps:*+"
+        "w:installedapps:*"
+    )
+
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["content-type"] == "text/html; charset=utf-8"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": "mock-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    result["data"]["token"].pop("expires_at")
+    assert result["data"][CONF_TOKEN] == {
+        "refresh_token": "mock-refresh-token",
+        "access_token": "mock-access-token",
+        "token_type": "Bearer",
+        "expires_in": 82806,
+        "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+        "r:locations:* w:locations:* x:locations:* "
+        "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+        "access_tier": 0,
+        "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+    }
+    assert result["result"].unique_id == "397678e5-9995-4a39-9d9f-ae6ba310236c"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud", "mock_setup_entry")
+async def test_not_enough_scopes(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+) -> None:
+    """Test we abort if we don't have enough scopes."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN, context={"source": SOURCE_USER}
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
 
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert result["data_schema"]({}) == {CONF_ACCESS_TOKEN: token}
-    assert result["errors"] == {CONF_ACCESS_TOKEN: "token_forbidden"}
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
 
-
-async def test_webhook_problem_shows_error(hass, smartthings_mock):
-    """Test an error is shown when there's an problem with the webhook endpoint."""
-    token = str(uuid4())
-    data = {"error": {}}
-    request_info = Mock(real_url="http://example.com")
-    error = APIResponseError(
-        request_info=request_info, history=None, data=data, status=422
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert result["url"] == (
+        "https://api.smartthings.com/oauth/authorize"
+        "?response_type=code&client_id=CLIENT_ID"
+        "&redirect_uri=https://example.com/auth/external/callback"
+        f"&state={state}"
+        "&scope=r:devices:*+w:devices:*+x:devices:*+r:hubs:*+"
+        "r:locations:*+w:locations:*+x:locations:*+r:scenes:*+"
+        "x:scenes:*+r:rules:*+w:rules:*+sse+r:installedapps:*+"
+        "w:installedapps:*"
     )
-    error.is_target_error = Mock(return_value=True)
-    smartthings_mock.apps.side_effect = error
 
-    # Webhook confirmation shown
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["content-type"] == "text/html; charset=utf-8"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": "mock-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* "
+            "r:installedapps:* w:installedapps:*",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "missing_scopes"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud", "mock_setup_entry")
+async def test_duplicate_entry(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test duplicate entry is not able to set up."""
+    mock_config_entry.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN, context={"source": SOURCE_USER}
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
 
-    # Advance to PAT screen
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
+    )
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert result["url"] == (
+        "https://api.smartthings.com/oauth/authorize"
+        "?response_type=code&client_id=CLIENT_ID"
+        "&redirect_uri=https://example.com/auth/external/callback"
+        f"&state={state}"
+        "&scope=r:devices:*+w:devices:*+x:devices:*+r:hubs:*+"
+        "r:locations:*+w:locations:*+x:locations:*+r:scenes:*+"
+        "x:scenes:*+r:rules:*+w:rules:*+sse+r:installedapps:*+"
+        "w:installedapps:*"
+    )
+
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["content-type"] == "text/html; charset=utf-8"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": "mock-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+async def test_no_cloud_no_credential_prompts_for_pat(
+    hass: HomeAssistant,
+) -> None:
+    """Check the PAT form is shown when there is no cloud and no stored credential."""
+    with patch(
+        "homeassistant.components.smartthings.config_flow.async_get_implementations",
+        return_value={},
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pat"
+    pat_field = next(iter(result["data_schema"].schema))
+    assert result["data_schema"].schema[pat_field].config["type"] == "password"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud", "mock_setup_entry")
+async def test_reauthentication(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test SmartThings reauthentication."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
+        result["flow_id"], {"next_step_id": "auth"}
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* sse w:rules:*",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    mock_config_entry.data["token"].pop("expires_at")
+    assert mock_config_entry.data[CONF_TOKEN] == {
+        "refresh_token": "new-refresh-token",
+        "access_token": "new-access-token",
+        "token_type": "Bearer",
+        "expires_in": 82806,
+        "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+        "r:locations:* w:locations:* x:locations:* "
+        "r:scenes:* x:scenes:* r:rules:* sse w:rules:*",
+        "access_tier": 0,
+        "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+    }
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+async def test_reauthentication_cloud_entry_moves_to_stored_credential(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reauthenticating a cloud entry can move it to a stored credential."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, "auth_implementation": "cloud"},
+    )
+    implementations = await config_entry_oauth2_flow.async_get_implementations(
+        hass, DOMAIN
+    )
+    cloud_implementation = SimpleNamespace(domain="cloud", name="Nabu Casa Cloud")
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+
+    # The cloud implementation stays available for existing cloud entries.
+    with (
+        patch(
+            "homeassistant.components.smartthings.config_flow.async_get_implementations",
+            return_value={"cloud": cloud_implementation, **implementations},
+        ),
+        patch(
+            "homeassistant.components.smartthings.config_flow.async_get_config_entry_implementation",
+            return_value=cloud_implementation,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert "client_id=CLIENT_ID" in result["url"]
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": REDIRECT_URI}
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* sse w:rules:*",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data["auth_implementation"] == DOMAIN
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud", "mock_setup_entry")
+async def test_reauthentication_wrong_scopes(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test SmartThings reauthentication with wrong scopes."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "auth"}
+    )
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* "
+            "r:installedapps:* w:installedapps:*",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "missing_scopes"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud", "mock_setup_entry")
+async def test_reauth_account_mismatch(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test SmartThings reauthentication with different account."""
+    mock_config_entry.add_to_hass(hass)
+
+    mock_smartthings.get_locations.return_value[
+        0
+    ].location_id = "123123123-2be1-4e40-b257-e4ef59083324"
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "auth"}
+    )
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "123123123-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_account_mismatch"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+async def test_reauthentication_no_cloud_uses_stored_credential(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test SmartThings reauthentication without cloud uses the stored credential."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "reauth_method"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "auth"}
+    )
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud")
+async def test_migration(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_old_config_entry: MockConfigEntry,
+) -> None:
+    """Test SmartThings reauthentication with different account."""
+    mock_old_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_old_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    result = hass.config_entries.flow.async_progress()[0]
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "123123123-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_old_config_entry.state is ConfigEntryState.LOADED
+    assert len(hass.config_entries.flow.async_progress()) == 0
+    mock_old_config_entry.data[CONF_TOKEN].pop("expires_at")
+    assert mock_old_config_entry.data == {
+        "auth_implementation": DOMAIN,
+        "old_data": {CONF_LOCATION_ID: "397678e5-9995-4a39-9d9f-ae6ba310236c"},
+        CONF_TOKEN: {
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "123123123-2be1-4e40-b257-e4ef59083324",
+        },
+        CONF_LOCATION_ID: "397678e5-9995-4a39-9d9f-ae6ba310236c",
+        CONF_SUBSCRIPTION_ID: "f5768ce8-c9e5-4507-9020-912c0c60e0ab",
+    }
+    assert mock_old_config_entry.unique_id == "397678e5-9995-4a39-9d9f-ae6ba310236c"
+    assert mock_old_config_entry.version == 3
+    assert mock_old_config_entry.minor_version == 3
+    mock_smartthings.get_installed_app.assert_called_once_with(
+        "mock-access-token",
+        "123aa123-2be1-4e40-b257-e4ef59083324",
+    )
+    mock_smartthings.delete_installed_app.assert_called_once_with(
+        "mock-access-token",
+        "123aa123-2be1-4e40-b257-e4ef59083324",
+    )
+    mock_smartthings.delete_smart_app.assert_called_once_with(
+        "mock-access-token",
+        "c6cde2b0-203e-44cf-a510-3b3ed4706996",
+    )
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud")
+async def test_migration_wrong_location(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_old_config_entry: MockConfigEntry,
+) -> None:
+    """Test SmartThings reauthentication with wrong location."""
+    mock_old_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_old_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    mock_smartthings.get_locations.return_value[
+        0
+    ].location_id = "123123123-2be1-4e40-b257-e4ef59083324"
+
+    result = hass.config_entries.flow.async_progress()[0]
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "123123123-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_location_mismatch"
+    assert mock_old_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_old_config_entry.data == {
+        OLD_DATA: {CONF_LOCATION_ID: "397678e5-9995-4a39-9d9f-ae6ba310236c"}
+    }
+    assert (
+        mock_old_config_entry.unique_id
+        == "appid123-2be1-4e40-b257-e4ef59083324_397678e5-9995-4a39-9d9f-ae6ba310236c"
+    )
+    assert mock_old_config_entry.version == 3
+    assert mock_old_config_entry.minor_version == 3
+    mock_smartthings.get_installed_app.assert_called_once_with(
+        "mock-access-token",
+        "123aa123-2be1-4e40-b257-e4ef59083324",
+    )
+    mock_smartthings.delete_installed_app.assert_called_once_with(
+        "mock-access-token",
+        "123aa123-2be1-4e40-b257-e4ef59083324",
+    )
+    mock_smartthings.delete_smart_app.assert_called_once_with(
+        "mock-access-token",
+        "c6cde2b0-203e-44cf-a510-3b3ed4706996",
+    )
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_migration_no_cloud_uses_stored_credential(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_old_config_entry: MockConfigEntry,
+) -> None:
+    """Test SmartThings reauthentication with different account."""
+    mock_old_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_old_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    result = hass.config_entries.flow.async_progress()[0]
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+
+
+@pytest.mark.usefixtures("current_request_with_host", "without_stored_credentials")
+async def test_migration_provisions_app(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+    mock_old_config_entry: MockConfigEntry,
+) -> None:
+    """Check migrating an old entry via a PAT stores the provisioned app id."""
+    mock_old_config_entry.add_to_hass(hass)
+    mock_smartthings.list_apps.return_value = []
+    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = hass.config_entries.flow.async_progress()[0]
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "pat"
-    assert result["data_schema"]({}) == {CONF_ACCESS_TOKEN: token}
-    assert result["errors"] == {"base": "webhook_error"}
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
 
-
-async def test_api_error_shows_error(hass, smartthings_mock):
-    """Test an error is shown when other API errors occur."""
-    token = str(uuid4())
-    data = {"error": {}}
-    request_info = Mock(real_url="http://example.com")
-    error = APIResponseError(
-        request_info=request_info, history=None, data=data, status=400
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PAT_TOKEN: "pat-token"}
     )
-    smartthings_mock.apps.side_effect = error
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
 
-    # Webhook confirmation shown
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": REDIRECT_URI}
+    )
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "new-refresh-token",
+            "access_token": "new-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": " ".join(REQUESTED_SCOPES),
+            "access_tier": 0,
+            "installed_app_id": "123123123-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_old_config_entry.data["auth_implementation"] == f"{DOMAIN}_mock-app-id"
+    assert mock_old_config_entry.data[CONF_APP_ID] == "mock-app-id"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud", "mock_setup_entry")
+async def test_dhcp_flow(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_smartthings: AsyncMock,
+) -> None:
+    """Check a full flow initiated by DHCP discovery."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=DhcpServiceInfo(
+            ip="192.168.0.2", hostname="Samsung-Washer", macaddress="88571dc3ed7d"
+        ),
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
 
-    # Advance to PAT screen
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "oauth_discovery"
+
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
 
-    # Enter token
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": result["flow_id"],
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert result["data_schema"]({}) == {CONF_ACCESS_TOKEN: token}
-    assert result["errors"] == {"base": "app_setup_error"}
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
 
-
-async def test_unknown_response_error_shows_error(hass, smartthings_mock):
-    """Test an error is shown when there is an unknown API error."""
-    token = str(uuid4())
-    request_info = Mock(real_url="http://example.com")
-    error = ClientResponseError(
-        request_info=request_info, history=None, status=HTTP_NOT_FOUND
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    assert result["url"] == (
+        "https://api.smartthings.com/oauth/authorize"
+        "?response_type=code&client_id=CLIENT_ID"
+        "&redirect_uri=https://example.com/auth/external/callback"
+        f"&state={state}"
+        "&scope=r:devices:*+w:devices:*+x:devices:*+r:hubs:*+"
+        "r:locations:*+w:locations:*+x:locations:*+r:scenes:*+"
+        "x:scenes:*+r:rules:*+w:rules:*+sse+r:installedapps:*+"
+        "w:installedapps:*"
     )
-    smartthings_mock.apps.side_effect = error
 
-    # Webhook confirmation shown
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["content-type"] == "text/html; charset=utf-8"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        "https://auth-global.api.smartthings.com/oauth/token",
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": "mock-access-token",
+            "token_type": "Bearer",
+            "expires_in": 82806,
+            "scope": "r:devices:* w:devices:* x:devices:* r:hubs:* "
+            "r:locations:* w:locations:* x:locations:* "
+            "r:scenes:* x:scenes:* r:rules:* w:rules:* sse",
+            "access_tier": 0,
+            "installed_app_id": "5aaaa925-2be1-4e40-b257-e4ef59083324",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "397678e5-9995-4a39-9d9f-ae6ba310236c"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "use_cloud")
+async def test_duplicate_entry_dhcp(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test duplicate entry is not able to set up."""
+    mock_config_entry.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN,
+        context={"source": SOURCE_DHCP},
+        data=DhcpServiceInfo(
+            ip="192.168.0.2", hostname="Samsung-Washer", macaddress="88571dc3ed7d"
+        ),
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
 
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert result["data_schema"]({}) == {CONF_ACCESS_TOKEN: token}
-    assert result["errors"] == {"base": "app_setup_error"}
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-
-async def test_unknown_error_shows_error(hass, smartthings_mock):
-    """Test an error is shown when there is an unknown API error."""
-    token = str(uuid4())
-    smartthings_mock.apps.side_effect = Exception("Unknown error")
-
-    # Webhook confirmation shown
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert result["data_schema"]({}) == {CONF_ACCESS_TOKEN: token}
-    assert result["errors"] == {"base": "app_setup_error"}
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-
-async def test_no_available_locations_aborts(
-    hass, app, app_oauth_client, location, smartthings_mock
-):
-    """Test select location aborts if no available locations."""
-    token = str(uuid4())
-    smartthings_mock.apps.return_value = []
-    smartthings_mock.create_app.return_value = (app, app_oauth_client)
-    smartthings_mock.locations.return_value = [location]
-    entry = MockConfigEntry(
-        domain=DOMAIN, data={CONF_LOCATION_ID: location.location_id}
-    )
-    entry.add_to_hass(hass)
-
-    # Webhook confirmation shown
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "user"
-    assert result["description_placeholders"][
-        "webhook_url"
-    ] == smartapp.get_webhook_url(hass)
-
-    # Advance to PAT screen
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "pat"
-    assert "token_url" in result["description_placeholders"]
-    assert "component_url" in result["description_placeholders"]
-
-    # Enter token and advance to location screen
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_TOKEN: token}
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_ABORT
-    assert result["reason"] == "no_available_locations"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"

@@ -1,8 +1,24 @@
 {
   "domain": "touchline",
   "name": "Roth Touchline",
+  "categories": ["climate.thermostats_heating"],
+  "codeowners": ["@mnordseth"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "dependencies": ["network"],
+  "dhcp": [
+    {
+      "hostname": "roth-*",
+      "macaddress": "5CC213*"
+    },
+    {
+      "registered_devices": true
+    }
+  ],
   "documentation": "https://www.home-assistant.io/integrations/touchline",
-  "requirements": ["pytouchline==0.7"],
-  "codeowners": [],
-  "iot_class": "local_polling"
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "loggers": ["pytouchline_extended"],
+  "quality_scale": "silver",
+  "requirements": ["pytouchline_extended==1.4.0"]
 }

@@ -1,194 +1,235 @@
 """Config flow for RFXCOM RFXtrx integration."""
-import copy
-import os
 
+from collections.abc import Mapping
+import itertools
+from types import MappingProxyType
+from typing import Any, override
+
+import probatio
 import RFXtrx as rfxtrxmod
-import serial
-import serial.tools.list_ports
-import voluptuous as vol
 
-from homeassistant import config_entries, exceptions
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.components import usb
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+    OptionsFlow,
+    SubentryFlowResult,
+)
 from homeassistant.const import (
     CONF_COMMAND_OFF,
     CONF_COMMAND_ON,
     CONF_DEVICE,
-    CONF_DEVICE_ID,
-    CONF_DEVICES,
     CONF_HOST,
     CONF_PORT,
     CONF_TYPE,
 )
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.device_registry import (
-    async_entries_for_config_entry,
-    async_get_registry as async_get_device_registry,
-)
-from homeassistant.helpers.entity_registry import (
-    async_entries_for_device,
-    async_get_registry as async_get_entity_registry,
-)
+from homeassistant.helpers.typing import VolDictType
 
-from . import DOMAIN, get_device_id, get_rfx_object
+from . import (
+    DeviceTuple,
+    RfxtrxConfigEntry,
+    get_device_tuple_from_device,
+    get_rfx_object,
+)
 from .binary_sensor import supported as binary_supported
 from .const import (
     CONF_AUTOMATIC_ADD,
     CONF_DATA_BITS,
-    CONF_FIRE_EVENT,
+    CONF_EVENT_CODE,
     CONF_OFF_DELAY,
-    CONF_REMOVE_DEVICE,
+    CONF_PROTOCOLS,
     CONF_REPLACE_DEVICE,
-    CONF_SIGNAL_REPETITIONS,
     CONF_VENETIAN_BLIND_MODE,
     CONST_VENETIAN_BLIND_MODE_DEFAULT,
     CONST_VENETIAN_BLIND_MODE_EU,
     CONST_VENETIAN_BLIND_MODE_US,
     DEVICE_PACKET_TYPE_LIGHTING4,
+    DOMAIN,
+    SUBENTRY_TYPE_DEVICE,
 )
-from .cover import supported as cover_supported
-from .light import supported as light_supported
-from .switch import supported as switch_supported
 
-CONF_EVENT_CODE = "event_code"
 CONF_MANUAL_PATH = "Enter Manually"
 
+RECV_MODES = sorted(itertools.chain(*rfxtrxmod.lowlevel.Status.RECMODES))
 
-def none_or_int(value, base):
-    """Check if strin is one otherwise convert to int."""
+
+def none_or_int(value: str | None, base: int) -> int | None:
+    """Check if string is one otherwise convert to int."""
     if value is None:
         return None
     return int(value, base)
 
 
-class OptionsFlow(config_entries.OptionsFlow):
+def _same_protocol(a: rfxtrxmod.RFXtrxDevice, b: rfxtrxmod.RFXtrxDevice) -> bool:
+    """Return whether two devices use the same packet type and subtype."""
+    return bool(a.packettype == b.packettype and a.subtype == b.subtype)
+
+
+class RfxtrxOptionsFlow(OptionsFlow):
     """Handle Rfxtrx options."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        """Initialize rfxtrx options flow."""
-        self._config_entry = config_entry
-        self._global_options = None
-        self._selected_device = None
-        self._selected_device_entry_id = None
-        self._selected_device_event_code = None
-        self._selected_device_object = None
-        self._device_entries = None
-        self._device_registry = None
-
-    async def async_step_init(self, user_input=None):
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Manage the options."""
-        return await self.async_step_prompt_options()
-
-    async def async_step_prompt_options(self, user_input=None):
-        """Prompt for options."""
-        errors = {}
-
         if user_input is not None:
-            self._global_options = {
+            data = {
+                **self.config_entry.data,
                 CONF_AUTOMATIC_ADD: user_input[CONF_AUTOMATIC_ADD],
+                CONF_PROTOCOLS: user_input[CONF_PROTOCOLS] or None,
             }
-            if CONF_DEVICE in user_input:
-                entry_id = user_input[CONF_DEVICE]
-                device_data = self._get_device_data(entry_id)
-                self._selected_device_entry_id = entry_id
-                event_code = device_data[CONF_EVENT_CODE]
-                self._selected_device_event_code = event_code
-                self._selected_device = self._config_entry.data[CONF_DEVICES][
-                    event_code
-                ]
-                self._selected_device_object = get_rfx_object(event_code)
-                return await self.async_step_set_device_options()
-            if CONF_REMOVE_DEVICE in user_input:
-                remove_devices = user_input[CONF_REMOVE_DEVICE]
-                devices = {}
-                for entry_id in remove_devices:
-                    device_data = self._get_device_data(entry_id)
-
-                    event_code = device_data[CONF_EVENT_CODE]
-                    device_id = device_data[CONF_DEVICE_ID]
-                    self.hass.helpers.dispatcher.async_dispatcher_send(
-                        f"{DOMAIN}_{CONF_REMOVE_DEVICE}_{device_id}"
-                    )
-                    self._device_registry.async_remove_device(entry_id)
-                    if event_code is not None:
-                        devices[event_code] = None
-
-                self.update_config_data(
-                    global_options=self._global_options, devices=devices
-                )
-
-                return self.async_create_entry(title="", data={})
-            if CONF_EVENT_CODE in user_input:
-                self._selected_device_event_code = user_input[CONF_EVENT_CODE]
-                self._selected_device = {}
-                selected_device_object = get_rfx_object(
-                    self._selected_device_event_code
-                )
-                if selected_device_object is None:
-                    errors[CONF_EVENT_CODE] = "invalid_event_code"
-                elif not self._can_add_device(selected_device_object):
-                    errors[CONF_EVENT_CODE] = "already_configured_device"
-                else:
-                    self._selected_device_object = selected_device_object
-                    return await self.async_step_set_device_options()
-
-            if not errors:
-                self.update_config_data(global_options=self._global_options)
-
-                return self.async_create_entry(title="", data={})
-
-        device_registry = await async_get_device_registry(self.hass)
-        device_entries = async_entries_for_config_entry(
-            device_registry, self._config_entry.entry_id
-        )
-        self._device_registry = device_registry
-        self._device_entries = device_entries
-
-        remove_devices = {
-            entry.id: entry.name_by_user if entry.name_by_user else entry.name
-            for entry in device_entries
-        }
-
-        configure_devices = {
-            entry.id: entry.name_by_user if entry.name_by_user else entry.name
-            for entry in device_entries
-            if self._get_device_event_code(entry.id) is not None
-        }
+            self.hass.config_entries.async_update_entry(self.config_entry, data=data)
+            return self.async_create_entry(title="", data={})
 
         options = {
-            vol.Optional(
+            probatio.Optional(
                 CONF_AUTOMATIC_ADD,
-                default=self._config_entry.data[CONF_AUTOMATIC_ADD],
+                default=self.config_entry.data[CONF_AUTOMATIC_ADD],
             ): bool,
-            vol.Optional(CONF_EVENT_CODE): str,
-            vol.Optional(CONF_DEVICE): vol.In(configure_devices),
-            vol.Optional(CONF_REMOVE_DEVICE): cv.multi_select(remove_devices),
+            probatio.Optional(
+                CONF_PROTOCOLS,
+                default=self.config_entry.data.get(CONF_PROTOCOLS) or [],
+            ): cv.multi_select(RECV_MODES),
         }
 
         return self.async_show_form(
-            step_id="prompt_options", data_schema=vol.Schema(options), errors=errors
+            step_id="init", data_schema=probatio.Schema(options)
         )
 
-    async def async_step_set_device_options(self, user_input=None):
-        """Manage device options."""
-        errors = {}
+
+class RfxtrxSubentryFlowHandler(ConfigSubentryFlow):
+    """Handle a subentry flow for a single RFXtrx device."""
+
+    def __init__(self) -> None:
+        """Initialize rfxtrx device subentry flow."""
+        self._event_code: str | None = None
+        self._device_object: rfxtrxmod.RFXtrxEvent | None = None
+        self._options_subentry_id: str | None = None
+        self._replace_subentry_id: str | None = None
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a new device."""
+        errors: dict[str, str] = {}
 
         if user_input is not None:
-            device_id = get_device_id(
-                self._selected_device_object.device,
-                data_bits=user_input.get(CONF_DATA_BITS),
+            event_code = user_input[CONF_EVENT_CODE]
+            device_object = get_rfx_object(event_code)
+            if device_object is None:
+                errors[CONF_EVENT_CODE] = "invalid_event_code"
+            elif not self._can_add_device(device_object):
+                errors[CONF_EVENT_CODE] = "already_configured_device"
+            else:
+                self._event_code = event_code
+                self._device_object = device_object
+                return await self.async_step_device_options()
+
+        schema = probatio.Schema({probatio.Required(CONF_EVENT_CODE): str})
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Choose between configuring the device options and replacing it."""
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=["reconfigure_options", "replace_device"],
+        )
+
+    async def async_step_reconfigure_options(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Configure the options of an existing device."""
+        subentry = self._get_reconfigure_subentry()
+        self._event_code = subentry.data[CONF_EVENT_CODE][0]
+        self._device_object = get_rfx_object(self._event_code)
+        self._options_subentry_id = subentry.subentry_id
+        return await self.async_step_device_options()
+
+    async def async_step_replace_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Point an existing device at different hardware.
+
+        Either by entering a new event code directly, or by picking another
+        already-configured device of the same protocol to take over (which
+        is then removed) - the device, its entities, and their history are
+        kept as-is since their identity is the subentry, not the radio
+        address.
+        """
+        subentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
+
+        current_device_object = get_rfx_object(subentry.data[CONF_EVENT_CODE][0])
+        assert current_device_object
+        replace_devices = self._get_replace_devices(
+            current_device_object, subentry.subentry_id
+        )
+
+        if user_input is not None:
+            replace_subentry_id = user_input.get(CONF_REPLACE_DEVICE)
+            if replace_subentry_id:
+                event_code = (
+                    self._get_entry()
+                    .subentries[replace_subentry_id]
+                    .data[CONF_EVENT_CODE][0]
+                )
+            else:
+                event_code = user_input.get(CONF_EVENT_CODE, "")
+
+            device_object = get_rfx_object(event_code) if event_code else None
+            exclude_subentry_ids = self._reconfigure_exclude_ids(replace_subentry_id)
+
+            if device_object is None:
+                errors[CONF_EVENT_CODE] = "invalid_event_code"
+            elif not _same_protocol(device_object.device, current_device_object.device):
+                errors[CONF_EVENT_CODE] = "incompatible_device"
+            elif not self._can_add_device(
+                device_object, exclude_subentry_ids=exclude_subentry_ids
+            ):
+                errors[CONF_EVENT_CODE] = "already_configured_device"
+            else:
+                self._event_code = event_code
+                self._device_object = device_object
+                self._options_subentry_id = replace_subentry_id
+                self._replace_subentry_id = replace_subentry_id
+                return await self.async_step_device_options()
+
+        schema: VolDictType = {
+            probatio.Optional(
+                CONF_EVENT_CODE,
+                description={"suggested_value": subentry.data[CONF_EVENT_CODE][0]},
+            ): str
+        }
+        if replace_devices:
+            schema[probatio.Optional(CONF_REPLACE_DEVICE)] = probatio.In(
+                replace_devices
             )
 
-            if CONF_REPLACE_DEVICE in user_input:
-                await self._async_replace_device(user_input[CONF_REPLACE_DEVICE])
+        return self.async_show_form(
+            step_id="replace_device",
+            data_schema=probatio.Schema(schema),
+            errors=errors,
+        )
 
-                devices = {self._selected_device_event_code: None}
-                self.update_config_data(
-                    global_options=self._global_options, devices=devices
-                )
+    async def async_step_device_options(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage device options."""
+        errors: dict[str, str] = {}
+        assert self._device_object
+        assert self._event_code
+        current_data: Mapping[str, Any] = {}
+        if self._options_subentry_id:
+            current_data = self._get_entry().subentries[self._options_subentry_id].data
 
-                return self.async_create_entry(title="", data={})
-
+        if user_input is not None:
             try:
                 command_on = none_or_int(user_input.get(CONF_COMMAND_ON), 16)
             except ValueError:
@@ -199,106 +240,114 @@ class OptionsFlow(config_entries.OptionsFlow):
             except ValueError:
                 errors[CONF_COMMAND_OFF] = "invalid_input_2262_off"
 
-            try:
-                off_delay = none_or_int(user_input.get(CONF_OFF_DELAY), 10)
-            except ValueError:
-                errors[CONF_OFF_DELAY] = "invalid_input_off_delay"
+            if not errors:
+                device_id = get_device_tuple_from_device(
+                    self._device_object.device,
+                    data_bits=user_input.get(CONF_DATA_BITS),
+                )
+
+                exclude_subentry_ids: set[str] = set()
+                if self.source == SOURCE_RECONFIGURE:
+                    exclude_subentry_ids = self._reconfigure_exclude_ids(
+                        self._replace_subentry_id
+                    )
+                if self._find_conflicting_subentry(device_id, exclude_subentry_ids):
+                    if self._device_object.device.packettype == (
+                        DEVICE_PACKET_TYPE_LIGHTING4
+                    ):
+                        errors[CONF_DATA_BITS] = "already_configured_device"
+                    elif self.source == SOURCE_RECONFIGURE:
+                        return await self.async_step_replace_device(
+                            {CONF_EVENT_CODE: self._event_code}
+                        )
+                    else:
+                        return await self.async_step_user(
+                            {CONF_EVENT_CODE: self._event_code}
+                        )
 
             if not errors:
-                devices = {}
-                device = {
-                    CONF_DEVICE_ID: device_id,
-                    CONF_FIRE_EVENT: user_input.get(CONF_FIRE_EVENT, False),
-                    CONF_SIGNAL_REPETITIONS: user_input.get(CONF_SIGNAL_REPETITIONS, 1),
-                }
-
-                devices[self._selected_device_event_code] = device
-
-                if off_delay:
-                    device[CONF_OFF_DELAY] = off_delay
+                event_codes = self._retained_event_codes(
+                    current_data, device_id, user_input.get(CONF_DATA_BITS)
+                )
+                data: dict[str, Any] = {CONF_EVENT_CODE: event_codes}
+                if user_input.get(CONF_OFF_DELAY):
+                    data[CONF_OFF_DELAY] = user_input[CONF_OFF_DELAY]
                 if user_input.get(CONF_DATA_BITS):
-                    device[CONF_DATA_BITS] = user_input[CONF_DATA_BITS]
+                    data[CONF_DATA_BITS] = user_input[CONF_DATA_BITS]
                 if command_on:
-                    device[CONF_COMMAND_ON] = command_on
+                    data[CONF_COMMAND_ON] = command_on
                 if command_off:
-                    device[CONF_COMMAND_OFF] = command_off
+                    data[CONF_COMMAND_OFF] = command_off
                 if user_input.get(CONF_VENETIAN_BLIND_MODE):
-                    device[CONF_VENETIAN_BLIND_MODE] = user_input[
+                    data[CONF_VENETIAN_BLIND_MODE] = user_input[
                         CONF_VENETIAN_BLIND_MODE
                     ]
 
-                self.update_config_data(
-                    global_options=self._global_options, devices=devices
+                title = (
+                    f"{self._device_object.device.type_string} {device_id.id_string}"
                 )
 
-                return self.async_create_entry(title="", data={})
+                if self.source == SOURCE_RECONFIGURE:
+                    if self._replace_subentry_id:
+                        self.hass.config_entries.async_remove_subentry(
+                            self._get_entry(), self._replace_subentry_id
+                        )
+                    return self.async_update_and_abort(
+                        self._get_entry(),
+                        self._get_reconfigure_subentry(),
+                        title=title,
+                        data=MappingProxyType(data),
+                        unique_id=device_id.unique_id,
+                    )
+                return self.async_create_entry(
+                    title=title,
+                    data=MappingProxyType(data),
+                    unique_id=device_id.unique_id,
+                )
 
-        device_data = self._selected_device
+        data_schema: VolDictType = {}
 
-        data_schema = {
-            vol.Optional(
-                CONF_FIRE_EVENT, default=device_data.get(CONF_FIRE_EVENT, False)
-            ): bool,
-        }
-
-        if binary_supported(self._selected_device_object):
-            if device_data.get(CONF_OFF_DELAY):
+        if binary_supported(self._device_object):
+            off_delay_schema: VolDictType
+            if current_data.get(CONF_OFF_DELAY):
                 off_delay_schema = {
-                    vol.Optional(
+                    probatio.Optional(
                         CONF_OFF_DELAY,
-                        description={"suggested_value": device_data[CONF_OFF_DELAY]},
-                    ): str,
+                        description={"suggested_value": current_data[CONF_OFF_DELAY]},
+                    ): int,
                 }
             else:
                 off_delay_schema = {
-                    vol.Optional(CONF_OFF_DELAY): str,
+                    probatio.Optional(CONF_OFF_DELAY): int,
                 }
             data_schema.update(off_delay_schema)
 
-        if (
-            binary_supported(self._selected_device_object)
-            or cover_supported(self._selected_device_object)
-            or light_supported(self._selected_device_object)
-            or switch_supported(self._selected_device_object)
-        ):
+        if self._device_object.device.packettype == DEVICE_PACKET_TYPE_LIGHTING4:
             data_schema.update(
                 {
-                    vol.Optional(
-                        CONF_SIGNAL_REPETITIONS,
-                        default=device_data.get(CONF_SIGNAL_REPETITIONS, 1),
+                    probatio.Optional(
+                        CONF_DATA_BITS, default=current_data.get(CONF_DATA_BITS, 0)
                     ): int,
-                }
-            )
-
-        if (
-            self._selected_device_object.device.packettype
-            == DEVICE_PACKET_TYPE_LIGHTING4
-        ):
-            data_schema.update(
-                {
-                    vol.Optional(
-                        CONF_DATA_BITS, default=device_data.get(CONF_DATA_BITS, 0)
-                    ): int,
-                    vol.Optional(
+                    probatio.Optional(
                         CONF_COMMAND_ON,
-                        default=hex(device_data.get(CONF_COMMAND_ON, 0)),
+                        default=hex(current_data.get(CONF_COMMAND_ON, 0)),
                     ): str,
-                    vol.Optional(
+                    probatio.Optional(
                         CONF_COMMAND_OFF,
-                        default=hex(device_data.get(CONF_COMMAND_OFF, 0)),
+                        default=hex(current_data.get(CONF_COMMAND_OFF, 0)),
                     ): str,
                 }
             )
 
-        if isinstance(self._selected_device_object.device, rfxtrxmod.RfyDevice):
+        if isinstance(self._device_object.device, rfxtrxmod.RfyDevice):
             data_schema.update(
                 {
-                    vol.Optional(
+                    probatio.Optional(
                         CONF_VENETIAN_BLIND_MODE,
-                        default=device_data.get(
+                        default=current_data.get(
                             CONF_VENETIAN_BLIND_MODE, CONST_VENETIAN_BLIND_MODE_DEFAULT
                         ),
-                    ): vol.In(
+                    ): probatio.In(
                         [
                             CONST_VENETIAN_BLIND_MODE_DEFAULT,
                             CONST_VENETIAN_BLIND_MODE_US,
@@ -307,165 +356,125 @@ class OptionsFlow(config_entries.OptionsFlow):
                     ),
                 }
             )
-        devices = {
-            entry.id: entry.name_by_user if entry.name_by_user else entry.name
-            for entry in self._device_entries
-            if self._can_replace_device(entry.id)
-        }
-
-        if devices:
-            data_schema.update(
-                {
-                    vol.Optional(CONF_REPLACE_DEVICE): vol.In(devices),
-                }
-            )
 
         return self.async_show_form(
-            step_id="set_device_options",
-            data_schema=vol.Schema(data_schema),
+            step_id="device_options",
+            data_schema=probatio.Schema(data_schema),
             errors=errors,
         )
 
-    async def _async_replace_device(self, replace_device):
-        """Migrate properties of a device into another."""
-        device_registry = self._device_registry
-        old_device = self._selected_device_entry_id
-        old_entry = device_registry.async_get(old_device)
-        device_registry.async_update_device(
-            replace_device,
-            area_id=old_entry.area_id,
-            name_by_user=old_entry.name_by_user,
-        )
-
-        old_device_data = self._get_device_data(old_device)
-        new_device_data = self._get_device_data(replace_device)
-
-        old_device_id = "_".join(x for x in old_device_data[CONF_DEVICE_ID])
-        new_device_id = "_".join(x for x in new_device_data[CONF_DEVICE_ID])
-
-        entity_registry = await async_get_entity_registry(self.hass)
-        entity_entries = async_entries_for_device(
-            entity_registry, old_device, include_disabled_entities=True
-        )
-        entity_migration_map = {}
-        for entry in entity_entries:
-            unique_id = entry.unique_id
-            new_unique_id = unique_id.replace(old_device_id, new_device_id)
-
-            new_entity_id = entity_registry.async_get_entity_id(
-                entry.domain, entry.platform, new_unique_id
+    def _retained_event_codes(
+        self,
+        current_data: Mapping[str, Any],
+        device_id: DeviceTuple,
+        data_bits: int | None,
+    ) -> list[str]:
+        """Return self._event_code plus current codes still matching the device."""
+        assert self._event_code
+        event_codes = [self._event_code]
+        for code in current_data.get(CONF_EVENT_CODE, []):
+            if code == self._event_code:
+                continue
+            old_event = get_rfx_object(code)
+            if old_event is None:
+                continue
+            old_device_id = get_device_tuple_from_device(
+                old_event.device, data_bits=data_bits
             )
+            if old_device_id == device_id:
+                event_codes.append(code)
+        return event_codes
 
-            if new_entity_id is not None:
-                entity_migration_map[new_entity_id] = entry
+    def _reconfigure_exclude_ids(self, replace_subentry_id: str | None) -> set[str]:
+        """Subentry ids that must not collide with the device being configured."""
+        exclude_subentry_ids = {self._get_reconfigure_subentry().subentry_id}
+        if replace_subentry_id:
+            exclude_subentry_ids.add(replace_subentry_id)
+        return exclude_subentry_ids
 
-        for entry in entity_migration_map.values():
-            entity_registry.async_remove(entry.entity_id)
+    def _find_conflicting_subentry(
+        self,
+        device_id: DeviceTuple,
+        exclude_subentry_ids: set[str] | None = None,
+    ) -> str | None:
+        """Return the id of the subentry already using this device tuple, if any."""
+        exclude_subentry_ids = exclude_subentry_ids or set()
+        for subentry in self._get_entry().get_subentries_of_type(SUBENTRY_TYPE_DEVICE):
+            if subentry.subentry_id in exclude_subentry_ids:
+                continue
+            rfx_obj = get_rfx_object(subentry.data[CONF_EVENT_CODE][0])
+            if rfx_obj is None:
+                continue
 
-        for entity_id, entry in entity_migration_map.items():
-            entity_registry.async_update_entity(
-                entity_id,
-                new_entity_id=entry.entity_id,
-                name=entry.name,
-                icon=entry.icon,
+            existing_device_id = get_device_tuple_from_device(
+                rfx_obj.device, subentry.data.get(CONF_DATA_BITS)
             )
+            existing_device_id_unmasked = get_device_tuple_from_device(rfx_obj.device)
+            if device_id in (existing_device_id, existing_device_id_unmasked):
+                return subentry.subentry_id
 
-        device_registry.async_remove_device(old_device)
+        return None
 
-    def _can_add_device(self, new_rfx_obj):
+    def _can_add_device(
+        self,
+        new_rfx_obj: rfxtrxmod.RFXtrxEvent,
+        exclude_subentry_ids: set[str] | None = None,
+    ) -> bool:
         """Check if device does not already exist."""
-        new_device_id = get_device_id(new_rfx_obj.device)
-        for packet_id, entity_info in self._config_entry.data[CONF_DEVICES].items():
-            rfx_obj = get_rfx_object(packet_id)
-            device_id = get_device_id(rfx_obj.device, entity_info.get(CONF_DATA_BITS))
-            if new_device_id == device_id:
-                return False
-
-        return True
-
-    def _can_replace_device(self, entry_id):
-        """Check if device can be replaced with selected device."""
-        device_data = self._get_device_data(entry_id)
-        event_code = device_data[CONF_EVENT_CODE]
-
-        if event_code is not None:
-            rfx_obj = get_rfx_object(event_code)
-            if (
-                rfx_obj.device.packettype
-                == self._selected_device_object.device.packettype
-                and rfx_obj.device.subtype
-                == self._selected_device_object.device.subtype
-                and self._selected_device_event_code != event_code
-            ):
-                return True
-
-        return False
-
-    def _get_device_event_code(self, entry_id):
-        data = self._get_device_data(entry_id)
-
-        return data[CONF_EVENT_CODE]
-
-    def _get_device_data(self, entry_id):
-        """Get event code based on device identifier."""
-        event_code = None
-        device_id = None
-        entry = self._device_registry.async_get(entry_id)
-        device_id = next(iter(entry.identifiers))[1:]
-        for packet_id, entity_info in self._config_entry.data[CONF_DEVICES].items():
-            if tuple(entity_info.get(CONF_DEVICE_ID)) == device_id:
-                event_code = packet_id
-                break
-
-        data = {CONF_EVENT_CODE: event_code, CONF_DEVICE_ID: device_id}
-
-        return data
-
-    @callback
-    def update_config_data(self, global_options=None, devices=None):
-        """Update data in ConfigEntry."""
-        entry_data = self._config_entry.data.copy()
-        entry_data[CONF_DEVICES] = copy.deepcopy(self._config_entry.data[CONF_DEVICES])
-        if global_options:
-            entry_data.update(global_options)
-        if devices:
-            for event_code, options in devices.items():
-                if options is None:
-                    entry_data[CONF_DEVICES].pop(event_code)
-                else:
-                    entry_data[CONF_DEVICES][event_code] = options
-        self.hass.config_entries.async_update_entry(self._config_entry, data=entry_data)
-        self.hass.async_create_task(
-            self.hass.config_entries.async_reload(self._config_entry.entry_id)
+        new_device_id = get_device_tuple_from_device(new_rfx_obj.device)
+        return (
+            self._find_conflicting_subentry(new_device_id, exclude_subentry_ids) is None
         )
 
+    def _get_replace_devices(
+        self, current_device_object: rfxtrxmod.RFXtrxEvent, exclude_subentry_id: str
+    ) -> dict[str, str]:
+        """Get other configured devices of the same protocol, to replace with."""
+        replace_devices: dict[str, str] = {}
+        for subentry in self._get_entry().get_subentries_of_type(SUBENTRY_TYPE_DEVICE):
+            if subentry.subentry_id == exclude_subentry_id:
+                continue
+            rfx_obj = get_rfx_object(subentry.data[CONF_EVENT_CODE][0])
+            if rfx_obj is None:
+                continue
+            if _same_protocol(rfx_obj.device, current_device_object.device):
+                replace_devices[subentry.subentry_id] = subentry.title
 
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+        return replace_devices
+
+
+class RfxtrxConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for RFXCOM RFXtrx."""
 
-    VERSION = 1
+    VERSION = 3
 
-    async def async_step_user(self, user_input=None):
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Step when user initializes a integration."""
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
 
-        errors = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
-            user_selection = user_input[CONF_TYPE]
-            if user_selection == "Serial":
+            if user_input[CONF_TYPE] == "Serial":
                 return await self.async_step_setup_serial()
 
             return await self.async_step_setup_network()
 
         list_of_types = ["Serial", "Network"]
 
-        schema = vol.Schema({vol.Required(CONF_TYPE): vol.In(list_of_types)})
+        schema = probatio.Schema(
+            {probatio.Required(CONF_TYPE): probatio.In(list_of_types)}
+        )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
-    async def async_step_setup_network(self, user_input=None):
+    async def async_step_setup_network(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Step when setting up network configuration."""
-        errors = {}
+        errors: dict[str, str] = {}
 
         if user_input is not None:
             host = user_input[CONF_HOST]
@@ -479,8 +488,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not errors:
                 return self.async_create_entry(title="RFXTRX", data=data)
 
-        schema = vol.Schema(
-            {vol.Required(CONF_HOST): str, vol.Required(CONF_PORT): int}
+        schema = probatio.Schema(
+            {probatio.Required(CONF_HOST): str, probatio.Required(CONF_PORT): int}
         )
         return self.async_show_form(
             step_id="setup_network",
@@ -488,18 +497,18 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_setup_serial(self, user_input=None):
+    async def async_step_setup_serial(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Step when setting up serial configuration."""
-        errors = {}
+        errors: dict[str, str] = {}
 
         if user_input is not None:
             user_selection = user_input[CONF_DEVICE]
             if user_selection == CONF_MANUAL_PATH:
                 return await self.async_step_setup_serial_manual_path()
 
-            dev_path = await self.hass.async_add_executor_job(
-                get_serial_by_id, user_selection
-            )
+            dev_path = user_selection
 
             try:
                 data = await self.async_validate_rfx(device=dev_path)
@@ -509,26 +518,30 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not errors:
                 return self.async_create_entry(title="RFXTRX", data=data)
 
-        ports = await self.hass.async_add_executor_job(serial.tools.list_ports.comports)
+        ports = await usb.async_scan_serial_ports(self.hass)
         list_of_ports = {}
         for port in ports:
-            list_of_ports[
-                port.device
-            ] = f"{port}, s/n: {port.serial_number or 'n/a'}" + (
-                f" - {port.manufacturer}" if port.manufacturer else ""
+            list_of_ports[port.device] = (
+                f"{port.device} - {port.description or 'n/a'}"
+                f", s/n: {port.serial_number or 'n/a'}"
+                + (f" - {port.manufacturer}" if port.manufacturer else "")
             )
         list_of_ports[CONF_MANUAL_PATH] = CONF_MANUAL_PATH
 
-        schema = vol.Schema({vol.Required(CONF_DEVICE): vol.In(list_of_ports)})
+        schema = probatio.Schema(
+            {probatio.Required(CONF_DEVICE): probatio.In(list_of_ports)}
+        )
         return self.async_show_form(
             step_id="setup_serial",
             data_schema=schema,
             errors=errors,
         )
 
-    async def async_step_setup_serial_manual_path(self, user_input=None):
+    async def async_step_setup_serial_manual_path(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Select path manually."""
-        errors = {}
+        errors: dict[str, str] = {}
 
         if user_input is not None:
             device = user_input[CONF_DEVICE]
@@ -540,14 +553,19 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not errors:
                 return self.async_create_entry(title="RFXTRX", data=data)
 
-        schema = vol.Schema({vol.Required(CONF_DEVICE): str})
+        schema = probatio.Schema({probatio.Required(CONF_DEVICE): str})
         return self.async_show_form(
             step_id="setup_serial_manual_path",
             data_schema=schema,
             errors=errors,
         )
 
-    async def async_validate_rfx(self, host=None, port=None, device=None):
+    async def async_validate_rfx(
+        self,
+        host: str | None = None,
+        port: int | None = None,
+        device: str | None = None,
+    ) -> dict[str, Any]:
         """Create data for rfxtrx entry."""
         success = await self.hass.async_add_executor_job(
             _test_transport, host, port, device
@@ -555,56 +573,47 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if not success:
             raise CannotConnect
 
-        data = {
+        data: dict[str, Any] = {
             CONF_HOST: host,
             CONF_PORT: port,
             CONF_DEVICE: device,
             CONF_AUTOMATIC_ADD: False,
-            CONF_DEVICES: {},
         }
         return data
 
+    @classmethod
+    @callback
+    @override
+    def async_get_supported_subentry_types(
+        cls, config_entry: RfxtrxConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return subentries supported by this handler."""
+        return {SUBENTRY_TYPE_DEVICE: RfxtrxSubentryFlowHandler}
+
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+    @override
+    def async_get_options_flow(
+        config_entry: RfxtrxConfigEntry,
+    ) -> RfxtrxOptionsFlow:
         """Get the options flow for this handler."""
-        return OptionsFlow(config_entry)
+        return RfxtrxOptionsFlow()
 
 
-def _test_transport(host, port, device):
+def _test_transport(host: str | None, port: int | None, device: str | None) -> bool:
     """Construct a rfx object based on config."""
     if port is not None:
-        try:
-            conn = rfxtrxmod.PyNetworkTransport((host, port))
-        except OSError:
-            return False
-
-        conn.close()
+        conn = rfxtrxmod.PyNetworkTransport((host, port))
     else:
-        try:
-            conn = rfxtrxmod.PySerialTransport(device)
-        except serial.serialutil.SerialException:
-            return False
+        conn = rfxtrxmod.PySerialTransport(device)
 
-        if conn.serial is None:
-            return False
-
-        conn.close()
+    try:
+        conn.connect()
+    except rfxtrxmod.RFXtrxTransportError, TimeoutError:
+        return False
 
     return True
 
 
-def get_serial_by_id(dev_path: str) -> str:
-    """Return a /dev/serial/by-id match for given device if available."""
-    by_id = "/dev/serial/by-id"
-    if not os.path.isdir(by_id):
-        return dev_path
-
-    for path in (entry.path for entry in os.scandir(by_id) if entry.is_symlink()):
-        if os.path.realpath(path) == dev_path:
-            return path
-    return dev_path
-
-
-class CannotConnect(exceptions.HomeAssistantError):
+class CannotConnect(HomeAssistantError):
     """Error to indicate we cannot connect."""

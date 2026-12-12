@@ -1,10 +1,13 @@
 """The tests for the Sure Petcare lock platform."""
 
-from homeassistant.components.surepetcare.const import DOMAIN
-from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from surepy.exceptions import SurePetcareError
 
-from . import HOUSEHOLD_ID, MOCK_CAT_FLAP, MOCK_CONFIG, MOCK_PET_FLAP
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from . import HOUSEHOLD_ID, MOCK_CAT_FLAP, MOCK_PET_FLAP
 
 EXPECTED_ENTITY_IDS = {
     "lock.cat_flap_locked_in": f"{HOUSEHOLD_ID}-{MOCK_CAT_FLAP['id']}-locked_in",
@@ -16,12 +19,13 @@ EXPECTED_ENTITY_IDS = {
 }
 
 
-async def test_locks(hass, surepetcare) -> None:
+async def test_locks(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    surepetcare,
+    mock_config_entry_setup: MockConfigEntry,
+) -> None:
     """Test the generation of unique ids."""
-    assert await async_setup_component(hass, DOMAIN, MOCK_CONFIG)
-    await hass.async_block_till_done()
-
-    entity_registry = er.async_get(hass)
     state_entity_ids = hass.states.async_entity_ids()
 
     for entity_id, unique_id in EXPECTED_ENTITY_IDS.items():
@@ -73,3 +77,39 @@ async def test_locks(hass, surepetcare) -> None:
         state = hass.states.get(entity_id)
         assert state.state == "unlocked"
         assert surepetcare.unlock.call_count == 1
+
+
+async def test_lock_failing(
+    hass: HomeAssistant, surepetcare, mock_config_entry_setup: MockConfigEntry
+) -> None:
+    """Test handling of lock failing."""
+    surepetcare.lock_in.side_effect = SurePetcareError
+    surepetcare.lock_out.side_effect = SurePetcareError
+    surepetcare.lock.side_effect = SurePetcareError
+
+    for entity_id in EXPECTED_ENTITY_IDS:
+        with pytest.raises(SurePetcareError):
+            await hass.services.async_call(
+                "lock", "lock", {"entity_id": entity_id}, blocking=True
+            )
+        state = hass.states.get(entity_id)
+        assert state.state == "unlocked"
+
+
+async def test_unlock_failing(
+    hass: HomeAssistant, surepetcare, mock_config_entry_setup: MockConfigEntry
+) -> None:
+    """Test handling of unlock failing."""
+    entity_id = list(EXPECTED_ENTITY_IDS)[0]
+
+    await hass.services.async_call(
+        "lock", "lock", {"entity_id": entity_id}, blocking=True
+    )
+    surepetcare.unlock.side_effect = SurePetcareError
+
+    with pytest.raises(SurePetcareError):
+        await hass.services.async_call(
+            "lock", "unlock", {"entity_id": entity_id}, blocking=True
+        )
+    state = hass.states.get(entity_id)
+    assert state.state == "locked"

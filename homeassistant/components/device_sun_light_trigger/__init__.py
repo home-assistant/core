@@ -1,32 +1,40 @@
 """Support to turn on lights based on the states."""
+
 from datetime import timedelta
+from functools import partial
 import logging
 
-import voluptuous as vol
+import probatio
 
-from homeassistant.components.light import (
-    ATTR_PROFILE,
-    ATTR_TRANSITION,
-    DOMAIN as DOMAIN_LIGHT,
+from homeassistant.components.device_tracker import (
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
+    is_on as device_tracker_is_on,
 )
+from homeassistant.components.group import get_entity_ids as group_get_entity_ids
+from homeassistant.components.light import (
+    DOMAIN as LIGHT_DOMAIN,
+    LightService,
+    LightServiceArgument,
+    is_on as light_is_on,
+)
+from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_START,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_HOME,
     STATE_NOT_HOME,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
+    TargetKey,
 )
-from homeassistant.core import callback
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import (
     async_track_point_in_utc_time,
-    async_track_state_change,
+    async_track_state_change_event,
 )
 from homeassistant.helpers.sun import get_astral_event_next, is_up
-import homeassistant.util.dt as dt_util
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 DOMAIN = "device_sun_light_trigger"
 CONF_DEVICE_GROUP = "device_group"
@@ -39,26 +47,26 @@ DEFAULT_LIGHT_PROFILE = "relax"
 
 LIGHT_TRANSITION_TIME = timedelta(minutes=15)
 
-CONFIG_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: vol.Schema(
+        DOMAIN: probatio.Schema(
             {
-                vol.Optional(CONF_DEVICE_GROUP): cv.entity_id,
-                vol.Optional(
+                probatio.Optional(CONF_DEVICE_GROUP): cv.entity_id,
+                probatio.Optional(
                     CONF_DISABLE_TURN_OFF, default=DEFAULT_DISABLE_TURN_OFF
                 ): cv.boolean,
-                vol.Optional(CONF_LIGHT_GROUP): cv.string,
-                vol.Optional(
+                probatio.Optional(CONF_LIGHT_GROUP): cv.string,
+                probatio.Optional(
                     CONF_LIGHT_PROFILE, default=DEFAULT_LIGHT_PROFILE
                 ): cv.string,
             }
         )
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
-async def async_setup(hass, config):
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the triggers to control lights based on device presence."""
     conf = config[DOMAIN]
     disable_turn_off = conf[CONF_DISABLE_TURN_OFF]
@@ -85,16 +93,16 @@ async def activate_automation(  # noqa: C901
 ):
     """Activate the automation."""
     logger = logging.getLogger(__name__)
-    device_tracker = hass.components.device_tracker
-    group = hass.components.group
-    light = hass.components.light
-    person = hass.components.person
 
     if device_group is None:
-        device_entity_ids = hass.states.async_entity_ids(device_tracker.DOMAIN)
+        device_entity_ids = hass.states.async_entity_ids(DEVICE_TRACKER_DOMAIN)
     else:
-        device_entity_ids = group.get_entity_ids(device_group, device_tracker.DOMAIN)
-        device_entity_ids.extend(group.get_entity_ids(device_group, person.DOMAIN))
+        device_entity_ids = group_get_entity_ids(
+            hass, device_group, DEVICE_TRACKER_DOMAIN
+        )
+        device_entity_ids.extend(
+            group_get_entity_ids(hass, device_group, PERSON_DOMAIN)
+        )
 
     if not device_entity_ids:
         logger.error("No devices found to track")
@@ -102,9 +110,9 @@ async def activate_automation(  # noqa: C901
 
     # Get the light IDs from the specified group
     if light_group is None:
-        light_ids = hass.states.async_entity_ids(light.DOMAIN)
+        light_ids = hass.states.async_entity_ids(LIGHT_DOMAIN)
     else:
-        light_ids = group.get_entity_ids(light_group, light.DOMAIN)
+        light_ids = group_get_entity_ids(hass, light_group, LIGHT_DOMAIN)
 
     if not light_ids:
         logger.error("No lights found to turn on")
@@ -113,12 +121,12 @@ async def activate_automation(  # noqa: C901
     @callback
     def anyone_home():
         """Test if anyone is home."""
-        return any(device_tracker.is_on(dt_id) for dt_id in device_entity_ids)
+        return any(device_tracker_is_on(hass, dt_id) for dt_id in device_entity_ids)
 
     @callback
     def any_light_on():
         """Test if any light on."""
-        return any(light.is_on(light_id) for light_id in light_ids)
+        return any(light_is_on(hass, light_id) for light_id in light_ids)
 
     def calc_time_for_light_when_sunset():
         """Calculate the time when to start fading lights in when sun sets.
@@ -134,15 +142,15 @@ async def activate_automation(  # noqa: C901
 
     async def async_turn_on_before_sunset(light_id):
         """Turn on lights."""
-        if not anyone_home() or light.is_on(light_id):
+        if not anyone_home() or light_is_on(hass, light_id):
             return
         await hass.services.async_call(
-            DOMAIN_LIGHT,
-            SERVICE_TURN_ON,
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
             {
-                ATTR_ENTITY_ID: light_id,
-                ATTR_TRANSITION: LIGHT_TRANSITION_TIME.total_seconds(),
-                ATTR_PROFILE: light_profile,
+                TargetKey.ENTITY_ID: light_id,
+                LightServiceArgument.TRANSITION: LIGHT_TRANSITION_TIME.total_seconds(),
+                LightServiceArgument.PROFILE: light_profile,
             },
         )
 
@@ -186,8 +194,20 @@ async def activate_automation(  # noqa: C901
         schedule_light_turn_on(None)
 
     @callback
-    def check_light_on_dev_state_change(entity, old_state, new_state):
+    def check_light_on_dev_state_change(
+        from_state: str, to_state: str, event: Event[EventStateChangedData]
+    ) -> None:
         """Handle tracked device state changes."""
+        event_data = event.data
+        if (
+            (old_state := event_data["old_state"]) is None
+            or (new_state := event_data["new_state"]) is None
+            or old_state.state != from_state
+            or new_state.state != to_state
+        ):
+            return
+
+        entity = event_data["entity_id"]
         lights_are_on = any_light_on()
         light_needed = not (lights_are_on or is_up(hass))
 
@@ -200,9 +220,12 @@ async def activate_automation(  # noqa: C901
             logger.info("Home coming event for %s. Turning lights on", entity)
             hass.async_create_task(
                 hass.services.async_call(
-                    DOMAIN_LIGHT,
-                    SERVICE_TURN_ON,
-                    {ATTR_ENTITY_ID: light_ids, ATTR_PROFILE: light_profile},
+                    LIGHT_DOMAIN,
+                    LightService.TURN_ON,
+                    {
+                        TargetKey.ENTITY_ID: light_ids,
+                        LightServiceArgument.PROFILE: light_profile,
+                    },
                 )
             )
 
@@ -213,14 +236,15 @@ async def activate_automation(  # noqa: C901
         elif start_point and start_point < now < get_astral_event_next(
             hass, SUN_EVENT_SUNSET
         ):
-
             # Check for every light if it would be on if someone was home
             # when the fading in started and turn it on if so
             for index, light_id in enumerate(light_ids):
                 if now > start_point + index * LIGHT_TRANSITION_TIME:
                     hass.async_create_task(
                         hass.services.async_call(
-                            DOMAIN_LIGHT, SERVICE_TURN_ON, {ATTR_ENTITY_ID: light_id}
+                            LIGHT_DOMAIN,
+                            LightService.TURN_ON,
+                            {TargetKey.ENTITY_ID: light_id},
                         )
                     )
 
@@ -229,12 +253,10 @@ async def activate_automation(  # noqa: C901
                     # will all the following then, break.
                     break
 
-    async_track_state_change(
+    async_track_state_change_event(
         hass,
         device_entity_ids,
-        check_light_on_dev_state_change,
-        STATE_NOT_HOME,
-        STATE_HOME,
+        partial(check_light_on_dev_state_change, STATE_NOT_HOME, STATE_HOME),
     )
 
     if disable_turn_off:
@@ -254,16 +276,14 @@ async def activate_automation(  # noqa: C901
         logger.info("Everyone has left but there are lights on. Turning them off")
         hass.async_create_task(
             hass.services.async_call(
-                DOMAIN_LIGHT, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: light_ids}
+                LIGHT_DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: light_ids}
             )
         )
 
-    async_track_state_change(
+    async_track_state_change_event(
         hass,
         device_entity_ids,
-        turn_off_lights_when_all_leave,
-        STATE_HOME,
-        STATE_NOT_HOME,
+        partial(turn_off_lights_when_all_leave, STATE_HOME, STATE_NOT_HOME),
     )
 
     return

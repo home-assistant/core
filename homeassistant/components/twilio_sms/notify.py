@@ -1,27 +1,30 @@
 """Twilio SMS platform for notify component."""
-import logging
 
-import voluptuous as vol
+import logging
+from typing import Any, override
+
+import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    PLATFORM_SCHEMA,
+    PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
-from homeassistant.components.twilio import DATA_TWILIO
-import homeassistant.helpers.config_validation as cv
+from homeassistant.components.twilio import get_client
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 _LOGGER = logging.getLogger(__name__)
 
 CONF_FROM_NUMBER = "from_number"
 ATTR_MEDIAURL = "media_url"
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
+PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_FROM_NUMBER): vol.All(
+        probatio.Required(CONF_FROM_NUMBER): probatio.All(
             cv.string,
-            vol.Match(
+            probatio.Match(
                 r"^\+?[1-9]\d{1,14}$|"
                 r"^(?=.{1,11}$)[a-zA-Z0-9\s]*"
                 r"[a-zA-Z][a-zA-Z0-9\s]*$"
@@ -32,11 +35,13 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
 )
 
 
-def get_service(hass, config, discovery_info=None):
+def get_service(
+    hass: HomeAssistant,
+    config: ConfigType,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> TwilioSMSNotificationService | None:
     """Get the Twilio SMS notification service."""
-    return TwilioSMSNotificationService(
-        hass.data[DATA_TWILIO], config[CONF_FROM_NUMBER]
-    )
+    return TwilioSMSNotificationService(get_client(hass), config[CONF_FROM_NUMBER])
 
 
 class TwilioSMSNotificationService(BaseNotificationService):
@@ -47,17 +52,18 @@ class TwilioSMSNotificationService(BaseNotificationService):
         self.client = twilio_client
         self.from_number = from_number
 
-    def send_message(self, message="", **kwargs):
+    @override
+    def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send SMS to specified target user cell."""
-        targets = kwargs.get(ATTR_TARGET)
-        data = kwargs.get(ATTR_DATA) or {}
+        targets = kwargs.get(NotifyServiceArgument.TARGET)
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
         twilio_args = {"body": message, "from_": self.from_number}
 
         if ATTR_MEDIAURL in data:
             twilio_args[ATTR_MEDIAURL] = data[ATTR_MEDIAURL]
 
         if not targets:
-            _LOGGER.info("At least 1 target is required")
+            _LOGGER.warning("At least 1 target is required")
             return
 
         for target in targets:

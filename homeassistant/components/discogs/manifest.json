@@ -1,8 +1,13 @@
 {
   "domain": "discogs",
   "name": "Discogs",
-  "documentation": "https://www.home-assistant.io/integrations/discogs",
-  "requirements": ["discogs_client==2.3.0"],
+  "categories": ["media_entertainment.music_radio_services"],
   "codeowners": ["@thibmaek"],
-  "iot_class": "cloud_polling"
+  "config_flow": true,
+  "connectivity": ["cloud"],
+  "documentation": "https://www.home-assistant.io/integrations/discogs",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "loggers": ["discogs_client"],
+  "requirements": ["discogs-client==2.3.0"]
 }

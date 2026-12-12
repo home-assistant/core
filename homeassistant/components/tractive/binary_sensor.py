@@ -1,96 +1,98 @@
 """Support for Tractive binary sensors."""
-from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import override
+
+from aiotractive import Trackable
 
 from homeassistant.components.binary_sensor import (
-    DEVICE_CLASS_BATTERY_CHARGING,
+    BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.const import ATTR_BATTERY_CHARGING
-from homeassistant.core import callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    CLIENT,
-    DOMAIN,
-    SERVER_UNAVAILABLE,
-    TRACKABLES,
-    TRACKER_HARDWARE_STATUS_UPDATED,
-)
+from .coordinator import TractiveConfigEntry, TractiveCoordinator
 from .entity import TractiveEntity
 
-TRACKERS_WITH_BUILTIN_BATTERY = ("TRNJA4", "TRAXL1")
+PARALLEL_UPDATES = 0
 
 
 class TractiveBinarySensor(TractiveEntity, BinarySensorEntity):
     """Tractive sensor."""
 
-    def __init__(self, user_id, trackable, tracker_details, unique_id, description):
+    def __init__(
+        self,
+        coordinator: TractiveCoordinator,
+        trackable: Trackable,
+        description: TractiveBinarySensorEntityDescription,
+    ) -> None:
         """Initialize sensor entity."""
-        super().__init__(user_id, trackable, tracker_details)
+        super().__init__(coordinator, trackable)
 
-        self._attr_name = f"{trackable['details']['name']} {description.name}"
-        self._attr_unique_id = unique_id
+        self._attr_unique_id = f"{trackable.pet_id}_{description.key}"
         self.entity_description = description
 
-    @callback
-    def handle_server_unavailable(self):
-        """Handle server unavailable."""
-        self._attr_available = False
-        self.async_write_ha_state()
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return the state of the binary sensor."""
+        is_on: bool | None = getattr(self._tracker_status, self.entity_description.key)
+        return is_on
+
+
+@dataclass(frozen=True, kw_only=True)
+class TractiveBinarySensorEntityDescription(BinarySensorEntityDescription):
+    """Class describing Tractive binary sensor entities."""
+
+    supported: Callable[[dict], bool] = lambda _: True
+
+
+SENSOR_TYPES = [
+    TractiveBinarySensorEntityDescription(
+        key="battery_charging",
+        device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        supported=lambda details: details.get("charging_state") is not None,
+    ),
+    TractiveBinarySensorEntityDescription(
+        key="power_saving",
+        translation_key="tracker_power_saving",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+]
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: TractiveConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Tractive binary sensors."""
+    coordinator = entry.runtime_data
+
+    known_pet_ids: set[str] = set()
 
     @callback
-    def handle_hardware_status_update(self, event):
-        """Handle hardware status update."""
-        self._attr_is_on = event[self.entity_description.key]
-        self._attr_available = True
-        self.async_write_ha_state()
-
-    async def async_added_to_hass(self):
-        """Handle entity which will be added."""
-
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{TRACKER_HARDWARE_STATUS_UPDATED}-{self._tracker_id}",
-                self.handle_hardware_status_update,
-            )
+    def _async_add_new_trackables() -> None:
+        new_trackables = [
+            trackable
+            for trackable in coordinator.trackables
+            if trackable.pet_id not in known_pet_ids
+        ]
+        if not new_trackables:
+            return
+        known_pet_ids.update(trackable.pet_id for trackable in new_trackables)
+        async_add_entities(
+            TractiveBinarySensor(coordinator, trackable, description)
+            for description in SENSOR_TYPES
+            for trackable in new_trackables
+            if description.supported(trackable.tracker_details)
         )
 
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{SERVER_UNAVAILABLE}-{self._user_id}",
-                self.handle_server_unavailable,
-            )
-        )
-
-
-SENSOR_TYPE = BinarySensorEntityDescription(
-    key=ATTR_BATTERY_CHARGING,
-    name="Battery Charging",
-    device_class=DEVICE_CLASS_BATTERY_CHARGING,
-)
-
-
-async def async_setup_entry(hass, entry, async_add_entities):
-    """Set up Tractive device trackers."""
-    client = hass.data[DOMAIN][entry.entry_id][CLIENT]
-    trackables = hass.data[DOMAIN][entry.entry_id][TRACKABLES]
-
-    entities = []
-
-    for item in trackables:
-        if item.tracker_details["model_number"] not in TRACKERS_WITH_BUILTIN_BATTERY:
-            continue
-        entities.append(
-            TractiveBinarySensor(
-                client.user_id,
-                item.trackable,
-                item.tracker_details,
-                f"{item.trackable['_id']}_{SENSOR_TYPE.key}",
-                SENSOR_TYPE,
-            )
-        )
-
-    async_add_entities(entities)
+    _async_add_new_trackables()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_trackables))

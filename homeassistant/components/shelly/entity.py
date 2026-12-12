@@ -1,128 +1,125 @@
 """Shelly entity helper."""
-from __future__ import annotations
 
-import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass
-import logging
-from typing import Any, Final, cast
+from functools import partial, wraps
+from typing import Any, Concatenate, cast, override
 
 from aioshelly.block_device import Block
-import async_timeout
+from aioshelly.exceptions import DeviceConnectionError, InvalidAuthError, RpcCallError
 
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import (
-    device_registry,
-    entity,
-    entity_registry,
-    update_coordinator,
-)
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
+from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.entity_registry import RegistryEntry
 from homeassistant.helpers.typing import StateType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import BlockDeviceWrapper, RpcDeviceWrapper, ShellyDeviceRestWrapper
-from .const import (
-    AIOSHELLY_DEVICE_TIMEOUT_SEC,
-    BLOCK,
-    DATA_CONFIG_ENTRY,
-    DOMAIN,
-    REST,
-    RPC,
-)
+from .const import CONF_SLEEP_PERIOD, DOMAIN, LOGGER, ROLE_GENERIC
+from .coordinator import ShellyBlockCoordinator, ShellyConfigEntry, ShellyRpcCoordinator
 from .utils import (
     async_remove_shelly_entity,
-    get_block_entity_name,
-    get_rpc_entity_name,
+    get_block_device_info,
+    get_blu_trv_device_info,
+    get_rpc_channel_name,
+    get_rpc_device_info,
+    get_rpc_key,
     get_rpc_key_instances,
+    get_rpc_role_by_key,
 )
 
-_LOGGER: Final = logging.getLogger(__name__)
 
-
-async def async_setup_entry_attribute_entities(
+@callback
+def async_setup_entry_block(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: ShellyConfigEntry,
     async_add_entities: AddEntitiesCallback,
-    sensors: dict[tuple[str, str], BlockAttributeDescription],
+    sensors: Mapping[tuple[str, str], BlockEntityDescription],
     sensor_class: Callable,
 ) -> None:
-    """Set up entities for attributes."""
-    wrapper: BlockDeviceWrapper = hass.data[DOMAIN][DATA_CONFIG_ENTRY][
-        config_entry.entry_id
-    ][BLOCK]
-
-    if wrapper.device.initialized:
-        await async_setup_block_attribute_entities(
-            hass, async_add_entities, wrapper, sensors, sensor_class
+    """Set up block entities."""
+    coordinator = config_entry.runtime_data.block
+    assert coordinator
+    if coordinator.device.initialized:
+        async_setup_block_attribute_entities(
+            hass, async_add_entities, coordinator, sensors, sensor_class
         )
     else:
-        await async_restore_block_attribute_entities(
-            hass, config_entry, async_add_entities, wrapper, sensors, sensor_class
+        async_restore_block_attribute_entities(
+            hass,
+            config_entry,
+            async_add_entities,
+            coordinator,
+            sensors,
+            sensor_class,
         )
 
 
-async def async_setup_block_attribute_entities(
+@callback
+def async_setup_block_attribute_entities(
     hass: HomeAssistant,
     async_add_entities: AddEntitiesCallback,
-    wrapper: BlockDeviceWrapper,
-    sensors: dict[tuple[str, str], BlockAttributeDescription],
+    coordinator: ShellyBlockCoordinator,
+    sensors: Mapping[tuple[str, str], BlockEntityDescription],
     sensor_class: Callable,
 ) -> None:
     """Set up entities for block attributes."""
-    blocks = []
+    entities = []
 
-    assert wrapper.device.blocks
+    assert coordinator.device.blocks
 
-    for block in wrapper.device.blocks:
+    for block in coordinator.device.blocks:
         for sensor_id in block.sensor_ids:
             description = sensors.get((block.type, sensor_id))
             if description is None:
                 continue
 
             # Filter out non-existing sensors and sensors without a value
-            if getattr(block, sensor_id, None) in (-1, None):
+            if description.models and coordinator.model not in description.models:
                 continue
 
-            # Filter and remove entities that according to settings should not create an entity
+            if getattr(block, sensor_id, None) is None:
+                continue
+
+            # Filter and remove entities that according to settings
+            # should not create an entity
             if description.removal_condition and description.removal_condition(
-                wrapper.device.settings, block
+                coordinator.device.settings, block
             ):
                 domain = sensor_class.__module__.split(".")[-1]
-                unique_id = f"{wrapper.mac}-{block.description}-{sensor_id}"
-                await async_remove_shelly_entity(hass, domain, unique_id)
+                unique_id = sensor_class(
+                    coordinator, block, sensor_id, description
+                ).unique_id
+                LOGGER.debug("Removing Shelly entity with unique_id: %s", unique_id)
+                async_remove_shelly_entity(hass, domain, unique_id)
             else:
-                blocks.append((block, sensor_id, description))
+                entities.append(
+                    sensor_class(coordinator, block, sensor_id, description)
+                )
 
-    if not blocks:
+    if not entities:
         return
 
-    async_add_entities(
-        [
-            sensor_class(wrapper, block, sensor_id, description)
-            for block, sensor_id, description in blocks
-        ]
-    )
+    async_add_entities(entities)
 
 
-async def async_restore_block_attribute_entities(
+@callback
+def async_restore_block_attribute_entities(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: ShellyConfigEntry,
     async_add_entities: AddEntitiesCallback,
-    wrapper: BlockDeviceWrapper,
-    sensors: dict[tuple[str, str], BlockAttributeDescription],
+    coordinator: ShellyBlockCoordinator,
+    sensors: Mapping[tuple[str, str], BlockEntityDescription],
     sensor_class: Callable,
 ) -> None:
     """Restore block attributes entities."""
     entities = []
 
-    ent_reg = await entity_registry.async_get_registry(hass)
-    entries = entity_registry.async_entries_for_config_entry(
-        ent_reg, config_entry.entry_id
-    )
+    ent_reg = er.async_get(hass)
+    entries = er.async_entries_for_config_entry(ent_reg, config_entry.entry_id)
 
     domain = sensor_class.__module__.split(".")[-1]
 
@@ -131,16 +128,12 @@ async def async_restore_block_attribute_entities(
             continue
 
         attribute = entry.unique_id.split("-")[-1]
-        description = BlockAttributeDescription(
-            name="",
-            icon=entry.original_icon,
-            unit=entry.unit_of_measurement,
-            device_class=entry.device_class,
-        )
+        block_type = entry.unique_id.split("-")[-2].split("_")[0]
 
-        entities.append(
-            sensor_class(wrapper, None, attribute, description, entry, sensors)
-        )
+        if description := sensors.get((block_type, attribute)):
+            entities.append(
+                sensor_class(coordinator, None, attribute, description, entry)
+            )
 
     if not entities:
         return
@@ -148,167 +141,288 @@ async def async_restore_block_attribute_entities(
     async_add_entities(entities)
 
 
-async def async_setup_entry_rpc(
+@callback
+def async_setup_entry_rpc(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: ShellyConfigEntry,
     async_add_entities: AddEntitiesCallback,
-    sensors: dict[str, RpcAttributeDescription],
+    sensors: Iterable[RpcEntityDescription],
     sensor_class: Callable,
 ) -> None:
-    """Set up entities for REST sensors."""
-    wrapper: RpcDeviceWrapper = hass.data[DOMAIN][DATA_CONFIG_ENTRY][
-        config_entry.entry_id
-    ][RPC]
+    """Set up RPC entities."""
+    coordinator = config_entry.runtime_data.rpc
+    assert coordinator
+
+    # Mains-powered devices keep the last known data while reconnecting
+    if coordinator.device.initialized or not coordinator.sleep_period:
+        async_setup_rpc_attribute_entities(
+            hass, config_entry, async_add_entities, sensors, sensor_class
+        )
+    else:
+        async_restore_rpc_attribute_entities(
+            hass, config_entry, async_add_entities, coordinator, sensors, sensor_class
+        )
+        # Restoring only covers the registry, add entities that are new since then
+        coordinator.async_on_initialized(
+            partial(
+                async_setup_rpc_attribute_entities,
+                hass,
+                config_entry,
+                async_add_entities,
+                sensors,
+                sensor_class,
+                skip_registered=True,
+            )
+        )
+
+
+@callback
+def async_setup_rpc_attribute_entities(
+    hass: HomeAssistant,
+    config_entry: ShellyConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    sensors: Iterable[RpcEntityDescription],
+    sensor_class: Callable,
+    *,
+    skip_registered: bool = False,
+) -> None:
+    """Set up entities for RPC attributes."""
+    coordinator = config_entry.runtime_data.rpc
+    assert coordinator
+
+    polling_coordinator = None
+    if not (sleep_period := config_entry.data[CONF_SLEEP_PERIOD]):
+        polling_coordinator = config_entry.runtime_data.rpc_poll
+        assert polling_coordinator
 
     entities = []
-    for sensor_id in sensors:
-        description = sensors[sensor_id]
-        key_instances = get_rpc_key_instances(wrapper.device.status, description.key)
+    for description in sensors:
+        legacy_ids = description.legacy_ids or {}
+        key_instances = [
+            (key, legacy_ids.get(component, description.key))
+            for component in description.components
+            for key in get_rpc_key_instances(coordinator.device.status, component)
+        ]
 
-        for key in key_instances:
-            # Filter and remove entities that according to settings should not create an entity
-            if description.removal_condition and description.removal_condition(
-                wrapper.device.config, key
+        for key, attribute in key_instances:
+            # Filter non-existing sensors
+            if description.models and coordinator.model not in description.models:
+                continue
+
+            if description.role and description.role != get_rpc_role_by_key(
+                coordinator.device.config, key
             ):
-                domain = sensor_class.__module__.split(".")[-1]
-                unique_id = f"{wrapper.mac}-{key}-{sensor_id}"
-                await async_remove_shelly_entity(hass, domain, unique_id)
+                continue
+
+            if (
+                description.sub_key
+                and description.sub_key not in coordinator.device.status[key]
+                and not description.supported(coordinator.device.status[key])
+            ):
+                continue
+
+            # Filter and remove entities that according to settings/status
+            # should not create an entity
+            if description.removal_condition and description.removal_condition(
+                coordinator.device.config, coordinator.device.status, key
+            ):
+                entity_class = get_entity_class(sensor_class, description)
+                domain = entity_class.__module__.split(".")[-1]
+                unique_id = entity_class(
+                    coordinator, key, attribute, description
+                ).unique_id
+                LOGGER.debug("Removing Shelly entity with unique_id: %s", unique_id)
+                async_remove_shelly_entity(hass, domain, unique_id)
+            elif description.use_polling_coordinator:
+                if not sleep_period:
+                    entities.append(
+                        get_entity_class(sensor_class, description)(
+                            polling_coordinator, key, attribute, description
+                        )
+                    )
             else:
-                entities.append((key, sensor_id, description))
+                entities.append(
+                    get_entity_class(sensor_class, description)(
+                        coordinator, key, attribute, description
+                    )
+                )
+
+    if skip_registered:
+        ent_reg = er.async_get(hass)
+        domain = sensor_class.__module__.split(".")[-1]
+        entities = [
+            entity
+            for entity in entities
+            if ent_reg.async_get_entity_id(domain, DOMAIN, entity.unique_id) is None
+        ]
 
     if not entities:
         return
 
-    async_add_entities(
-        [
-            sensor_class(wrapper, key, sensor_id, description)
-            for key, sensor_id, description in entities
-        ]
-    )
+    async_add_entities(entities)
 
 
-async def async_setup_entry_rest(
+@callback
+def async_restore_rpc_attribute_entities(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: ShellyConfigEntry,
     async_add_entities: AddEntitiesCallback,
-    sensors: dict[str, RestAttributeDescription],
+    coordinator: ShellyRpcCoordinator,
+    sensors: Iterable[RpcEntityDescription],
+    sensor_class: Callable,
+) -> None:
+    """Restore RPC attributes entities."""
+    entities: list[Entity] = []
+
+    ent_reg = er.async_get(hass)
+    entries = er.async_entries_for_config_entry(ent_reg, config_entry.entry_id)
+
+    domain = sensor_class.__module__.split(".")[-1]
+    descriptions = get_rpc_descriptions_by_attribute(sensors)
+
+    for entry in entries:
+        if entry.domain != domain:
+            continue
+
+        key = entry.unique_id.split("-")[-2]
+        attribute = entry.unique_id.split("-")[-1]
+
+        if description := descriptions.get(attribute):
+            entities.append(
+                get_entity_class(sensor_class, description)(
+                    coordinator, key, attribute, description, entry
+                )
+            )
+
+    if not entities:
+        return
+
+    async_add_entities(entities)
+
+
+@callback
+def async_setup_entry_rest(
+    hass: HomeAssistant,
+    config_entry: ShellyConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    sensors: Iterable[RestEntityDescription],
     sensor_class: Callable,
 ) -> None:
     """Set up entities for REST sensors."""
-    wrapper: ShellyDeviceRestWrapper = hass.data[DOMAIN][DATA_CONFIG_ENTRY][
-        config_entry.entry_id
-    ][REST]
-
-    entities = []
-    for sensor_id in sensors:
-        description = sensors.get(sensor_id)
-
-        if not wrapper.device.settings.get("sleep_mode"):
-            entities.append((sensor_id, description))
-
-    if not entities:
-        return
+    coordinator = config_entry.runtime_data.rest
+    assert coordinator
 
     async_add_entities(
-        [
-            sensor_class(wrapper, sensor_id, description)
-            for sensor_id, description in entities
-        ]
+        sensor_class(coordinator, description.key, description)
+        for description in sensors
     )
 
 
-@dataclass
-class BlockAttributeDescription:
-    """Class to describe a sensor."""
+@dataclass(frozen=True)
+class BlockEntityDescription(EntityDescription):
+    """Class to describe a BLOCK entity."""
 
-    name: str
-    # Callable = lambda attr_info: unit
-    icon: str | None = None
-    unit: None | str | Callable[[dict], str] = None
+    unit_fn: Callable[[dict], str] | None = None
     value: Callable[[Any], Any] = lambda val: val
-    device_class: str | None = None
-    state_class: str | None = None
-    default_enabled: bool = True
     available: Callable[[Block], bool] | None = None
     # Callable (settings, block), return true if entity should be removed
     removal_condition: Callable[[dict, Block], bool] | None = None
-    extra_state_attributes: Callable[[Block], dict | None] | None = None
+    models: set[str] | None = None
 
 
-@dataclass
-class RpcAttributeDescription:
-    """Class to describe a RPC sensor."""
+@dataclass(frozen=True, kw_only=True)
+class RpcEntityDescription(EntityDescription):
+    """Class to describe a RPC entity."""
 
-    key: str
-    name: str
-    icon: str | None = None
-    unit: str | None = None
-    value: Callable[[dict, Any], Any] | None = None
-    device_class: str | None = None
-    state_class: str | None = None
-    default_enabled: bool = True
+    components: tuple[str, ...]
+    sub_key: str | None = None
+    # Unique ID attribute per component, keeps unique IDs from before a merge
+    legacy_ids: Mapping[str, str] | None = None
+
+    value: Callable[[Any, Any], Any] | None = None
     available: Callable[[dict], bool] | None = None
-    removal_condition: Callable[[dict, str], bool] | None = None
-    extra_state_attributes: Callable[[dict], dict | None] | None = None
+    removal_condition: Callable[[dict, dict, str], bool] | None = None
+    use_polling_coordinator: bool = False
+    supported: Callable = lambda _: False
+    unit: Callable[[dict], str | None] | None = None
+    entity_class: Callable | None = None
+    role: str | None = None
+    models: set[str] | None = None
 
 
-@dataclass
-class RestAttributeDescription:
-    """Class to describe a REST sensor."""
+def get_rpc_descriptions_by_attribute(
+    descriptions: Iterable[RpcEntityDescription],
+) -> dict[str, RpcEntityDescription]:
+    """Return the RPC descriptions by the attribute of their unique IDs."""
+    by_attribute: dict[str, RpcEntityDescription] = {}
+    for description in descriptions:
+        for attribute in (description.key, *(description.legacy_ids or {}).values()):
+            if attribute in by_attribute:
+                raise ValueError(f"Duplicate RPC description attribute: {attribute}")
+            by_attribute[attribute] = description
+    return by_attribute
 
-    name: str
-    icon: str | None = None
-    unit: str | None = None
+
+@dataclass(frozen=True)
+class RestEntityDescription(EntityDescription):
+    """Class to describe a REST entity."""
+
     value: Callable[[dict, Any], Any] | None = None
-    device_class: str | None = None
-    state_class: str | None = None
-    default_enabled: bool = True
-    extra_state_attributes: Callable[[dict], dict | None] | None = None
 
 
-class ShellyBlockEntity(entity.Entity):
+def rpc_call[_T: ShellyRpcEntity, **_P](
+    func: Callable[Concatenate[_T, _P], Awaitable[None]],
+) -> Callable[Concatenate[_T, _P], Coroutine[Any, Any, None]]:
+    """Catch rpc_call exceptions."""
+
+    @wraps(func)
+    async def cmd_wrapper(self: _T, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        """Wrap all command methods."""
+        try:
+            await func(self, *args, **kwargs)
+        except DeviceConnectionError as err:
+            self.coordinator.last_update_success = False
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="device_communication_action_error",
+                translation_placeholders={
+                    "entity": self.entity_id,
+                    "device": self.coordinator.name,
+                },
+            ) from err
+        except RpcCallError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="rpc_call_action_error",
+                translation_placeholders={
+                    "entity": self.entity_id,
+                    "device": self.coordinator.name,
+                },
+            ) from err
+        except InvalidAuthError:
+            await self.coordinator.async_shutdown_device_and_start_reauth()
+
+    return cmd_wrapper
+
+
+class ShellyBlockEntity(CoordinatorEntity[ShellyBlockCoordinator]):
     """Helper class to represent a block entity."""
 
-    def __init__(self, wrapper: BlockDeviceWrapper, block: Block) -> None:
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: ShellyBlockCoordinator, block: Block) -> None:
         """Initialize Shelly entity."""
-        self.wrapper = wrapper
+        super().__init__(coordinator)
         self.block = block
-        self._name = get_block_entity_name(wrapper.device, block)
 
-    @property
-    def name(self) -> str:
-        """Name of entity."""
-        return self._name
+        self._attr_device_info = get_entity_block_device_info(coordinator, block)
+        self._attr_unique_id = f"{coordinator.mac}-{block.description}"
 
-    @property
-    def should_poll(self) -> bool:
-        """If device should be polled."""
-        return False
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Device info."""
-        return {
-            "connections": {(device_registry.CONNECTION_NETWORK_MAC, self.wrapper.mac)}
-        }
-
-    @property
-    def available(self) -> bool:
-        """Available."""
-        return self.wrapper.last_update_success
-
-    @property
-    def unique_id(self) -> str:
-        """Return unique ID of entity."""
-        return f"{self.wrapper.mac}-{self.block.description}"
-
+    @override
+    # pylint: disable-next=home-assistant-missing-super-call
     async def async_added_to_hass(self) -> None:
         """When entity is added to HASS."""
-        self.async_on_remove(self.wrapper.async_add_listener(self._update_callback))
-
-    async def async_update(self) -> None:
-        """Update entity with latest info."""
-        await self.wrapper.async_request_refresh()
+        self.async_on_remove(self.coordinator.async_add_listener(self._update_callback))
 
     @callback
     def _update_callback(self) -> None:
@@ -317,338 +431,263 @@ class ShellyBlockEntity(entity.Entity):
 
     async def set_state(self, **kwargs: Any) -> Any:
         """Set block state (HTTP request)."""
-        _LOGGER.debug("Setting state for entity %s, state: %s", self.name, kwargs)
+        LOGGER.debug("Setting state for entity %s, state: %s", self.name, kwargs)
         try:
-            async with async_timeout.timeout(AIOSHELLY_DEVICE_TIMEOUT_SEC):
-                return await self.block.set_state(**kwargs)
-        except (asyncio.TimeoutError, OSError) as err:
-            _LOGGER.error(
-                "Setting state for entity %s failed, state: %s, error: %s",
-                self.name,
-                kwargs,
-                repr(err),
-            )
-            self.wrapper.last_update_success = False
-            return None
+            return await self.block.set_state(**kwargs)
+        except DeviceConnectionError as err:
+            self.coordinator.last_update_success = False
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="device_communication_action_error",
+                translation_placeholders={
+                    "entity": self.entity_id,
+                    "device": self.coordinator.name,
+                },
+            ) from err
+        except InvalidAuthError:
+            await self.coordinator.async_shutdown_device_and_start_reauth()
 
 
-class ShellyRpcEntity(entity.Entity):
+class ShellyRpcEntity(CoordinatorEntity[ShellyRpcCoordinator]):
     """Helper class to represent a rpc entity."""
 
-    def __init__(self, wrapper: RpcDeviceWrapper, key: str) -> None:
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: ShellyRpcCoordinator, key: str) -> None:
         """Initialize Shelly entity."""
-        self.wrapper = wrapper
+        super().__init__(coordinator)
         self.key = key
-        self._attr_should_poll = False
-        self._attr_device_info = {
-            "connections": {(device_registry.CONNECTION_NETWORK_MAC, wrapper.mac)}
-        }
-        self._attr_unique_id = f"{wrapper.mac}-{key}"
-        self._attr_name = get_rpc_entity_name(wrapper.device, key)
+
+        self._attr_device_info = get_entity_rpc_device_info(coordinator, key)
+        self._attr_unique_id = f"{coordinator.mac}-{key}"
 
     @property
+    @override
     def available(self) -> bool:
-        """Available."""
-        return self.wrapper.device.connected
+        """Check if device is available and initialized or sleepy."""
+        coordinator = self.coordinator
+        return super().available and (
+            coordinator.device.initialized or bool(coordinator.sleep_period)
+        )
 
+    @property
+    def status(self) -> dict:
+        """Device status by entity key."""
+        return cast(dict, self.coordinator.device.status[self.key])
+
+    @override
+    # pylint: disable-next=home-assistant-missing-super-call
     async def async_added_to_hass(self) -> None:
         """When entity is added to HASS."""
-        self.async_on_remove(self.wrapper.async_add_listener(self._update_callback))
-
-    async def async_update(self) -> None:
-        """Update entity with latest info."""
-        await self.wrapper.async_request_refresh()
+        self.async_on_remove(self.coordinator.async_add_listener(self._update_callback))
 
     @callback
     def _update_callback(self) -> None:
         """Handle device update."""
         self.async_write_ha_state()
 
-    async def call_rpc(self, method: str, params: Any) -> Any:
-        """Call RPC method."""
-        _LOGGER.debug(
-            "Call RPC for entity %s, method: %s, params: %s",
-            self.name,
-            method,
-            params,
-        )
-        try:
-            async with async_timeout.timeout(AIOSHELLY_DEVICE_TIMEOUT_SEC):
-                return await self.wrapper.device.call_rpc(method, params)
-        except asyncio.TimeoutError as err:
-            _LOGGER.error(
-                "Call RPC for entity %s failed, method: %s, params: %s, error: %s",
-                self.name,
-                method,
-                params,
-                repr(err),
-            )
-            self.wrapper.last_update_success = False
-            return None
 
-
-class ShellyBlockAttributeEntity(ShellyBlockEntity, entity.Entity):
+class ShellyBlockAttributeEntity(ShellyBlockEntity, Entity):
     """Helper class to represent a block attribute."""
 
+    entity_description: BlockEntityDescription
+
     def __init__(
         self,
-        wrapper: BlockDeviceWrapper,
+        coordinator: ShellyBlockCoordinator,
         block: Block,
         attribute: str,
-        description: BlockAttributeDescription,
+        description: BlockEntityDescription,
     ) -> None:
         """Initialize sensor."""
-        super().__init__(wrapper, block)
+        super().__init__(coordinator, block)
         self.attribute = attribute
-        self.description = description
+        self.entity_description = description
 
-        unit = self.description.unit
-
-        if callable(unit):
-            unit = unit(block.info(attribute))
-
-        self._unit: None | str | Callable[[dict], str] = unit
-        self._unique_id: str = f"{super().unique_id}-{self.attribute}"
-        self._name = get_block_entity_name(wrapper.device, block, self.description.name)
-
-    @property
-    def unique_id(self) -> str:
-        """Return unique ID of entity."""
-        return self._unique_id
-
-    @property
-    def name(self) -> str:
-        """Name of sensor."""
-        return self._name
-
-    @property
-    def entity_registry_enabled_default(self) -> bool:
-        """Return if it should be enabled by default."""
-        return self.description.default_enabled
+        self._attr_unique_id: str = f"{super().unique_id}-{self.attribute}"
 
     @property
     def attribute_value(self) -> StateType:
         """Value of sensor."""
-        value = getattr(self.block, self.attribute)
-
-        if value is None:
+        if (value := getattr(self.block, self.attribute)) is None:
             return None
 
-        return cast(StateType, self.description.value(value))
+        return cast(StateType, self.entity_description.value(value))
 
     @property
-    def device_class(self) -> str | None:
-        """Device class of sensor."""
-        return self.description.device_class
-
-    @property
-    def icon(self) -> str | None:
-        """Icon of sensor."""
-        return self.description.icon
-
-    @property
+    @override
     def available(self) -> bool:
         """Available."""
         available = super().available
 
-        if not available or not self.description.available:
+        if not available or not self.entity_description.available or self.block is None:
             return available
 
-        return self.description.available(self.block)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the state attributes."""
-        if self.description.extra_state_attributes is None:
-            return None
-
-        return self.description.extra_state_attributes(self.block)
+        return self.entity_description.available(self.block)
 
 
-class ShellyRestAttributeEntity(update_coordinator.CoordinatorEntity):
+class ShellyRestAttributeEntity(CoordinatorEntity[ShellyBlockCoordinator]):
     """Class to load info from REST."""
 
+    _attr_has_entity_name = True
+    entity_description: RestEntityDescription
+
     def __init__(
         self,
-        wrapper: BlockDeviceWrapper,
+        coordinator: ShellyBlockCoordinator,
         attribute: str,
-        description: RestAttributeDescription,
+        description: RestEntityDescription,
     ) -> None:
         """Initialize sensor."""
-        super().__init__(wrapper)
-        self.wrapper = wrapper
+        super().__init__(coordinator)
         self.attribute = attribute
-        self.description = description
-        self._name = get_block_entity_name(wrapper.device, None, self.description.name)
+        self.entity_description = description
+
+        self._attr_unique_id = f"{coordinator.mac}-{attribute}"
+        self._attr_device_info = get_entity_block_device_info(coordinator)
         self._last_value = None
 
     @property
-    def name(self) -> str:
-        """Name of sensor."""
-        return self._name
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Device info."""
-        return {
-            "connections": {(device_registry.CONNECTION_NETWORK_MAC, self.wrapper.mac)}
-        }
-
-    @property
-    def entity_registry_enabled_default(self) -> bool:
-        """Return if it should be enabled by default."""
-        return self.description.default_enabled
-
-    @property
+    @override
     def available(self) -> bool:
         """Available."""
-        return self.wrapper.last_update_success
+        return self.coordinator.last_update_success
 
     @property
     def attribute_value(self) -> StateType:
         """Value of sensor."""
-        if callable(self.description.value):
-            self._last_value = self.description.value(
-                self.wrapper.device.status, self._last_value
+        if self.entity_description.value is not None:
+            self._last_value = self.entity_description.value(
+                self.coordinator.device.status, self._last_value
             )
         return self._last_value
 
-    @property
-    def device_class(self) -> str | None:
-        """Device class of sensor."""
-        return self.description.device_class
 
-    @property
-    def icon(self) -> str | None:
-        """Icon of sensor."""
-        return self.description.icon
-
-    @property
-    def unique_id(self) -> str:
-        """Return unique ID of entity."""
-        return f"{self.wrapper.mac}-{self.attribute}"
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the state attributes."""
-        if self.description.extra_state_attributes is None:
-            return None
-
-        return self.description.extra_state_attributes(self.wrapper.device.status)
-
-
-class ShellyRpcAttributeEntity(ShellyRpcEntity, entity.Entity):
+class ShellyRpcAttributeEntity(ShellyRpcEntity, Entity):
     """Helper class to represent a rpc attribute."""
+
+    entity_description: RpcEntityDescription
 
     def __init__(
         self,
-        wrapper: RpcDeviceWrapper,
+        coordinator: ShellyRpcCoordinator,
         key: str,
         attribute: str,
-        description: RpcAttributeDescription,
+        description: RpcEntityDescription,
     ) -> None:
         """Initialize sensor."""
-        super().__init__(wrapper, key)
+        super().__init__(coordinator, key)
         self.attribute = attribute
-        self.description = description
+        self.entity_description = description
+
+        if description.role == ROLE_GENERIC:
+            self._attr_name = get_rpc_channel_name(coordinator.device, key)
 
         self._attr_unique_id = f"{super().unique_id}-{attribute}"
-        self._attr_name = get_rpc_entity_name(wrapper.device, key, description.name)
-        self._attr_entity_registry_enabled_default = description.default_enabled
-        self._attr_device_class = description.device_class
-        self._attr_icon = description.icon
         self._last_value = None
+        has_id, _, component_id = get_rpc_key(key)
+        self._id = int(component_id) if has_id and component_id.isnumeric() else None
+
+        if description.unit is not None:
+            self._attr_native_unit_of_measurement = description.unit(
+                coordinator.device.config[key]
+            )
+
+        self.option_map: dict[str, str] = {}
+        self.reversed_option_map: dict[str, str] = {}
+        if "enum" in key:
+            titles = self.coordinator.device.config[key]["meta"]["ui"]["titles"]
+            options = self.coordinator.device.config[key]["options"]
+            self.option_map = {
+                opt: (titles[opt] if titles.get(opt) is not None else opt)
+                for opt in options
+            }
+            self.reversed_option_map = {
+                tit: opt for opt, tit in self.option_map.items()
+            }
+
+    @property
+    def sub_status(self) -> Any:
+        """Device status by entity key."""
+        return self.status[self.entity_description.sub_key]
 
     @property
     def attribute_value(self) -> StateType:
         """Value of sensor."""
-        if callable(self.description.value):
-            self._last_value = self.description.value(
-                self.wrapper.device.status[self.key], self._last_value
+        if self.entity_description.value is not None:
+            # using "get" here since subkey might not exist (e.g. "errors" sub_key)
+            self._last_value = self.entity_description.value(
+                self.status.get(self.entity_description.sub_key), self._last_value
             )
+        else:
+            self._last_value = self.sub_status
+
         return self._last_value
 
     @property
+    @override
     def available(self) -> bool:
         """Available."""
         available = super().available
 
-        if not available or not self.description.available:
+        if not available or not self.entity_description.available:
             return available
 
-        return self.description.available(self.wrapper.device.status[self.key])
+        return self.entity_description.available(self.sub_status)
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the state attributes."""
-        if self.description.extra_state_attributes is None:
-            return None
+    def configure_translation_attributes(self) -> None:
+        """Configure translation attributes."""
+        if (
+            channel_name := get_rpc_channel_name(self.coordinator.device, self.key)
+        ) and (
+            translation_key := self.entity_description.translation_key
+            or (self.device_class if self._default_to_device_class_name() else None)
+        ):
+            self._attr_translation_placeholders = {"channel_name": channel_name}
+            self._attr_translation_key = f"{translation_key}_with_channel_name"
 
-        return self.description.extra_state_attributes(
-            self.wrapper.device.status[self.key]
-        )
 
-
-class ShellySleepingBlockAttributeEntity(ShellyBlockAttributeEntity, RestoreEntity):
+class ShellySleepingBlockAttributeEntity(ShellyBlockAttributeEntity):
     """Represent a shelly sleeping block attribute entity."""
 
-    # pylint: disable=super-init-not-called
+    # pylint: disable-next=super-init-not-called
     def __init__(
         self,
-        wrapper: BlockDeviceWrapper,
+        coordinator: ShellyBlockCoordinator,
         block: Block | None,
         attribute: str,
-        description: BlockAttributeDescription,
-        entry: entity_registry.RegistryEntry | None = None,
-        sensors: dict[tuple[str, str], BlockAttributeDescription] | None = None,
+        description: BlockEntityDescription,
+        entry: RegistryEntry | None = None,
     ) -> None:
         """Initialize the sleeping sensor."""
-        self.sensors = sensors
-        self.last_state: StateType = None
-        self.wrapper = wrapper
+        self.last_state: State | None = None
+        self.coordinator = coordinator
         self.attribute = attribute
         self.block: Block | None = block  # type: ignore[assignment]
-        self.description = description
-        self._unit = self.description.unit
+        self.entity_description = description
+
+        self._attr_device_info = get_entity_block_device_info(coordinator, block)
 
         if block is not None:
-            if callable(self._unit):
-                self._unit = self._unit(block.info(attribute))
-
-            self._unique_id = f"{self.wrapper.mac}-{block.description}-{attribute}"
-            self._name = get_block_entity_name(
-                self.wrapper.device, block, self.description.name
+            self._attr_unique_id = (
+                f"{self.coordinator.mac}-{block.description}-{attribute}"
             )
         elif entry is not None:
-            self._unique_id = entry.unique_id
-            self._name = cast(str, entry.original_name)
-
-    async def async_added_to_hass(self) -> None:
-        """Handle entity which will be added."""
-        await super().async_added_to_hass()
-
-        last_state = await self.async_get_last_state()
-
-        if last_state is not None:
-            self.last_state = last_state.state
-            self.description.state_class = last_state.attributes.get(ATTR_STATE_CLASS)
+            self._attr_unique_id = entry.unique_id
 
     @callback
+    @override
     def _update_callback(self) -> None:
         """Handle device update."""
-        if (
-            self.block is not None
-            or not self.wrapper.device.initialized
-            or self.sensors is None
-        ):
+        if self.block is not None or not self.coordinator.device.initialized:
             super()._update_callback()
             return
 
-        _, entity_block, entity_sensor = self.unique_id.split("-")
+        _, entity_block, entity_sensor = self._attr_unique_id.split("-")
 
-        assert self.wrapper.device.blocks
+        assert self.coordinator.device.blocks
 
-        for block in self.wrapper.device.blocks:
+        for block in self.coordinator.device.blocks:
             if block.description != entity_block:
                 continue
 
@@ -656,13 +695,107 @@ class ShellySleepingBlockAttributeEntity(ShellyBlockAttributeEntity, RestoreEnti
                 if sensor_id != entity_sensor:
                     continue
 
-                description = self.sensors.get((block.type, sensor_id))
-                if description is None:
-                    continue
-
                 self.block = block
-                self.description = description
-
-                _LOGGER.debug("Entity %s attached to block", self.name)
+                LOGGER.debug("Entity %s attached to block", self.name)
                 super()._update_callback()
                 return
+
+    @override
+    async def async_update(self) -> None:
+        """Update the entity."""
+        LOGGER.info(
+            "Entity %s comes from a sleeping device, update is not possible",
+            self.entity_id,
+        )
+
+
+class ShellySleepingRpcAttributeEntity(ShellyRpcAttributeEntity):
+    """Helper class to represent a sleeping rpc attribute."""
+
+    entity_description: RpcEntityDescription
+
+    # pylint: disable-next=super-init-not-called
+    def __init__(
+        self,
+        coordinator: ShellyRpcCoordinator,
+        key: str,
+        attribute: str,
+        description: RpcEntityDescription,
+        entry: RegistryEntry | None = None,
+    ) -> None:
+        """Initialize the sleeping sensor."""
+        self.last_state: State | None = None
+        self.coordinator = coordinator
+        self.key = key
+        self.attribute = attribute
+        self.entity_description = description
+
+        self._attr_device_info = get_entity_rpc_device_info(coordinator, key)
+        self._attr_unique_id = f"{coordinator.mac}-{key}-{attribute}"
+        self._last_value = None
+
+        if not coordinator.device.initialized and entry is not None:
+            self._attr_name = cast(str, entry.original_name)
+
+    @override
+    async def async_update(self) -> None:
+        """Update the entity."""
+        LOGGER.info(
+            "Entity %s comes from a sleeping device, update is not possible",
+            self.entity_id,
+        )
+
+
+def get_entity_class(
+    sensor_class: Callable, description: RpcEntityDescription
+) -> Callable:
+    """Return entity class."""
+    if description.entity_class is not None:
+        return description.entity_class
+
+    return sensor_class
+
+
+def get_entity_block_device_info(
+    coordinator: ShellyBlockCoordinator,
+    block: Block | None = None,
+) -> DeviceInfo | ChildDeviceInfo:
+    """Get device info for block entities."""
+    return get_block_device_info(
+        coordinator.hass,
+        coordinator.config_entry.entry_id,
+        coordinator.device,
+        coordinator.mac,
+        block,
+    )
+
+
+def get_entity_rpc_device_info(
+    coordinator: ShellyRpcCoordinator,
+    key: str | None = None,
+    emeter_phase: str | None = None,
+) -> DeviceInfo | ChildDeviceInfo:
+    """Get device info for RPC entities."""
+    return get_rpc_device_info(
+        coordinator.hass,
+        coordinator.config_entry.entry_id,
+        coordinator.device,
+        coordinator.mac,
+        key,
+        emeter_phase=emeter_phase,
+    )
+
+
+def get_entity_blu_trv_device_info(
+    coordinator: ShellyRpcCoordinator, key: str
+) -> DeviceInfo:
+    """Get device info for BLU TRV entities."""
+    config = coordinator.device.config[key]
+    return get_blu_trv_device_info(
+        coordinator.hass,
+        coordinator.config_entry.entry_id,
+        config,
+        config["addr"],
+        coordinator.mac,
+        coordinator.device.status[key].get("fw_ver"),
+    )
