@@ -496,6 +496,24 @@ def _generic_actuator(
     return sources, directions
 
 
+def _push_buttons(one_bit: list[str], linked: LinkedObjects) -> set[str]:
+    """Devices sending one of the 1-bit addresses another device receives.
+
+    They receive another one of them - push buttons with their status LED.
+    """
+    return {
+        device
+        for address in one_bit
+        for device in linked.senders.get(address, set())
+        if linked.receivers.get(address, set()) - {device}
+        and any(
+            device in linked.only_receivers.get(other, set())
+            for other in one_bit
+            if other != address
+        )
+    }
+
+
 def _is_status(dpt: DPTType | None) -> bool:
     """Whether `dpt` is one only a state has: 1.011 (state)."""
     return dpt is not None and dpt["main"] == 1 and dpt["sub"] == 11
@@ -610,17 +628,7 @@ def _function_roles(
             if role in point_dpts
         )
     ]
-    push_buttons = {
-        device
-        for address in one_bit
-        for device in linked.senders.get(address, set())
-        if linked.receivers.get(address, set()) - {device}
-        and any(
-            device in linked.only_receivers.get(other, set())
-            for other in one_bit
-            if other != address
-        )
-    }
+    push_buttons = _push_buttons(one_bit, linked)
     # an address fitting states only (a 1.011 status) tells no actuator by being
     # unsent
     command_points = [
@@ -650,6 +658,19 @@ def _function_roles(
     ]
     sources, gateway_directions = _generic_actuator(
         function_addresses, without_role, dpt_of, linked
+    )
+    # a gateway tells the actuators only by a command mapped for the function (no
+    # valve it switches)
+    gateway_commands = any(
+        linked.generic_objects.get(address, set()) & sources
+        and (dpt := dpt_of(address)) is not None
+        and not _is_status(dpt)
+        and any(
+            _fits_role(dpt, point_dpts[role], is_command=True)
+            for role in targets
+            if role in point_dpts and is_command(role)
+        )
+        for address in function_addresses
     )
 
     def command_receivers(receivers: dict[str, set[str]]) -> set[str]:
@@ -690,12 +711,15 @@ def _function_roles(
         known command: then it is another source of that command (a central
         setpoint).
         """
+        commands = [
+            address for role, address in roles.addresses.items() if is_command(role)
+        ]
         command_objects = set().union(
-            *(
-                linked.receiving_objects.get(address, set())
-                for role, address in roles.addresses.items()
-                if is_command(role)
-            )
+            *(linked.receiving_objects.get(address, set()) for address in commands)
+        )
+        # a device sending a known command operates the actuator: no sensor
+        operating = set().union(
+            *(linked.senders.get(address, set()) for address in commands)
         )
         return {
             address
@@ -705,6 +729,7 @@ def _function_roles(
             # a sensor: sending it without receiving it (a visualisation does both)
             and linked.sent_only.get(address, set())
             - actuators
+            - operating
             - linked.receivers.get(address, set())
             and not linked.receiving_objects.get(address, set()) & command_objects
             and (dpt := dpt_of(address)) is not None
@@ -735,8 +760,12 @@ def _function_roles(
         # command - unless an actuator with generic objects tells the directions of
         # its status and command (a visualisation receives the command as well)
         actuators = set().union(*(state_devices[address] for address in state_points))
-        if actuators or not sources:
-            actuators |= stored_command_receivers | stored_state_senders
+        if actuators or not gateway_commands:
+            # else devices receiving a command inferred before
+            actuators = (
+                actuators | stored_command_receivers | stored_state_senders
+                or receivers_of_commands
+            )
         if not actuators:
             # else devices receiving a command address nothing sends: no status
             # feedback -
@@ -797,15 +826,17 @@ def _function_roles(
             address: _Direction.COMMAND
             for address in single_commands
             if address in directions
-            and linked.only_receivers.get(address)
+            # received by a known actuator, if there is one
+            and (receivers := linked.only_receivers.get(address, set()))
+            and (not actuators or receivers & actuators)
             and not state_devices[address]
-            # a sender receiving another address of the function, not its own,
-            # reports on it
+            # a sender receiving a command of the function, not its own, reports
+            # on it (a controller its operating mode, not a panel showing a state)
             and not any(
                 sender in linked.receivers.get(other, set())
                 and sender not in linked.senders.get(other, set())
                 for sender in linked.senders.get(address, set())
-                for other in function_addresses
+                for other in command_points
                 if other != address
             )
         }

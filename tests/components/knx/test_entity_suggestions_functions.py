@@ -1107,6 +1107,154 @@ def test_roles_independent_of_the_order() -> None:
     assert all(result == results[0] for result in results)
 
 
+_HVAC_MODE = {"main": 20, "sub": 102}
+
+
+def _controller(**objects: dict[str, Any]) -> dict[str, Any]:
+    """A controller receiving the room temperature a sensor sends."""
+    return {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "3/0/4": _group_address("3/0/4", _HVAC_MODE),
+            "1/0/9": _group_address("1/0/9", DPT_STATE),
+        },
+        "communication_objects": {
+            "O-1": _com_object(
+                "3/0/1", write=False, read=False, transmit=True, device="1.1.9"
+            ),
+            "O-2": _com_object("3/0/1", write=True, device="1.1.1"),
+            "O-3": _com_object("3/0/2", write=True, device="1.1.1"),
+            **objects,
+        },
+    }
+
+
+def test_hvac_mode_feedback_received_only_by_a_display() -> None:
+    """Test an operating mode the controller doesn't receive is no command."""
+    project = _controller(
+        # an operating device sends the setpoint
+        **{
+            "O-4": _com_object(
+                "3/0/2", write=True, read=False, transmit=True, device="1.1.5"
+            ),
+            # a logic module sends an operating mode a display shows
+            "O-5": _com_object(
+                "3/0/4", write=False, read=False, transmit=True, device="1.1.7"
+            ),
+            "O-6": _com_object("3/0/4", write=True, device="1.1.8"),
+        }
+    )
+    function = _function(
+        "Radiator",
+        "FT-9",
+        "P-3",
+        ("3/0/1", ""),
+        ("3/0/2", "TempRoomSetpoint"),
+        ("3/0/4", ""),
+    )
+    assert _function_roles(project, function).addresses == {
+        "TempRoomSetpoint": "3/0/2",
+        "TempRoom": "3/0/1",
+    }
+
+
+def test_room_temperature_with_generic_valve_gateway() -> None:
+    """Test a gateway switching a valve keeps the controller known."""
+    project = _controller(
+        **{
+            "O-4": _com_object(
+                "3/0/2", write=True, read=False, transmit=True, device="1.1.5"
+            ),
+            # a gateway switches the valve, with generic objects
+            "O-5": _com_object(
+                "1/0/1", write=True, read=True, transmit=True, device="1.1.20"
+            ),
+            "O-6": _com_object(
+                "1/0/9", write=True, read=True, transmit=True, device="1.1.20"
+            ),
+        }
+    )
+    function = _function(
+        "Radiator",
+        "FT-8",
+        "P-3",
+        ("3/0/1", ""),
+        ("3/0/2", "TempRoomSetpoint"),
+        ("1/0/1", _GUID),
+        ("1/0/9", _GUID),
+    )
+    roles = _function_roles(project, function).addresses
+    assert roles["TempRoomSetpoint"] == "3/0/2"
+    assert roles["TempRoom"] == "3/0/1"
+    assert _build_platform_suggestion(project, function) is not None
+
+
+@pytest.mark.parametrize("mode_role", ["", "HVACMode"])
+def test_operating_mode_tells_the_controller(mode_role: str) -> None:
+    """Test a controller known by the operating mode it receives."""
+    project = _controller(
+        # an operating device sends the setpoint and the operating mode
+        **{
+            "O-4": _com_object(
+                "3/0/2", write=False, read=False, transmit=True, device="1.1.5"
+            ),
+            "O-5": _com_object("3/0/4", write=True, device="1.1.1"),
+            "O-6": _com_object(
+                "3/0/4", write=False, read=False, transmit=True, device="1.1.5"
+            ),
+        }
+    )
+    function = _function(
+        "Radiator",
+        "FT-9",
+        "P-3",
+        ("3/0/1", ""),
+        ("3/0/2", ""),
+        ("3/0/4", mode_role),
+    )
+    assert _function_roles(project, function).addresses == {
+        "HVACMode": "3/0/4",
+        "TempRoomSetpoint": "3/0/2",
+        "TempRoom": "3/0/1",
+    }
+
+
+@pytest.mark.parametrize("position_answers_reads", [True, False])
+def test_cover_with_position_shown_by_the_push_button(
+    position_answers_reads: bool,
+) -> None:
+    """Test a push button showing the position the actuator sends."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            "O-1": _com_object(
+                "2/0/1", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-2": _com_object("2/0/1", write=True, device="1.1.1"),
+            "O-3": _com_object(
+                "2/0/2", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-4": _com_object("2/0/2", write=True, device="1.1.1"),
+            # the actuator sends its position, the push button shows it
+            "O-5": _com_object(
+                "2/0/3",
+                write=False,
+                read=position_answers_reads,
+                transmit=True,
+                device="1.1.1",
+            ),
+            "O-6": _com_object("2/0/3", write=True, device="1.1.2"),
+        },
+    }
+    function = _function(
+        "Blind", "FT-7", "P-2", ("2/0/1", ""), ("2/0/2", ""), ("2/0/3", "")
+    )
+    roles = _function_roles(project, function).addresses
+    assert roles["MoveUpDown"] == "2/0/1"
+    assert roles["StopStepUpDown"] == "2/0/2"
+
+
 def test_push_buttons_command_a_group() -> None:
     """Test a push button sending and receiving a command of a group."""
     project = {
