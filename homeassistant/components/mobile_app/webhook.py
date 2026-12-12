@@ -593,14 +593,38 @@ async def webhook_register_sensor(
         else:
             changes["disabled_by"] = None
 
+        if (
+            ATTR_SENSOR_DEVICE_CLASS in data
+            and entry.device_class != data[ATTR_SENSOR_DEVICE_CLASS]
+        ):
+            changes["device_class"] = data[ATTR_SENSOR_DEVICE_CLASS]
+
+        # A field left out of a registration is no longer set. The registry is
+        # updated here because the entity may not be loaded.
+        for data_key in (
+            ATTR_SENSOR_DEVICE_CLASS,
+            ATTR_SENSOR_UOM,
+            ATTR_SENSOR_ENTITY_CATEGORY,
+            ATTR_SENSOR_STATE_CLASS,
+        ):
+            data.setdefault(data_key, None)
+
         for ent_reg_key, data_key in (
-            ("device_class", ATTR_SENSOR_DEVICE_CLASS),
+            ("original_device_class", ATTR_SENSOR_DEVICE_CLASS),
             ("unit_of_measurement", ATTR_SENSOR_UOM),
             ("entity_category", ATTR_SENSOR_ENTITY_CATEGORY),
             ("original_icon", ATTR_SENSOR_ICON),
         ):
-            if data_key in data and getattr(entry, ent_reg_key) != data[data_key]:
+            if getattr(entry, ent_reg_key) != data[data_key]:
                 changes[ent_reg_key] = data[data_key]
+
+        if entity_type == ATTR_SENSOR_TYPE_SENSOR:
+            state_class = data[ATTR_SENSOR_STATE_CLASS]
+            capabilities = (
+                {ATTR_SENSOR_STATE_CLASS: state_class} if state_class else None
+            )
+            if capabilities != entry.capabilities:
+                changes["capabilities"] = capabilities
 
         if changes:
             entity_registry.async_update_entity(existing_sensor, **changes)
