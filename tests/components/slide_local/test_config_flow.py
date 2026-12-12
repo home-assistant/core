@@ -449,11 +449,11 @@ async def test_zeroconf_does_not_update_entry_for_mismatched_mac(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_zeroconf_detects_api_version_1(
+async def test_zeroconf_uses_api_version_2(
     hass: HomeAssistant,
     mock_slide_api: AsyncMock,
 ) -> None:
-    """Use the detected API version for a discovered device."""
+    """Use API version 2 for a discovered device."""
     mock_slide_api.slide_info.side_effect = [None, get_data()]
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_ZEROCONF}, data=MOCK_ZEROCONF_DATA
@@ -464,7 +464,7 @@ async def test_zeroconf_detects_api_version_1(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_API_VERSION] == 1
+    assert result["data"][CONF_API_VERSION] == 2
     assert result["result"].unique_id == "12:34:56:78:90:ab"
 
 

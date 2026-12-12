@@ -244,7 +244,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             user_input |= {
                 CONF_HOST: self._host,
-                CONF_API_VERSION: self._api_version,
+                CONF_API_VERSION: 2,
                 CONF_MAC: format_mac(self._mac),
             }
             return self.async_create_entry(
