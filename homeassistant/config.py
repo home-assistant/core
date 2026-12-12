@@ -203,11 +203,14 @@ def _write_default_config(config_dir: str) -> bool:
     return True
 
 
-async def async_hass_config_yaml(hass: HomeAssistant) -> dict:
+async def async_hass_config_yaml(
+    hass: HomeAssistant, *, raise_on_package_error: bool = False
+) -> dict:
     """Load YAML from a Home Assistant configuration file.
 
     This function allows a component inside the asyncio loop to reload its
-    configuration by itself. Include package merge.
+    configuration by itself. Include package merge and optionally raise
+    instead of skipping invalid package configuration.
     """
     secrets = Secrets(Path(hass.config.config_dir))
 
@@ -245,16 +248,22 @@ async def async_hass_config_yaml(hass: HomeAssistant) -> dict:
 
     core_config = config.get(HOMEASSISTANT_DOMAIN, {})
     try:
-        await merge_packages_config(hass, config, core_config.get(CONF_PACKAGES, {}))
+        await merge_packages_config(
+            hass,
+            config,
+            core_config.get(CONF_PACKAGES, {}),
+            _raise_pkg_error if raise_on_package_error else _log_pkg_error,
+        )
     except probatio.Invalid as exc:
         suffix = ""
         if annotation := find_annotation(
             config, [HOMEASSISTANT_DOMAIN, CONF_PACKAGES, *exc.path]
         ):
             suffix = f" at {_relpath(hass, annotation[0])}, line {annotation[1]}"
-        _LOGGER.error(
-            "Invalid package configuration '%s'%s: %s", CONF_PACKAGES, suffix, exc
-        )
+        message = f"Invalid package configuration '{CONF_PACKAGES}'{suffix}: {exc}"
+        if raise_on_package_error:
+            raise HomeAssistantError(message) from exc
+        _LOGGER.error(message)
         core_config[CONF_PACKAGES] = {}
 
     return config
@@ -584,6 +593,17 @@ def _log_pkg_error(
     _LOGGER.error("%s failed: %s", message_prefix, message)
 
 
+def _raise_pkg_error(
+    _hass: HomeAssistant,
+    package: str,
+    _component: str | None,
+    _config: dict,
+    message: str,
+) -> None:
+    """Abort loading on a package merge error."""
+    raise HomeAssistantError(f"Setup of package '{package}' failed: {message}")
+
+
 def _identify_config_schema(module: ComponentProtocol) -> str | None:
     """Extract the schema and identify list or dict based."""
     if not isinstance(module.CONFIG_SCHEMA, probatio.Schema):
@@ -650,7 +670,8 @@ def _recursive_merge(conf: dict[str, Any], package: dict[str, Any]) -> str | Non
             if not pack_conf:
                 continue
             conf[key] = conf.get(key, OrderedDict())
-            duplicate_key = _recursive_merge(conf=conf[key], package=pack_conf)
+            if nested_duplicate := _recursive_merge(conf=conf[key], package=pack_conf):
+                duplicate_key = nested_duplicate
 
         elif isinstance(pack_conf, list):
             conf[key] = cv.remove_falsy(
