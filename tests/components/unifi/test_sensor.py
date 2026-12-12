@@ -3050,6 +3050,126 @@ async def test_device_uplink(
     assert hass.states.get("sensor.device_uplink_mac").state == "00:00:00:00:00:03"
 
 
+WIRELESS_UPLINK_DEVICE = {
+    "board_rev": 18,
+    "device_id": "wireless-uplink",
+    "ip": "10.0.1.1",
+    "last_seen": 1562600145,
+    "mac": "00:00:00:00:01:01",
+    "model": "UDBA69F",
+    "name": "Bridge",
+    "next_interval": 20,
+    "state": 1,
+    "type": "udb",
+    "upgradable": False,
+    "uptime": 60,
+    "version": "8.8.14.20179",
+    "uplink": {
+        "type": "wireless",
+        "uplink_mac": "00:00:00:00:00:02",
+        "rx_rate": 3422800,
+        "tx_rate": 3314800,
+        "mlo_links": [
+            {"radio": "6e", "channel": 49, "rx_rate": 2882400, "tx_rate": 2594200},
+            {"radio": "na", "channel": 157, "rx_rate": 540400, "tx_rate": 720600},
+        ],
+    },
+}
+
+WIRED_UPLINK_DEVICE = {
+    "board_rev": 3,
+    "device_id": "wired-uplink",
+    "ip": "10.0.1.2",
+    "last_seen": 1562600145,
+    "mac": "00:00:00:00:01:02",
+    "model": "US16P150",
+    "name": "Switch",
+    "next_interval": 20,
+    "state": 1,
+    "type": "usw",
+    "upgradable": False,
+    "uptime": 60,
+    "version": "4.0.42.10433",
+    "uplink": {"type": "wire", "uplink_mac": "00:00:00:00:00:02", "speed": 10000},
+}
+
+
+@pytest.mark.parametrize(
+    "device_payload", [[deepcopy(WIRELESS_UPLINK_DEVICE), WIRED_UPLINK_DEVICE]]
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_device_wireless_uplink(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_websocket_message: WebsocketMessageMock,
+    device_payload: list[dict[str, Any]],
+) -> None:
+    """Verify wireless uplink rate and MLO link sensors follow a degraded uplink."""
+    assert hass.states.get("sensor.bridge_uplink_rx_rate").state == "3422.8"
+    assert hass.states.get("sensor.bridge_uplink_tx_rate").state == "3314.8"
+    assert hass.states.get("sensor.bridge_uplink_mlo_links").state == "2"
+    for entity_id in (
+        "sensor.bridge_uplink_rx_rate",
+        "sensor.bridge_uplink_tx_rate",
+        "sensor.bridge_uplink_mlo_links",
+    ):
+        assert (
+            entity_registry.async_get(entity_id).entity_category
+            is EntityCategory.DIAGNOSTIC
+        )
+
+    # Wired uplinks are covered by the port speed sensors of the parent switch
+    assert hass.states.get("sensor.switch_uplink_rx_rate") is None
+    assert hass.states.get("sensor.switch_uplink_tx_rate") is None
+    assert hass.states.get("sensor.switch_uplink_mlo_links") is None
+
+    # Normal Wi-Fi rate jitter within the update interval is held
+    device = device_payload[0]
+    device["uplink"]["rx_rate"] = 3412800
+    device["uplink"]["tx_rate"] = 3324800
+    mock_websocket_message(message=MessageKey.DEVICE, data=device)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.bridge_uplink_rx_rate").state == "3422.8"
+    assert hass.states.get("sensor.bridge_uplink_tx_rate").state == "3314.8"
+
+    # The 6 GHz link drops, the device falls back to its 5 GHz link only
+    device["uplink"]["mlo_links"] = device["uplink"]["mlo_links"][1:]
+    device["uplink"]["rx_rate"] = 540400
+    device["uplink"]["tx_rate"] = 720600
+    mock_websocket_message(message=MessageKey.DEVICE, data=device)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.bridge_uplink_mlo_links").state == "1"
+    assert hass.states.get("sensor.bridge_uplink_rx_rate").state == "540.4"
+    assert hass.states.get("sensor.bridge_uplink_tx_rate").state == "720.6"
+
+    # A link rate of 0 and no active MLO links are valid values, not missing data
+    device["uplink"]["mlo_links"] = []
+    device["uplink"]["rx_rate"] = 0
+    device["uplink"]["tx_rate"] = 0
+    mock_websocket_message(message=MessageKey.DEVICE, data=device)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.bridge_uplink_mlo_links").state == "0"
+    assert hass.states.get("sensor.bridge_uplink_rx_rate").state == "0.0"
+    assert hass.states.get("sensor.bridge_uplink_tx_rate").state == "0.0"
+
+
+@pytest.mark.parametrize("device_payload", [[deepcopy(WIRELESS_UPLINK_DEVICE)]])
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_device_wireless_uplink_rate_disabled_by_default(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Verify the noisy rate sensors are disabled by default, MLO links is not."""
+    for entity_id in ("sensor.bridge_uplink_rx_rate", "sensor.bridge_uplink_tx_rate"):
+        assert entity_registry.async_get(entity_id).disabled_by is (
+            er.RegistryEntryDisabler.INTEGRATION
+        )
+    assert hass.states.get("sensor.bridge_uplink_mlo_links").state == "2"
+
+
 @pytest.mark.parametrize("firewall_policy_payload", [[FIREWALL_POLICY]])
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_firewall_policy_schedule_status(
