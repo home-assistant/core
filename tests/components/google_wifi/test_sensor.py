@@ -20,8 +20,11 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_ENTITY_NAMESPACE,
     CONF_HOST,
+    STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    Platform,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -36,7 +39,9 @@ from .const import (
     UPDATED_RESPONSE,
 )
 
-SENSOR_COUNT = 6
+SENSOR_COUNT = 5
+BINARY_SENSOR_COUNT = 1
+ENTITY_COUNT = SENSOR_COUNT + BINARY_SENSOR_COUNT
 
 
 async def setup_sensor_platform(
@@ -74,6 +79,7 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     assert state is not None
     assert state.state == "1.0"
     assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
+    assert len(hass.states.async_all("binary_sensor")) == BINARY_SENSOR_COUNT
 
 
 @pytest.mark.freeze_time("2026-01-02 00:00:00+00:00")
@@ -87,10 +93,85 @@ async def test_all_entities(
     """Test the sensors created for a config entry."""
     mock_config_entry.add_to_hass(hass)
 
+    with patch(
+        "homeassistant.components.google_wifi._PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.freeze_time("2026-01-02 00:00:00+00:00")
+@pytest.mark.usefixtures("mock_success")
+async def test_binary_sensor_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the Google Wifi binary sensor."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.google_wifi._PLATFORMS",
+        [Platform.BINARY_SENSOR],
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    "object_id",
+    ["google_wifi_status", "custom_wifi_status"],
+)
+@pytest.mark.usefixtures("mock_success")
+async def test_remove_legacy_status_sensor(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    object_id: str,
+) -> None:
+    """Test removal of the legacy status sensor on setup."""
+    mock_config_entry.add_to_hass(hass)
+    unique_id = f"{mock_config_entry.entry_id}_{const.ATTR_STATUS}"
+
+    old_sensor = entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        const.DOMAIN,
+        unique_id,
+        config_entry=mock_config_entry,
+        suggested_object_id=object_id,
+    )
+
+    assert entity_registry.async_get(old_sensor.entity_id) is not None
+
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+    assert entity_registry.async_get(old_sensor.entity_id) is None
+    assert hass.states.get(old_sensor.entity_id) is None
+
+    binary_sensor = entity_registry.async_get("binary_sensor.google_wifi_status")
+    assert binary_sensor is not None
+    assert binary_sensor.unique_id == unique_id
+    assert binary_sensor.config_entry_id == mock_config_entry.entry_id
+
+    state = hass.states.get(binary_sensor.entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+
+    assert (
+        len(
+            er.async_entries_for_config_entry(
+                entity_registry, mock_config_entry.entry_id
+            )
+        )
+        == ENTITY_COUNT
+    )
 
 
 async def test_invalid_host_on_update(
@@ -204,7 +285,7 @@ async def test_unreachable_yaml_import_recovers(
     assert entity.unique_id == f"{entry.entry_id}_uptime"
     assert (
         len(er.async_entries_for_config_entry(entity_registry, entry.entry_id))
-        == SENSOR_COUNT
+        == ENTITY_COUNT
     )
 
 
@@ -222,7 +303,7 @@ async def test_unload_reload_keeps_entity_ids(
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     }
     assert "sensor.lab_google_wifi_uptime" in original_ids
-    assert len(original_ids) == SENSOR_COUNT
+    assert len(original_ids) == ENTITY_COUNT
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -257,8 +338,8 @@ async def test_unload_reload_keeps_entity_ids(
 @pytest.mark.parametrize(
     ("device_response", "expected_status", "expected_local_ip"),
     [
-        pytest.param(LEAF_RESPONSE, "Online", "192.168.86.21", id="mesh-point"),
-        pytest.param(SPEAKER_RESPONSE, "Offline", STATE_UNKNOWN, id="speaker"),
+        pytest.param(LEAF_RESPONSE, STATE_ON, "192.168.86.21", id="mesh-point"),
+        pytest.param(SPEAKER_RESPONSE, STATE_OFF, STATE_UNKNOWN, id="speaker"),
     ],
     indirect=["device_response"],
 )
@@ -271,7 +352,7 @@ async def test_sensor_states_for_limited_device_data(
     """Test sensor states with leaf and speaker responses."""
     await setup_sensor_platform(hass, name="Test Wifi")
 
-    status = hass.states.get("sensor.test_wifi_status")
+    status = hass.states.get("binary_sensor.test_wifi_status")
     local_ip = hass.states.get("sensor.test_wifi_local_ip")
     assert status is not None
     assert status.state == expected_status
@@ -289,6 +370,7 @@ async def test_monitored_conditions_are_ignored(hass: HomeAssistant) -> None:
     )
 
     assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
+    assert len(hass.states.async_all("binary_sensor")) == BINARY_SENSOR_COUNT
 
 
 async def test_local_ip_sensor_is_created_when_router_is_offline(
@@ -329,7 +411,7 @@ async def test_sensor_updates_after_failure_and_recovery(
     )
     await fire_polling_update(hass, 31)
     assert hass.states.get("sensor.test_wifi_uptime").state == STATE_UNAVAILABLE
-    assert hass.states.get("sensor.test_wifi_status").state == STATE_UNAVAILABLE
+    assert hass.states.get("binary_sensor.test_wifi_status").state == STATE_UNAVAILABLE
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
@@ -339,7 +421,7 @@ async def test_sensor_updates_after_failure_and_recovery(
     assert hass.states.get("sensor.test_wifi_new_version").state == "1.2.3.4"
     assert hass.states.get("sensor.test_wifi_uptime").state == "2.0"
     assert hass.states.get("sensor.test_wifi_local_ip").state == STATE_UNKNOWN
-    assert hass.states.get("sensor.test_wifi_status").state == "Offline"
+    assert hass.states.get("binary_sensor.test_wifi_status").state == STATE_OFF
 
 
 @pytest.mark.usefixtures("mock_success")
