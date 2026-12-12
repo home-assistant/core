@@ -102,13 +102,9 @@ class SleepIQPauseUpdateCoordinator(DataUpdateCoordinator[None]):
         ]
         # Checked once: polling an unsupported endpoint makes the library log in again.
         try:
-            supported = await asyncio.gather(
-                *[sleeper.has_responsive_air() for sleeper in sleepers]
-            )
-            # Not gathered with the above: a 404 here makes the library log in again,
-            # which could fail a concurrent Responsive Air check.
-            favorite_supported = await asyncio.gather(
-                *[self._async_has_favorite_firmness(sleeper) for sleeper in sleepers]
+            supported, favorite_supported = await asyncio.gather(
+                asyncio.gather(*[sleeper.has_responsive_air() for sleeper in sleepers]),
+                asyncio.gather(*[sleeper.has_favsleepnumber() for sleeper in sleepers]),
             )
         except SleepIQTimeoutException as err:
             raise UpdateFailedUnreachable(
@@ -124,16 +120,6 @@ class SleepIQPauseUpdateCoordinator(DataUpdateCoordinator[None]):
             for sleeper, available in zip(sleepers, favorite_supported, strict=True)
             if available
         ]
-
-    async def _async_has_favorite_firmness(self, sleeper: SleepIQSleeper) -> bool:
-        """Return whether the bed supports favorite firmness."""
-        try:
-            await sleeper.fetch_favsleepnumber()
-        except SleepIQAPIException as err:
-            # Other errors are left for the first refresh to report.
-            if err.code == HTTPStatus.NOT_FOUND:
-                return False
-        return True
 
     @override
     async def _async_update_data(self) -> None:

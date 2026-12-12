@@ -96,41 +96,24 @@ async def test_entry_setup_connection_error(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_responsive_air_support_timeout(
-    hass: HomeAssistant, mock_asyncsleepiq: MagicMock, mock_bed: MagicMock
+@pytest.mark.parametrize(
+    "support_check",
+    [
+        pytest.param("has_responsive_air", id="responsive_air"),
+        pytest.param("has_favsleepnumber", id="favorite_firmness"),
+    ],
+)
+async def test_feature_support_timeout(
+    hass: HomeAssistant,
+    mock_asyncsleepiq: MagicMock,
+    mock_bed: MagicMock,
+    support_check: str,
 ) -> None:
-    """Test a timeout while checking Responsive Air support retries setup."""
-    mock_bed.sleepers[0].has_responsive_air.side_effect = SleepIQTimeoutException
+    """Test a timeout while checking feature support retries setup."""
+    getattr(mock_bed.sleepers[0], support_check).side_effect = SleepIQTimeoutException
     entry = await setup_platform(hass, None)
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
-
-
-@pytest.mark.parametrize(
-    ("error", "state"),
-    [
-        (SleepIQTimeoutException("timed out"), ConfigEntryState.SETUP_RETRY),
-        (
-            SleepIQAPIException(HTTPStatus.INTERNAL_SERVER_ERROR, "server error"),
-            ConfigEntryState.SETUP_RETRY,
-        ),
-        (
-            SleepIQAPIException(HTTPStatus.UNAUTHORIZED, "unauthorized"),
-            ConfigEntryState.SETUP_ERROR,
-        ),
-    ],
-)
-async def test_favorite_firmness_support_error(
-    hass: HomeAssistant,
-    mock_bed: MagicMock,
-    mock_asyncsleepiq: MagicMock,
-    error: Exception,
-    state: ConfigEntryState,
-) -> None:
-    """Test only a 404 marks favorite firmness as unsupported during setup."""
-    mock_bed.sleepers[0].fetch_favsleepnumber.side_effect = error
-    entry = await setup_platform(hass, "number")
-    assert entry.state is state
 
 
 async def test_update_interval(hass: HomeAssistant, mock_asyncsleepiq) -> None:

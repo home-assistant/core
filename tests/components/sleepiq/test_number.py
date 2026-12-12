@@ -132,9 +132,7 @@ async def test_missing_favorite_firmness_preserves_other_number_entities(
     """Keep the integration running when one sleeper's favorite is unsupported."""
     bed = mock_asyncsleepiq.beds[BED_ID]
     unsupported, supported = bed.sleepers
-    unsupported.fetch_favsleepnumber.side_effect = SleepIQAPIException(
-        HTTPStatus.NOT_FOUND, "Not Found"
-    )
+    unsupported.has_favsleepnumber.return_value = False
 
     await setup_platform(hass, NUMBER_DOMAIN)
 
@@ -158,9 +156,9 @@ async def test_missing_favorite_firmness_preserves_other_number_entities(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    unsupported.fetch_favsleepnumber.assert_awaited_once()
-    # Support check, first refresh and the poll above.
-    assert supported.fetch_favsleepnumber.await_count == 3
+    unsupported.fetch_favsleepnumber.assert_not_awaited()
+    # First refresh and the poll above.
+    assert supported.fetch_favsleepnumber.await_count == 2
     assert bed.fetch_pause_mode.await_count == 2
 
 
