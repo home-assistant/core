@@ -65,7 +65,7 @@ class BlinkUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Do not force the refresh. BlinkPy turns a forced refresh into
             # force_cache=True, which makes every sync module re-download media
             # it already has, so cached clips are fetched again on every poll.
-            # The scan interval is far longer than BlinkPy's refresh rate, so a
+            # BlinkPy's refresh rate is set just below the scan interval, so a
             # normal refresh still happens on schedule.
             return await self.api.refresh()
         except UnauthorizedError as ex:

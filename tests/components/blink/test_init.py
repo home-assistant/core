@@ -16,6 +16,7 @@ from homeassistant.components.blink.const import DOMAIN
 from homeassistant.components.blink.coordinator import SCAN_INTERVAL
 from homeassistant.components.blink.services import BlinkService
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
@@ -159,6 +160,28 @@ async def test_token_renewed_during_startup_is_stored(
 
     (stored_entry,) = hass_storage["core.config_entries"]["data"]["entries"]
     assert stored_entry["data"]["token"] == "startup_token"
+
+
+async def test_refresh_rate_below_scan_interval(
+    hass: HomeAssistant,
+    mock_blink_api: MagicMock,
+    mock_blink_auth_api: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test BlinkPy's refresh rate is set just below the scan interval.
+
+    BlinkPy skips an unforced refresh until its refresh rate has passed since
+    the last one. If that equals the scan interval, a poll that lands slightly
+    early does nothing. An old scan_interval option must not be used.
+    """
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_SCAN_INTERVAL: 600}
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_blink_api.refresh_rate == SCAN_INTERVAL - 30
 
 
 async def test_migrate_V0(
