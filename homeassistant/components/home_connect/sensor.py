@@ -2,7 +2,8 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 import logging
 from typing import cast, override
 
@@ -775,12 +776,13 @@ class HomeConnectProgramSensor(HomeConnectSensor):
 
     @property
     @override
-    def available(self) -> bool:
-        """Return true if the sensor is available."""
-        # These sensors are only available if the program is
-        # running, paused or finished. Otherwise, some sensors
-        # report erroneous values.
-        return super().available and self.program_running
+    def native_value(self) -> StateType | date | datetime | Decimal:
+        """Return the value of the sensor."""
+        # Some sensors report erroneous values while no program is running,
+        # paused or finished, so report no value instead.
+        if not self.program_running:
+            return None
+        return super().native_value
 
     @override
     def update_native_value(self) -> None:
