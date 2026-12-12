@@ -29,6 +29,7 @@ from .utils import (
     get_rpc_key,
     get_rpc_key_instances,
     get_rpc_role_by_key,
+    get_virtual_component_ui,
 )
 
 
@@ -596,7 +597,12 @@ class ShellyRpcAttributeEntity(ShellyRpcEntity, Entity):
         self.option_map: dict[str, str] = {}
         self.reversed_option_map: dict[str, str] = {}
         if "enum" in key:
-            titles = self.coordinator.device.config[key]["meta"]["ui"]["titles"]
+            titles = (
+                get_virtual_component_ui(self.coordinator.device.config[key]).get(
+                    "titles"
+                )
+                or {}
+            )
             options = self.coordinator.device.config[key]["options"]
             self.option_map = {
                 opt: (titles[opt] if titles.get(opt) is not None else opt)
