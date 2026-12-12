@@ -66,6 +66,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.const import (
+    CONF_DEVICES,
     CONF_NAME,
     CONF_PORT,
     EVENT_HOMEASSISTANT_STARTED,
@@ -6902,6 +6903,41 @@ async def test_take_over_starts_a_merged_bridge_again_that_was_not_removed(
     entry = hass.config_entries.async_get_entry(extra)
     assert entry is not None
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_merged_bridge_not_removed_lets_its_doorbell_go(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge merged away that was not removed no longer shares its doorbell.
+
+    The bridge it moved to does, so it is not shared twice.
+    """
+    _set_states(hass)
+    doorbell = _add_device(hass, device_registry, "doorbell")
+    mock_device_triggers(hass, {doorbell.id: [{"event_type": "ring"}]})
+    main = await _set_up_recommended(hass, ws_client)
+    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
+        "entry_id"
+    ]
+    await ws_client.command(
+        type="homekit/entry/update", entry_id=second, devices=[doorbell.id]
+    )
+    await async_reconcile(hass, freezer)
+
+    with patch.object(
+        hass.config_entries, "async_remove", side_effect=OSError("Disk full")
+    ):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    entry = hass.config_entries.async_get_entry(second)
+    assert entry is not None
+    assert entry.options[CONF_DEVICES] == []
+    main_entry = hass.config_entries.async_get_entry(main)
+    assert main_entry is not None
+    assert main_entry.options[CONF_DEVICES] == [doorbell.id]
 
 
 async def test_removed_bridge_does_not_save_its_ids_again(
