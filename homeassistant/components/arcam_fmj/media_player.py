@@ -312,7 +312,13 @@ class ArcamFmj(ArcamFmjEntity, MediaPlayerEntity):
         if source is SourceCodes.DAB:
             value = self._state.get_dab_station()
         elif source is SourceCodes.FM:
-            value = self._state.get_rds_information()
+            rds = self._state.get_rds_information()
+            if (frequency := self._state.get_tuner_frequency_khz()) is None:
+                value = rds
+            else:
+                value = f"{frequency / 1000:.2f} MHz"
+                if rds:
+                    value = f"{value} - {rds}"
         else:
             value = None
         return value

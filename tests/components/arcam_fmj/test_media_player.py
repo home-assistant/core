@@ -672,13 +672,15 @@ async def test_media_content_type(
 
 
 @pytest.mark.parametrize(
-    ("source", "dab", "rds", "channel"),
+    ("source", "dab", "rds", "frequency", "channel"),
     [
-        (SourceCodes.DAB, "dab", "rds", "dab"),
-        (SourceCodes.DAB, None, None, None),
-        (SourceCodes.FM, "dab", "rds", "rds"),
-        (SourceCodes.FM, None, None, None),
-        (SourceCodes.PVR, "dab", "rds", None),
+        (SourceCodes.DAB, "dab", "rds", 105500, "dab"),
+        (SourceCodes.DAB, None, None, None, None),
+        (SourceCodes.FM, "dab", "rds", None, "rds"),
+        (SourceCodes.FM, "dab", "rds", 105500, "105.50 MHz - rds"),
+        (SourceCodes.FM, None, None, 87600, "87.60 MHz"),
+        (SourceCodes.FM, None, None, None, None),
+        (SourceCodes.PVR, "dab", "rds", 105500, None),
     ],
 )
 @pytest.mark.usefixtures("player_setup")
@@ -689,11 +691,13 @@ async def test_media_channel(
     source: SourceCodes,
     dab: str | None,
     rds: str | None,
+    frequency: int | None,
     channel: str | None,
 ) -> None:
     """Test media channel."""
     state_1.get_dab_station.return_value = dab
     state_1.get_rds_information.return_value = rds
+    state_1.get_tuner_frequency_khz.return_value = frequency
     state_1.get_source.return_value = source
     data = await update(hass, client, MOCK_ENTITY_ID)
     assert data.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CHANNEL) == channel
