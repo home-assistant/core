@@ -70,7 +70,7 @@
       "block_client": {
         "default": "mdi:ethernet",
         "state": {
-          "off": "mdi:ethernet-off"
+          "on": "mdi:ethernet-off"
         }
       },
       "dpi_restriction": {
