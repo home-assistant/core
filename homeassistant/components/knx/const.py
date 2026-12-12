@@ -212,19 +212,6 @@ SUPPORTED_PLATFORMS_YAML: Final = {
     Platform.WEATHER,
 }
 
-    BINARY_SENSOR = "binary_sensor"
-    CLIMATE = "climate"
-    COVER = "cover"
-    FAN = "fan"
-    LIGHT = "light"
-    NOTIFY = "notify"
-    NUMBER = "number"
-    SCENE = "scene"
-    SELECT = "select"
-    SENSOR = "sensor"
-    SWITCH = "switch"
-    WEATHER = "weather"
-    LOCK = "lock"
 # read-only platforms raising when added with `EntityCategory.CONFIG`
 PLATFORMS_WITHOUT_CONFIG_CATEGORY: Final = frozenset(
     {Platform.BINARY_SENSOR, Platform.SENSOR}
