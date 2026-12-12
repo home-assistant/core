@@ -17,3 +17,4 @@ class PartKind(StrEnum):
 
     POWER_METER = "power_meter"
     INVERTER = "inverter"
+    WALLBOX = "wallbox"
