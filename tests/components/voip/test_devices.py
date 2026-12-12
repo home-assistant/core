@@ -1,15 +1,17 @@
 """Test VoIP devices."""
 
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from voip_utils import CallInfo
+from voip_utils import CallInfo, RegistrationInfo
 from voip_utils.sip import SipEndpoint
 
 from homeassistant.components.voip import DOMAIN
 from homeassistant.components.voip.devices import VoIPDevice, VoIPDevices
 from homeassistant.components.voip.store import VoipStore
+from homeassistant.components.voip.voip import HassVoipDatagramProtocol
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -186,9 +188,40 @@ async def test_device_registry_migration(
     config_entry: MockConfigEntry,
 ) -> None:
     """Test info in device registry migrates old devices."""
+    host = call_info.caller_endpoint.host
+    call_info.caller_endpoint = SipEndpoint(f"<sip:phone@{host}>")
+    registration = RegistrationInfo(
+        caller_endpoint=call_info.caller_endpoint,
+        contact_endpoint=SipEndpoint(f"<sip:phone@{host}:5062>"),
+        headers={},
+        peer_address=(host, 5062),
+        expires=3600,
+    )
+    legacy = voip_devices.devices[host]
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    assert not protocol.is_valid_registration(registration)
+    assert list(voip_devices) == [legacy]
+    switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{host}-allow_call")
+    assert switch is not None
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    assert protocol.is_valid_registration(registration)
+    assert not protocol.is_valid_registration(
+        replace(registration, peer_address=("192.168.1.211", 5062))
+    )
+    assert legacy.voip_id == host
+    assert legacy.contact is None
+    assert device_registry.async_get(legacy.device_id) is legacy_dev_reg_entry
+    assert protocol.is_valid_call(call_info)
     voip_device = voip_devices.async_get_or_create(call_info)
     new_id = call_info.caller_endpoint.uri
     assert voip_device.voip_id == new_id
+    assert list(voip_devices) == [legacy]
+    assert (
+        entity_registry.async_get_entity_id("switch", DOMAIN, f"{new_id}-allow_call")
+        == switch
+    )
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, new_id), config_entry.entry_id

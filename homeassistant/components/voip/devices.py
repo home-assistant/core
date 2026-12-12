@@ -170,12 +170,16 @@ class VoIPDevices:
             # Calls can arrive through a proxy.
             host = call_info.caller_endpoint.host
 
-        if voip_device is None and isinstance(call_info, CallInfo):
+        if voip_device is None:
             # If we couldn't find the device based on SIP URI, see if we can
             # find an old device based on just the host/IP and migrate it
             old_id = call_info.caller_endpoint.host
             voip_device = self.devices.get(old_id)
             if voip_device is not None:
+                # REGISTER uses the existing switch. Only an INVITE migrates it.
+                if isinstance(call_info, RegistrationInfo):
+                    return voip_device
+                del self.devices[old_id]
                 voip_device.voip_id = voip_id
                 self.devices[voip_id] = voip_device
                 dev_reg.async_update_device(
