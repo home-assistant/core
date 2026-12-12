@@ -3,6 +3,7 @@
 import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
 
 from .const import DOMAIN, KebaService, KebaServiceArgument
 
@@ -61,7 +62,12 @@ _SERVICE_MAP: dict[str, tuple[str, probatio.Schema | None]] = {
 
 async def _async_execute_service(call: ServiceCall) -> None:
     """Execute a service to KEBA charging station."""
-    keba = call.hass.data[DOMAIN]
+    entries = call.hass.config_entries.async_loaded_entries(DOMAIN)
+    if not entries:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="not_loaded"
+        )
+    keba = entries[0].runtime_data
     function_call = getattr(keba, _SERVICE_MAP[call.service][0])
     await function_call(call.data)
 
