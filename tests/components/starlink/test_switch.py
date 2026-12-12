@@ -101,3 +101,90 @@ async def test_starlink_positioning_exclusive_error(hass: HomeAssistant) -> None
             {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
+
+
+STOWED_ENTITY_ID = "switch.starlink_stowed"
+SLEEP_SCHEDULE_ENTITY_ID = "switch.starlink_sleep_schedule"
+SET_STOW_STATE_TARGET = "homeassistant.components.starlink.coordinator.set_stow_state"
+SET_SLEEP_CONFIG_TARGET = (
+    "homeassistant.components.starlink.coordinator.set_sleep_config"
+)
+
+
+@pytest.mark.parametrize(
+    ("service", "unstow"),
+    [
+        pytest.param(SwitchService.TURN_ON, False, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, True, id="turn_off"),
+    ],
+)
+async def test_stowed_set(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    service: SwitchService,
+    unstow: bool,
+) -> None:
+    """Test the stowed switch stows and unstows the dish."""
+    with patch(SET_STOW_STATE_TARGET) as mock_set_stow_state:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: STOWED_ENTITY_ID},
+            blocking=True,
+        )
+
+    mock_set_stow_state.assert_called_once_with(
+        unstow, init_integration.runtime_data.channel_context
+    )
+
+
+@pytest.mark.parametrize(
+    ("service", "enabled"),
+    [
+        pytest.param(SwitchService.TURN_ON, True, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, id="turn_off"),
+    ],
+)
+async def test_sleep_schedule_set(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    service: SwitchService,
+    enabled: bool,
+) -> None:
+    """Test the sleep schedule switch keeps the schedule and sets enabled."""
+    with patch(SET_SLEEP_CONFIG_TARGET) as mock_set_sleep_config:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: SLEEP_SCHEDULE_ENTITY_ID},
+            blocking=True,
+        )
+
+    # sleep_data_success.json is [start 0, duration 1, disabled].
+    mock_set_sleep_config.assert_called_once_with(
+        0, 1, enabled, init_integration.runtime_data.channel_context
+    )
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "target"),
+    [
+        pytest.param(STOWED_ENTITY_ID, SET_STOW_STATE_TARGET, id="stowed"),
+        pytest.param(
+            SLEEP_SCHEDULE_ENTITY_ID, SET_SLEEP_CONFIG_TARGET, id="sleep_schedule"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_switch_error(hass: HomeAssistant, entity_id: str, target: str) -> None:
+    """Test a communication error is raised as HomeAssistantError."""
+    with (
+        patch(target, side_effect=GrpcError("error")),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
