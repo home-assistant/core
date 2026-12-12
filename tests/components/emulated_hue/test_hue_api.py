@@ -1971,3 +1971,11 @@ async def test_get_light_state_when_none(
     assert state[HUE_API_STATE_HUE] == 0
     assert state[HUE_API_STATE_SAT] == 0
     assert state[HUE_API_STATE_CT] == 153
+
+
+async def test_wait_for_state_change_honors_timeout(hass_hue: HomeAssistant) -> None:
+    """Test waiting for a state change stops after the given timeout."""
+    async with asyncio.timeout(1):
+        await hue_api.wait_for_state_change_or_timeout(
+            hass_hue, "light.ceiling_lights", 0.01
+        )

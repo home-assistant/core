@@ -621,7 +621,7 @@ class HueOneLightChangeView(HomeAssistantView):
             if state_will_change:
                 # Wait for the state to change.
                 await wait_for_state_change_or_timeout(
-                    hass, entity_id, STATE_CACHED_TIMEOUT
+                    hass, entity_id, STATE_CHANGE_WAIT_TIMEOUT
                 )
 
         # Create success responses for all received keys
@@ -953,7 +953,7 @@ async def wait_for_state_change_or_timeout(
     unsub = async_track_state_change_event(hass, [entity_id], _async_event_changed)
 
     try:
-        async with asyncio.timeout(STATE_CHANGE_WAIT_TIMEOUT):
+        async with asyncio.timeout(timeout):
             await ev.wait()
     except TimeoutError:
         pass
