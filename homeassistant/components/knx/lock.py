@@ -7,7 +7,7 @@ from xknx import XKNX
 from xknx.devices import Switch as XknxSwitch
 
 from homeassistant.components.lock import LockEntity
-from homeassistant.const import CONF_NAME, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import CONF_NAME, STATE_LOCKED, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -61,7 +61,7 @@ class KNXLock(KnxEntity, LockEntity, RestoreEntity):
             last_state := await self.async_get_last_state()
         ):
             if last_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-                self._device.switch.value = last_state.state == STATE_ON
+                self._device.switch.value = last_state.state == STATE_LOCKED
 
     @property
     def is_locked(self) -> bool:
