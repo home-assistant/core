@@ -1,6 +1,7 @@
 """Support for monitoring a Sense energy sensor."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 
 from sense_energy import (
@@ -16,15 +17,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_utc_time_change
 
 from .const import (
     ACTIVE_UPDATE_RATE,
     DOMAIN,
+    PROVISIONAL_IMPORT_MINUTE,
     SENSE_CONNECT_EXCEPTIONS,
     SENSE_TIMEOUT_EXCEPTIONS,
     SENSE_WEBSOCKET_EXCEPTIONS,
+    TREND_UPDATE_MINUTES,
 )
 from .coordinator import SenseRealtimeCoordinator, SenseTrendCoordinator
+from .statistics import statistics_store
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 type SenseConfigEntry = ConfigEntry[SenseData]
@@ -101,6 +106,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> Non
     trends_coordinator = SenseTrendCoordinator(hass, entry, gateway)
     realtime_coordinator = SenseRealtimeCoordinator(hass, entry, gateway)
 
+    async def _async_refresh_trends(now: datetime) -> None:
+        await trends_coordinator.async_refresh()
+
+    entry.async_on_unload(
+        async_track_utc_time_change(
+            hass, _async_refresh_trends, minute=TREND_UPDATE_MINUTES, second=0
+        )
+    )
+
+    async def _async_import_provisional_hour(now: datetime) -> None:
+        await trends_coordinator.async_import_provisional_hour()
+
+    entry.async_on_unload(
+        async_track_utc_time_change(
+            hass,
+            _async_import_provisional_hour,
+            minute=PROVISIONAL_IMPORT_MINUTE,
+            second=0,
+        )
+    )
+
     # This can take longer than 60s and we already know
     # sense is online since get_discovered_device_data was
     # successful so we do it later.
@@ -140,3 +166,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: SenseConfigEntry) -> None:
+    """Remove the statistics state of a config entry."""
+    await statistics_store(hass, entry.entry_id).async_remove()
