@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import patch
 
+from mill_local import DisplayUnit, PredictiveHeatingType
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import mill
@@ -123,6 +124,14 @@ async def test_setup_with_local_config(
                 "status": "ok",
             },
         ) as mock_connect,
+        patch(
+            "mill_local.Mill.fetch_predictive_heating_type",
+            return_value=PredictiveHeatingType.SIMPLE,
+        ),
+        patch(
+            "mill_local.Mill.fetch_display_unit",
+            return_value=DisplayUnit.CELSIUS,
+        ),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
 
@@ -160,4 +169,4 @@ async def test_unload_entry(recorder_mock: Recorder, hass: HomeAssistant) -> Non
 
         assert await hass.config_entries.async_unload(entry.entry_id)
 
-        assert unload_entry.call_count == 3
+        assert unload_entry.call_count == 4

@@ -28,6 +28,23 @@
     }
   },
   "entity": {
+    "select": {
+      "display_unit": {
+        "name": "Display unit",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "predictive_heating_type": {
+        "name": "Predictive heating",
+        "state": {
+          "advanced": "Advanced",
+          "off": "[%key:common::state::off%]",
+          "simple": "Simple"
+        }
+      }
+    },
     "sensor": {
       "control_signal": {
         "name": "Control signal"
