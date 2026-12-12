@@ -1,7 +1,7 @@
 """Tests for the Google Assistant SDK conversation platform."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator
 import http
 import struct
 import time
@@ -189,19 +189,38 @@ async def test_voice_to_voice_turn(
     assert mock_chat_log.content[1:] == snapshot
 
 
+@pytest.mark.parametrize(
+    "transcript_events",
+    [
+        pytest.param(
+            [
+                TranscriptEvent(text="turn on", is_final=False),
+                TranscriptEvent(text="turn on the lights", is_final=False),
+            ],
+            id="interim_only",
+        ),
+        pytest.param(
+            [
+                TranscriptEvent(text="turn on the lights", is_final=False),
+                TranscriptEvent(text="   ", is_final=True),
+            ],
+            id="whitespace_final_after_interim",
+        ),
+    ],
+)
 async def test_voice_turn_interim_transcript_only(
     hass: HomeAssistant,
     setup_integration: ComponentSetup,
     mock_chat_log: MockChatLog,  # noqa: F811
     mock_assistant: MagicMock,
+    transcript_events: list[AssistEvent],
 ) -> None:
-    """Test fallback to the latest interim transcript when no final arrives."""
+    """Test fallback to the latest non-empty interim transcript."""
     await setup_integration()
 
     mock_assistant.steps.append(
         [
-            TranscriptEvent(text="turn on", is_final=False),
-            TranscriptEvent(text="turn on the lights", is_final=False),
+            *transcript_events,
             EndOfUtteranceEvent(),
             DialogStateEvent(
                 text="Turning on the lights.",
@@ -899,15 +918,7 @@ async def test_cancel_inflight_voice_turn(
         finally:
             stream_closed = True
 
-    def create_client(
-        *, access_token_provider: Callable[[], Awaitable[str]] | None = None
-    ) -> MockAssistantClient:
-        client = MockAssistantClient(access_token_provider=access_token_provider)
-        client.stream_handler = blocking_stream
-        mock_assistant_clients.append(client)
-        return client
-
-    mock_assistant.side_effect = create_client
+    mock_assistant.stream_handler = blocking_stream
     audio_input = MockAudioInput()
     audio_output = Mock()
 
@@ -1001,15 +1012,7 @@ async def test_token_refresh_reuses_client_during_inflight_rpc(
             microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
         )
 
-    def create_client(
-        *, access_token_provider: Callable[[], Awaitable[str]] | None = None
-    ) -> MockAssistantClient:
-        client = MockAssistantClient(access_token_provider=access_token_provider)
-        client.stream_handler = concurrent_stream
-        mock_assistant_clients.append(client)
-        return client
-
-    mock_assistant.side_effect = create_client
+    mock_assistant.stream_handler = concurrent_stream
 
     first_task = hass.async_create_task(
         conversation.async_converse(hass, "one", None, Context(), "en-US", AGENT_ID)

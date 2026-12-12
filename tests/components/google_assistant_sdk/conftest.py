@@ -219,6 +219,7 @@ def fixture_mock_assistant(
             access_token_provider=access_token_provider,
             steps=shared_steps,
         )
+        client.stream_handler = mock_cls.stream_handler
         mock_assistant_clients.append(client)
         return client
 
@@ -227,4 +228,5 @@ def fixture_mock_assistant(
         side_effect=create_client,
     ) as mock_cls:
         mock_cls.steps = shared_steps
+        mock_cls.stream_handler = None
         yield mock_cls
