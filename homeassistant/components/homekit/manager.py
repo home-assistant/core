@@ -1034,7 +1034,8 @@ class AppleHomeManager:
         """Let the user manage the bridges, moving nothing.
 
         The main bridge takes Apple Home's rules; the others keep what they
-        have, without taking more.
+        have, without taking more. What a repair asks about stays a question,
+        not an exception.
         """
         data = self.data
         for entry_id, entities in data.bridges.items():
@@ -1046,7 +1047,11 @@ class AppleHomeManager:
                     entry_id,
                     data.rules
                     if entry_id == data.main_bridge
-                    else Rules.empty().with_always(entities),
+                    else Rules.empty().with_always(
+                        entity_id
+                        for entity_id in entities
+                        if entity_id not in self.no_longer_matching.get(entry_id, ())
+                    ),
                 )
         data.management = MANAGEMENT_MANUAL
 
