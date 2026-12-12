@@ -178,6 +178,7 @@ async def legacy_dev_reg_entry(
     return device
 
 
+@pytest.mark.parametrize("account_host", ["192.168.1.210", "home-assistant"])
 async def test_device_registry_migration(
     hass: HomeAssistant,
     legacy_dev_reg_entry: dr.DeviceEntry,
@@ -186,10 +187,12 @@ async def test_device_registry_migration(
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
     config_entry: MockConfigEntry,
+    account_host: str,
 ) -> None:
     """Test info in device registry migrates old devices."""
     host = call_info.caller_endpoint.host
-    call_info.caller_endpoint = SipEndpoint(f"<sip:phone@{host}>")
+    call_info.caller_endpoint = SipEndpoint(f"<sip:phone@{account_host}>")
+    call_info.peer_address = (host, 5062)
     registration = RegistrationInfo(
         caller_endpoint=call_info.caller_endpoint,
         contact_endpoint=SipEndpoint(f"<sip:phone@{host}:5062>"),
@@ -213,11 +216,27 @@ async def test_device_registry_migration(
     assert legacy.voip_id == host
     assert legacy.contact is None
     assert device_registry.async_get(legacy.device_id) is legacy_dev_reg_entry
+    other = replace(
+        registration,
+        caller_endpoint=SipEndpoint(f"<sip:second@{host}>"),
+        peer_address=("192.168.1.211", 5060),
+    )
+    assert not protocol.is_valid_registration(other)
+    await hass.async_block_till_done()
+    other_device = voip_devices.devices[other.caller_endpoint.uri]
+    assert other_device.device_id != legacy.device_id
+    assert not other_device.async_allow_call(hass)
+    assert not protocol.is_valid_call(
+        replace(call_info, peer_address=other.peer_address)
+    )
     assert protocol.is_valid_call(call_info)
     voip_device = voip_devices.async_get_or_create(call_info)
     new_id = call_info.caller_endpoint.uri
     assert voip_device.voip_id == new_id
-    assert list(voip_devices) == [legacy]
+    assert voip_devices.devices == {
+        other.caller_endpoint.uri: other_device,
+        new_id: legacy,
+    }
     assert (
         entity_registry.async_get_entity_id("switch", DOMAIN, f"{new_id}-allow_call")
         == switch
@@ -229,7 +248,7 @@ async def test_device_registry_migration(
     assert device is not None
     assert device.id == legacy_dev_reg_entry.id
     assert device.identifiers == {(DOMAIN, new_id)}
-    assert device.name == call_info.caller_endpoint.host
+    assert device.name == host
     assert device.manufacturer == "Grandstream"
     assert device.model == "HT801"
     assert device.sw_version == "1.0.17.5"

@@ -31,6 +31,8 @@ class VoIPDevice:
     update_listeners: list[Callable[[VoIPDevice], None]] = field(default_factory=list)
     protocol: VoipDatagramProtocol | None = None
     contact: SipEndpoint | None = None
+    # Account seen from a legacy device, until its first INVITE migrates the ID.
+    pending_registration_uri: str | None = None
 
     @callback
     def set_is_active(self, active: bool) -> None:
@@ -173,12 +175,38 @@ class VoIPDevices:
         if voip_device is None:
             # If we couldn't find the device based on SIP URI, see if we can
             # find an old device based on just the host/IP and migrate it
-            old_id = call_info.caller_endpoint.host
-            voip_device = self.devices.get(old_id)
+            old_id = (
+                call_info.peer_address[0]
+                if call_info.peer_address
+                else call_info.caller_endpoint.host
+            )
+            # A different source must not claim or shadow an account awaiting migration.
+            for legacy in self.devices.values():
+                if (
+                    legacy.pending_registration_uri == voip_id
+                    and legacy.voip_id != old_id
+                ):
+                    return legacy
+            legacy_device = self.devices.get(old_id)
+            if (
+                legacy_device is not None
+                and legacy_device.pending_registration_uri is None
+            ):
+                if isinstance(call_info, RegistrationInfo):
+                    legacy_device.pending_registration_uri = voip_id
+                elif call_info.caller_endpoint.host == old_id:
+                    voip_device = legacy_device
+            if (
+                legacy_device is not None
+                and legacy_device.pending_registration_uri == voip_id
+            ):
+                voip_device = legacy_device
             if voip_device is not None:
                 # REGISTER uses the existing switch. Only an INVITE migrates it.
                 if isinstance(call_info, RegistrationInfo):
                     return voip_device
+                host = old_id
+                voip_device.pending_registration_uri = None
                 del self.devices[old_id]
                 voip_device.voip_id = voip_id
                 self.devices[voip_id] = voip_device
