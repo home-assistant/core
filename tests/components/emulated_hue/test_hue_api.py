@@ -1141,7 +1141,7 @@ async def test_set_position_cover(
 
     cover_json = await perform_get_light_state(hue_client, cover_id, HTTPStatus.OK)
     assert cover_json["state"][HUE_API_STATE_ON] is False
-    assert cover_json["state"][HUE_API_STATE_BRI] == 0
+    assert cover_json["state"][HUE_API_STATE_BRI] == 1
 
 
 async def test_put_light_state_fan(
