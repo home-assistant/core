@@ -1414,6 +1414,7 @@ KNX_SCHEMA_FOR_PLATFORM: dict[Platform, probatio.Schema | AllSerializeFirst] = {
     Platform.DATETIME: DATETIME_KNX_SCHEMA,
     Platform.FAN: FAN_KNX_SCHEMA,
     Platform.LIGHT: LIGHT_KNX_SCHEMA,
+    Platform.LOCK: LOCK_KNX_SCHEMA,
     Platform.NOTIFY: NOTIFY_KNX_SCHEMA,
     Platform.NUMBER: NUMBER_KNX_SCHEMA,
     Platform.SCENE: SCENE_KNX_SCHEMA,
