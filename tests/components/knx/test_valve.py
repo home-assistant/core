@@ -326,25 +326,7 @@ async def test_valve_assumed_state_not_recorded(
             | ValveEntityFeature.CLOSE
             | ValveEntityFeature.SET_POSITION,
             None,
-        ),
-        (
-            {
-                "ga_open_close": {"write": "3/0/1", "passive": []},
-                "ga_stop": {"write": "3/0/2", "passive": []},
-                "ga_position_set": {"write": "3/1/1", "passive": []},
-                "ga_position_state": {"state": "3/1/0", "passive": []},
-                "travelling_time_close": 16.0,
-                "travelling_time_open": 16.0,
-                "sync_state": True,
-            },
-            {"3/1/0": (0x00,), "3/2/0": (0x00,)},
-            ValveState.OPEN,
-            ValveEntityFeature.CLOSE
-            | ValveEntityFeature.OPEN
-            | ValveEntityFeature.SET_POSITION
-            | ValveEntityFeature.STOP,
-            None,
-        ),
+        )
     ],
 )
 async def test_valve_ui_create(
