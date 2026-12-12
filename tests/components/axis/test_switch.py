@@ -201,6 +201,22 @@ async def test_virtual_input_switches_disabled_by_default(
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
 
+async def test_virtual_input_switches_without_port_ignored(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    mock_rtsp_event: RtspEventMock,
+) -> None:
+    """Test virtual input events without a valid port are ignored."""
+    with patch("homeassistant.components.axis.PLATFORMS", [Platform.SWITCH]):
+        config_entry = await config_entry_factory()
+
+    _virtual_input_event(mock_rtsp_event, "", "0")
+    await hass.async_block_till_done()
+
+    assert not er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_virtual_input_switches(
     hass: HomeAssistant,

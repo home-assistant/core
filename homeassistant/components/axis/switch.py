@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AxisConfigEntry
-from .entity import AxisEventDescription, AxisEventEntity
+from .entity import AxisEventDescription, AxisEventEntity, event_id_is_int
 from .hub import AxisHub
 
 
@@ -41,9 +41,9 @@ ENTITY_DESCRIPTIONS = (
     ),
     AxisSwitchDescription(
         key="Virtual input state control",
-        entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         event_topic=EventTopic.VIRTUAL_INPUT,
+        supported_fn=lambda hub, event: event_id_is_int(event.id),
         turn_on_fn=lambda hub, port: hub.api.vapix.virtual_input.activate(int(port)),
         turn_off_fn=lambda hub, port: hub.api.vapix.virtual_input.deactivate(int(port)),
     ),

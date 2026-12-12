@@ -38,6 +38,16 @@ TOPIC_TO_EVENT_TYPE = {
 }
 
 
+@callback
+def event_id_is_int(event_id: str) -> bool:
+    """Return whether the event ID is an integer."""
+    try:
+        int(event_id)
+    except ValueError:
+        return False
+    return True
+
+
 @dataclass(frozen=True, kw_only=True)
 class AxisEventDescription(EntityDescription):
     """Axis event based entity description."""
