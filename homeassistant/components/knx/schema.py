@@ -1023,13 +1023,13 @@ class LockSchema(KNXPlatformSchema):
     CONF_STATE_ADDRESS = CONF_STATE_ADDRESS
 
     DEFAULT_NAME = "KNX Lock"
-    ENTITY_SCHEMA = vol.Schema(
+    ENTITY_SCHEMA = probatio.Schema(
         {
-            vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-            vol.Optional(CONF_INVERT, default=False): cv.boolean,
-            vol.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
-            vol.Required(KNX_ADDRESS): ga_list_validator,
-            vol.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+            probatio.Optional(CONF_INVERT, default=False): cv.boolean,
+            probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+            probatio.Required(KNX_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
         }
     )
 
