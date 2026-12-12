@@ -1,16 +1,8 @@
 {
-  "config": {
-    "step": {
-      "confirm": {
-        "description": "[%key:common::config_flow::description::confirm_setup%]"
-      }
-    }
-  },
-  "entity": {
-    "sensor": {
-      "battery_state": {
-        "name": "Battery state"
-      }
+  "issues": {
+    "integration_removed": {
+      "description": "The Home Assistant iOS integration has been removed. The Home Assistant Companion app registers through the Mobile App integration and does not use it.\n\nTo resolve this issue, remove any `ios:` YAML configuration from your `configuration.yaml` file, and remove the (now defunct) integration entries from your Home Assistant setup. [View your existing Home Assistant iOS integration entries]({entries}).",
+      "title": "The Home Assistant iOS integration has been removed"
     }
   }
 }
