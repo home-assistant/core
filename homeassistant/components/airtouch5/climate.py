@@ -124,7 +124,7 @@ class Airtouch5ClimateEntity(ClimateEntity, Airtouch5Entity):
 
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_translation_key = DOMAIN
-    _attr_target_temperature_step = 1
+    _attr_target_temperature_step: float = 1
     _attr_name = None
 
 
@@ -275,6 +275,7 @@ class Airtouch5AC(Airtouch5ClimateEntity):
 class Airtouch5Zone(Airtouch5ClimateEntity):
     """Representation of a Zone. Used to control the AC effect in the zone."""
 
+    _attr_target_temperature_step = 0.5
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.FAN_ONLY]
     _attr_preset_modes = [PRESET_NONE, PRESET_BOOST]
     _attr_supported_features = (
