@@ -475,6 +475,9 @@
   "exceptions": {
     "authentication_failed": {
       "message": "Authentication with Withings failed. Please reauthenticate."
+    },
+    "update_failed": {
+      "message": "An error occurred while fetching data from Withings."
     }
   }
 }

@@ -248,6 +248,41 @@ async def test_triggering_reauth(
 
 
 @pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            WithingsConnectionError("Timeout occurred while connecting to Withings"),
+            id="connection_error",
+        ),
+        pytest.param(
+            WithingsError("Unexpected response from Withings"), id="withings_error"
+        ),
+    ],
+)
+async def test_update_failed_on_withings_error(
+    hass: HomeAssistant,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    error: Exception,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a Withings error during a refresh is logged as a failed update."""
+    await setup_integration(hass, polling_config_entry, False)
+
+    withings.get_measurement_since.side_effect = error
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        f"Error fetching Withings {USER_ID} measurements data: "
+        "An error occurred while fetching data from Withings" in caplog.text
+    )
+    assert "Unexpected error fetching" not in caplog.text
+
+
+@pytest.mark.parametrize(
     ("config_entry"),
     [
         MockConfigEntry(

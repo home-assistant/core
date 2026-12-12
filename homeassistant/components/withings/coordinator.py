@@ -24,7 +24,7 @@ from aiowithings import (
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
@@ -91,6 +91,11 @@ class WithingsDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="authentication_failed",
+            ) from exc
+        except WithingsError as exc:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
             ) from exc
 
     @abstractmethod
