@@ -18,7 +18,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import is_auth_error
-from .const import CONF_ORGANIZATION_ID, DOMAIN
+from .const import CONF_NETWORKS, CONF_ORGANIZATION_ID, CONF_VLANS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,14 +49,19 @@ class MerakiClient:
     network_id: str
     description: str | None
     ip: str | None
+    # The VLAN ID as a string, or None for clients without one.
+    vlan: str | None
     online: bool
     last_seen: datetime
 
 
 @dataclass(frozen=True, kw_only=True)
 class MerakiData:
-    """The clients of a Meraki organization, by MAC address."""
+    """The client networks and clients of a Meraki organization."""
 
+    # Network names by ID.
+    networks: dict[str, str]
+    # Clients by MAC address.
     clients: dict[str, MerakiClient]
 
 
@@ -82,6 +87,16 @@ class MerakiDataUpdateCoordinator(DataUpdateCoordinator[MerakiData]):
         self.client = client
         self.organization_id: str = config_entry.data[CONF_ORGANIZATION_ID]
         self._request_limit = asyncio.Semaphore(MAX_PARALLEL_REQUESTS)
+        self._networks = frozenset(config_entry.options.get(CONF_NETWORKS, ()))
+        self._vlans = frozenset(config_entry.options.get(CONF_VLANS, ()))
+        # The MAC addresses of the clients that have a tracker.
+        self.tracked_macs: set[str] = set()
+
+    def is_tracked(self, client: MerakiClient) -> bool:
+        """Return True if the client is in the networks and VLANs to track."""
+        return (not self._networks or client.network_id in self._networks) and (
+            not self._vlans or client.vlan in self._vlans
+        )
 
     @override
     async def _async_update_data(self) -> MerakiData:
@@ -102,11 +117,11 @@ class MerakiDataUpdateCoordinator(DataUpdateCoordinator[MerakiData]):
                 total_pages="all",
             )
         )
-        client_networks = [
-            network["id"]
+        client_networks = {
+            network["id"]: network["name"]
             for network in networks
             if CLIENT_PRODUCT_TYPES.intersection(network["productTypes"])
-        ]
+        }
         timespan = int(CLIENT_TIMESPAN.total_seconds())
         # Let every request finish before raising, as they share the client.
         results = await asyncio.gather(
@@ -139,7 +154,7 @@ class MerakiDataUpdateCoordinator(DataUpdateCoordinator[MerakiData]):
                 ):
                     clients[client.mac] = client
 
-        return MerakiData(clients=clients)
+        return MerakiData(networks=client_networks, clients=clients)
 
     async def _async_call[_T](self, request: Callable[[], Awaitable[_T]]) -> _T:
         """Send an API request and translate its errors."""
@@ -165,6 +180,7 @@ def _parse_client(network_id: str, item: dict[str, Any]) -> MerakiClient:
         network_id=network_id,
         description=item["description"],
         ip=item["ip"],
+        vlan=None if (vlan := item["vlan"]) in (None, "") else str(vlan),
         online=item["status"] == "Online",
         # Meraki documents lastSeen as a Unix timestamp, but the API returned ISO
         # strings for every client during testing; both are accepted.
