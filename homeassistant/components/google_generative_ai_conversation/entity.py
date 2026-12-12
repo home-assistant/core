@@ -292,12 +292,19 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
             val = {k: _format_schema(v) for k, v in val.items()}
         result[key] = val
 
-    if result.get("enum") and result.get("type") != "STRING":
-        # enum is only allowed for STRING type. This is safe as long as the schema
-        # contains probatio.Coerce for the respective type, for example:
-        # probatio.All(probatio.Coerce(int), probatio.In([1, 2, 3]))
-        result["type"] = "STRING"
-        result["enum"] = [str(item) for item in result["enum"]]
+    if result.get("enum"):
+        # Drop None values from enums: fields such as disabled_by/hidden_by are
+        # None for enabled, visible entities, and the Gemini FunctionDeclaration
+        # schema rejects None as an enum value (pydantic ValidationError).
+        result["enum"] = [item for item in result["enum"] if item is not None]
+        if not result["enum"]:
+            del result["enum"]
+        elif result.get("type") != "STRING":
+            # enum is only allowed for STRING type. This is safe as long as the schema
+            # contains probatio.Coerce for the respective type, for example:
+            # probatio.All(probatio.Coerce(int), probatio.In([1, 2, 3]))
+            result["type"] = "STRING"
+            result["enum"] = [str(item) for item in result["enum"]]
 
     if result.get("type") == "OBJECT" and not result.get("properties"):
         # An object with undefined properties is not supported by Gemini API.
