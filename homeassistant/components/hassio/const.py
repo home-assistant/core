@@ -1,6 +1,6 @@
 """Hass.io const variables."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -19,6 +19,8 @@ if TYPE_CHECKING:
         StoreInfo,
         SupervisorInfo,
     )
+
+    from homeassistant.core import CALLBACK_TYPE
 
     from .auto_update import AutoUpdateManager
     from .coordinator import (
@@ -107,8 +109,8 @@ JOBS_COORDINATOR: HassKey[SupervisorJobsCoordinator] = HassKey(
     "hassio_jobs_coordinator"
 )
 DATA_AUTO_UPDATE: HassKey[AutoUpdateManager] = HassKey("hassio_auto_update")
-# The queued Core update: when it expires, the version, and the backup setting
-DATA_QUEUED_CORE_UPDATE: HassKey[tuple[datetime, str | None, bool]] = HassKey(
+# The queued Core update: the cancel of its expiry, the version, and the backup setting
+DATA_QUEUED_CORE_UPDATE: HassKey[tuple[CALLBACK_TYPE, str | None, bool]] = HassKey(
     "hassio_queued_core_update"
 )
 

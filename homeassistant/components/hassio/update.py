@@ -24,7 +24,6 @@ from homeassistant.core import (
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.util import dt as dt_util
 
 from .const import (
     ADDONS_COORDINATOR,
@@ -469,10 +468,7 @@ class SupervisorCoreUpdateEntity(HassioCoreEntity, UpdateEntity):
     @override
     def in_progress(self) -> bool | None:
         """Return if the update is in progress or waits in the queue."""
-        queued = self.hass.data.get(DATA_QUEUED_CORE_UPDATE)
-        return self._attr_in_progress or (
-            queued is not None and dt_util.utcnow() < queued[0]
-        )
+        return self._attr_in_progress or DATA_QUEUED_CORE_UPDATE in self.hass.data
 
     @override
     async def async_install(

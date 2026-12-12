@@ -1796,14 +1796,13 @@ async def test_update_core_queue_expires(
     assert hass.states.get(entity_id).attributes["in_progress"] is True
 
     freezer.tick(QUEUED_CORE_UPDATE_TIMEOUT)
-    jobs_info.side_effect = None
-    await _supervisor_started(hass, hass_supervisor_ws_client)
-    supervisor_client.homeassistant.update.assert_not_called()
-
-    freezer.tick(REQUEST_REFRESH_DELAY + 1)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).attributes["in_progress"] is False
+
+    jobs_info.side_effect = None
+    await _supervisor_started(hass, hass_supervisor_ws_client)
+    supervisor_client.homeassistant.update.assert_not_called()
 
 
 async def test_update_core_queued_again_keeps_expiry(
@@ -1818,11 +1817,16 @@ async def test_update_core_queued_again_keeps_expiry(
 
     jobs_info.side_effect = SupervisorConnectionError
     await update_core(hass, None, False)
+    state = hass.states.get("update.home_assistant_core_update")
+    assert state.attributes["in_progress"] is True
 
     freezer.tick(QUEUED_CORE_UPDATE_TIMEOUT - timedelta(seconds=1))
+    async_fire_time_changed(hass)
     await update_core(hass, "2099.1.0", False)
 
     freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     jobs_info.side_effect = None
     await _supervisor_started(hass, hass_supervisor_ws_client)
     supervisor_client.homeassistant.update.assert_not_called()

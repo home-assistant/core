@@ -59,7 +59,6 @@ from homeassistant.helpers.translation import (
     async_load_integrations,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util
 from homeassistant.util.logging import async_create_catching_coro
 
 from .const import (
@@ -1683,9 +1682,7 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
             return
 
         self.config_entry.async_create_task(self.hass, self.async_request_refresh())
-        if (
-            queued := self.hass.data.get(DATA_QUEUED_CORE_UPDATE)
-        ) and dt_util.utcnow() < queued[0]:
+        if queued := self.hass.data.get(DATA_QUEUED_CORE_UPDATE):
             self.hass.async_create_background_task(
                 async_create_catching_coro(update_core(self.hass, *queued[1:])),
                 "hassio_update_queued_core",
