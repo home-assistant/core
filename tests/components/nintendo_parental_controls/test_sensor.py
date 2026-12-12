@@ -3,6 +3,9 @@
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from pynintendoauth.exceptions import HttpException
+from pynintendoparental.player import Player, PlayerRegistry
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -10,7 +13,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -91,3 +94,55 @@ async def test_last_sync_sensor_none_handling(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "unknown"
+
+
+async def test_player_sensor_added_after_failed_setup_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    mock_nintendo_player: Player,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test player sensors are added once a console's failed first update recovers."""
+    # Players are only known after a console's first successful update.
+    players = PlayerRegistry()
+    mock_nintendo_device.players = players
+    mock_nintendo_device.get_player.side_effect = players.get_player
+    mock_nintendo_device.update.side_effect = HttpException(
+        status_code=500, error_code="unknown", message="Unknown error"
+    )
+    with patch(
+        "homeassistant.components.nintendo_parental_controls._PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    entity_id = "sensor.home_assistant_test_ha_gamer_used_screen_time"
+    assert hass.states.get(entity_id) is None
+    state = hass.states.get("sensor.home_assistant_test_last_synced")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    async def _update() -> None:
+        players.add_player(mock_nintendo_player)
+
+    mock_nintendo_device.update.side_effect = _update
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "110"
+    assert entity_registry.async_get(entity_id).unique_id == (
+        "testdevid_testplayerid_player_playing_time"
+    )
+
+    # Later polls don't add the same player's sensors again.
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert "already exists" not in caplog.text
