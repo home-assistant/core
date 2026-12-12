@@ -345,6 +345,9 @@
       "compressor_power": {
         "name": "Compressor power"
       },
+      "compressor_speed": {
+        "name": "Compressor speed"
+      },
       "compressor_starts": {
         "name": "Compressor starts"
       },
