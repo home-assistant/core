@@ -83,6 +83,14 @@ play_announcement:
       selector:
         entity:
           domain: tts
+    language:
+      example: "ru"
+      selector:
+        text:
+    options:
+      example: platform specific
+      selector:
+        object:
     url:
       required: false
       example: "http://someremotesite.com/doorbell.mp3"
