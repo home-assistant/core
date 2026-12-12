@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import logging
 import math
 import queue
+import re
 import threading
 import time
 from typing import Any, override
@@ -91,7 +92,6 @@ from .const import (
     QUERY_ERROR,
     QUEUE_BACKLOG_SECONDS,
     RE_DECIMAL,
-    RE_DIGIT_TAIL,
     RESUMED_MESSAGE,
     RETRY_DELAY,
     TEST_QUERY_V1,
@@ -104,6 +104,20 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 type InfluxDBConfigEntry = ConfigEntry[InfluxThread]
+
+
+RE_DIGIT_PAIR = re.compile(r"\d\d")
+RE_DIGIT_DOT_DIGIT = re.compile(r"\d\.\d")
+
+
+def _has_digit_tail(value: str) -> bool:
+    """Return True if the value holds a number with at most one decimal point."""
+    dots = value.count(".")
+    if dots == 0:
+        return RE_DIGIT_PAIR.search(value) is not None
+    if dots == 1:
+        return RE_DIGIT_DOT_DIGIT.search(value) is not None
+    return False
 
 
 def create_influx_url(conf: dict) -> dict:
@@ -336,7 +350,7 @@ def _generate_event_to_json(conf: dict) -> Callable[[Event], dict[str, Any] | No
                     new_value = _single_line(str(value))
                     json[INFLUX_CONF_FIELDS][new_key] = new_value
 
-                    if RE_DIGIT_TAIL.match(new_value):
+                    if _has_digit_tail(new_value):
                         json[INFLUX_CONF_FIELDS][key] = float(
                             RE_DECIMAL.sub("", new_value)
                         )
