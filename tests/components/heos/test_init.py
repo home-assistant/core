@@ -1,10 +1,16 @@
 """Tests for the init module."""
 
+import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 from typing import cast
 from unittest.mock import Mock
 
+from freezegun.api import FrozenDateTimeFactory
 from pyheos import (
+    CommandAuthenticationError,
+    ConnectionState,
+    Credentials,
     HeosError,
     HeosOptions,
     HeosPlayer,
@@ -14,7 +20,7 @@ from pyheos import (
     const,
 )
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.heos.const import DOMAIN
@@ -22,6 +28,7 @@ from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -74,8 +81,11 @@ async def test_async_setup_entry_auth_failure_starts_reauth(
     config_entry_options: MockConfigEntry,
     controller: MockHeos,
 ) -> None:
-    """Test load with auth failure starts reauth, loads platforms."""
+    """Test load with rejected credentials starts reauth, loads platforms."""
     config_entry_options.add_to_hass(hass)
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "Invalid credentials", 6
+    )
 
     # Simulates what happens when the controller can't sign-in during connection
     async def connect_send_auth_failure() -> None:
@@ -96,6 +106,381 @@ async def test_async_setup_entry_auth_failure_starts_reauth(
     assert any(
         config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
     )
+
+
+async def test_auth_failure_signs_in_again_with_stored_credentials(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test an expired session signs in again with the stored credentials."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+    assert controller.current_credentials is not None
+    assert controller.current_credentials.username == "user"
+    assert controller.current_credentials.password == "pass"
+    assert config_entry_options.state is ConfigEntryState.LOADED
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+@pytest.mark.parametrize(
+    "sign_in_error",
+    [
+        HeosError("Connection timed out"),
+        CommandAuthenticationError("sign_in", "User not found", 10),
+    ],
+)
+async def test_auth_failure_transient_error_does_not_start_reauth(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    caplog: pytest.LogCaptureFixture,
+    sign_in_error: Exception,
+) -> None:
+    """Test transient sign-in errors keep the entry loaded without reauth."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.sign_in.side_effect = sign_in_error
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+    assert config_entry_options.state is ConfigEntryState.LOADED
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+    assert "Unable to sign in to the HEOS Account" in caplog.text
+
+
+async def test_auth_failure_invalid_credentials_cancels_retry(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test rejected credentials cancel a previously scheduled sign-in retry."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "User not found", 10
+    )
+    controller.mock_set_signed_in_username(None)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "Invalid credentials", 6
+    )
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert controller.sign_in.await_count == 2
+    assert any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+async def test_user_changed_signs_in_again_with_stored_credentials(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test logout via USER_CHANGED signs in again with stored credentials."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.sign_in.reset_mock()
+    controller.mock_set_signed_in_username(None)
+
+    await controller.dispatcher.wait_send(
+        SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+async def test_successful_sign_in_aborts_reauth(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test a successful credential recovery aborts an active reauth flow."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    config_entry_options.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    assert any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_with("user", "pass")
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+async def test_retry_while_signed_in_clears_reauth(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a scheduled retry aborts reauth when already signed in."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.mock_set_signed_in_username(None)
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "User not found", 10
+    )
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+    config_entry_options.async_start_reauth(hass)
+    await hass.async_block_till_done()
+
+    controller.mock_set_signed_in_username("user")
+    controller.sign_in.reset_mock()
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_not_called()
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+async def test_abort_reauth_ignores_unknown_flow(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test aborting reauth continues when a flow is already gone."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    config_entry_options.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    coordinator = config_entry_options.runtime_data
+
+    def raise_unknown(_flow_id: str) -> None:
+        raise UnknownFlow
+
+    monkeypatch.setattr(hass.config_entries.flow, "async_abort", raise_unknown)
+    coordinator._async_abort_reauth()
+
+
+async def test_reconnected_signs_in_with_stored_credentials(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test a signed-out reconnect restores the account from stored credentials."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.sign_in.reset_mock()
+    controller.mock_set_signed_in_username(None)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.CONNECTED
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+async def test_reconnected_invalid_credentials_starts_reauth(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test invalid credentials on reconnect start reauth and do not retry."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "Invalid credentials", 6
+    )
+    controller.mock_set_signed_in_username(None)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.CONNECTED
+    )
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+    assert any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+async def test_reconnected_transient_failure_retries(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a transient sign-in failure on reconnect is retried once."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.sign_in.reset_mock()
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "User not found", 10
+    )
+    controller.mock_set_signed_in_username(None)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.CONNECTED
+    )
+    await hass.async_block_till_done()
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+    controller.sign_in.side_effect = None
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert controller.sign_in.await_count == 2
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+@pytest.mark.parametrize(
+    "reset_args",
+    [
+        (SignalType.HEOS_EVENT, SignalHeosEvent.CONNECTED),
+        (SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID),
+        (SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None),
+    ],
+)
+async def test_event_resets_retry_budget(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    freezer: FrozenDateTimeFactory,
+    reset_args: tuple[object, ...],
+) -> None:
+    """Test reconnect and new auth events restore an exhausted retry budget."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "User not found", 10
+    )
+    controller.mock_set_signed_in_username(None)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+    for _ in range(3):
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert controller.sign_in.await_count == 4
+
+    controller.sign_in.reset_mock()
+    await controller.dispatcher.wait_send(*reset_args)
+    await hass.async_block_till_done()
+    assert controller.sign_in.await_count == 1
+
+    controller.sign_in.side_effect = None
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert controller.sign_in.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("signal_type", "signal_event", "signed_in_username"),
+    [
+        (SignalType.HEOS_EVENT, SignalHeosEvent.CONNECTED, "user"),
+        (SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, "user@user.com"),
+    ],
+)
+async def test_signed_in_event_clears_reauth(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    signal_type: SignalType,
+    signal_event: SignalHeosEvent | str,
+    signed_in_username: str,
+) -> None:
+    """Test signed-in reconnect and external sign-in clear an active reauth flow."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    config_entry_options.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    controller.sign_in.reset_mock()
+    controller.mock_set_signed_in_username(signed_in_username)
+
+    if signal_type is SignalType.HEOS_EVENT:
+        await controller.dispatcher.wait_send(signal_type, signal_event)
+    else:
+        await controller.dispatcher.wait_send(signal_type, signal_event, None)
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_not_called()
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+async def test_auth_failure_without_stored_credentials_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test an auth failure without stored credentials starts reauth."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_not_called()
+    assert any(config_entry.async_get_active_flows(hass, sources={SOURCE_REAUTH}))
 
 
 async def test_async_setup_entry_not_signed_in_loads_platforms(
@@ -172,6 +557,223 @@ async def test_unload_entry(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     assert controller.disconnect.call_count == 1
+
+
+async def test_suppressed_recovery_undos_late_sign_in(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test a late recovery sign-in is undone when recovery was suppressed."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    coordinator = config_entry_options.runtime_data
+    controller.mock_set_signed_in_username(None)
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hanging_sign_in(
+        username: str, password: str, *, update_credential: bool = True
+    ) -> str:
+        entered.set()
+        await release.wait()
+        if update_credential:
+            controller.current_credentials = Credentials(username, password)
+        controller.mock_set_signed_in_username(username)
+        return username
+
+    controller.sign_in.side_effect = hanging_sign_in
+    recovery_task = hass.async_create_task(
+        coordinator._async_sign_in_with_stored_credentials()
+    )
+    await entered.wait()
+    coordinator.suppress_stored_credential_recovery()
+    release.set()
+    await recovery_task
+    await hass.async_block_till_done()
+
+    controller.sign_out.assert_awaited()
+    assert controller.signed_in_username is None
+
+
+async def test_suppressed_recovery_skips_sign_in(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test recovery does nothing while suppressed."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    coordinator = config_entry_options.runtime_data
+    controller.sign_in.reset_mock()
+    coordinator.suppress_stored_credential_recovery()
+
+    await coordinator._async_sign_in_with_stored_credentials()
+
+    controller.sign_in.assert_not_called()
+
+
+async def test_suppressed_recovery_ignores_undo_sign_out_error(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test undo failures after a late recovery sign-in are ignored."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    coordinator = config_entry_options.runtime_data
+    controller.mock_set_signed_in_username(None)
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hanging_sign_in(
+        username: str, password: str, *, update_credential: bool = True
+    ) -> str:
+        entered.set()
+        await release.wait()
+        if update_credential:
+            controller.current_credentials = Credentials(username, password)
+        controller.mock_set_signed_in_username(username)
+        return username
+
+    controller.sign_in.side_effect = hanging_sign_in
+    controller.sign_out.side_effect = HeosError("sign_out failed")
+    recovery_task = hass.async_create_task(
+        coordinator._async_sign_in_with_stored_credentials()
+    )
+    await entered.wait()
+    coordinator.suppress_stored_credential_recovery()
+    release.set()
+    await recovery_task
+    await hass.async_block_till_done()
+
+    controller.sign_out.assert_awaited()
+
+
+async def test_failed_sign_out_resumes_credential_recovery(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed sign-out restores scheduled credential recovery."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.mock_set_connection_state(ConnectionState.CONNECTED)
+    controller.mock_set_signed_in_username(None)
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "User not found", 10
+    )
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+    assert controller.sign_in.await_count == 1
+
+    controller.sign_out.side_effect = HeosError("sign_out failed")
+    result = await hass.config_entries.options.async_init(config_entry_options.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unknown"}
+
+    controller.sign_in.side_effect = None
+    controller.sign_in.reset_mock()
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+
+
+async def test_cancelled_sign_out_resumes_credential_recovery(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test cancelling sign-out restores automatic credential recovery."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.mock_set_connection_state(ConnectionState.CONNECTED)
+
+    result = await hass.config_entries.options.async_init(config_entry_options.entry_id)
+    controller.sign_out.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        await hass.config_entries.options.async_configure(result["flow_id"], {})
+
+    controller.sign_in.reset_mock()
+    controller.mock_set_signed_in_username(None)
+    await controller.dispatcher.wait_send(
+        SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+
+
+async def test_cancelled_sign_in_resumes_credential_recovery(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test cancelling sign-in restores automatic credential recovery."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.mock_set_connection_state(ConnectionState.CONNECTED)
+
+    result = await hass.config_entries.options.async_init(config_entry_options.entry_id)
+    controller.sign_in.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: "user", CONF_PASSWORD: "new-pass"},
+        )
+
+    controller.sign_in.side_effect = None
+    controller.sign_in.reset_mock()
+    controller.mock_set_signed_in_username(None)
+    await controller.dispatcher.wait_send(
+        SignalType.CONTROLLER_EVENT, const.EVENT_USER_CHANGED, None
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+
+
+async def test_disconnected_sign_out_suppresses_pending_retry_reauth(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test clearing credentials while disconnected cancels recovery reauth."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.mock_set_signed_in_username(None)
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "User not found", 10
+    )
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.mock_set_connection_state(ConnectionState.RECONNECTING)
+    result = await hass.config_entries.options.async_init(config_entry_options.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry_options.options == {}
+
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
 
 
 async def test_device_info(

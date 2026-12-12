@@ -1,5 +1,6 @@
 """Config flow to configure Heos."""
 
+import asyncio
 from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any, override
@@ -70,15 +71,20 @@ async def _validate_auth(
         and entry.runtime_data.heos.connection_state is ConnectionState.CONNECTED
     )
     if not user_input:
-        # Log out (neither username nor password provided)
+        if hasattr(entry, "runtime_data"):
+            entry.runtime_data.suppress_stored_credential_recovery()
         if not can_validate:
             return True
         try:
             await entry.runtime_data.heos.sign_out()
         except HeosError:
+            entry.runtime_data.resume_stored_credential_recovery()
             errors["base"] = "unknown"
             _LOGGER.exception("Unexpected error occurred during sign-out")
             return False
+        except asyncio.CancelledError:
+            entry.runtime_data.resume_stored_credential_recovery()
+            raise
         else:
             _LOGGER.debug("Successfully signed-out of HEOS Account")
             return True
@@ -95,18 +101,24 @@ async def _validate_auth(
     # Attempt to login (both username and password provided)
     if not can_validate:
         return True
+    entry.runtime_data.suppress_stored_credential_recovery()
     try:
         await entry.runtime_data.heos.sign_in(
             user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
         )
     except CommandAuthenticationError as err:
+        entry.runtime_data.resume_stored_credential_recovery()
         errors["base"] = "invalid_auth"
         _LOGGER.warning("Failed to sign-in to HEOS Account: %s", err)
         return False
     except HeosError:
+        entry.runtime_data.resume_stored_credential_recovery()
         errors["base"] = "unknown"
         _LOGGER.exception("Unexpected error occurred during sign-in")
         return False
+    except asyncio.CancelledError:
+        entry.runtime_data.resume_stored_credential_recovery()
+        raise
     else:
         _LOGGER.debug(
             "Successfully signed-in to HEOS Account: %s",
@@ -313,6 +325,8 @@ class HeosOptionsFlowHandler(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             if await _validate_auth(user_input, self.config_entry, errors):
+                if user_input and hasattr(self.config_entry, "runtime_data"):
+                    self.config_entry.runtime_data.resume_stored_credential_recovery()
                 return self.async_create_entry(data=user_input)
 
         return self.async_show_form(
