@@ -150,7 +150,7 @@ from .errors import (
     AlexaUnsupportedThermostatTargetStateError,
     AlexaVideoActionNotPermittedForContentError,
 )
-from .state_report import AlexaDirective, AlexaResponse, async_enable_proactive_mode
+from .state_report import AlexaDirective, AlexaResponse
 
 _LOGGER = logging.getLogger(__name__)
 DIRECTIVE_NOT_SUPPORTED = "Entity does not support directive"
@@ -270,7 +270,7 @@ async def async_api_accept_grant(
         await config.async_accept_grant(auth_code)
 
         if config.should_report_state:
-            await async_enable_proactive_mode(hass, config)
+            await config.async_enable_proactive_mode()
 
     return directive.response(
         name="AcceptGrant.Response", namespace="Alexa.Authorization", payload={}

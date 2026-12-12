@@ -3891,16 +3891,18 @@ async def test_logging_request_with_entity(
 
 
 async def test_disabled(hass: HomeAssistant) -> None:
-    """When enabled=False, everything fails."""
+    """Return a bridge error without executing a disabled directive."""
     hass.states.async_set("switch.test", "on", {"friendly_name": "Test switch"})
     request = get_new_request("Alexa.PowerController", "TurnOn", "switch#test")
 
-    async_mock_service(hass, "switch", "turn_on")
+    calls = async_mock_service(hass, "switch", "turn_on")
 
-    with pytest.raises(AssertionError):
-        await smart_home.async_handle_message(
-            hass, get_default_config(hass), request, enabled=False
-        )
+    response = await smart_home.async_handle_message(
+        hass, get_default_config(hass), request, enabled=False
+    )
+    assert response["event"]["header"]["name"] == "ErrorResponse"
+    assert response["event"]["payload"]["type"] == "BRIDGE_UNREACHABLE"
+    assert not calls
 
 
 async def test_endpoint_good_health(hass: HomeAssistant) -> None:

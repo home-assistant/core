@@ -398,6 +398,9 @@ async def async_send_changereport_message(
 
     https://developer.amazon.com/docs/smarthome/state-reporting-for-a-smart-home-skill.html#report-state-with-changereport-events
     """
+    if not config.is_active():
+        return
+
     try:
         token = await config.async_get_access_token()
     except RequireRelink, NoTokenAvailable:
@@ -405,6 +408,9 @@ async def async_send_changereport_message(
         _LOGGER.error(
             "Error when sending ChangeReport to Alexa, could not get access token"
         )
+        return
+
+    if not config.is_active():
         return
 
     headers: dict[str, Any] = {"Authorization": f"Bearer {token}"}
@@ -439,6 +445,9 @@ async def async_send_changereport_message(
         return
 
     response_text = await response.text()
+
+    if not config.is_active():
+        return
 
     if _LOGGER.isEnabledFor(logging.DEBUG):
         _LOGGER.debug(
@@ -561,7 +570,13 @@ async def async_send_doorbell_event_message(
 
     https://developer.amazon.com/en-US/docs/alexa/device-apis/alexa-doorbelleventsource.html
     """
+    if not config.is_active():
+        return
+
     token = await config.async_get_access_token()
+
+    if not config.is_active():
+        return
 
     headers: dict[str, Any] = {"Authorization": f"Bearer {token}"}
 
