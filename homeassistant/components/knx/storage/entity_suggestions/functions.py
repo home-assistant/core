@@ -597,11 +597,18 @@ def _function_roles(
         )
     }
     # devices sending a 1-bit address of the function another device receives
-    # and receiving another 1-bit one: push buttons with their status LED
+    # and receiving another 1-bit one, both fitting mapped points: push buttons
+    # with their status LED
     one_bit = [
         address
         for address in function_addresses
-        if (dpt := dpt_of(address)) is not None and dpt["main"] == 1
+        if (dpt := dpt_of(address)) is not None
+        and dpt["main"] == 1
+        and any(
+            _fits_role(dpt, point_dpts[role], is_command(role))
+            for role in targets
+            if role in point_dpts
+        )
     ]
     push_buttons = {
         device
@@ -786,7 +793,9 @@ def _function_roles(
                     # a measurement from a sensor, no command
                     role in _MEASUREMENT_POINTS
                     if address in measurements
-                    else direction is _Direction.UNKNOWN
+                    # a point without a target (an alarm) competes in any direction
+                    else role not in targets
+                    or direction is _Direction.UNKNOWN
                     or is_command(role) == (direction is _Direction.COMMAND)
                 )
             ]

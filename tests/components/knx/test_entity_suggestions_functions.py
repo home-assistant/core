@@ -929,6 +929,65 @@ def test_push_button_answering_reads_of_a_stored_command() -> None:
     }
 
 
+def test_alarm_without_a_target_competes() -> None:
+    """Test an alarm the function type has no target for keeps a command open."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "2/0/9": _group_address("2/0/9", {"main": 1, "sub": None}),
+        },
+        "communication_objects": {
+            # the actuator receives stop and an alarm nothing sends
+            "O-1": _com_object("2/0/2", write=True, device="1.1.1"),
+            "O-2": _com_object("2/0/9", write=True, device="1.1.1"),
+        },
+    }
+    function = _function(
+        "Blind", "FT-7", "P-2", ("2/0/2", "StopStepUpDown"), ("2/0/9", "")
+    )
+    assert "MoveUpDown" not in _function_roles(project, function).addresses
+
+
+def test_controller_receiving_the_window_is_no_push_button() -> None:
+    """Test a controller switching a valve and receiving the window state."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "3/0/7": _group_address("3/0/7", {"main": 1, "sub": 1}),
+            "3/0/8": _group_address("3/0/8", {"main": 1, "sub": 19}),
+        },
+        "communication_objects": {
+            # the controller receives the setpoint, the temperature and the window
+            # state, and switches the valve
+            "O-1": _com_object("3/0/2", write=True, device="1.1.1"),
+            "O-2": _com_object("3/0/1", write=True, device="1.1.1"),
+            "O-3": _com_object("3/0/8", write=True, device="1.1.1"),
+            "O-4": _com_object(
+                "3/0/7", write=False, read=False, transmit=True, device="1.1.1"
+            ),
+            "O-5": _com_object("3/0/7", write=True, device="1.1.3"),
+            # a sensor sends the temperature
+            "O-6": _com_object(
+                "3/0/1", write=False, read=False, transmit=True, device="1.1.9"
+            ),
+        },
+    }
+    function = _function(
+        "Radiator",
+        "FT-8",
+        "P-3",
+        ("3/0/2", ""),
+        ("3/0/1", ""),
+        ("3/0/7", ""),
+        ("3/0/8", ""),
+    )
+    roles = _function_roles(project, function).addresses
+    assert roles["TempRoomSetpoint"] == "3/0/2"
+    assert roles["TempRoom"] == "3/0/1"
+
+
 def test_push_buttons_command_a_group() -> None:
     """Test a push button sending and receiving a command of a group."""
     project = {
