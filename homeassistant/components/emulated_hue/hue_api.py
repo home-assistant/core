@@ -464,7 +464,9 @@ class HueOneLightChangeView(HomeAssistantView):
                 # Convert 0-254 to 0-100
                 level = (parsed[STATE_BRIGHTNESS] / HUE_API_STATE_BRI_MAX) * 100
                 parsed[STATE_BRIGHTNESS] = round(level)
-                parsed[STATE_ON] = True
+                parsed[STATE_ON] = (
+                    entity.domain != cover.DOMAIN or parsed[STATE_BRIGHTNESS] > 0
+                )
 
         # Choose general HA domain
         domain = core.DOMAIN
@@ -624,6 +626,11 @@ class HueOneLightChangeView(HomeAssistantView):
                     hass, entity_id, STATE_CACHED_TIMEOUT
                 )
 
+        # Cover positions use percentages internally, but Hue responses and the
+        # state cache must retain the original Hue brightness scale.
+        if entity.domain == cover.DOMAIN and parsed[STATE_BRIGHTNESS] is not None:
+            parsed[STATE_BRIGHTNESS] = int(request_json[HUE_API_STATE_BRI])
+
         # Create success responses for all received keys
         json_response = [
             create_hue_success_response(
@@ -669,11 +676,15 @@ def get_entity_state_dict(config: Config, entity: State) -> dict[str, Any]:
             # Handle the case where the entity is listed
             # in config.off_maps_to_on_domains.
             cached_state = entry_state
-        elif time.time() - entry_time < STATE_CACHED_TIMEOUT and entry_state[
-            STATE_ON
-        ] == _hass_to_hue_state(entity):
-            # We only want to use the cache if the actual state of the entity
-            # is in sync so that it can be detected as an error by Alexa.
+        elif time.time() - entry_time < STATE_CACHED_TIMEOUT and (
+            entry_state[STATE_ON] == _hass_to_hue_state(entity)
+            or (
+                entity.domain == cover.DOMAIN
+                and entity.state in ("opening", "closing")
+            )
+        ):
+            # Use the requested state while a cover is moving; otherwise
+            # require the actual on/off state to match the cached state.
             cached_state = entry_state
         else:
             # Remove the now stale cached entry.
