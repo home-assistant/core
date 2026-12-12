@@ -945,6 +945,28 @@ SWITCH_KNX_SCHEMA = probatio.DataclassSchema(SwitchKnxConfig)
 
 
 @dataclass(kw_only=True, slots=True)
+class LockKnxConfig:
+    """UI configuration of a KNX lock."""
+
+    ga_lock: Annotated[
+        GroupAddressConfig,
+        ga(
+            write_required=True,
+            valid_dpt="1",
+            dpa_write=[dpa.FB417.SWITCH_ON_OFF, dpa.FB1018.DIGITAL_OUT_SETP],
+            dpa_state=[dpa.FB417.INFO_ON_OFF,
+                       dpa.FB1018.STATUS_DIGITAL_OUTPUT],
+        ),
+    ]
+    invert: Annotated[bool, selector.BooleanSelector()] = False
+    respond_to_read: Annotated[bool, selector.BooleanSelector()] = False
+    sync_state: SyncState = True
+
+
+LOCK_KNX_SCHEMA = probatio.DataclassSchema(LockKnxConfig)
+
+
+@dataclass(kw_only=True, slots=True)
 class TextKnxConfig:
     """UI configuration of a KNX text entity."""
 
