@@ -69,6 +69,7 @@ from homeassistant.components.marketplace.utils.validate import Validate
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir, translation
 from homeassistant.loader import IntegrationNotLoaded
+from homeassistant.util import dt as dt_util
 
 from . import (
     CategoryTestData,
@@ -3727,30 +3728,148 @@ async def test_repository_removed_on_request_stays_usable(
 
 
 @pytest.mark.parametrize(
-    ("exception", "releases"),
+    "exception",
     [
-        # Running out of requests says nothing about the releases
-        pytest.param(GitHubRateLimitError(), True, id="rate_limited"),
+        pytest.param(GitHubRateLimitError(), id="rate_limited"),
         pytest.param(
             MarketplaceError(
                 translation_domain=DOMAIN, translation_key="github_failed"
             ),
-            False,
             id="failed",
         ),
     ],
 )
 async def test_releases_that_can_not_be_read(
-    marketplace: MarketplaceManager, exception: MarketplaceError, releases: bool
+    marketplace: MarketplaceManager, exception: MarketplaceError
 ) -> None:
-    """Test what a failed look at the releases leaves behind."""
+    """Test a failed look at the releases keeps the repository on its releases."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
     repository.data.releases = True
 
     with patch.object(repository, "get_releases", side_effect=exception):
         await repository._async_update_releases()
 
-    assert repository.data.releases is releases
+    assert repository.data.releases is True
+
+
+@pytest.mark.parametrize(
+    ("ignore_issues", "force"),
+    [
+        pytest.param(True, True, id="refresh_page"),
+        pytest.param(True, False, id="background"),
+        pytest.param(False, False, id="validation"),
+    ],
+)
+async def test_refresh_without_the_tree_of_the_new_version(
+    marketplace: MarketplaceManager, ignore_issues: bool, force: bool
+) -> None:
+    """Test a refresh that can not fetch the tree of the new version publishes nothing."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = True
+    repository.data.releases = True
+    repository.data.last_version = "1.0.0"
+    repository.data.published_tags = ["1.0.0"]
+    repository.data.etag_repository = "1.0.0"
+    repository.data.default_branch = "main"
+    repository.releases.objects = [GitHubReleaseModel({"tag_name": "1.0.0"})]
+    repository.ref = "1.0.0"
+    repository.tree = _tree(("custom_components/test/manifest.json", False))
+    repository.tree_ref = "1.0.0"
+    last_fetched = repository.data.last_fetched
+
+    async def new_repository_object(*, ignore_issues: bool, force: bool) -> bool:
+        repository.data.etag_repository = "2.0.0"
+        repository.data.default_branch = "next"
+        return True
+
+    with (
+        patch.object(
+            repository,
+            "_async_update_repository_object",
+            side_effect=new_repository_object,
+        ),
+        patch.object(
+            repository,
+            "get_releases",
+            return_value=[GitHubReleaseModel({"tag_name": "2.0.0"})],
+        ),
+        patch.object(
+            repository,
+            "get_tree",
+            side_effect=MarketplaceError(
+                translation_domain=DOMAIN, translation_key="github_failed"
+            ),
+        ) as get_tree,
+        patch.object(repository, "async_get_readme_contents") as readme,
+    ):
+        assert await repository.common_update(ignore_issues, force) is False
+
+    get_tree.assert_called_once_with("2.0.0")
+    readme.assert_not_called()
+    assert repository.data.last_fetched == last_fetched
+    assert repository.data.last_version == "1.0.0"
+    assert repository.data.published_tags == ["1.0.0"]
+    assert repository.data.etag_repository == "1.0.0"
+    assert repository.data.default_branch == "main"
+    assert [release.tag_name for release in repository.releases.objects] == ["1.0.0"]
+    assert repository.ref == "1.0.0"
+    assert repository.tree_ref == "1.0.0"
+
+
+@pytest.mark.parametrize(
+    "installed",
+    [
+        # A newer catalog entry is taken over with its time
+        pytest.param(True, id="installed"),
+        # The version is taken over without one
+        pytest.param(False, id="not_installed"),
+    ],
+)
+async def test_refresh_without_the_tree_keeps_a_newer_catalog_version(
+    marketplace: MarketplaceManager, installed: bool
+) -> None:
+    """Test a failed refresh puts back only what the catalog did not take over."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = installed
+    repository.data.releases = True
+    repository.data.last_version = "1.0.0"
+    repository.data.published_tags = ["1.0.0"]
+    repository.data.default_branch = "main"
+    repository.data.last_fetched = dt_util.utc_from_timestamp(1000)
+    repository.ref = "1.0.0"
+
+    async def new_repository_object(*, ignore_issues: bool, force: bool) -> bool:
+        repository.data.default_branch = "next"
+        return True
+
+    async def catalog_takes_over(_: str) -> None:
+        repository.data.last_version = "3.0.0"
+        if installed:
+            repository.data.last_fetched = dt_util.utc_from_timestamp(2000)
+        raise MarketplaceError(
+            translation_domain=DOMAIN, translation_key="github_failed"
+        )
+
+    with (
+        patch.object(
+            repository,
+            "_async_update_repository_object",
+            side_effect=new_repository_object,
+        ),
+        patch.object(
+            repository,
+            "get_releases",
+            return_value=[GitHubReleaseModel({"tag_name": "2.0.0"})],
+        ),
+        patch.object(repository, "get_tree", side_effect=catalog_takes_over),
+    ):
+        assert await repository.common_update_data(ignore_issues=True) is False
+
+    assert repository.data.last_version == "3.0.0"
+    # The catalog has no say in these, they go back with the tree
+    assert repository.data.default_branch == "main"
+    assert repository.data.published_tags == ["1.0.0"]
+    assert repository.ref == "1.0.0"
 
 
 async def test_update_that_fails_is_not_an_update(

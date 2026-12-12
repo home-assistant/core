@@ -1076,6 +1076,141 @@ async def test_repository_refresh(
     assert update.call_args.kwargs == {"ignore_issues": True, "force": True}
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        pytest.param(
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+            },
+            id="info",
+        ),
+        pytest.param(
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.5.0",
+            },
+            id="version",
+        ),
+        pytest.param(
+            {
+                "type": "marketplace/repository/beta",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "show_beta": True,
+            },
+            id="beta",
+        ),
+        pytest.param(
+            {
+                "type": "marketplace/repository/refresh",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            id="refresh",
+        ),
+        pytest.param(
+            {
+                "type": "marketplace/repository/uninstall",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            },
+            id="uninstall",
+        ),
+    ],
+)
+async def test_repository_refresh_waits_for_an_install(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    message: dict[str, Any],
+) -> None:
+    """Test the repository page does not change the tree an install is reading."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
+    lock = marketplace.filesystem_lock
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository") as update,
+        patch.object(repository, "uninstall"),
+    ):
+        # An install holds the lock while it reads the archive it downloaded
+        async with lock:
+            await client.send_json_auto_id(message)
+            async with asyncio.timeout(5):
+                while not lock._waiters:
+                    await asyncio.sleep(0)
+            update.assert_not_called()
+            # The version is chosen once the install is done with the tree
+            assert repository.data.selected_tag is None
+            assert not repository.data.show_beta
+
+        assert (await client.receive_json())["success"]
+
+    update.assert_called_once()
+
+
+async def test_repository_info_refreshes_once_for_visits_at_once(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test visits waiting for an install refresh the repository once."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.updated_info = False
+    lock = marketplace.filesystem_lock
+    message = {
+        "type": "marketplace/repository/info",
+        "repository_id": REPOSITORY_INTEGRATION_ID,
+    }
+
+    client = await hass_ws_client(hass)
+    with patch.object(repository, "update_repository") as update:
+        async with lock:
+            await client.send_json_auto_id(message)
+            await client.send_json_auto_id(message)
+            async with asyncio.timeout(5):
+                while len(lock._waiters or ()) < 2:
+                    await asyncio.sleep(0)
+
+        assert (await client.receive_json())["success"]
+        assert (await client.receive_json())["success"]
+
+    update.assert_called_once()
+
+
+async def test_repository_info_reads_the_readme_of_an_incomplete_refresh(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a refresh that stopped without the tree still shows the README."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.updated_info = False
+    repository.additional_info = ""
+
+    client = await hass_ws_client(hass)
+    with (
+        # Stops before reading the README, like one without the tree
+        patch.object(repository, "update_repository"),
+        patch.object(
+            repository, "async_get_readme_contents", return_value="The README"
+        ),
+        patch.object(repository, "async_get_translated_readme", return_value=""),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+            }
+        )
+        response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"]["additional_info"] == "The README"
+    assert repository.updated_info
+
+
 async def test_repository_install(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,

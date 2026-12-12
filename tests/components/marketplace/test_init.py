@@ -1,6 +1,7 @@
 """Tests for the Marketplace setup."""
 
 import asyncio
+from contextlib import ExitStack
 from datetime import timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -294,6 +295,50 @@ async def test_custom_repositories_are_looked_at_after_a_start(
         await setup_integration(hass, mock_config_entry)
 
     update.assert_called_once()
+
+
+@pytest.mark.usefixtures("stored_repositories")
+async def test_custom_repository_update_waits_for_an_install(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the background refresh does not change the tree an install is reading."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repositories = marketplace.repositories.list_installed
+    assert len(repositories) == 2
+    lock = marketplace.filesystem_lock
+    # Whether each refresh held the lock, and how many waited for it then
+    refreshes: list[tuple[bool, int]] = []
+
+    async def update_repository(**kwargs: Any) -> None:
+        refreshes.append((lock.locked(), len(lock._waiters or ())))
+
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch.object(marketplace.repositories, "is_default", return_value=False)
+        )
+        for repository in repositories:
+            stack.enter_context(
+                patch.object(
+                    repository, "update_repository", side_effect=update_repository
+                )
+            )
+        await marketplace.async_update_installed_custom_repositories()
+        async with lock:
+            execute = hass.async_create_task(marketplace.queue.execute())
+            async with asyncio.timeout(5):
+                while not lock._waiters:
+                    await asyncio.sleep(0)
+            assert not refreshes
+
+        await execute
+        async with asyncio.timeout(5):
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    # One refresh at a time waits for the lock, an install waits for that one only
+    assert refreshes == [(True, 0), (True, 0)]
+    assert not lock.locked()
 
 
 @pytest.mark.usefixtures("stored_repositories")
