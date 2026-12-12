@@ -28,12 +28,17 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.entity_registry import EntityRegistry
 from homeassistant.util import slugify
 
 from .conftest import FritzConnectionMock, wifi_services_with_ssids
 from .const import (
+    GUEST_WIFI_ISSUE_ID,
     MOCK_CALL_DEFLECTION_DATA,
     MOCK_FB_SERVICES,
     MOCK_FB_SERVICES_GUEST_WIFI_NOT_ACCESSIBLE,
@@ -41,6 +46,8 @@ from .const import (
     MOCK_MESH_MASTER_MAC,
     MOCK_SERIAL_NUMBER,
     MOCK_USER_DATA,
+    NEW_GUEST_WIFI_UNIQUE_ID,
+    OLD_GUEST_WIFI_UNIQUE_ID,
 )
 
 MOCK_WLANCONFIGS_24_5_GUEST_SAME_SSID: dict[str, dict] = {
@@ -1124,9 +1131,9 @@ async def test_migrate_to_already_used_unique_id(
     hass: HomeAssistant,
     fc_class_mock: MagicMock,
     entity_registry: EntityRegistry,
-    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test switch setup does not fail when the new unique ID is already in use."""
+    """Test a repair issue is created when the new unique ID is already in use."""
     fc_class_mock.return_value.override_services(
         wifi_services_with_ssids("Main WiFi", "Guest WiFi")
     )
@@ -1134,12 +1141,10 @@ async def test_migrate_to_already_used_unique_id(
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
-    old_unique_id = f"{MOCK_SERIAL_NUMBER}-wi_fi_guest_wifi"
-    new_unique_id = f"{MOCK_SERIAL_NUMBER}-wi_fi_guest"
     old_entity = entity_registry.async_get_or_create(
         domain=Platform.SWITCH,
         platform=DOMAIN,
-        unique_id=old_unique_id,
+        unique_id=OLD_GUEST_WIFI_UNIQUE_ID,
         config_entry=entry,
         disabled_by=None,
     )
@@ -1147,7 +1152,7 @@ async def test_migrate_to_already_used_unique_id(
     conflicting_entity = entity_registry.async_get_or_create(
         domain=Platform.SWITCH,
         platform=DOMAIN,
-        unique_id=new_unique_id,
+        unique_id=NEW_GUEST_WIFI_UNIQUE_ID,
         config_entry=entry,
         disabled_by=None,
     )
@@ -1156,16 +1161,29 @@ async def test_migrate_to_already_used_unique_id(
     await hass.async_block_till_done()
 
     assert (old_entry := entity_registry.async_get(old_entity.entity_id))
-    assert old_entry.unique_id == old_unique_id
+    assert old_entry.unique_id == OLD_GUEST_WIFI_UNIQUE_ID
     assert (
         conflicting_entry := entity_registry.async_get(conflicting_entity.entity_id)
     )
-    assert conflicting_entry.unique_id == new_unique_id
+    assert conflicting_entry.unique_id == NEW_GUEST_WIFI_UNIQUE_ID
     assert (state := hass.states.get(conflicting_entity.entity_id))
     assert state.state == STATE_ON
     assert (state := hass.states.get("switch.mock_title_wi_fi_main_2_4ghz"))
     assert state.state == STATE_ON
-    assert f"is already used by {conflicting_entity.entity_id}" in caplog.text
+
+    assert (issue := issue_registry.async_get_issue(DOMAIN, GUEST_WIFI_ISSUE_ID))
+    assert issue.is_fixable
+    assert issue.translation_placeholders == {
+        "entity_id": old_entity.entity_id,
+        "conflict_entity_id": conflicting_entity.entity_id,
+    }
+
+    # The issue is removed once the conflict is gone
+    entity_registry.async_remove(old_entity.entity_id)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, GUEST_WIFI_ISSUE_ID) is None
 
 
 @pytest.mark.parametrize(

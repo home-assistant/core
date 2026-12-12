@@ -237,6 +237,19 @@
       "message": "Error while updating the data: {error}"
     }
   },
+  "issues": {
+    "wifi_switch_unique_id_conflict": {
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "description": "The Wi-Fi switch {entity_id} could not be migrated, because its new unique ID is already used by {conflict_entity_id}. This happens when an older version of FRITZ!Box Tools assigned the wrong unique ID to {conflict_entity_id}.\n\nSelect **Submit** to remove {conflict_entity_id} and migrate {entity_id}. Automations or scripts that use {conflict_entity_id} must be updated to use {entity_id}.",
+            "title": "[%key:component::fritz::issues::wifi_switch_unique_id_conflict::title%]"
+          }
+        }
+      },
+      "title": "Wi-Fi switch {entity_id} could not be migrated"
+    }
+  },
   "options": {
     "step": {
       "init": {

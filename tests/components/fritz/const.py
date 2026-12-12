@@ -1157,3 +1157,7 @@ MOCK_REQUEST = (
     b"</Users>"
     b"</SessionInfo>\n"
 )
+
+OLD_GUEST_WIFI_UNIQUE_ID = f"{MOCK_SERIAL_NUMBER}-wi_fi_guest_wifi"
+NEW_GUEST_WIFI_UNIQUE_ID = f"{MOCK_SERIAL_NUMBER}-wi_fi_guest"
+GUEST_WIFI_ISSUE_ID = f"wifi_switch_unique_id_conflict_{OLD_GUEST_WIFI_UNIQUE_ID}"

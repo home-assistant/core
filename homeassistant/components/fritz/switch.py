@@ -6,7 +6,7 @@ from homeassistant.components.network import async_get_source_ip
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
@@ -16,6 +16,7 @@ from homeassistant.util import slugify
 
 from .const import (
     DOMAIN,
+    ISSUE_WIFI_SWITCH_UNIQUE_ID_CONFLICT,
     LOGGER,
     SWITCH_TYPE_DEFLECTION,
     SWITCH_TYPE_PORTFORWARD,
@@ -114,19 +115,32 @@ async def _migrate_to_new_unique_id(
         )
 
         # A faulty earlier migration may have assigned the new unique id already
+        issue_id = f"{ISSUE_WIFI_SWITCH_UNIQUE_ID_CONFLICT}_{old_unique_id}"
         if entity_id is not None and (
             conflict_entity_id := entity_registry.async_get_entity_id(
                 Platform.SWITCH, DOMAIN, new_unique_id
             )
         ):
-            LOGGER.warning(
-                "Skip migration of Wi-Fi switch %s to unique id %s, as it is already "
-                "used by %s; consider removing the stale entity",
-                entity_id,
-                new_unique_id,
-                conflict_entity_id,
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_WIFI_SWITCH_UNIQUE_ID_CONFLICT,
+                translation_placeholders={
+                    "entity_id": entity_id,
+                    "conflict_entity_id": conflict_entity_id,
+                },
+                data={
+                    "entry_id": avm_wrapper.config_entry.entry_id,
+                    "old_unique_id": old_unique_id,
+                    "new_unique_id": new_unique_id,
+                },
+                config_entry_id=avm_wrapper.config_entry.entry_id,
             )
             continue
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
 
         if entity_id is not None:
             entity_registry.async_update_entity(
