@@ -17,6 +17,7 @@ from demetriek import (
 import probatio
 
 from homeassistant.components.notify import (
+    DOMAIN as NOTIFY_DOMAIN,
     BaseNotificationService,
     NotifyEntity,
     NotifyServiceArgument,
@@ -24,6 +25,7 @@ from homeassistant.components.notify import (
 from homeassistant.const import CONF_ICON, CONF_REPEAT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util.enum import try_parse_enum
@@ -44,6 +46,7 @@ from .helpers import (
     lametric_exception_handler,
     media_content_id,
 )
+from .services import async_build_notification
 
 PARALLEL_UPDATES = 1
 
@@ -93,6 +96,18 @@ class LaMetricNotifyEntity(LaMetricEntity, NotifyEntity):
             )
         )
 
+    @lametric_exception_handler
+    async def async_send_lametric_message(
+        self, message: str, icon: str, **kwargs: Any
+    ) -> None:
+        """Send a message with an icon and notification options."""
+        await self.coordinator.lametric.notify(
+            notification=await async_build_notification(
+                self.coordinator, kwargs, [Simple(icon=icon, text=message)]
+            )
+        )
+        self._async_record_notification()
+
 
 async def async_get_service(
     hass: HomeAssistant,
@@ -120,6 +135,27 @@ class LaMetricNotificationService(BaseNotificationService):
     @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to a LaMetric device."""
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            NOTIFY_DOMAIN, DOMAIN, f"{self.coordinator.data.serial_number}-message"
+        )
+        if TYPE_CHECKING:
+            assert entity_id is not None
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            f"deprecated_notify_action_{self._service_name}",
+            breaks_in_ha_version="2027.7.0",
+            config_entry_id=self.coordinator.config_entry.entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="deprecated_notify_action",
+            translation_placeholders={
+                "action": f"{NOTIFY_DOMAIN}.{self._service_name}",
+                "entity_id": entity_id,
+                "title": self.coordinator.data.name,
+            },
+        )
+
         if not (data := kwargs.get(NotifyServiceArgument.DATA)):
             data = {}
 

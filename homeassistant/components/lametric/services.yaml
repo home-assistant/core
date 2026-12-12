@@ -126,3 +126,24 @@ message:
     icon_type: *icon_type
     priority: *priority
     repeat: *repeat
+send_message:
+  target:
+    entity:
+      domain: notify
+      integration: lametric
+  fields:
+    message:
+      required: true
+      selector:
+        text:
+    icon:
+      required: false
+      default: "a7956"
+      selector:
+        text:
+    sound: *sound
+    sound_url: *sound_url
+    cycles: *cycles
+    icon_type: *icon_type
+    priority: *priority
+    repeat: *repeat
