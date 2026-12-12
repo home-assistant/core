@@ -10,6 +10,7 @@ from aiofarmad import (
     CatalogProductStock,
     CustomerBasket,
     FarmadAccount,
+    FarmadTokens,
 )
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -129,9 +130,9 @@ def get_mock_catalog_product() -> CatalogProduct:
 
 def configure_mock_client(client: MagicMock) -> None:
     """Set the default answers of a mocked FarmadClient."""
-    client.access_token = API_ACCESS_TOKEN
-    client.refresh_token = API_REFRESH_TOKEN
-    client.async_login.return_value = None
+    client.async_login.return_value = FarmadTokens(
+        access_token=API_ACCESS_TOKEN, refresh_token=API_REFRESH_TOKEN
+    )
     client.async_get_account.return_value = get_mock_account()
     client.async_get_baskets.return_value = get_mock_baskets()
     client.async_search_products_in_apb.return_value = (get_mock_catalog_product(),)
