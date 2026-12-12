@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, tzinfo
+from itertools import pairwise
 import logging
 from typing import Any, cast, override
 
@@ -51,6 +52,8 @@ MAX_COST_LAG = timedelta(days=2 * 30)
 # INTERVAL_COST_SPACING are interval reads.
 BILL_SPACING = timedelta(days=7).total_seconds()
 INTERVAL_COST_SPACING = timedelta(days=2).total_seconds()
+# How far back to look for nonzero interval costs when the latest are $0
+INTERVAL_COST_LOOKBACK = timedelta(days=60)
 
 type OpowerConfigEntry = ConfigEntry[OpowerCoordinator]
 
@@ -62,6 +65,8 @@ class _StatisticSeries:
     metadata: StatisticMetaData
     rows: list[tuple[datetime, float]]
     last_start: float | None
+    # Cost on a day/hour account: stored bill rows may precede interval rows
+    after_bills: bool = False
 
 
 @dataclass
@@ -101,39 +106,49 @@ def _has_bill_spacing(rows: list[Any], usage_start: float | None) -> bool:
     """
     if len(rows) >= 2:
         return bool(rows[0]["start"] - rows[1]["start"] > BILL_SPACING)
-    return len(rows) == 1 and rows[0]["start"] != usage_start
-
-
-def _has_interval_costs(rows: list[Any]) -> bool:
-    """Whether stored cost rows (newest first) end with a nonzero interval cost."""
     return (
-        len(rows) >= 2
-        and rows[0]["start"] - rows[1]["start"] <= INTERVAL_COST_SPACING
-        and rows[0]["sum"] != rows[1]["sum"]
+        len(rows) == 1
+        and usage_start is not None
+        and usage_start - rows[0]["start"] > BILL_SPACING
     )
 
 
-def _costs_only_on_bills(
-    reads: list[CostRead], stored_cost_rows: list[list[Any]]
-) -> bool | None:
-    """Whether day/hour reads have usage but no cost, as with ConEd, PSE and SCL.
+def _has_interval_costs(rows: list[Any]) -> bool | None:
+    """Whether stored cost rows (newest first) end with nonzero interval costs.
 
-    None if the reads can't tell: they have no usage, or no cost at all (a
-    transient /cost failure falls back to usage only) while interval costs
-    are stored.
+    None if the last two can't tell: interval rows whose latest cost $0 after
+    earlier ones that didn't.
     """
-    if any(read.provided_cost for read in reads):
+    if len(rows) < 2 or rows[0]["start"] - rows[1]["start"] > INTERVAL_COST_SPACING:
         return False
-    usage_reads = [
-        read for read in reads if read.consumption or read.imported or read.exported
-    ]
-    if not usage_reads:
-        return None
-    if all(read.provided_cost is None for read in usage_reads) and any(
-        _has_interval_costs(rows) for rows in stored_cost_rows
-    ):
-        return None
-    return True
+    if (rows[0].get("sum") or 0.0) != (rows[1].get("sum") or 0.0):
+        return True
+    # Sums only grow, so a $0 sum means every cost so far was $0
+    return None if rows[0].get("sum") else False
+
+
+def _resume_records(records: list[Any], start: float, after_bills: bool) -> list[Any]:
+    """Return the stored rows (oldest first) a statistic resumes from.
+
+    Rows before start are only there to tell bills apart. With after_bills,
+    interval cost rows that follow a bill don't replace it, so they resume after
+    the last bill. A bill has no row within BILL_SPACING before or after it; a
+    longer gap after an interval row is just missing interval costs.
+    """
+    first = next(
+        (index for index, record in enumerate(records) if record["start"] >= start),
+        len(records),
+    )
+    if not after_bills:
+        return records[first:]
+    for index in range(len(records) - 1, first, -1):
+        # At index 1, no row is stored within BILL_SPACING before the first
+        if records[index]["start"] - records[index - 1]["start"] > BILL_SPACING and (
+            index < 2
+            or records[index - 1]["start"] - records[index - 2]["start"] > BILL_SPACING
+        ):
+            return records[index:]
+    return records[first:]
 
 
 @dataclass
@@ -377,6 +392,12 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 start_time = last_consumption_start
                 if (
                     last_cost_start is not None
+                    # Bill costs come from the bill reads, so they don't lag
+                    and not any(
+                        len(rows) >= 2
+                        and rows[0]["start"] - rows[1]["start"] > BILL_SPACING
+                        for rows in stored_cost_rows
+                    )
                     and (dt_util.utcnow() - MAX_COST_LAG).timestamp()
                     <= last_cost_start
                     < start_time
@@ -389,8 +410,15 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 account, tz, start_time
             )
             bill_costs = account.read_resolution is not ReadResolution.BILLING and (
-                stored_bill_costs
-                if (only_on_bills := _costs_only_on_bills(fine_reads, stored_cost_rows))
+                # Without day/hour reads, fetched bills are all there is
+                stored_bill_costs or (not fine_reads and bool(bill_reads))
+                if (
+                    only_on_bills := await self._async_costs_only_on_bills(
+                        fine_reads,
+                        stored_cost_rows,
+                        [cost_statistic_id, compensation_statistic_id],
+                    )
+                )
                 is None
                 else only_on_bills
             )
@@ -456,11 +484,13 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     cost_metadata,
                     [(start, max(0, cost)) for start, cost in priced],
                     last_cost_start,
+                    account.read_resolution is not ReadResolution.BILLING,
                 ),
                 _StatisticSeries(
                     compensation_metadata,
                     [(start, max(0, -cost)) for start, cost in priced],
                     last_starts[compensation_statistic_id],
+                    account.read_resolution is not ReadResolution.BILLING,
                 ),
             ]
             if bill_costs:
@@ -477,8 +507,8 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 # A backfill fetches the full history at coarse resolution (bill,
                 # then day, then hour): a statistic already stored keeps its finer
                 # rows and is written only after its last one.
-                filtered = all_series
-            elif bill_costs or stored_bill_costs:
+                filtered = all_series[:2] if bill_costs else all_series
+            elif stored_bill_costs and not bill_costs:
                 # Bills aren't stored at usage timestamps, so cost continues after
                 # its last row rather than replacing rows from the usage window
                 filtered = all_series[2:]
@@ -503,6 +533,68 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 )
 
         return last_changed_per_account
+
+    async def _async_costs_only_on_bills(
+        self,
+        reads: list[CostRead],
+        stored_cost_rows: list[list[Any]],
+        statistic_ids: list[str],
+    ) -> bool | None:
+        """Whether day/hour reads have usage but no cost, as with ConEd, PSE and SCL.
+
+        None if the reads can't tell: they have no usage, or no cost at all (a
+        transient /cost failure falls back to usage only) while interval costs
+        are stored.
+        """
+        if any(read.provided_cost for read in reads):
+            return False
+        usage_reads = [
+            read for read in reads if read.consumption or read.imported or read.exported
+        ]
+        if not usage_reads:
+            return None
+        if any(read.provided_cost is not None for read in usage_reads):
+            return True
+        interval_costs = [_has_interval_costs(rows) for rows in stored_cost_rows]
+        if any(interval_costs):
+            return None
+        unclear = [
+            (statistic_id, rows[0]["start"])
+            for statistic_id, rows, has_costs in zip(
+                statistic_ids, stored_cost_rows, interval_costs, strict=True
+            )
+            if has_costs is None
+        ]
+        if not unclear:
+            return True
+        had_interval_costs = await get_instance(self.hass).async_add_executor_job(
+            self._had_interval_costs, unclear
+        )
+        return None if had_interval_costs else True
+
+    def _had_interval_costs(self, last_starts: list[tuple[str, float]]) -> bool:
+        """Whether any statistic had nonzero interval costs shortly before its last row.
+
+        Runs in the recorder executor.
+        """
+        for statistic_id, last_start in last_starts:
+            end = dt_util.utc_from_timestamp(last_start)
+            records = statistics_during_period(
+                self.hass,
+                end - INTERVAL_COST_LOOKBACK,
+                end + timedelta(seconds=1),
+                {statistic_id},
+                "hour",
+                None,
+                {"sum"},
+            ).get(statistic_id, [])
+            if any(
+                later["start"] - earlier["start"] <= INTERVAL_COST_SPACING
+                and (later.get("sum") or 0.0) != (earlier.get("sum") or 0.0)
+                for earlier, later in pairwise(records)
+            ):
+                return True
+        return False
 
     def _get_last_stats(self, statistic_ids: list[str]) -> dict[str, list[Any]]:
         """Return the last two statistics of each statistic_id, newest first.
@@ -543,7 +635,8 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             _LOGGER.debug("Getting statistics from: %s", start)
             stats_by_start[start] = statistics_during_period(
                 self.hass,
-                start,
+                # Enough before it to tell whether its first cost row is a bill
+                start - timedelta(seconds=BILL_SPACING),
                 dt_util.utc_from_timestamp(
                     max(cast(float, series.last_start) for series in group)
                 )
@@ -558,7 +651,11 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             if series_start is None:
                 baselines.append(_Baseline(0.0, None))
                 continue
-            records = stats_by_start[series_start].get(series.metadata["statistic_id"])
+            records = _resume_records(
+                stats_by_start[series_start].get(series.metadata["statistic_id"], []),
+                series_start.timestamp(),
+                series.after_bills,
+            )
             if not records:
                 baselines.append(None)
                 continue

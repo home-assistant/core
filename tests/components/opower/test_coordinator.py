@@ -915,6 +915,13 @@ async def test_coordinator_unpriced_reads_get_their_cost_later(
             ReadResolution.DAY, [(1, 1.0), (0, 1.0)], 30, id="cost_up_to_date"
         ),
         pytest.param(ReadResolution.DAY, [(0, None)], 30, id="no_cost_at_all"),
+        # Bill-spaced costs come from bills, so they don't lag
+        pytest.param(
+            ReadResolution.DAY,
+            [(70, 1.0), (40, 1.0), (0, None)],
+            30,
+            id="bill_costs",
+        ),
     ],
 )
 async def test_coordinator_reaches_back_for_lagging_cost(
@@ -2148,6 +2155,9 @@ async def test_coordinator_cost_outage_keeps_interval_costs(
     _mock_reads(mock_opower_api, [_bill(4, 70.0)], [*_hours(4, 15, 5), *idle_reads])
     coordinator = OpowerCoordinator(hass, mock_config_entry)
     await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+    # The idle hour is now the last stored cost, and it cost $0
+    await coordinator._async_update_data()
 
     assert _bill_fetches(mock_opower_api) == []
     assert (await _rows(hass, COST_ID))[:3] == cost
@@ -2164,7 +2174,11 @@ async def test_coordinator_lagging_interval_costs_without_new_reads(
     mock_opower_api.async_get_accounts.return_value = [account]
     usage = [_la(4, 15, hour) for hour in range(6)]
     _seed_usage(hass, usage)
-    _seed(hass, COST_ID, [(start, 0.5, 0.5) for start in usage[:3]])
+    _seed(
+        hass,
+        COST_ID,
+        [(start, 0.5, 0.5 * (index + 1)) for index, start in enumerate(usage[:3])],
+    )
     _seed(hass, COMPENSATION_ID, [(start, 0.0, 0.0) for start in usage[:3]])
     await async_wait_recording_done(hass)
 
@@ -2200,6 +2214,15 @@ async def test_coordinator_interval_costs_continue_after_last_bill(
     )
     coordinator = OpowerCoordinator(hass, mock_config_entry)
     await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    # The stored costs now end with interval rows
+    _mock_reads(
+        mock_opower_api,
+        [],
+        [*_hours(3, 1, 1, 0.5), *_hours(3, 9, 4, 0.5)],
+    )
+    await coordinator._async_update_data()
 
     assert _bill_fetches(mock_opower_api) == []
     assert await _rows(hass, COST_ID) == [
@@ -2207,6 +2230,91 @@ async def test_coordinator_interval_costs_continue_after_last_bill(
         (_la(3, 9), 70.0, 130.0),
         (_la(3, 9, 1), 0.5, 130.5),
         (_la(3, 9, 2), 0.5, 131.0),
+        (_la(3, 9, 3), 0.5, 131.5),
+    ]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize(
+    ("stored", "days"),
+    [
+        pytest.param(
+            [_la(3, 31), _la(4, 1), _la(4, 15), _la(4, 16)],
+            [_la(3, 31), *(_la(4, day) for day in range(1, 18))],
+            id="after_a_day",
+        ),
+        pytest.param(
+            [_la(4, 1), _la(4, 8), _la(4, 22), _la(4, 23)],
+            [_la(4, day) for day in range(1, 25)],
+            id="after_exactly_bill_spacing",
+        ),
+    ],
+)
+async def test_coordinator_interval_cost_gap_filled_in(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    stored: list[datetime],
+    days: list[datetime],
+) -> None:
+    """Test a gap in interval costs isn't taken for a bill, so it's filled in later."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    _seed_usage(hass, stored)
+    _seed(
+        hass,
+        COST_ID,
+        [(start, 1.0, index + 1.0) for index, start in enumerate(stored)],
+    )
+    _seed(hass, COMPENSATION_ID, [(start, 0.0, 0.0) for start in stored])
+    await async_wait_recording_done(hass)
+
+    _mock_reads(
+        mock_opower_api,
+        [],
+        [
+            CostRead(
+                start_time=start,
+                end_time=start + timedelta(days=1),
+                consumption=1.0,
+                provided_cost=1.0,
+            )
+            for start in days
+        ],
+    )
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+
+    assert await _rows(hass, COST_ID) == [
+        (start, 1.0, index + 1.0) for index, start in enumerate(days)
+    ]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_initial_import_with_only_bills_defers_unrated_bill(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test an initial import without day/hour reads leaves out a bill that isn't rated yet."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    bills = [_bill(1, 50.0), _bill(2, 0.0)]
+    _mock_reads(mock_opower_api, bills, [])
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    assert await _rows(hass, COST_ID) == [(_la(1), 50.0, 50.0)]
+    assert (await _rows(hass, CONSUMPTION_ID))[-1] == (_la(2), 100.0, 200.0)
+
+    bills[1:] = [_bill(2, 60.0)]
+    _mock_reads(mock_opower_api, bills, [])
+    await coordinator._async_update_data()
+
+    assert await _rows(hass, COST_ID) == [
+        (_la(1), 50.0, 50.0),
+        (_la(2), 60.0, 110.0),
     ]
 
 
