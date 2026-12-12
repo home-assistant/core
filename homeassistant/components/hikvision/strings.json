@@ -1,13 +1,31 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "wrong_device": "The credentials belong to a different device than the one being reauthenticated."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "reauth_confirm": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "password": "The new password for your Hikvision device",
+          "username": "The username for your Hikvision device"
+        },
+        "description": "The credentials for {name} are no longer accepted. Enter the current username and password.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
+      "reauth_confirm_device": {
+        "description": "Home Assistant cannot verify that the device at the address of {name} is still the same one: it gives no ID of its own, or another ID than the one confirmed before. If it is the same device, confirm to save the new credentials; it keeps its devices and entities. If it is another device, close this form, then delete {name} and add the device again.",
+        "title": "Confirm {name} is the same device"
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
@@ -142,6 +160,188 @@
           }
         }
       }
+    },
+    "switch": {
+      "backlight_compensation": {
+        "name": "Backlight compensation"
+      },
+      "digital_slow_shutter": {
+        "name": "Digital slow shutter"
+      },
+      "highlight_compensation": {
+        "name": "Highlight compensation"
+      },
+      "image_flip": {
+        "name": "Image flip"
+      },
+      "image_freeze": {
+        "name": "Image freeze"
+      },
+      "image_loss_detection": {
+        "name": "Image loss detection"
+      },
+      "image_stabilization": {
+        "name": "Image stabilization"
+      },
+      "lens_distortion_correction": {
+        "name": "Lens distortion correction"
+      },
+      "lens_initialization": {
+        "name": "Lens initialization"
+      },
+      "proportional_pan": {
+        "name": "Proportional pan"
+      },
+      "rotate": {
+        "name": "Rotate"
+      },
+      "smart_supplement_light": {
+        "name": "Smart supplement light"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "[%key:common::config_flow::error::cannot_connect%]"
+    },
+    "identity_taken": {
+      "message": "{other} has devices or entities of the device {name} connects to: {name} would take them over. Delete the entry that is not for this device."
+    },
+    "image_setting_conflict_hlc": {
+      "message": "This setting cannot be turned on while highlight compensation is on. Turn highlight compensation off first."
+    },
+    "image_setting_conflict_wdr": {
+      "message": "Highlight compensation cannot be turned on while wide dynamic range or defog is on. Turn those off first."
+    },
+    "image_setting_error": {
+      "message": "The device did not accept the image setting."
+    },
+    "image_setting_not_allowed": {
+      "message": "This user is not allowed to change the image settings of the device."
+    },
+    "image_setting_refused": {
+      "message": "The device did not accept the image setting ({code})."
+    },
+    "image_settings_closed": {
+      "message": "The image settings of this camera are being reloaded or removed."
+    },
+    "image_settings_update_failed": {
+      "message": "Unable to read the image settings."
+    },
+    "invalid_auth": {
+      "message": "The device rejected the username or password."
+    },
+    "unconfirmed_id": {
+      "message": "{name} is not set up until you confirm it is the same device: open its repair in Settings > System > Repairs to continue."
+    },
+    "webrtc_offer_stopped": {
+      "message": "The camera stopped its video: it was reloaded, or the device rejected its username or password."
+    }
+  },
+  "issues": {
+    "ambiguous_identities": {
+      "fix_flow": {
+        "abort": {
+          "already_finished": "This repair was already finished in another window, or is no longer needed.",
+          "entry_busy": "The device is being set up or stopped. Open this repair again in a moment.",
+          "entry_removed": "The entry of this device was removed.",
+          "own_id_given": "The device at this address now gives an ID of its own: these devices and entities are not its own. Open this repair again once the device they are for answers again.",
+          "restart_required": "The device could not be stopped. Restart Home Assistant, then open this repair again.",
+          "unique_id_taken": "{entity}, of another Hikvision entry, has the ID that an entity of {name} needs. Delete that entity, or its entry, then open this repair again.",
+          "unique_id_taken_stopped": "{entity}, of another Hikvision entry, took the ID that an entity of {name} needs while the repair stopped {name}. {name} stays stopped, as setting it up would take that entity: delete it, or its entry, then open this repair again, which sets {name} up."
+        },
+        "step": {
+          "choose_device": {
+            "data": {
+              "keep": "Device",
+              "same_for_the_rest": "Keep the same for the rest"
+            },
+            "data_description": {
+              "keep": "The device that keeps its place. The one set up now is chosen to start with.",
+              "same_for_the_rest": "Keep the copies of the same setup for the devices and entities still to answer, without asking. Those it has no copy of are still asked about."
+            },
+            "description": "Older versions registered the devices of {name} again at each setup, under a new ID, so {device} exists several times, and Home Assistant cannot tell which one to keep. Choose the one to keep: it keeps its name and area, and the entities of the camera are put on it. {current} is the one set up now; if you keep another, it is removed, and what uses it, such as automations, scripts or helpers that point to this device, must be changed to the kept one. The others are left as they are.",
+            "title": "Choose the device to keep"
+          },
+          "choose_earlier_device": {
+            "data": {
+              "keep": "Device",
+              "same_for_the_rest": "Keep the same for the rest"
+            },
+            "data_description": {
+              "keep": "The device that keeps its place.",
+              "same_for_the_rest": "Keep the copies of the same setup for the devices and entities still to answer, without asking. Those it has no copy of are still asked about."
+            },
+            "description": "Older versions registered the devices of {name} again at each setup, under a new ID, so {device} exists several times, and Home Assistant cannot tell which one to keep. Choose the one to keep: it keeps its name and area, and the entities of the camera are put on it. The others are left as they are.",
+            "title": "Choose the device to keep"
+          },
+          "choose_earlier_entity": {
+            "data": {
+              "keep": "Entity",
+              "same_for_the_rest": "Keep the same for the rest"
+            },
+            "data_description": {
+              "keep": "The entity that keeps its place.",
+              "same_for_the_rest": "Keep the copies of the same setup for the devices and entities still to answer, without asking. Those it has no copy of are still asked about."
+            },
+            "description": "Older versions registered the entities of {name} again at each setup, under a new ID, so {entity} exists several times, and Home Assistant cannot tell which one to keep. Choose the one to keep: it keeps its entity ID, so the automations that use it keep working, and its history. The others are left as they are, and can be deleted.",
+            "title": "Choose the entity to keep"
+          },
+          "choose_entity": {
+            "data": {
+              "keep": "Entity",
+              "same_for_the_rest": "Keep the same for the rest"
+            },
+            "data_description": {
+              "keep": "The entity that keeps its place. The one set up now is chosen to start with.",
+              "same_for_the_rest": "Keep the copies of the same setup for the devices and entities still to answer, without asking. Those it has no copy of are still asked about."
+            },
+            "description": "Older versions registered the entities of {name} again at each setup, under a new ID, so {entity} exists several times, and Home Assistant cannot tell which one to keep. Choose the one to keep: it keeps its entity ID, so the automations that use it keep working, and its history. {current} is the one set up now; if you keep another, it is removed. The others are left as they are, and can be deleted.",
+            "title": "Choose the entity to keep"
+          }
+        }
+      },
+      "title": "Choose the earlier devices and entities of {name} to keep"
+    },
+    "changed_derived_id": {
+      "fix_flow": {
+        "abort": {
+          "already_finished": "[%key:component::hikvision::issues::unconfirmed_id::fix_flow::abort::already_finished%]",
+          "entry_removed": "[%key:component::hikvision::issues::ambiguous_identities::fix_flow::abort::entry_removed%]"
+        },
+        "error": {
+          "device_changed": "[%key:component::hikvision::issues::unconfirmed_id::fix_flow::error::device_changed%]"
+        },
+        "step": {
+          "confirm": {
+            "description": "{name} now answers with another ID than the one made up for it from its serial number or MAC address when you confirmed it: it may be another device at its address. If this is the same device, confirm: it keeps its devices and entities, and is set up again. If it is another device, delete {name} instead, and add the device again.",
+            "title": "[%key:component::hikvision::issues::unconfirmed_id::fix_flow::step::confirm::title%]"
+          }
+        }
+      },
+      "title": "[%key:component::hikvision::issues::unconfirmed_id::title%]"
+    },
+    "identity_taken": {
+      "description": "{other} has devices or entities of the device {name} connects to, which {name} would take over if it were set up. Delete the entry that is not for this device in Settings > Devices & services, then reload the other one.",
+      "title": "{name} and {other} are for the same device"
+    },
+    "unconfirmed_id": {
+      "fix_flow": {
+        "abort": {
+          "already_finished": "Home Assistant found out where the ID of this device comes from in the meantime: there is nothing to confirm.",
+          "entry_removed": "[%key:component::hikvision::issues::ambiguous_identities::fix_flow::abort::entry_removed%]"
+        },
+        "error": {
+          "device_changed": "The device gave another ID while this form was open. Check that it is still the same device before you confirm."
+        },
+        "step": {
+          "confirm": {
+            "description": "{name} now answers with an ID made up for it: from its serial number or MAC address, or a random one when it gives neither. Its stored ID looks like one that was made up for it before, when the device gave none that could be used, but it may be the ID of another device that was at its address. If this is the same device, confirm: it keeps its devices and entities, and is set up again. If it is another device, delete {name} instead, and add the device again.",
+            "title": "Confirm {name} is the same device"
+          }
+        }
+      },
+      "title": "Confirm {name} is the same device"
     }
   }
 }

@@ -1,18 +1,46 @@
 """Test Hikvision integration setup and unload."""
 
-from unittest.mock import MagicMock
+import json
+import logging
+from unittest.mock import MagicMock, patch
+import uuid
 from xml.etree.ElementTree import ParseError
 
+from freezegun.api import FrozenDateTimeFactory
+from pyhik.isapi import ISAPIAuthError, ISAPIError, ISAPINotSupportedError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 import requests
 
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_SSL, CONF_VERIFY_SSL, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.components.hikvision.const import (
+    CONF_OWN_IDS,
+    CONF_RANDOM_ID,
+    DOMAIN,
+)
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_SSL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
+    Platform,
+)
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 from . import setup_integration
-from .conftest import TEST_HOST, TEST_PASSWORD, TEST_PORT, TEST_USERNAME
+from .conftest import TEST_DEVICE_ID, TEST_HOST, TEST_PASSWORD, TEST_PORT, TEST_USERNAME
+
+HLC_SWITCH = "switch.front_camera_highlight_compensation"
 
 
 async def test_setup_and_unload_entry(
@@ -49,6 +77,114 @@ async def test_stream_stopped_on_shutdown(
     await hass.async_block_till_done()
 
     mock_hikcamera.return_value.disconnect.assert_called_once()
+
+
+async def test_unload_after_shutdown_logs_no_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an entry unloaded once Home Assistant stopped removes its listener cleanly.
+
+    A setup that fails or is cancelled while Home Assistant stops is unloaded after
+    the stop listener has run.
+    """
+    await setup_integration(hass, mock_config_entry)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert "Unable to remove unknown job listener" not in caplog.text
+    mock_hikcamera.return_value.disconnect.assert_called_once()
+
+
+async def test_image_settings_client_closed_on_shutdown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the image settings client is closed when Home Assistant stops.
+
+    Home Assistant does not unload the entry when it stops.
+    """
+    await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data.image_coordinator
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    mock_hikcamera.return_value.disconnect.assert_called_once()
+    mock_image_settings.close.assert_called_once()
+    assert coordinator.closed
+
+
+async def test_image_settings_client_closed_when_the_stream_does_not_start(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the image settings client is closed when the setup fails after it."""
+    mock_hikcamera.return_value.start_stream.side_effect = RuntimeError("no stream")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_image_settings.close.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_image_settings_discovered_while_shutting_down_are_closed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a client that the stop did not find yet is closed once discovered."""
+    read = mock_image_settings.get_image_settings.side_effect
+    settings = mock_image_settings.get_image_settings.return_value
+
+    def _stop_meanwhile(*args: object, **kwargs: object) -> object:
+        # As the stop begins on the loop meanwhile.
+        hass.set_state(CoreState.stopping)
+        return settings if read is None else read(*args, **kwargs)
+
+    mock_image_settings.get_image_settings.side_effect = _stop_meanwhile
+    await setup_integration(hass, mock_config_entry)
+    hass.set_state(CoreState.running)
+
+    assert mock_config_entry.runtime_data.image_coordinator is None
+    mock_image_settings.close.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_image_settings_read_while_shutting_down_are_closed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    image_values: dict[str, str],
+) -> None:
+    """Test a client whose first values came in as the stop began is closed.
+
+    The stop found nothing to close then, and no entity is set up for it.
+    """
+
+    def _stop_meanwhile(*args: object, **kwargs: object) -> dict[str, str]:
+        # As the stop begins on the loop meanwhile.
+        hass.set_state(CoreState.stopping)
+        return image_values
+
+    mock_image_settings.get_image_values.side_effect = _stop_meanwhile
+    await setup_integration(hass, mock_config_entry)
+    hass.set_state(CoreState.running)
+
+    assert mock_config_entry.runtime_data.image_coordinator is None
+    mock_image_settings.close.assert_called_once()
+    assert not hass.states.async_entity_ids("switch")
 
 
 async def test_stream_stopped_when_shutdown_starts_during_setup(
@@ -295,3 +431,1802 @@ async def test_setup_entry_nvr_empty_events_returned(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_hik_nvr.return_value.get_event_triggers.assert_called_once()
     mock_hik_nvr.return_value.inject_events.assert_not_called()
+
+
+async def test_setup_with_rejected_credentials_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a rejected password asks for new credentials instead of retrying."""
+    mock_hikcamera.return_value.get_id = None
+    mock_hikcamera.return_value.auth_failed = True
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+    # Core also raises a repair for the entry, linking to the reauth flow.
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN,
+        f"config_entry_reauth_{DOMAIN}_{mock_config_entry.entry_id}",
+    )
+
+
+async def test_setup_unreachable_device_is_retried(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a device that gives no ID, without rejecting the login, is retried."""
+    mock_hikcamera.return_value.get_id = None
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_image_settings_are_not_read_from_an_nvr(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test that no image settings client is created for an NVR."""
+    mock_hikcamera.return_value.get_type = "NVR"
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_isapi_client.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize(
+    ("ssl", "verify_ssl"), [(False, True), (True, True), (True, False)]
+)
+async def test_image_settings_client_uses_the_entry_settings(
+    hass: HomeAssistant,
+    mock_isapi_client: MagicMock,
+    ssl: bool,
+    verify_ssl: bool,
+) -> None:
+    """Test that the image settings client connects like the camera does."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: 8080,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: ssl,
+            CONF_VERIFY_SSL: verify_ssl,
+        },
+        unique_id=TEST_DEVICE_ID,
+    )
+
+    await setup_integration(hass, entry)
+
+    mock_isapi_client.assert_called_once_with(
+        TEST_HOST, 8080, TEST_USERNAME, TEST_PASSWORD, ssl, verify_ssl
+    )
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize(
+    ("error", "warnings"),
+    [
+        pytest.param(ISAPINotSupportedError("not supported"), [], id="not_supported"),
+        pytest.param(
+            ISAPIAuthError("Insufficient permissions"),
+            [
+                f"Not allowed to read the image settings of {TEST_HOST}: Insufficient permissions"
+            ],
+            id="not_allowed",
+        ),
+        pytest.param(
+            ISAPIError("Request failed with status 500"),
+            [
+                f"Unable to read the image settings of {TEST_HOST}: Request failed with status 500"
+            ],
+            id="error",
+        ),
+    ],
+)
+async def test_camera_without_readable_image_settings_still_loads(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    error: ISAPIError,
+    warnings: list[str],
+) -> None:
+    """Test that failing to read image settings never stops the camera loading."""
+    mock_isapi_client.return_value.get_image_settings.side_effect = error
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data.image_coordinator is None
+    mock_isapi_client.return_value.close.assert_called_once()
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "homeassistant.components.hikvision"
+        and record.levelno == logging.WARNING
+    ] == warnings
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_unreadable_image_values_do_not_stop_the_camera_loading(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a failing first read of the values never stops the camera loading."""
+    mock_image_settings.get_image_values.side_effect = ISAPIError("timeout")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data.image_coordinator is None
+    mock_image_settings.close.assert_called_once()
+    assert "Unable to read the image values" in caplog.text
+    assert hass.states.async_entity_ids("binary_sensor")
+
+
+async def test_rejected_password_while_reading_image_values_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a rejected password on the first read of the values asks for new credentials."""
+    mock_image_settings.get_image_values.side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_image_settings.close.assert_called_once()
+    mock_hikcamera.return_value.disconnect.assert_called_once()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_rejected_password_while_discovering_image_settings_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test a rejected password on the image settings discovery asks for new credentials."""
+    mock_isapi_client.return_value.get_image_settings.side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    # By the worker that got it: a snapshot queued behind it does not send it.
+    assert mock_config_entry.runtime_data.rejected_in_a_worker
+    mock_isapi_client.return_value.close.assert_called_once()
+    # The image settings are read before the stream starts: it never sends the
+    # rejected password.
+    mock_hikcamera.return_value.start_stream.assert_not_called()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_image_settings_client_closed_on_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test that the image settings client is closed when the entry unloads."""
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = None
+    client.get_image_settings.return_value = []
+    client.get_image_values.return_value = {}
+
+    await setup_integration(hass, mock_config_entry)
+    client.close.assert_not_called()
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    client.close.assert_called_once()
+
+
+def _identities(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> tuple[set[str], set[tuple[str, str]]]:
+    """Return the unique IDs of an entry's entities, and its devices' identifiers."""
+    entities = {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+    }
+    devices = {
+        identifier
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        )
+        for identifier in device.identifiers
+    }
+    return entities, devices
+
+
+async def test_a_device_with_a_made_up_id_keeps_its_entities(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a device whose ID pyHik makes up keeps its device and entities.
+
+    pyHik makes up a new UUID at every connection for a device whose own ID is too
+    short. The entities are registered under the entry's own ID instead, while the
+    events of the stream are still matched with the ID pyHik gives now.
+    """
+    stored = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=stored,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True},
+    )
+    camera = mock_hikcamera.return_value
+    first = uuid.uuid4()
+    camera.get_id = first
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entities, devices = _identities(hass, mock_config_entry)
+    assert entities
+    assert all(unique_id.startswith(stored) for unique_id in entities)
+    assert (DOMAIN, stored) in devices
+    callbacks = {call.args[1] for call in camera.add_update_callback.call_args_list}
+    assert callbacks
+    assert all(callback.startswith(f"{first}.") for callback in callbacks)
+
+    # A reauthentication reloads the entry, and pyHik makes up another ID.
+    result = await mock_config_entry.start_reauth_flow(hass)
+    second = uuid.uuid4()
+    camera.get_id = second
+    camera.add_update_callback.reset_mock()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"},
+    )
+    await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    assert _identities(hass, mock_config_entry) == (entities, devices)
+    callbacks = {call.args[1] for call in camera.add_update_callback.call_args_list}
+    assert callbacks
+    assert all(callback.startswith(f"{second}.") for callback in callbacks)
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_an_entry_with_a_made_up_id_does_not_take_a_real_one(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a device that answers with its own ID keeps it, whatever the entry has.
+
+    An entry created with an ID pyHik made up cannot be checked against the device:
+    a device with an ID of its own, such as another one at the same address, is
+    registered under that ID.
+    """
+    stored = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=stored,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True},
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entities, devices = _identities(hass, mock_config_entry)
+    assert entities
+    assert all(unique_id.startswith(TEST_DEVICE_ID) for unique_id in entities)
+    assert devices == {(DOMAIN, TEST_DEVICE_ID)}
+
+
+async def test_a_device_whose_entities_another_entry_has_is_not_set_up(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the entities of another entry under the device's ID are not taken over.
+
+    The registry would give them to the entry that registers them: the user is
+    asked which entry stays instead.
+    """
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        title="Other",
+        data={**mock_config_entry.data, CONF_HOST: "192.0.2.9"},
+        unique_id="other",
+    )
+    other.add_to_hass(hass)
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Motion_1",
+        config_entry=other,
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"identity_taken_{mock_config_entry.entry_id}"
+    )
+    assert issue.translation_placeholders == {
+        "name": mock_config_entry.title,
+        "other": "Other",
+    }
+    assert entity_registry.async_get(motion.entity_id).config_entry_id == (
+        other.entry_id
+    )
+
+
+async def test_a_made_up_entry_whose_derived_id_another_entry_has_is_not_set_up(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an entry keeping a made-up ID checks the derived ID the device gives.
+
+    Another entry set up for the same camera with that ID would share its events.
+    """
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        title="Other",
+        data={**mock_config_entry.data, CONF_HOST: "192.0.2.9"},
+        unique_id=str(DERIVED_ID),
+    )
+    other.add_to_hass(hass)
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{DERIVED_ID}_Motion_1",
+        config_entry=other,
+    )
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=str(uuid.uuid4()),
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True},
+    )
+    mock_hikcamera.return_value.get_id = DERIVED_ID
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"identity_taken_{mock_config_entry.entry_id}"
+    )
+    assert entity_registry.async_get(motion.entity_id).config_entry_id == (
+        other.entry_id
+    )
+
+
+async def test_copies_of_another_device_s_own_id_are_not_taken_for_made_up_ones(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the copies under an ID a device gave as its own are not adopted.
+
+    Even with the form of a made-up one: a camera that replaced the entry's, at its
+    address, registered them, and the entry's camera back does not take them.
+    """
+    stored = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=stored,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True},
+    )
+    camera = mock_hikcamera.return_value
+    own = str(uuid.uuid4())
+    camera.get_id = own
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.data[CONF_OWN_IDS] == [own]
+    replacement, _ = _identities(hass, mock_config_entry)
+    assert replacement
+    assert all(unique_id.startswith(own) for unique_id in replacement)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    camera.get_id = uuid.uuid4()
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entities, devices = _identities(hass, mock_config_entry)
+    assert replacement <= entities
+    assert any(unique_id.startswith(stored) for unique_id in entities)
+    assert (DOMAIN, own) in devices
+    assert (DOMAIN, stored) in devices
+
+
+@pytest.mark.parametrize(
+    ("stored", "data"),
+    [
+        (TEST_DEVICE_ID, {}),
+        (str(uuid.uuid5(uuid.NAMESPACE_URL, "serialNumber:sn1")), {}),
+        # The device's own ID can be a random UUID too, recorded as its own.
+        (str(uuid.uuid4()), {CONF_RANDOM_ID: False}),
+    ],
+    ids=["real_id", "derived_id", "own_random_uuid"],
+)
+async def test_an_entry_with_a_real_id_does_not_lend_it_to_a_made_up_one(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    stored: str,
+    data: dict[str, bool],
+) -> None:
+    """Test a camera with a made-up ID does not take over a real device's identity.
+
+    A replacement camera at the same address, whose own ID is too short, would
+    otherwise be registered under the original device and its entities.
+    """
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, unique_id=stored, data={**mock_config_entry.data, **data}
+    )
+    made_up = uuid.uuid4()
+    mock_hikcamera.return_value.get_id = made_up
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entities, devices = _identities(hass, mock_config_entry)
+    assert entities
+    assert all(unique_id.startswith(str(made_up)) for unique_id in entities)
+    assert devices == {(DOMAIN, str(made_up))}
+
+
+async def test_entities_of_an_earlier_made_up_id_are_kept_on_upgrade(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the entities registered before the entry kept its ID are not replaced.
+
+    Before, the user flow and each setup got different random IDs from pyHik, so
+    the entities are registered under another ID than the entry's own. They move to
+    it, with their entity IDs: automations that use them keep working.
+    """
+    earlier = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=earlier,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True},
+    )
+    camera = mock_hikcamera.return_value
+    camera.get_id = uuid.UUID(earlier)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    entities, devices = _identities(hass, mock_config_entry)
+    assert entities
+    assert devices == {(DOMAIN, earlier)}
+    entity_ids = {
+        entry.entity_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+    }
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The entry was created with another ID than the one its entities have, and
+    # before it recorded where its ID came from.
+    own = str(uuid.uuid4())
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=own,
+        data={
+            key: value
+            for key, value in mock_config_entry.data.items()
+            if key != CONF_RANDOM_ID
+        },
+    )
+    camera.get_id = uuid.uuid4()
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    registered = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    assert {entry.entity_id for entry in registered} == entity_ids
+    assert {entry.unique_id for entry in registered} == {
+        own + unique_id.removeprefix(earlier) for unique_id in entities
+    }
+    assert _identities(hass, mock_config_entry)[1] == {(DOMAIN, own)}
+    enabled = [entry.entity_id for entry in registered if not entry.disabled_by]
+    assert enabled
+    assert all(
+        hass.states.get(entity_id).state != STATE_UNAVAILABLE for entity_id in enabled
+    )
+
+
+async def test_the_oldest_entity_of_earlier_made_up_ids_is_kept(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test of several earlier random IDs, the oldest entity moves to the entry's.
+
+    Each setup registered a new one, with a suffixed entity ID; the first one has
+    the entity ID automations use. The others are left as they are.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    oldest = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{first}_Motion_1",
+        config_entry=mock_config_entry,
+        suggested_object_id="front_camera_motion",
+    )
+    newer = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{later}_Motion_1",
+        config_entry=mock_config_entry,
+        suggested_object_id="front_camera_motion",
+    )
+    assert newer.entity_id != oldest.entity_id
+    oldest_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, first)}
+    )
+    newer_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, later)}
+    )
+    # An entity of the camera's real ID, from a firmware that reported one, is not
+    # an earlier made-up one.
+    real = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Tamper Detection_1",
+        config_entry=mock_config_entry,
+    )
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(oldest.entity_id).unique_id == f"{own}_Motion_1"
+    assert entity_registry.async_get(newer.entity_id).unique_id == f"{later}_Motion_1"
+    assert entity_registry.async_get(real.entity_id).unique_id == (
+        f"{TEST_DEVICE_ID}_Tamper Detection_1"
+    )
+    assert device_registry.async_get(oldest_device.id).identifiers == {(DOMAIN, own)}
+    assert device_registry.async_get(newer_device.id).identifiers == {(DOMAIN, later)}
+
+
+DERIVED_ID = uuid.uuid5(uuid.NAMESPACE_OID, "DS-2CD2143G0-I20200101AAWR123456789")
+
+
+def _callbacks(camera: MagicMock) -> set[str]:
+    """Return what the stream's callbacks are registered for."""
+    return {call.args[1] for call in camera.add_update_callback.call_args_list}
+
+
+async def test_a_made_up_entry_adopts_its_earlier_identities_with_a_derived_id(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the upgrade to pyHik 0.5.1, which derives a stable ID from the device.
+
+    The entry keeps the random ID it was created with: the first entity and device
+    of the earlier random ones move to it, and the events are matched with the
+    derived ID.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    oldest = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{first}_Motion_1",
+        config_entry=mock_config_entry,
+        suggested_object_id="front_camera_motion",
+    )
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{later}_Motion_1",
+        config_entry=mock_config_entry,
+        suggested_object_id="front_camera_motion",
+    )
+    oldest_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, first)}
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, later)}
+    )
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    camera = mock_hikcamera.return_value
+    camera.get_id = DERIVED_ID
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(oldest.entity_id).unique_id == f"{own}_Motion_1"
+    assert device_registry.async_get(oldest_device.id).identifiers == {(DOMAIN, own)}
+    assert hass.states.get(oldest.entity_id).state != STATE_UNAVAILABLE
+    assert _callbacks(camera)
+    assert all(callback.startswith(f"{DERIVED_ID}.") for callback in _callbacks(camera))
+
+
+async def test_identities_of_the_derived_id_alone_are_adopted(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the ones a setup with pyHik 0.5.1 registered, before the entry kept its ID.
+
+    They are under the derived ID, which is not random: they move to the entry's
+    ID too, with their entity IDs, and keep getting the events. The entry recorded
+    its ID was made up.
+    """
+    own = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_RANDOM_ID: True}
+    )
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{DERIVED_ID}_Motion_1",
+        config_entry=mock_config_entry,
+        suggested_object_id="front_camera_motion",
+    )
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, str(DERIVED_ID))},
+    )
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    camera = mock_hikcamera.return_value
+    camera.get_id = DERIVED_ID
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(motion.entity_id).unique_id == f"{own}_Motion_1"
+    assert device_registry.async_get(device.id).identifiers == {(DOMAIN, own)}
+    assert hass.states.get(motion.entity_id).state != STATE_UNAVAILABLE
+    assert _callbacks(camera)
+    assert all(callback.startswith(f"{DERIVED_ID}.") for callback in _callbacks(camera))
+
+
+async def test_identities_of_the_derived_id_and_earlier_ones_are_asked_about(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test copies under the derived ID and earlier random ones are not guessed.
+
+    The first random one has the entity ID older automations use, the derived one
+    worked since pyHik 0.5.1: the repair issue asks which to keep.
+    """
+    first, own = str(uuid.uuid4()), str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    copies = [
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{made_up}_Motion_1",
+            config_entry=mock_config_entry,
+            suggested_object_id="front_camera_motion",
+        )
+        for made_up in (first, str(DERIVED_ID))
+    ]
+    devices = [
+        device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, made_up)},
+        )
+        for made_up in (first, str(DERIVED_ID))
+    ]
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = DERIVED_ID
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert [entity_registry.async_get(c.entity_id).unique_id for c in copies] == [
+        f"{first}_Motion_1",
+        f"{DERIVED_ID}_Motion_1",
+    ]
+    assert [device_registry.async_get(d.id).identifiers for d in devices] == [
+        {(DOMAIN, first)},
+        {(DOMAIN, str(DERIVED_ID))},
+    ]
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"ambiguous_identities_{mock_config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.data == {
+        "entry_id": mock_config_entry.entry_id,
+        "devices": '[""]',
+        "entities": '[["binary_sensor", "_Motion_1"]]',
+        "stream_ids": json.dumps([str(DERIVED_ID)]),
+    }
+
+
+@pytest.mark.parametrize(
+    "camera_id",
+    [uuid.uuid4(), uuid.uuid5(uuid.NAMESPACE_OID, "aa:bb:cc:dd:ee:ff")],
+    ids=["random", "other_derived"],
+)
+@pytest.mark.parametrize("rests", [["_Motion_1"], []], ids=["entity", "device_only"])
+async def test_copies_under_a_derived_id_the_device_no_longer_gives_are_asked_about(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    camera_id: uuid.UUID,
+    rests: list[str],
+) -> None:
+    """Test copies a setup with pyHik 0.5.1 registered, of a derived ID not given now.
+
+    The first setup after the upgrade can get a random ID, or another derived one:
+    the copies are found in the registry, and the repair issue asks about them.
+    """
+    own = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=own,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True},
+    )
+    entities = [
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{DERIVED_ID}{rest}",
+            config_entry=mock_config_entry,
+        )
+        for rest in rests
+    ]
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, str(DERIVED_ID))},
+    )
+    mock_hikcamera.return_value.get_id = camera_id
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert [
+        entity_registry.async_get(entity.entity_id).unique_id for entity in entities
+    ] == [f"{DERIVED_ID}{rest}" for rest in rests]
+    assert device_registry.async_get(device.id).identifiers == {
+        (DOMAIN, str(DERIVED_ID))
+    }
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"ambiguous_identities_{mock_config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.data == {
+        "entry_id": mock_config_entry.entry_id,
+        "devices": '[""]',
+        "entities": json.dumps([["binary_sensor", rest] for rest in rests]),
+        "stream_ids": json.dumps([str(camera_id), str(DERIVED_ID)]),
+    }
+
+
+async def test_an_entity_on_a_disabled_device_asked_about_is_not_moved(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the sole copy of an entity on a disabled device that is asked about.
+
+    The first device is disabled and a later one is not, so the repair asks which
+    to keep. Moved to the entry's ID, the entity would go to the device this setup
+    registers, and be enabled before the answer: the repair asks about it too. So
+    does the next setup, which finds the device the first one registered: the
+    camera no longer reports the entity, so nothing else takes its place.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    freezer.move_to("2024-01-01T00:00:00+00:00")
+    disabled = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, first)}
+    )
+    device_registry.async_update_device(
+        disabled.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    freezer.tick(60)
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, later)}
+    )
+    gone = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{first}_Gone_1",
+        config_entry=mock_config_entry,
+        device_id=disabled.id,
+    )
+    assert gone.disabled_by is er.RegistryEntryDisabler.DEVICE
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for _ in range(2):
+        kept = entity_registry.async_get(gone.entity_id)
+        assert kept.unique_id == f"{first}_Gone_1"
+        assert kept.device_id == disabled.id
+        assert kept.disabled_by is er.RegistryEntryDisabler.DEVICE
+        issue = issue_registry.async_get_issue(
+            DOMAIN, f"ambiguous_identities_{mock_config_entry.entry_id}"
+        )
+        assert issue is not None
+        assert issue.data["devices"] == '[""]'
+        assert issue.data["entities"] == '[["binary_sensor", "_Gone_1"]]'
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_an_entity_of_a_disabled_device_stays_disabled_on_the_kept_one(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the sole copy of an entity of a disabled later device stays disabled.
+
+    The first device, which is kept, is enabled: linked to it, the entity would no
+    longer be disabled by a device.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    freezer.move_to("2024-01-01T00:00:00+00:00")
+    kept = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, first)}
+    )
+    freezer.tick(60)
+    disabled = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, later)}
+    )
+    device_registry.async_update_device(
+        disabled.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    gone = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{later}_Gone_1",
+        config_entry=mock_config_entry,
+        device_id=disabled.id,
+    )
+    assert gone.disabled_by is er.RegistryEntryDisabler.DEVICE
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    moved = entity_registry.async_get(gone.entity_id)
+    assert moved.unique_id == f"{own}_Gone_1"
+    assert moved.device_id == kept.id
+    assert moved.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+async def test_a_channel_kept_from_an_nvr_gets_nothing_of_a_camera(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a device that was an NVR keeps its entities on its own device.
+
+    Its first channel kept its device, whose identifier a camera's entities
+    start with too: they are not moved there. Nor one the camera no longer
+    reports, on the copy of that channel from an earlier setup.
+    """
+    own, earlier = (str(uuid.uuid4()) for _ in range(2))
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    nvr = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, own)},
+        model="NVR",
+    )
+    channel = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{own}_1")},
+        via_device_id=nvr.id,
+    )
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{own}_Gone_1",
+        config_entry=mock_config_entry,
+        device_id=device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, f"{earlier}_1")},
+        ).id,
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entities = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    assert {entity.domain for entity in entities} >= {
+        Platform.BINARY_SENSOR,
+        Platform.CAMERA,
+    }
+    assert {entity.device_id for entity in entities} == {nvr.id}
+    assert device_registry.async_get(channel.id) is not None
+
+
+async def test_earlier_identities_registered_at_the_same_time_are_not_guessed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test earlier identities that share a date of creation are left as they are.
+
+    Entries older than the date of creation were all given the same one, so the
+    first cannot be told, and the order of the registry says nothing about it. A
+    repair issue asks the user which to keep; the setup goes on meanwhile.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    freezer.move_to("2024-01-01T00:00:00+00:00")
+    earlier_entities = [
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{made_up}_Motion_1",
+            config_entry=mock_config_entry,
+            suggested_object_id="front_camera_motion",
+        )
+        for made_up in (first, later)
+    ]
+    earlier_devices = [
+        device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, made_up)},
+        )
+        for made_up in (first, later)
+    ]
+    freezer.tick(60)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    for entity, made_up in zip(earlier_entities, (first, later), strict=True):
+        assert entity_registry.async_get(entity.entity_id).unique_id == (
+            f"{made_up}_Motion_1"
+        )
+    for device, made_up in zip(earlier_devices, (first, later), strict=True):
+        assert device_registry.async_get(device.id).identifiers == {(DOMAIN, made_up)}
+    # The setup registered new ones under the entry's ID.
+    current = entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, f"{own}_Motion_1"
+    )
+    assert current not in {entity.entity_id for entity in earlier_entities}
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"ambiguous_identities_{mock_config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.is_fixable
+    assert issue.translation_key == "ambiguous_identities"
+    assert issue.data == {
+        "entry_id": mock_config_entry.entry_id,
+        "devices": '[""]',
+        "entities": '[["binary_sensor", "_Motion_1"]]',
+        # The IDs the device gave, whose copies the repair offers too.
+        "stream_ids": json.dumps([str(mock_hikcamera.return_value.get_id)]),
+    }
+
+
+async def test_the_first_of_earlier_identities_is_kept_when_later_ones_tie(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test only a tie for the first is a question: later ties do not matter."""
+    first, later, latest, own = (str(uuid.uuid4()) for _ in range(4))
+    mock_config_entry.add_to_hass(hass)
+    freezer.move_to("2024-01-01T00:00:00+00:00")
+    oldest = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{first}_Motion_1",
+        config_entry=mock_config_entry,
+    )
+    freezer.tick(60)
+    for made_up in (later, latest):
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{made_up}_Motion_1",
+            config_entry=mock_config_entry,
+        )
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(oldest.entity_id).unique_id == f"{own}_Motion_1"
+    assert not issue_registry.issues
+
+
+async def test_kept_ones_are_linked_to_the_device_this_setup_registers(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test what is kept is linked to the device registered when none was kept.
+
+    The earlier NVR devices tie, so none is kept and the setup registers one; the
+    first motion sensor and the channels are kept, from a duplicate. The NVR has
+    neither any more. One channel lost its link when an earlier device was removed.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    freezer.move_to("2024-01-01T00:00:00+00:00")
+    duplicates = [
+        device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, made_up)},
+        )
+        for made_up in (first, later)
+    ]
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{later}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=duplicates[1].id,
+    )
+    linked = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{later}_2")},
+        via_device_id=duplicates[1].id,
+    )
+    unlinked = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{later}_3")},
+    )
+    freezer.move_to("2024-06-01T00:00:00+00:00")
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    camera = mock_hikcamera.return_value
+    camera.get_type = "NVR"
+    camera.get_id = uuid.uuid4()
+    camera.current_event_states = {"Line Crossing": [(False, 1)]}
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    registered = device_registry.async_get_device_by_identifier(
+        (DOMAIN, own), mock_config_entry.entry_id
+    )
+    assert registered is not None
+    assert registered.id not in {device.id for device in duplicates}
+    first_channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{own}_1"), mock_config_entry.entry_id
+    )
+    assert first_channel is not None
+    assert first_channel.via_device_id == registered.id
+    assert entity_registry.async_get(motion.entity_id).device_id == first_channel.id
+    assert device_registry.async_get(linked.id).via_device_id == registered.id
+    assert device_registry.async_get(unlinked.id).via_device_id == registered.id
+
+
+async def test_kept_entities_and_channels_are_linked_to_the_kept_devices(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test what is kept from one earlier setup is linked to what is kept of another.
+
+    The first device of the camera is from one setup, the first motion sensor
+    and the first channel from another. The NVR has neither any more, so no
+    setup moves them: they are linked to the kept devices here, and stay when the
+    duplicate device they were on is removed.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    freezer.move_to("2024-01-01T00:00:00+00:00")
+    kept_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, first)}
+    )
+    freezer.tick(60)
+    duplicate = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, later)}
+    )
+    freezer.move_to("2023-01-01T00:00:00+00:00")
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{later}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=duplicate.id,
+    )
+    channel = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{later}_2")},
+        via_device_id=duplicate.id,
+    )
+    freezer.move_to("2024-01-01T00:02:00+00:00")
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{first}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=kept_device.id,
+    )
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    camera = mock_hikcamera.return_value
+    camera.get_type = "NVR"
+    camera.get_id = uuid.uuid4()
+    camera.current_event_states = {"Line Crossing": [(False, 1)]}
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(kept_device.id).identifiers == {(DOMAIN, own)}
+    kept_motion = entity_registry.async_get(motion.entity_id)
+    assert kept_motion.unique_id == f"{own}_Motion_1"
+    first_channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{own}_1"), mock_config_entry.entry_id
+    )
+    assert first_channel is not None
+    assert first_channel.via_device_id == kept_device.id
+    assert kept_motion.device_id == first_channel.id
+    kept_channel = device_registry.async_get(channel.id)
+    assert kept_channel.identifiers == {(DOMAIN, f"{own}_2")}
+    assert kept_channel.via_device_id == kept_device.id
+    device_registry.async_remove_device(duplicate.id)
+    assert entity_registry.async_get(motion.entity_id) is not None
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize("amount_of_channels", [2])
+async def test_a_kept_entity_is_linked_to_a_channel_this_setup_registers(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a kept entity goes to the channel device the platforms register.
+
+    The earlier devices of channel 2 tie, so none is kept: the platforms register
+    one. The line crossing sensor of that channel has one copy, which is kept,
+    but the NVR no longer reports it, so no platform moves it. It is linked to
+    the new channel device, and stays when the duplicate it was on is removed.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    freezer.move_to("2024-01-01T00:00:00+00:00")
+    duplicates = [
+        device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, f"{made_up}_2")},
+        )
+        for made_up in (first, later)
+    ]
+    line = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{later}_Line Crossing_2",
+        config_entry=mock_config_entry,
+        device_id=duplicates[1].id,
+    )
+    freezer.move_to("2024-06-01T00:00:00+00:00")
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{own}_2"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    assert channel.id not in {device.id for device in duplicates}
+    kept = entity_registry.async_get(line.entity_id)
+    assert kept.unique_id == f"{own}_Line Crossing_2"
+    assert kept.device_id == channel.id
+    device_registry.async_remove_device(duplicates[1].id)
+    assert entity_registry.async_get(line.entity_id) is not None
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize("amount_of_channels", [2])
+@pytest.mark.parametrize(
+    ("domain", "rest", "device_rest"),
+    [
+        pytest.param(Platform.BINARY_SENSOR, "_Line Crossing_2", "_2", id="event"),
+        # Ends like the channel, but names no event: a setting of the NVR.
+        pytest.param(Platform.SWITCH, "_alarm_output_2", "", id="nvr_setting"),
+    ],
+)
+async def test_a_kept_entity_without_a_device_goes_to_its_channel(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    domain: Platform,
+    rest: str,
+    device_rest: str,
+) -> None:
+    """Test a kept entity of a channel ends on that channel's device.
+
+    The NVR no longer reports the line crossing sensor of channel 2, which was kept
+    without a device: the pass before the platforms, which register the channel,
+    links it to the NVR. The pass after them moves it to the channel. An entity
+    whose unique ID names no channel stays on the NVR.
+    """
+    first, own = (str(uuid.uuid4()) for _ in range(2))
+    mock_config_entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, first)}
+    )
+    line = entity_registry.async_get_or_create(
+        domain, DOMAIN, f"{first}{rest}", config_entry=mock_config_entry
+    )
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    expected = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{own}{device_rest}"), mock_config_entry.entry_id
+    )
+    assert expected is not None
+    kept = entity_registry.async_get(line.entity_id)
+    assert kept.unique_id == f"{own}{rest}"
+    assert kept.device_id == expected.id
+
+
+async def test_a_kept_entity_without_a_device_is_linked_to_one(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a kept entity that had no device gets the device of its camera.
+
+    The camera no longer reports it, so no platform links it.
+    """
+    first, own = (str(uuid.uuid4()) for _ in range(2))
+    mock_config_entry.add_to_hass(hass)
+    tamper = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{first}_Tamper Detection_1",
+        config_entry=mock_config_entry,
+    )
+    assert tamper.device_id is None
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    camera = device_registry.async_get_device_by_identifier(
+        (DOMAIN, own), mock_config_entry.entry_id
+    )
+    assert camera is not None
+    kept = entity_registry.async_get(tamper.entity_id)
+    assert kept.unique_id == f"{own}_Tamper Detection_1"
+    assert kept.device_id == camera.id
+
+
+async def test_a_disabled_first_copy_is_not_kept_over_an_enabled_one(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a first copy that is disabled, while a later one is not, is asked about.
+
+    The user may have gone on with the later one: keeping the first would leave
+    its entities disabled. A first copy is kept when all of them are disabled.
+    """
+    first, later, own = (str(uuid.uuid4()) for _ in range(3))
+    mock_config_entry.add_to_hass(hass)
+    freezer.move_to("2024-01-01T00:00:00+00:00")
+    disabled_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, first)},
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
+    disabled_motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{first}_Motion_1",
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    old_tamper = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{first}_Tamper Detection_1",
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    freezer.tick(60)
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, later)}
+    )
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{later}_Motion_1",
+        config_entry=mock_config_entry,
+    )
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{later}_Tamper Detection_1",
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(disabled_device.id).identifiers == {
+        (DOMAIN, first)
+    }
+    assert entity_registry.async_get(disabled_motion.entity_id).unique_id == (
+        f"{first}_Motion_1"
+    )
+    # Both copies disabled: the first is kept.
+    assert entity_registry.async_get(old_tamper.entity_id).unique_id == (
+        f"{own}_Tamper Detection_1"
+    )
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"ambiguous_identities_{mock_config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.data == {
+        "entry_id": mock_config_entry.entry_id,
+        "devices": '[""]',
+        "entities": '[["binary_sensor", "_Motion_1"]]',
+        # The IDs the device gave, whose copies the repair offers too.
+        "stream_ids": json.dumps([str(mock_hikcamera.return_value.get_id)]),
+    }
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_an_entry_with_a_real_id_adopts_no_made_up_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test entities under a made-up ID are only moved to an entry's made-up ID."""
+    made_up = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    legacy = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{made_up}_Motion_1",
+        config_entry=mock_config_entry,
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get(legacy.entity_id).unique_id == f"{made_up}_Motion_1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "recorded"),
+    [
+        # The device gives the entry's ID as its own.
+        ("stored", False),
+        # Another device, or another ID: nothing is settled.
+        ("other", None),
+    ],
+)
+async def test_where_an_older_entrys_id_came_from_is_recorded(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    answer: str,
+    recorded: bool | None,
+) -> None:
+    """Test an entry created before the origin of its ID was recorded gets it.
+
+    Its ID has the form of a random one pyHik makes up, which a device's own ID
+    can have too.
+    """
+    stored = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=stored)
+    assert CONF_RANDOM_ID not in mock_config_entry.data
+    mock_hikcamera.return_value.get_id = {
+        "stored": stored,
+        "other": "DS-OTHER0000000000000",
+    }[answer]
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data.get(CONF_RANDOM_ID) is recorded
+
+
+async def test_earlier_made_up_copies_show_the_entrys_id_was_made_up(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an older entry with copies under other made-up IDs takes a derived one.
+
+    Older versions registered under a new made-up ID at each setup: its ID was one
+    too, and nothing needs confirming.
+    """
+    stored = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=stored)
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{uuid.uuid4()}_Motion_1",
+        config_entry=mock_config_entry,
+    )
+    mock_hikcamera.return_value.get_id = DERIVED_ID
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data[CONF_RANDOM_ID] is True
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"unconfirmed_id_{mock_config_entry.entry_id}"
+    )
+
+
+async def test_an_entry_without_an_id_is_not_taken_for_a_made_up_one(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an entry that has no unique ID records nothing about one."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=None)
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert CONF_RANDOM_ID not in mock_config_entry.data
+
+
+async def test_an_id_in_another_form_than_pyhik_writes_is_not_taken_for_one(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a UUID that pyHik would not write that way is the device's own ID.
+
+    pyHik writes the UUIDs it makes up in lowercase, with dashes.
+    """
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, unique_id=str(uuid.uuid4()).upper()
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert CONF_RANDOM_ID not in mock_config_entry.data
+
+
+async def test_a_device_with_its_own_id_uses_it(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a real device ID is what the entities and the events both use."""
+    await setup_integration(hass, mock_config_entry)
+
+    entities, devices = _identities(hass, mock_config_entry)
+    device_id = mock_hikcamera.return_value.get_id
+    assert entities
+    assert all(unique_id.startswith(device_id) for unique_id in entities)
+    assert (DOMAIN, device_id) in devices
+    callbacks = {
+        call.args[1]
+        for call in mock_hikcamera.return_value.add_update_callback.call_args_list
+    }
+    assert callbacks
+    assert all(callback.startswith(f"{device_id}.") for callback in callbacks)
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize("amount_of_channels", [2])
+async def test_a_kept_entity_disabled_by_its_nvr_stays_disabled_on_a_new_channel(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test an entity the disabled NVR disabled stays disabled on its channel.
+
+    Its channel has no device yet: the platforms register one, enabled, and the
+    entity on it. One whose channel the NVR no longer reports stays on the NVR,
+    disabled by it: enabling the NVR enables it again.
+    """
+    made_up, own = (str(uuid.uuid4()) for _ in range(2))
+    mock_config_entry.add_to_hass(hass)
+    nvr = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, made_up)}
+    )
+    line = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{made_up}_Line Crossing_2",
+        config_entry=mock_config_entry,
+        device_id=nvr.id,
+    )
+    gone = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{made_up}_Line Crossing_3",
+        config_entry=mock_config_entry,
+        device_id=nvr.id,
+    )
+    device_registry.async_update_device(nvr.id, disabled_by=dr.DeviceEntryDisabler.USER)
+    assert entity_registry.async_get(line.entity_id).disabled_by is (
+        er.RegistryEntryDisabler.DEVICE
+    )
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    camera = mock_hikcamera.return_value
+    camera.get_id = uuid.uuid4()
+    camera.current_event_states = {"Line Crossing": [(False, 2)]}
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    kept = entity_registry.async_get(line.entity_id)
+    assert kept.unique_id == f"{own}_Line Crossing_2"
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{own}_2"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    assert kept.device_id == channel.id
+    assert kept.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    left = entity_registry.async_get(gone.entity_id)
+    assert left.device_id == nvr.id
+    assert left.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_an_entity_kept_disabled_is_enabled_with_its_nvr_enabled_meanwhile(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test an entity the platforms did not move follows its NVR, enabled meanwhile.
+
+    Enabling the NVR enabled what it disabled, not this one, disabled for the move.
+    """
+    made_up, own = (str(uuid.uuid4()) for _ in range(2))
+    mock_config_entry.add_to_hass(hass)
+    nvr = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, made_up)}
+    )
+    gone = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{made_up}_Line Crossing_3",
+        config_entry=mock_config_entry,
+        device_id=nvr.id,
+    )
+    device_registry.async_update_device(nvr.id, disabled_by=dr.DeviceEntryDisabler.USER)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    camera = mock_hikcamera.return_value
+    camera.get_id = uuid.uuid4()
+    camera.current_event_states = {"Line Crossing": [(False, 2)]}
+    forward = hass.config_entries.async_forward_entry_setups
+
+    async def _enable_then_forward(
+        entry: MockConfigEntry, platforms: list[Platform]
+    ) -> None:
+        assert entity_registry.async_get(gone.entity_id).disabled_by is (
+            er.RegistryEntryDisabler.INTEGRATION
+        )
+        device_registry.async_update_device(nvr.id, disabled_by=None)
+        await forward(entry, platforms)
+
+    with patch.object(
+        hass.config_entries, "async_forward_entry_setups", _enable_then_forward
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    left = entity_registry.async_get(gone.entity_id)
+    assert left.device_id == nvr.id
+    assert left.disabled_by is None
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_an_entity_kept_disabled_for_a_failed_setup_goes_back_to_its_nvr(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test an entity disabled for a move that failed is disabled by its NVR again.
+
+    The platforms did not move it: enabling the NVR must enable it again.
+    """
+    made_up, own = (str(uuid.uuid4()) for _ in range(2))
+    mock_config_entry.add_to_hass(hass)
+    nvr = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, made_up)}
+    )
+    line = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{made_up}_Line Crossing_2",
+        config_entry=mock_config_entry,
+        device_id=nvr.id,
+    )
+    device_registry.async_update_device(nvr.id, disabled_by=dr.DeviceEntryDisabler.USER)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=own)
+    camera = mock_hikcamera.return_value
+    camera.get_id = uuid.uuid4()
+    camera.current_event_states = {"Line Crossing": [(False, 2)]}
+
+    with patch.object(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        side_effect=ConfigEntryNotReady("platforms"),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    left = entity_registry.async_get(line.entity_id)
+    assert left.unique_id == f"{own}_Line Crossing_2"
+    assert left.device_id == nvr.id
+    assert left.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize("amount_of_channels", [2])
+async def test_a_device_that_is_both_the_nvr_and_a_channel_is_not_linked_to_itself(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a device that holds the NVR's identifier and a channel's stays the NVR.
+
+    Linking it through itself would fail, and stop the setup. Its channel does not
+    make it a channel either: the other channels' entities stay on theirs.
+    """
+    own = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    both = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, own), (DOMAIN, f"{own}_1")},
+    )
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=own,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True},
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    kept = device_registry.async_get(both.id)
+    assert kept.via_device_id is None
+    assert kept.model == "NVR"
+    assert kept.name == mock_config_entry.title
+    entities = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    # The entities of its channel are on it.
+    assert {
+        entity.device_id for entity in entities if entity.unique_id.endswith("_1")
+    } == {both.id}
+    second = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{own}_2"), mock_config_entry.entry_id
+    )
+    assert second is not None
+    assert second.via_device_id == both.id
+    second_entities = [entity for entity in entities if entity.unique_id.endswith("_2")]
+    assert second_entities
+    assert {entity.device_id for entity in second_entities} == {second.id}
