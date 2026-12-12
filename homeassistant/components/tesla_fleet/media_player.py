@@ -82,7 +82,8 @@ class TeslaFleetMediaEntity(TeslaFleetVehicleEntity, MediaPlayerEntity):
             self.get("vehicle_state_media_info_audio_volume_increment") or VOLUME_STEP
         ) / self._volume_max
 
-        if volume := self.get("vehicle_state_media_info_audio_volume"):
+        volume = self.get("vehicle_state_media_info_audio_volume")
+        if volume is not None:
             self._attr_volume_level = volume / self._volume_max
         else:
             self._attr_volume_level = None
@@ -92,10 +93,9 @@ class TeslaFleetMediaEntity(TeslaFleetVehicleEntity, MediaPlayerEntity):
         else:
             self._attr_media_duration = None
 
-        if duration and (
-            position := self.get("vehicle_state_media_info_now_playing_elapsed")
-        ):
-            self._attr_media_position = position / 1000
+        elapsed = self.get("vehicle_state_media_info_now_playing_elapsed")
+        if duration and elapsed is not None:
+            self._attr_media_position = elapsed / 1000
         else:
             self._attr_media_position = None
 
@@ -115,9 +115,7 @@ class TeslaFleetMediaEntity(TeslaFleetVehicleEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level, range 0..1."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(
-            self.api.adjust_volume(int(volume * self._volume_max))
-        )
+        await handle_vehicle_command(self.api.adjust_volume(volume * self._volume_max))
         self._attr_volume_level = volume
         self.async_write_ha_state()
 
