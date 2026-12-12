@@ -1,13 +1,15 @@
 """Config flow for Hikvision integration."""
 
+from collections.abc import Mapping
 import logging
 from typing import Any, override
+import uuid
 
 import probatio
 from pyhik.hikvision import HikCamera
 import requests
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -16,10 +18,45 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
+from homeassistant.core import HomeAssistant
 
-from .const import DEFAULT_PORT, DOMAIN
+from . import (
+    HikvisionConfigEntry,
+    async_ask_for_a_restart,
+    async_mark_replaced_connection,
+    async_needs_a_restart,
+    async_retire_replaced_connection,
+)
+from .const import CONF_CONFIRMED_ID, CONF_RANDOM_ID, DEFAULT_PORT, DOMAIN
+from .identity import (
+    async_record_random_id,
+    confirmed_id,
+    is_random_id_made_up,
+    needs_device_confirmation,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def _async_connect(
+    hass: HomeAssistant,
+    host: str,
+    port: int,
+    username: str,
+    password: str,
+    ssl: bool,
+    verify_ssl: bool,
+) -> HikCamera:
+    """Connect to a device and read its identity."""
+    protocol = "https" if ssl else "http"
+    return await hass.async_add_executor_job(
+        HikCamera, f"{protocol}://{host}", port, username, password, verify_ssl
+    )
+
+
+def _recorded_id(entry: HikvisionConfigEntry) -> tuple[object, object]:
+    """Return what the entry recorded of where its ID comes from."""
+    return entry.data.get(CONF_RANDOM_ID), entry.data.get(CONF_CONFIRMED_ID)
 
 
 class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -27,6 +64,14 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
     MINOR_VERSION = 1
+
+    # The new credentials, while the reauthentication asks about the device.
+    _confirmed_input: dict[str, Any]
+    # What records the confirmation of the device that answered (see confirmed_id).
+    _confirmed_id: str | bool = True
+    # Whether it asks as nothing showed where the entry's ID came from.
+    # What the entry recorded of its ID when the device was to be confirmed.
+    _asked_with: tuple[object, object] | None = None
 
     @override
     async def async_step_user(
@@ -43,12 +88,9 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             ssl = user_input[CONF_SSL]
             verify_ssl = user_input[CONF_VERIFY_SSL]
 
-            protocol = "https" if ssl else "http"
-            url = f"{protocol}://{host}"
-
             try:
-                camera = await self.hass.async_add_executor_job(
-                    HikCamera, url, port, username, password, verify_ssl
+                camera = await _async_connect(
+                    self.hass, host, port, username, password, ssl, verify_ssl
                 )
             except requests.exceptions.RequestException:
                 errors["base"] = "cannot_connect"
@@ -59,9 +101,13 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
                 device_id = camera.get_id
                 device_name = camera.get_name
                 if device_id is None:
-                    errors["base"] = "cannot_connect"
+                    errors["base"] = (
+                        "invalid_auth" if camera.auth_failed else "cannot_connect"
+                    )
                 else:
-                    await self.async_set_unique_id(device_id)
+                    # pyHik gives a UUID object for a device whose own ID it made up;
+                    # a unique ID must be a string.
+                    await self.async_set_unique_id(str(device_id))
                     self._abort_if_unique_id_configured()
 
                     return self.async_create_entry(
@@ -73,6 +119,8 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_PASSWORD: password,
                             CONF_SSL: ssl,
                             CONF_VERIFY_SSL: verify_ssl,
+                            # Known only now: the ID is stored as a string.
+                            CONF_RANDOM_ID: is_random_id_made_up(device_id),
                         },
                     )
 
@@ -90,3 +138,149 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle the device rejecting the stored credentials."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for new credentials."""
+        errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
+
+        if user_input is not None:
+            try:
+                camera = await _async_connect(
+                    self.hass,
+                    reauth_entry.data[CONF_HOST],
+                    reauth_entry.data[CONF_PORT],
+                    user_input[CONF_USERNAME],
+                    user_input[CONF_PASSWORD],
+                    reauth_entry.data[CONF_SSL],
+                    # Entries created before the option existed only verified when
+                    # using SSL.
+                    reauth_entry.data.get(CONF_VERIFY_SSL, reauth_entry.data[CONF_SSL]),
+                )
+            except requests.exceptions.RequestException:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                if (device_id := camera.get_id) is None:
+                    errors["base"] = (
+                        "invalid_auth" if camera.auth_failed else "cannot_connect"
+                    )
+                else:
+                    # As the setup does, which a rejection may have stopped first.
+                    async_record_random_id(self.hass, reauth_entry, device_id)
+                    if needs_device_confirmation(reauth_entry, device_id):
+                        # Made up for it, or another device's at its address.
+                        self._asked_with = _recorded_id(reauth_entry)
+                        self._confirmed_input = user_input
+                        self._confirmed_id = confirmed_id(device_id)
+                        return await self.async_step_reauth_confirm_device()
+                    # Only an ID the device gave can be checked against it: not
+                    # one recorded as made up, unless the device gives its own and
+                    # only the user confirmed that.
+                    if reauth_entry.unique_id is not None and (
+                        not reauth_entry.data.get(CONF_RANDOM_ID)
+                        or (
+                            reauth_entry.data.get(CONF_CONFIRMED_ID)
+                            and not isinstance(device_id, uuid.UUID)
+                        )
+                    ):
+                        await self.async_set_unique_id(str(device_id))
+                        # As text: an entry from before the user flow stored its ID
+                        # may have kept pyHik's UUID object.
+                        if str(reauth_entry.unique_id) != self.unique_id:
+                            return self.async_abort(reason="wrong_device")
+                    return await self._async_save_reauth(reauth_entry, user_input)
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_USERNAME, default=reauth_entry.data[CONF_USERNAME]
+                    ): str,
+                    probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
+                }
+            ),
+            description_placeholders={"name": reauth_entry.title},
+            errors=errors,
+        )
+
+    async def async_step_reauth_confirm_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask whether the device that answers is the entry's, and save if it is.
+
+        The entry's ID looks made up, but nothing shows it was: the device answers
+        with a made-up ID, which another device at its address could give too.
+        """
+        reauth_entry = self.hass.config_entries.async_get_entry(self._reauth_entry_id)
+        if reauth_entry is None:
+            # Removed while the device was checked, or while this was asked.
+            return self.async_abort(reason="entry_removed")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="reauth_confirm_device",
+                description_placeholders={"name": reauth_entry.title},
+            )
+        return await self._async_save_reauth(
+            reauth_entry,
+            {
+                **self._confirmed_input,
+                CONF_RANDOM_ID: True,
+                CONF_CONFIRMED_ID: self._confirmed_id,
+            },
+            asked_with=self._asked_with,
+        )
+
+    async def _async_save_reauth(
+        self,
+        entry: HikvisionConfigEntry,
+        data_updates: dict[str, Any],
+        *,
+        asked_with: tuple[object, object] | None = None,
+    ) -> ConfigFlowResult:
+        """Save the new credentials, and set the entry up again with them.
+
+        Under the entry's setup lock: an unload under way ends first, and if it
+        fails, only a restart applies them. A device the user confirmed is checked
+        again if a setup recorded something else of the entry's ID meanwhile: the
+        confirmation would overwrite that.
+        """
+        async with entry.setup_lock:
+            if self.hass.config_entries.async_get_entry(entry.entry_id) is not entry:
+                # Removed while it waited: nothing to save the credentials to.
+                return self.async_abort(reason="entry_removed")
+            settled = asked_with is not None and _recorded_id(entry) != asked_with
+            if not settled:
+                return await self._async_save_reauth_locked(entry, data_updates)
+        return await self.async_step_reauth_confirm(self._confirmed_input)
+
+    async def _async_save_reauth_locked(
+        self, entry: HikvisionConfigEntry, data_updates: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Save the new credentials; the caller holds the entry's setup lock."""
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, **data_updates}
+        )
+        if async_needs_a_restart(self.hass, entry):
+            # Only a restart sets up an entry whose unload failed: a repair issue
+            # asks for it, and nothing connects with the old credentials meanwhile.
+            if not await async_retire_replaced_connection(self.hass, entry):
+                async_ask_for_a_restart(self.hass, entry)
+            return self.async_abort(reason="reauth_restart_required")
+        if entry.state is ConfigEntryState.LOADED:
+            # Nothing sends the old ones while the reload waits: the device may
+            # reject them now, also when the user started this flow.
+            async_mark_replaced_connection(self.hass, entry)
+        # The reload is only scheduled: it waits for the lock.
+        return self.async_update_reload_and_abort(entry, data_updates=data_updates)
