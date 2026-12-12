@@ -1,10 +1,15 @@
 """Common fixtures for the Hikvision tests."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Generator
+from dataclasses import dataclass, field
+import threading
 from unittest.mock import MagicMock, patch
 
+from pyhik.image import ImageWriteResult, parse_image_capabilities, parse_image_values
+from pyhik.isapi import ISAPINotSupportedError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
 
 from homeassistant.components.hikvision import PLATFORMS
 from homeassistant.components.hikvision.const import DOMAIN
@@ -17,6 +22,7 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
     Platform,
 )
+from homeassistant.core import HomeAssistant
 
 TEST_HOST = "192.168.1.100"
 TEST_PORT = 80
@@ -37,6 +43,44 @@ async def mock_patch_platforms(platforms: list[Platform]) -> AsyncGenerator[None
     """Fixture to set up platforms for tests."""
     with patch(f"homeassistant.components.{DOMAIN}.PLATFORMS", platforms):
         yield
+
+
+@pytest.fixture(autouse=True)
+def mock_isapi_client() -> Generator[MagicMock]:
+    """Return a mocked ISAPIClient that offers no image settings by default."""
+    with patch("homeassistant.components.hikvision.ISAPIClient") as isapi_mock:
+        client = isapi_mock.return_value
+        client.get_image_settings.side_effect = ISAPINotSupportedError("not supported")
+        client.get_image_channels.side_effect = ISAPINotSupportedError("not supported")
+        yield isapi_mock
+
+
+@pytest.fixture
+async def image_values(hass: HomeAssistant) -> dict[str, str]:
+    """Return the current image setting values of the test camera."""
+    return parse_image_values(
+        await async_load_fixture(hass, "image_values.xml", DOMAIN)
+    )
+
+
+@pytest.fixture
+async def mock_image_settings(
+    hass: HomeAssistant,
+    mock_isapi_client: MagicMock,
+    image_values: dict[str, str],
+) -> MagicMock:
+    """Make the mocked camera offer the image settings of a real camera."""
+    capabilities = await async_load_fixture(hass, "image_capabilities.xml", DOMAIN)
+    values = await async_load_fixture(hass, "image_values.xml", DOMAIN)
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = None
+    client.get_image_settings.return_value = parse_image_capabilities(
+        capabilities, values
+    )
+    client.get_image_values.return_value = image_values
+    client.set_image_setting.return_value = ImageWriteResult(True, 200, "ok")
+    client.set_image_linked_setting.return_value = ImageWriteResult(True, 200, "ok")
+    return client
 
 
 @pytest.fixture
@@ -113,6 +157,8 @@ def mock_hikcamera(mock_hik_get_channels: MagicMock) -> Generator[MagicMock]:
         camera.get_id = TEST_DEVICE_ID
         camera.get_name = TEST_DEVICE_NAME
         camera.get_type = "Camera"
+        camera.auth_failed = False
+        camera.stream_auth_failed = False
         camera.current_event_states = {
             "Motion": [(True, 1)],
             "Line Crossing": [(False, 1)],
@@ -146,3 +192,52 @@ def mock_hik_nvr(mock_hikcamera: MagicMock) -> MagicMock:
     camera.current_event_states = {}
     camera.get_event_triggers.return_value = {"VMD": [1, 2]}
     return mock_hikcamera
+
+
+@dataclass
+class BlockingSnapshot:
+    """A get_snapshot that waits to be released, as a slow camera does."""
+
+    release: threading.Event = field(default_factory=threading.Event)
+    ended: threading.Event = field(default_factory=threading.Event)
+    taken: list[int] = field(default_factory=list)
+    error: Exception | None = None
+
+    def __call__(self, channel: int) -> bytes:
+        """Take a picture of the channel, once released."""
+        self.taken.append(channel)
+        try:
+            assert self.release.wait(5)
+            if self.error is not None:
+                raise self.error
+            return f"picture {channel}".encode()
+        finally:
+            self.ended.set()
+
+    async def async_wait_started(self, count: int = 1) -> None:
+        """Wait for that many requests to be sent."""
+        async with asyncio.timeout(5):
+            while len(self.taken) < count:
+                await asyncio.sleep(0)
+
+    async def async_wait_ended(self) -> None:
+        """Wait for the request to end, even with nobody waiting for its answer."""
+        await self._async_wait_for(self.ended)
+
+    @staticmethod
+    async def _async_wait_for(event: threading.Event) -> None:
+        async with asyncio.timeout(5):
+            while not event.is_set():
+                await asyncio.sleep(0)
+
+
+@pytest.fixture
+def blocking_snapshot(mock_hikcamera: MagicMock) -> BlockingSnapshot:
+    """Make the camera answer a picture request only once released.
+
+    Not a mock: the test harness runs a mock in the event loop, and this must run
+    in the executor.
+    """
+    snapshot = BlockingSnapshot()
+    mock_hikcamera.return_value.get_snapshot = snapshot
+    return snapshot
