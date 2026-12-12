@@ -570,9 +570,9 @@ class OpenAIBaseLLMEntity(Entity):
 
             model_args["reasoning"] = reasoning
 
-        if (
-            not model_args["model"].startswith(("gpt-5", "gpt-6"))
-            or reasoning.get("effort") == "none"
+        if not model_args["model"].startswith(("gpt-5", "gpt-6")) or (
+            not model_args["model"].startswith(("gpt-6-astra", "gpt-6.1-sol"))
+            and reasoning.get("effort") == "none"
         ):
             model_args["top_p"] = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
             model_args["temperature"] = options.get(
