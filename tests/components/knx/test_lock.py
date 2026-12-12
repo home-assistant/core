@@ -42,7 +42,7 @@ async def test_lock_simple(hass: HomeAssistant, knx: KNXTestKit) -> None:
     # receive ON telegram
     await knx.receive_write("1/2/3", True)
     state = hass.states.get("lock.test")
-    assert state.state is LockState.LOCKED
+    assert state.state == LockState.LOCKED
 
     # receive OFF telegram
     await knx.receive_write("1/2/3", False)
@@ -74,27 +74,27 @@ async def test_lock_state(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await knx.assert_read(_STATE_ADDRESS)
     await knx.receive_response(_STATE_ADDRESS, True)
     state = hass.states.get("lock.test")
-    assert state.state is LockState.LOCKED
+    assert state.state == LockState.LOCKED
 
     # receive OFF telegram at `address`
     await knx.receive_write(_ADDRESS, False)
     state = hass.states.get("lock.test")
-    assert state.state is LockState.UNLOCKED
+    assert state.state == LockState.UNLOCKED
 
     # receive ON telegram at `address`
     await knx.receive_write(_ADDRESS, True)
     state = hass.states.get("lock.test")
-    assert state.state is LockState.LOCKED
+    assert state.state == LockState.LOCKED
 
     # receive OFF telegram at `state_address`
     await knx.receive_write(_STATE_ADDRESS, False)
     state = hass.states.get("lock.test")
-    assert state.state is LockState.UNLOCKED
+    assert state.state == LockState.UNLOCKED
 
     # receive ON telegram at `state_address`
     await knx.receive_write(_STATE_ADDRESS, True)
     state = hass.states.get("lock.test")
-    assert state.state is LockState.LOCKED
+    assert state.state == LockState.LOCKED
 
     # unlock device
     await hass.services.async_call(
