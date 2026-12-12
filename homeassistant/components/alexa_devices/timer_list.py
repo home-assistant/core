@@ -25,8 +25,10 @@ from homeassistant.util import dt as dt_util
 from .coordinator import AmazonConfigEntry, AmazonDevicesCoordinator, alexa_api_call
 from .entity import AmazonEntity
 
-# Coordinator is used to centralize the data updates
-PARALLEL_UPDATES = 0
+# Serialize actions: the device re-arms a timer from its cached remaining, so
+# overlapping changes to one timer would lose an update and race the pending
+# delta; reads come from the coordinator and are unaffected.
+PARALLEL_UPDATES = 1
 
 
 def _as_timer_item(timer: AmazonTimer, now: datetime) -> TimerItem:
