@@ -3512,7 +3512,7 @@ vizaio==0.7.1
 vobject==0.9.9
 
 # homeassistant.components.voip
-voip-utils==0.6.0
+voip-utils==0.7.0
 
 # homeassistant.components.volkszaehler
 volkszaehler==0.4.0
