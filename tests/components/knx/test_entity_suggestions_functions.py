@@ -1191,17 +1191,20 @@ def test_room_temperature_with_generic_valve_gateway() -> None:
 
 
 @pytest.mark.parametrize("mode_role", ["", "HVACMode"])
-def test_operating_mode_tells_the_controller(mode_role: str) -> None:
-    """Test a controller known by the operating mode it receives."""
+@pytest.mark.parametrize("mode_sender", ["1.1.5", "1.1.9"])
+def test_operating_mode_leaves_equal_temperature_sources_open(
+    mode_role: str, mode_sender: str
+) -> None:
+    """Test two temperatures sent alike stay open beside the operating mode."""
     project = _controller(
-        # an operating device sends the setpoint and the operating mode
+        # an operating device sends the setpoint, one of them the operating mode
         **{
             "O-4": _com_object(
                 "3/0/2", write=False, read=False, transmit=True, device="1.1.5"
             ),
             "O-5": _com_object("3/0/4", write=True, device="1.1.1"),
             "O-6": _com_object(
-                "3/0/4", write=False, read=False, transmit=True, device="1.1.5"
+                "3/0/4", write=False, read=False, transmit=True, device=mode_sender
             ),
         }
     )
@@ -1213,11 +1216,130 @@ def test_operating_mode_tells_the_controller(mode_role: str) -> None:
         ("3/0/2", ""),
         ("3/0/4", mode_role),
     )
-    assert _function_roles(project, function).addresses == {
-        "HVACMode": "3/0/4",
-        "TempRoomSetpoint": "3/0/2",
-        "TempRoom": "3/0/1",
+    # a device sending the operating mode can measure the temperature as well
+    assert _function_roles(project, function).addresses == {"HVACMode": "3/0/4"}
+
+
+@pytest.mark.parametrize(
+    ("setpoint_read", "setpoint_write", "room_temperature"),
+    [
+        pytest.param(False, False, "3/0/1", id="transmitting"),
+        pytest.param(True, False, "3/0/1", id="answering_reads"),
+        pytest.param(False, True, "3/0/1", id="receiving"),
+        pytest.param(True, True, None, id="all_flags"),
+    ],
+)
+def test_operating_device_measuring_and_setting(
+    setpoint_read: bool, setpoint_write: bool, room_temperature: str | None
+) -> None:
+    """Test a room operating device sending the temperature and the setpoint."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the operating device measures, sets and shows the current setpoint
+            "O-1": _com_object(
+                "3/0/1", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-2": _com_object(
+                "3/0/2",
+                write=setpoint_write,
+                read=setpoint_read,
+                transmit=True,
+                device="1.1.2",
+            ),
+            "O-3": _com_object("3/0/6", write=True, device="1.1.2"),
+            # the controller receives both, sends its current setpoint
+            "O-4": _com_object("3/0/1", write=True, device="1.1.1"),
+            "O-5": _com_object("3/0/2", write=True, device="1.1.1"),
+            "O-6": _com_object("3/0/6", write=False, device="1.1.1"),
+        },
     }
+    function = _function(
+        "Radiator",
+        "FT-9",
+        "P-3",
+        ("3/0/1", ""),
+        ("3/0/2", "TempRoomSetpoint"),
+        ("3/0/6", ""),
+    )
+    roles = _function_roles(project, function).addresses
+    # the current setpoint is never the room temperature
+    assert roles.get("TempRoom") == room_temperature
+
+
+def test_stored_status_tells_no_actuator() -> None:
+    """Test a stored status nothing sends makes no display an actuator."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # a display shows a stored status nothing sends and the actuator's
+            "O-1": _com_object("1/0/1", write=True, device="1.1.9"),
+            "O-2": _com_object(
+                "1/0/2", write=False, read=False, transmit=True, device="1.1.1"
+            ),
+            "O-3": _com_object("1/0/2", write=True, device="1.1.9"),
+        },
+    }
+    function = _function(
+        "Light", "FT-1", "P-2", ("1/0/1", "InfoOnOff"), ("1/0/2", _GUID)
+    )
+    assert _function_roles(project, function).addresses == {"InfoOnOff": "1/0/1"}
+    assert _build_platform_suggestion(project, function) is None
+
+
+_SEPARATE_OBJECTS = {
+    # a push button sending and receiving the command on two objects
+    "O-3": _com_object("1/0/1", write=False, read=False, transmit=True, device="1.1.2"),
+    "O-4": _com_object("1/0/1", write=True, device="1.1.2"),
+}
+
+
+@pytest.mark.parametrize(
+    ("objects", "references", "expected"),
+    [
+        pytest.param(
+            {
+                "O-1": _com_object(
+                    "1/0/1", write=True, read=True, transmit=True, device="1.1.1"
+                ),
+                "O-2": _com_object(
+                    "1/0/9", write=True, read=True, transmit=True, device="1.1.1"
+                ),
+            },
+            [("1/0/1", _GUID), ("1/0/9", _GUID)],
+            {"SwitchOnOff": "1/0/1", "InfoOnOff": "1/0/9"},
+            id="gateway",
+        ),
+        pytest.param(
+            {
+                "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+                "O-2": _com_object(
+                    "1/0/2", write=False, read=True, transmit=True, device="1.1.1"
+                ),
+                "O-5": _com_object("1/0/2", write=True, device="1.1.2"),
+            },
+            [("1/0/1", "SwitchOnOff"), ("1/0/2", "")],
+            {"SwitchOnOff": "1/0/1", "InfoOnOff": "1/0/2"},
+            id="stored_command",
+        ),
+    ],
+)
+def test_push_button_with_separate_objects(
+    objects: dict[str, Any],
+    references: list[tuple[str, str]],
+    expected: dict[str, str],
+) -> None:
+    """Test a push button sending and receiving a command on separate objects."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "1/0/9": _group_address("1/0/9", DPT_STATE),
+        },
+        "communication_objects": {**objects, **_SEPARATE_OBJECTS},
+    }
+    function = _function("Light", "FT-1", "P-2", *references)
+    assert _function_roles(project, function).addresses == expected
 
 
 @pytest.mark.parametrize("position_answers_reads", [True, False])

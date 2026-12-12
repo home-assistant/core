@@ -462,21 +462,15 @@ def _generic_actuator(
 ) -> tuple[set[str], dict[str, _Direction]]:
     """The actuators with generic objects, all flags set, and their directions.
 
-    An actuator behind a gateway: it answers reads on an address with a status DPT
-    and has a generic object on an address of the same type - its command. A
+    An actuator behind a gateway: it answers reads on a switching status (1.011)
+    and has a generic object on a switching address (1.001) - its command. A
     status tells nothing of addresses of another type or only received.
     """
-
-    def main(address: str) -> int | None:
-        dpt = dpt_of(address)
-        return dpt["main"] if dpt is not None else None
-
     statuses = [address for address in addresses if _is_status(dpt_of(address))]
     commands = [
         address
         for address in addresses
-        if address not in statuses
-        and any(main(address) == main(status) for status in statuses)
+        if statuses and (dpt := dpt_of(address)) is not None and _fits(dpt, (1, 1))
     ]
     sources = set().union(
         *(linked.readable_senders.get(address, set()) for address in statuses)
@@ -565,7 +559,7 @@ class _FunctionView:
 
 @dataclass(frozen=True)
 class _Evidence:
-    """What the links tell of a function before any role is inferred."""
+    """The evidence the links give of a function before any role is inferred."""
 
     sent_states: dict[str, set[str]]
     # addresses fitting a measurement point (a temperature)
@@ -587,7 +581,7 @@ class _Evidence:
 
 
 def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
-    """Collect what the links tell of a function, from its stored roles on."""
+    """Collect the evidence the links and the stored roles give of a function."""
     linked, point_dpts, targets = view.linked, view.point_dpts, view.targets
     measurement_dpts = [
         point_dpts[role] for role in _MEASUREMENT_POINTS & point_dpts.keys()
@@ -595,6 +589,11 @@ def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
     stored_commands = [
         address for role, address in roles.addresses.items() if view.is_command(role)
     ]
+    stored_states = {
+        address
+        for role, address in roles.addresses.items()
+        if not view.is_command(role)
+    }
     # only an address fitting a state point of the function tells an actuator by
     # the state it sends (a push button may answer reads of a dimming command)
     state_points = set(
@@ -616,14 +615,14 @@ def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
             if role in point_dpts
         )
     ]
-    # an address fitting states only (a 1.011 status) tells no actuator by being
-    # unsent
+    # an address fitting or stored as a state only (a 1.011 status) tells no
+    # actuator by being unsent
     command_points = [
         address
         for address in view.fitting(
             lambda role: role not in targets or view.is_command(role), command=True
         )
-        if not _is_status(view.dpt_of(address))
+        if not _is_status(view.dpt_of(address)) and address not in stored_states
     ]
     # addresses whose subtype fits a single point of the function, a command (a
     # cover's 1.008): a command when received, unless an actuator reports on it
@@ -648,11 +647,13 @@ def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
         and not _is_status(view.dpt_of(address))
         for address in view.fitting(view.is_command, command=True)
     )
-    # a command stored in ETS: every device receiving it, also one answering reads
-    # of it (a setpoint object with all flags set), not a push button toggling it
+    # a command stored in ETS: every device receiving it and not sending it, also
+    # one answering reads of it (a setpoint object with all flags set) - not a push
+    # button toggling it, on one object or two
     stored_command_receivers = set().union(
         *(
             linked.only_receivers.get(address, set())
+            - linked.senders.get(address, set())
             | linked.receivers.get(address, set())
             & linked.readable_senders.get(address, set())
             for address in stored_commands
@@ -690,7 +691,7 @@ def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
 
 @dataclass
 class _Pass:
-    """What a pass of the inference knows of the actuators and directions."""
+    """The actuators and directions a pass of the inference found."""
 
     actuators: set[str]
     state_devices: dict[str, set[str]]
@@ -703,7 +704,7 @@ def _known_actuators(
     receivers_of_commands: set[str],
     view: _FunctionView,
 ) -> set[str]:
-    """The devices an evidence of the function tells as its actuators."""
+    """Identify the actuators of a function from its evidence."""
     linked = view.linked
     # devices sending a state of the function, else devices receiving a stored
     # command - unless an actuator with generic objects tells the directions of
@@ -742,10 +743,13 @@ def _known_actuators(
     )
 
 
-def _pass(view: _FunctionView, evidence: _Evidence, roles: FunctionRoles) -> _Pass:
-    """Tell the actuators and the directions of the addresses anew.
+def _evaluate_pass(
+    view: _FunctionView, evidence: _Evidence, roles: FunctionRoles
+) -> _Pass:
+    """Re-evaluate the actuators and the directions of the group addresses.
 
-    A command found tells sensors, actuators and directions anew.
+    A command found in the previous pass can change sensors, actuators and
+    directions.
     """
     linked = view.linked
     receivers_of_commands = evidence.stored_command_receivers.union(
@@ -787,15 +791,17 @@ def _pass(view: _FunctionView, evidence: _Evidence, roles: FunctionRoles) -> _Pa
         | linked.sent_only.get(address, set()) & feedback_sources
         for address in view.addresses
     }
-    # another device sending a gateway's command, a state or a push button's
-    # command, or a known actuator sending it at all, leaves it open; a readable
-    # status stays one
+    # another device sending a gateway's command without receiving it, a state or
+    # a push button's command, or a known actuator sending it at all, leaves it
+    # open; a readable status stays one
     generic = {
         address: direction
         if direction is _Direction.STATE
         or not (
             state_devices.get(address)
-            or linked.sent_only.get(address, set()) - evidence.sources
+            or linked.sent_only.get(address, set())
+            - linked.receivers.get(address, set())
+            - evidence.sources
             or linked.senders.get(address, set()) & actuators - evidence.sources
         )
         else _Direction.AMBIGUOUS
@@ -810,6 +816,7 @@ def _pass(view: _FunctionView, evidence: _Evidence, roles: FunctionRoles) -> _Pa
         address: _Direction.COMMAND
         for address in evidence.single_commands
         if address in directions
+        and generic.get(address) is not _Direction.AMBIGUOUS
         # received by a known actuator, if there is one
         and (receivers := linked.only_receivers.get(address, set()))
         and (not actuators or receivers & actuators)
@@ -846,10 +853,6 @@ def _measurement_inputs(
     command_objects = set().union(
         *(linked.receiving_objects.get(address, set()) for address in commands)
     )
-    # a device sending a known command operates the actuator: no sensor
-    operating = set().union(
-        *(linked.senders.get(address, set()) for address in commands)
-    )
     return {
         address
         for address in view.without_role
@@ -858,7 +861,6 @@ def _measurement_inputs(
         # a sensor: sending it without receiving it (a visualisation does both)
         and linked.sent_only.get(address, set())
         - actuators
-        - operating
         - linked.receivers.get(address, set())
         and not linked.receiving_objects.get(address, set()) & command_objects
         and (dpt := view.dpt_of(address)) is not None
@@ -991,7 +993,7 @@ def _function_roles(
     # a point taken by one address can leave a single one for another; each pass
     # assigns a free point or rejects an assignment for good, so it ends
     while True:
-        known = _pass(view, evidence, roles)
+        known = _evaluate_pass(view, evidence, roles)
         # a command inferred before the actuators were known can turn out a state
         if stale := {
             role
