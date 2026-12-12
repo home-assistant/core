@@ -152,6 +152,9 @@
           "poor": "Poor"
         }
       },
+      "carbon_filter_life": {
+        "name": "Carbon filter lifetime"
+      },
       "co2": {
         "name": "Carbon dioxide"
       },
@@ -232,8 +235,14 @@
       "filter_life": {
         "name": "Filter lifetime"
       },
+      "filter_remaining_days": {
+        "name": "Filter remaining days"
+      },
       "hepa_filter_life": {
         "name": "HEPA filter lifetime"
+      },
+      "pre_filter_life": {
+        "name": "Pre-filter lifetime"
       },
       "preheat_set_time": {
         "name": "Preheating set time"
