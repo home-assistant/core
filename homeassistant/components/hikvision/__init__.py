@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 import logging
+import uuid
 from xml.etree.ElementTree import ParseError
 
 from pyhik.constants import SENSOR_MAP
@@ -19,11 +20,12 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .const import DOMAIN
+from .const import CONF_RANDOM_ID, DOMAIN
+from .identity import is_random_id_made_up, looks_made_up
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +47,30 @@ class HikvisionData:
 
 
 type HikvisionConfigEntry = ConfigEntry[HikvisionData]
+
+
+@callback
+def _async_record_random_id(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
+) -> None:
+    """Record where an older entry's ID came from, once the device settles it.
+
+    The device answering with the entry's ID as its own shows it is its own; it
+    answering with a random made-up one, for an entry whose ID has that form, shows
+    pyHik made that one up too. Anything else settles nothing, and the form of the
+    ID stays the guess.
+    """
+    if CONF_RANDOM_ID in entry.data:
+        return
+    if not isinstance(camera_id, uuid.UUID) and str(camera_id) == str(entry.unique_id):
+        random_id = False
+    elif is_random_id_made_up(camera_id) and looks_made_up(entry.unique_id):
+        random_id = True
+    else:
+        return
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_RANDOM_ID: random_id}
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
@@ -69,7 +95,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     device_id = camera.get_id
     if device_id is None:
+        if camera.auth_failed:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            )
         raise ConfigEntryNotReady(f"Unable to get device ID from {host}")
+    _async_record_random_id(hass, entry, device_id)
 
     device_name = camera.get_name or host
     device_type = camera.get_type or "Camera"
