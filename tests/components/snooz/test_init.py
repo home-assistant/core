@@ -15,14 +15,18 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
 
 from . import (
+    BREEZ_SERVICE_INFO,
+    PRO_SERVICE_INFO,
     SNOOZ_SERVICE_INFO_CHARACTERISTIC_NAME,
     SNOOZ_SERVICE_INFO_NOT_PAIRING,
+    SNOOZ_SERVICE_INFO_PAIRING,
     TEST_ADDRESS,
     TEST_FIRMWARE_VERSION,
     TEST_MODEL,
     TEST_PAIRING_TOKEN,
     SnoozFixture,
     create_mock_snooz,
+    create_mock_snooz_config_entry,
 )
 
 TEST_ENTRY_DATA = {
@@ -155,15 +159,23 @@ async def test_migrate_entry_retries_when_service_info_not_found(
     )
 
 
+@pytest.mark.parametrize(
+    "service_info",
+    [SNOOZ_SERVICE_INFO_PAIRING, PRO_SERVICE_INFO, BREEZ_SERVICE_INFO],
+    ids=["original", "pro", "breez"],
+)
 async def test_device_registry(
     hass: HomeAssistant,
-    mock_connected_snooz: SnoozFixture,
     device_registry: dr.DeviceRegistry,
     snapshot: SnapshotAssertion,
+    service_info: BluetoothServiceInfo,
 ) -> None:
     """Test the device registry entry, including the Bluetooth connection."""
+    device = await create_mock_snooz(service_info=service_info)
+    entry = await create_mock_snooz_config_entry(hass, device)
+
     device_entry = device_registry.async_get_device_by_identifier(
-        (DOMAIN, TEST_ADDRESS), mock_connected_snooz.entry.entry_id
+        (DOMAIN, TEST_ADDRESS), entry.entry_id
     )
     assert device_entry == snapshot
 
