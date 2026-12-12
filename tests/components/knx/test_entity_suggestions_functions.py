@@ -988,6 +988,125 @@ def test_controller_receiving_the_window_is_no_push_button() -> None:
     assert roles["TempRoom"] == "3/0/1"
 
 
+@pytest.mark.parametrize("role", ["", _GUID])
+@pytest.mark.parametrize("unsent_status", [False, True])
+def test_unsent_status_does_not_identify_an_actuator(
+    role: str, unsent_status: bool
+) -> None:
+    """Test a status nothing sends makes no display an actuator."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "4/0/2": _group_address("4/0/2", DPT_STATE),
+        },
+        "communication_objects": {
+            # the actuator sends its status, a visualisation shows it
+            "O-1": _com_object(
+                "1/0/2", write=False, read=False, transmit=True, device="1.1.1"
+            ),
+            "O-2": _com_object("1/0/2", write=True, device="1.1.9"),
+        },
+    }
+    references = [("1/0/2", role)]
+    if unsent_status:
+        # and a further status nothing in the project sends
+        project["communication_objects"]["O-3"] = _com_object(
+            "4/0/2", write=True, device="1.1.9"
+        )
+        references.append(("4/0/2", role))
+    function = _function("Light", "FT-1", "P-2", *references)
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+    assert _build_platform_suggestion(project, function) is None
+
+
+_STOP = {
+    "O-3": _com_object("2/0/2", write=False, read=False, transmit=True, device="1.1.2"),
+    "O-4": _com_object("2/0/2", write=True, device="1.1.1"),
+}
+
+
+@pytest.mark.parametrize("role", ["", _GUID])
+@pytest.mark.parametrize(
+    ("objects", "references", "expected"),
+    [
+        pytest.param({}, [], {"MoveUpDown": "2/0/1"}, id="push_button_and_actuator"),
+        pytest.param(
+            _STOP,
+            ["2/0/2"],
+            {"MoveUpDown": "2/0/1", "StopStepUpDown": "2/0/2"},
+            id="move_and_stop_without_feedback",
+        ),
+        pytest.param(
+            {
+                "O-5": _com_object(
+                    "2/0/1", write=True, read=False, transmit=True, device="1.1.3"
+                )
+            },
+            [],
+            {"MoveUpDown": "2/0/1"},
+            id="several_push_buttons",
+        ),
+    ],
+)
+def test_cover_commands_from_push_buttons(
+    role: str,
+    objects: dict[str, Any],
+    references: list[str],
+    expected: dict[str, str],
+) -> None:
+    """Test a cover command whose DPT fits a single point of the function."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # a push button moves the cover, the actuator receives it
+            "O-1": _com_object(
+                "2/0/1", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-2": _com_object("2/0/1", write=True, device="1.1.1"),
+            **objects,
+        },
+    }
+    function = _function(
+        "Blind",
+        "FT-7",
+        "P-2",
+        ("2/0/1", role),
+        *((address, role) for address in references),
+    )
+    assert _function_roles(project, function).addresses == expected
+    assert _build_platform_suggestion(project, function) is not None
+
+
+def test_roles_independent_of_the_order() -> None:
+    """Test the order of addresses and objects doesn't change the roles."""
+    objects = {
+        # the controller receives the setpoint and the room temperature, sends its
+        # current setpoint and operating mode
+        "O-1": _com_object("3/0/2", write=True, device="1.1.1"),
+        "O-2": _com_object("3/0/1", write=True, device="1.1.1"),
+        "O-3": _com_object("3/0/6", write=False, device="1.1.1"),
+        "O-4": _com_object(
+            "3/0/4", write=False, read=False, transmit=True, device="1.1.1"
+        ),
+        # a room operating device sends the temperature and shows the rest
+        "O-5": _com_object("3/0/1", write=False, device="1.1.9"),
+        "O-6": _com_object("3/0/6", write=True, device="1.1.9"),
+        "O-7": _com_object("3/0/4", write=True, device="1.1.9"),
+    }
+    references = [("3/0/2", _GUID), ("3/0/1", ""), ("3/0/6", ""), ("3/0/4", "")]
+    results = [
+        _function_roles(
+            {**TEST_PROJECT, "communication_objects": dict(object_order)},
+            _function("Radiator", "FT-9", "P-3", *reference_order),
+        ).addresses
+        for object_order in (list(objects.items()), list(objects.items())[::-1])
+        for reference_order in (references, references[::-1])
+    ]
+    assert results[0] == {"TempRoomSetpoint": "3/0/2", "TempRoom": "3/0/1"}
+    assert all(result == results[0] for result in results)
+
+
 def test_push_buttons_command_a_group() -> None:
     """Test a push button sending and receiving a command of a group."""
     project = {

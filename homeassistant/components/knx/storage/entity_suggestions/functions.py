@@ -621,6 +621,33 @@ def _function_roles(
             if other != address
         )
     }
+    # an address fitting states only (a 1.011 status) tells no actuator by being
+    # unsent
+    command_points = [
+        address
+        for address in function_addresses
+        if (dpt := dpt_of(address)) is not None
+        and not _is_status(dpt)
+        and any(
+            _fits_role(dpt, point, is_command=True)
+            for role, point in point_dpts.items()
+            if role not in targets or is_command(role)
+        )
+    ]
+    # addresses whose subtype fits a single point of the function, a command (a
+    # cover's 1.008): a command when received, unless an actuator reports on it
+    single_commands = [
+        address
+        for address in function_addresses
+        if (dpt := dpt_of(address)) is not None
+        and dpt["sub"] is not None
+        and len(
+            fits := [role for role, point in point_dpts.items() if _fits(dpt, point)]
+        )
+        == 1
+        and fits[0] in targets
+        and is_command(fits[0])
+    ]
     sources, gateway_directions = _generic_actuator(
         function_addresses, without_role, dpt_of, linked
     )
@@ -685,7 +712,8 @@ def _function_roles(
         }
 
     rejected: set[tuple[str, str]] = set()
-    # a point taken by one address can leave a single one for another
+    # a point taken by one address can leave a single one for another; each pass
+    # assigns a free point or rejects an assignment for good, so it ends
     while True:
         # a command found tells sensors and directions anew
         receivers_of_commands = (
@@ -710,13 +738,14 @@ def _function_roles(
         if actuators or not sources:
             actuators |= stored_command_receivers | stored_state_senders
         if not actuators:
-            # else devices receiving an address nothing sends: no status feedback -
+            # else devices receiving a command address nothing sends: no status
+            # feedback -
             # but not a device answering reads on a status: a gateway's other
             # addresses tell nothing of what it only receives
             actuators = (
                 {
                     device
-                    for address in function_addresses
+                    for address in command_points
                     if not linked.senders.get(address)
                     for device in linked.only_receivers.get(address, set())
                 }
@@ -763,6 +792,22 @@ def _function_roles(
             address: generic.get(address)
             or _direction(address, state_devices, actuators, push_buttons, linked)
             for address in without_role
+        }
+        directions |= {
+            address: _Direction.COMMAND
+            for address in single_commands
+            if address in directions
+            and linked.only_receivers.get(address)
+            and not state_devices[address]
+            # a sender receiving another address of the function, not its own,
+            # reports on it
+            and not any(
+                sender in linked.receivers.get(other, set())
+                and sender not in linked.senders.get(other, set())
+                for sender in linked.senders.get(address, set())
+                for other in function_addresses
+                if other != address
+            )
         }
         # a command inferred before the actuators were known can turn out a state
         if stale := {
