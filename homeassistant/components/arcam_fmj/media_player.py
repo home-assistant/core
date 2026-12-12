@@ -89,7 +89,11 @@ class ArcamFmj(ArcamFmjEntity, MediaPlayerEntity):
         power = self._state.get_power()
         if power is None:
             return None
-        return MediaPlayerState.ON if power else MediaPlayerState.OFF
+        if not power:
+            return MediaPlayerState.OFF
+        if self._state.get_source() in (SourceCodes.DAB, SourceCodes.FM):
+            return MediaPlayerState.PLAYING
+        return MediaPlayerState.ON
 
     @convert_exception
     @override

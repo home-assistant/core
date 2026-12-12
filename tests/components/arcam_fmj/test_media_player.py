@@ -32,6 +32,7 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
+    MediaPlayerState,
     MediaType,
 )
 from homeassistant.const import (
@@ -131,15 +132,29 @@ async def test_power_unknown(hass: HomeAssistant, client: Mock, state_1: State) 
     assert data.state == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("source", "expected_state"),
+    [
+        pytest.param(SourceCodes.PVR, MediaPlayerState.ON, id="pvr"),
+        pytest.param(SourceCodes.FM, MediaPlayerState.PLAYING, id="fm"),
+        pytest.param(SourceCodes.DAB, MediaPlayerState.PLAYING, id="dab"),
+    ],
+)
 @pytest.mark.usefixtures("player_setup")
-async def test_powered_on(hass: HomeAssistant, client: Mock, state_1: State) -> None:
+async def test_powered_on(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    source: SourceCodes,
+    expected_state: MediaPlayerState,
+) -> None:
     """Test properties in powered on state."""
-    state_1.get_source.return_value = SourceCodes.PVR
+    state_1.get_source.return_value = source
     state_1.get_power.return_value = True
 
     data = await update(hass, client, MOCK_ENTITY_ID)
-    assert data.attributes["source"] == "PVR"
-    assert data.state == "on"
+    assert data.attributes["source"] == source.name
+    assert data.state == expected_state
 
 
 @pytest.mark.usefixtures("player_setup")
