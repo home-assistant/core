@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from unittest.mock import AsyncMock, Mock, patch
 
-from electrasmart.api import ElectraApiError
+from electrasmart.api import ElectraApiError, WriteResult
 from electrasmart.device import OperationMode
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -216,7 +216,9 @@ async def test_command_failure_raises(hass: HomeAssistant, mock_api: Mock) -> No
 @pytest.mark.usefixtures("setup_integration")
 async def test_rejected_command_raises(hass: HomeAssistant, mock_api: Mock) -> None:
     """A command the API refuses surfaces as a Home Assistant error."""
-    mock_api.set_state = AsyncMock(return_value={"status": 1, "data": {"res": 0}})
+    mock_api.set_state = AsyncMock(
+        return_value=WriteResult.from_response({"status": 1, "data": {"res": 0}})
+    )
 
     with pytest.raises(
         HomeAssistantError, match="Failed to update climate.living_room"

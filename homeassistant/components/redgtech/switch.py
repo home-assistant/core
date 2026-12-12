@@ -44,7 +44,6 @@ class RedgtechSwitch(CoordinatorEntity[RedgtechDataUpdateCoordinator], SwitchEnt
     ) -> None:
         """Initialize the switch."""
         super().__init__(coordinator)
-        self.coordinator = coordinator
         self.device = device
         self._attr_unique_id = device.unique_id
         self._attr_device_info = DeviceInfo(

@@ -39,6 +39,7 @@ def async_setup(hass: HomeAssistant) -> None:
 
 
 @callback
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "repairs/get_issue_data",
@@ -62,6 +63,7 @@ def ws_get_issue_data(
 
 
 @callback
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "repairs/ignore_issue",

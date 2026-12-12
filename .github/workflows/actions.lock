@@ -40,13 +40,13 @@ workflows:
         - 'actions/dependency-review-action@v5.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
-        - 'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d'
+        - 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         - 'awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9'
         - 'codecov/codecov-action@v7.1.1'
-        - 'codspeedhq/action@v5.8.0'
+        - 'codspeedhq/action@v5.8.1'
         - 'dorny/paths-filter@v4.0.3'
         - 'hadolint/hadolint-action@v3.5.0'
-        - 'j178/prek-action@v3.1.1'
+        - 'j178/prek-action@v3.1.2'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
         - 'github/codeql-action@v4.39.5'
@@ -58,7 +58,7 @@ workflows:
         - 'actions/github-script@v9.0.0'
     '.github/workflows/e2e-tests.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'pnpm/action-setup@v6.1.1'
     '.github/workflows/lock.yml':
@@ -97,10 +97,10 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
-        - 'astral-sh/setup-uv@v10.4.0'
+        - 'astral-sh/setup-uv@v10.4.2'
         - 'dorny/paths-filter@v4.0.3'
         - 'github/codeql-action@v4.39.5'
-        - 'j178/prek-action@v3.1.1'
+        - 'j178/prek-action@v3.1.2'
 dependencies:
     'actions/ai-inference@v2.1.1':
         ref: 'v2.1.1'
@@ -177,9 +177,9 @@ dependencies:
         commit: 'sha1-949feb2413d6458794dcd2491c4babbbce0c15c1'
         owner_id: 44036562
         repo_id: 189476904
-    'actions/setup-node@v7.1.0':
-        ref: 'v7.1.0'
-        commit: 'sha1-949feb2413d6458794dcd2491c4babbbce0c15c1'
+    'actions/setup-node@v7.2.0':
+        ref: 'v7.2.0'
+        commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         owner_id: 44036562
         repo_id: 189476904
     'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0':
@@ -217,14 +217,14 @@ dependencies:
         commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         owner_id: 44036562
         repo_id: 192625955
-    'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d':
-        ref: 'v10.4.0'
-        commit: 'sha1-1db35dd8eee11c5894872e0b383ae6c406cf738d'
+    'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951':
+        ref: 'v10.4.2'
+        commit: 'sha1-36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         owner_id: 115962839
         repo_id: 846733598
-    'astral-sh/setup-uv@v10.4.0':
-        ref: 'v10.4.0'
-        commit: 'sha1-1db35dd8eee11c5894872e0b383ae6c406cf738d'
+    'astral-sh/setup-uv@v10.4.2':
+        ref: 'v10.4.2'
+        commit: 'sha1-36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         owner_id: 115962839
         repo_id: 846733598
     'awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9':
@@ -242,9 +242,9 @@ dependencies:
         repo_id: 200299178
         uses:
             - 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd'
-    'codspeedhq/action@v5.8.0':
-        ref: 'v5.8.0'
-        commit: 'sha1-b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c'
+    'codspeedhq/action@v5.8.1':
+        ref: 'v5.8.1'
+        commit: 'sha1-ca909ca8b60401c041f627a1d9117aa90dce9524'
         owner_id: 116658140
         repo_id: 561699778
         uses:
@@ -341,9 +341,9 @@ dependencies:
         commit: 'sha1-a100f6a076013273baaaf94c908d647d91327364'
         owner_id: 13844975
         repo_id: 184234812
-    'j178/prek-action@v3.1.1':
-        ref: 'v3.1.1'
-        commit: 'sha1-7b101f8338a08d2bd6fdb3625e4e7692428763a3'
+    'j178/prek-action@v3.1.2':
+        ref: 'v3.1.2'
+        commit: 'sha1-ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2'
         owner_id: 10510431
         repo_id: 1052387486
     'pnpm/action-setup@v6.1.1':

@@ -140,8 +140,8 @@ class MatterLight(MatterEntity, LightEntity):
 
         await self.send_device_command(
             clusters.ColorControl.Commands.MoveToHueAndSaturation(
-                hue=int(matter_hs[0]),
-                saturation=int(matter_hs[1]),
+                hue=round(matter_hs[0]),
+                saturation=round(matter_hs[1]),
                 # transition in matter is measured in tenths of a second
                 transitionTime=int(transition * 10),
                 # allow setting the color while the light is off,

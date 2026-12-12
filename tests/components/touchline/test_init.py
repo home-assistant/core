@@ -15,17 +15,29 @@ from homeassistant.components.touchline.coordinator import UPDATE_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.setup import async_setup_component
 
-from .conftest import CONTROLLER_STATUS, ROOM_STATUS, TEST_UNIQUE_ID, make_state
+from .conftest import (
+    CONTROLLER_STATUS,
+    ROOM_STATUS,
+    TEST_HOST,
+    TEST_UNIQUE_ID,
+    make_state,
+)
 
 
 @pytest.mark.usefixtures("init_integration")
 async def test_load_unload_entry(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_touchline_controller_class: MagicMock,
 ) -> None:
     """Test loading and unloading the config entry."""
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_touchline_controller_class.assert_called_once_with(
+        url=TEST_HOST, client=get_async_client(hass, verify_ssl=False)
+    )
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()

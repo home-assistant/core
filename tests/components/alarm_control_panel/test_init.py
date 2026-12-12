@@ -1,12 +1,19 @@
 """Test for the alarm control panel const module."""
 
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+)
 
 from homeassistant.components import alarm_control_panel
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
+    AlarmControlPanelEntityStateAttribute,
     AlarmControlPanelService,
     AlarmControlPanelServiceArgument,
     CodeFormat,
@@ -239,4 +246,99 @@ async def test_alarm_control_panel_not_log_deprecated_state_warning(
     assert (
         "the 'alarm_state' property and return its state"
         " using the AlarmControlPanelState enum" not in caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        AlarmControlPanelEntityStateAttribute.CHANGED_BY,
+        AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED,
+    ],
+)
+@pytest.mark.parametrize("module", [alarm_control_panel, alarm_control_panel.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: AlarmControlPanelEntityStateAttribute,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "ATTR_CODE",
+            "AlarmControlPanelServiceArgument.CODE",
+            AlarmControlPanelServiceArgument.CODE,
+            id="ATTR_CODE",
+        ),
+        pytest.param(
+            "ATTR_CODE_FORMAT",
+            "AlarmControlPanelEntityStateAttribute.CODE_FORMAT",
+            AlarmControlPanelEntityStateAttribute.CODE_FORMAT,
+            id="ATTR_CODE_FORMAT",
+        ),
+        pytest.param(
+            "SERVICE_ALARM_ARM_AWAY",
+            "AlarmControlPanelService.ARM_AWAY",
+            AlarmControlPanelService.ARM_AWAY,
+            id="SERVICE_ALARM_ARM_AWAY",
+        ),
+        pytest.param(
+            "SERVICE_ALARM_ARM_CUSTOM_BYPASS",
+            "AlarmControlPanelService.ARM_CUSTOM_BYPASS",
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
+            id="SERVICE_ALARM_ARM_CUSTOM_BYPASS",
+        ),
+        pytest.param(
+            "SERVICE_ALARM_ARM_HOME",
+            "AlarmControlPanelService.ARM_HOME",
+            AlarmControlPanelService.ARM_HOME,
+            id="SERVICE_ALARM_ARM_HOME",
+        ),
+        pytest.param(
+            "SERVICE_ALARM_ARM_NIGHT",
+            "AlarmControlPanelService.ARM_NIGHT",
+            AlarmControlPanelService.ARM_NIGHT,
+            id="SERVICE_ALARM_ARM_NIGHT",
+        ),
+        pytest.param(
+            "SERVICE_ALARM_ARM_VACATION",
+            "AlarmControlPanelService.ARM_VACATION",
+            AlarmControlPanelService.ARM_VACATION,
+            id="SERVICE_ALARM_ARM_VACATION",
+        ),
+        pytest.param(
+            "SERVICE_ALARM_DISARM",
+            "AlarmControlPanelService.DISARM",
+            AlarmControlPanelService.DISARM,
+            id="SERVICE_ALARM_DISARM",
+        ),
+        pytest.param(
+            "SERVICE_ALARM_TRIGGER",
+            "AlarmControlPanelService.TRIGGER",
+            AlarmControlPanelService.TRIGGER,
+            id="SERVICE_ALARM_TRIGGER",
+        ),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: StrEnum,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        alarm_control_panel,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
     )

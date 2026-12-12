@@ -23,6 +23,7 @@ def create_entry(hass: HomeAssistant, token: str = TOKEN) -> MockConfigEntry:
     """Create Efergy entry in Home Assistant."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id="01J0BC4QM2YBRP6H5G933CETI8",
         unique_id=HID,
         data={CONF_API_KEY: token},
     )

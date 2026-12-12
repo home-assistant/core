@@ -32,7 +32,9 @@ from homeassistant.components.dlna_dmr.const import (
 from homeassistant.components.dlna_dmr.data import EventListenAddr
 from homeassistant.components.dlna_dmr.media_player import DlnaDmrEntity
 from homeassistant.components.media_player import (
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -43,7 +45,14 @@ from homeassistant.components.media_player import (
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.media_player.entity import PROP_TO_ATTR
 from homeassistant.components.media_source import DOMAIN as MS_DOMAIN, PlayMedia
-from homeassistant.const import CONF_DEVICE_ID, CONF_MAC, CONF_TYPE, CONF_URL, TargetKey
+from homeassistant.const import (
+    CONF_DEVICE_ID,
+    CONF_MAC,
+    CONF_TYPE,
+    CONF_URL,
+    EntityStateAttribute,
+    TargetKey,
+)
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -509,7 +518,7 @@ async def test_feature_flags(
     for feat_prop, _ in FEATURE_FLAGS:
         setattr(dmr_device_mock, feat_prop, False)
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[ha_const.ATTR_SUPPORTED_FEATURES] == 0
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Test the properties cumulatively
     expected_features = 0
@@ -517,7 +526,7 @@ async def test_feature_flags(
         setattr(dmr_device_mock, feat_prop, True)
         expected_features |= flag
         attrs = await get_attrs(hass, mock_entity_id)
-        assert attrs[ha_const.ATTR_SUPPORTED_FEATURES] == expected_features
+        assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == expected_features
 
     # shuffle and repeat features depend on the available play modes
     PLAY_MODE_FEATURE_FLAGS: list[tuple[PlayMode, int]] = [
@@ -533,7 +542,9 @@ async def test_feature_flags(
     for play_modes, flag in PLAY_MODE_FEATURE_FLAGS:
         dmr_device_mock.valid_play_modes = {play_modes}
         attrs = await get_attrs(hass, mock_entity_id)
-        assert attrs[ha_const.ATTR_SUPPORTED_FEATURES] == expected_features | flag
+        assert (
+            attrs[EntityStateAttribute.SUPPORTED_FEATURES] == expected_features | flag
+        )
 
 
 async def test_attributes(
@@ -542,56 +553,104 @@ async def test_attributes(
     """Test attributes of a connected DlnaDmrEntity."""
     # Check attributes come directly from the device
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_VOLUME_LEVEL] is dmr_device_mock.volume_level
-    assert attrs[mp.ATTR_MEDIA_VOLUME_MUTED] is dmr_device_mock.is_volume_muted
-    assert attrs[mp.ATTR_MEDIA_DURATION] is dmr_device_mock.media_duration
-    assert attrs[mp.ATTR_MEDIA_POSITION] is dmr_device_mock.media_position
     assert (
-        attrs[mp.ATTR_MEDIA_POSITION_UPDATED_AT]
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL]
+        is dmr_device_mock.volume_level
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED]
+        is dmr_device_mock.is_volume_muted
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_DURATION]
+        is dmr_device_mock.media_duration
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_POSITION]
+        is dmr_device_mock.media_position
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
         is dmr_device_mock.media_position_updated_at
     )
-    assert attrs[mp.ATTR_MEDIA_CONTENT_ID] is dmr_device_mock.current_track_uri
-    assert attrs[mp.ATTR_MEDIA_ARTIST] is dmr_device_mock.media_artist
-    assert attrs[mp.ATTR_MEDIA_ALBUM_NAME] is dmr_device_mock.media_album_name
-    assert attrs[mp.ATTR_MEDIA_ALBUM_ARTIST] is dmr_device_mock.media_album_artist
-    assert attrs[mp.ATTR_MEDIA_TRACK] is dmr_device_mock.media_track_number
-    assert attrs[mp.ATTR_MEDIA_SERIES_TITLE] is dmr_device_mock.media_series_title
-    assert attrs[mp.ATTR_MEDIA_SEASON] is dmr_device_mock.media_season_number
-    assert attrs[mp.ATTR_MEDIA_EPISODE] is dmr_device_mock.media_episode_number
-    assert attrs[mp.ATTR_MEDIA_CHANNEL] is dmr_device_mock.media_channel_name
-    assert attrs[mp.ATTR_SOUND_MODE_LIST] is dmr_device_mock.preset_names
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
+        is dmr_device_mock.current_track_uri
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_ARTIST]
+        is dmr_device_mock.media_artist
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        is dmr_device_mock.media_album_name
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST]
+        is dmr_device_mock.media_album_artist
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_TRACK]
+        is dmr_device_mock.media_track_number
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE]
+        is dmr_device_mock.media_series_title
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_SEASON]
+        is dmr_device_mock.media_season_number
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_EPISODE]
+        is dmr_device_mock.media_episode_number
+    )
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_CHANNEL]
+        is dmr_device_mock.media_channel_name
+    )
+    assert (
+        attrs[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST]
+        is dmr_device_mock.preset_names
+    )
 
     # Entity picture is cached, won't correspond to remote image
-    assert isinstance(attrs[ha_const.ATTR_ENTITY_PICTURE], str)
+    assert isinstance(attrs[EntityStateAttribute.ENTITY_PICTURE], str)
 
     # media_title depends on what is available
-    assert attrs[mp.ATTR_MEDIA_TITLE] is dmr_device_mock.media_program_title
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        is dmr_device_mock.media_program_title
+    )
     dmr_device_mock.media_program_title = None
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_TITLE] is dmr_device_mock.media_title
+    assert (
+        attrs[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        is dmr_device_mock.media_title
+    )
 
     # media_content_type is mapped from UPnP class to MediaPlayer type
     dmr_device_mock.media_class = "object.item.audioItem.musicTrack"
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
     dmr_device_mock.media_class = "object.item.videoItem.movie"
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_CONTENT_TYPE] == MediaType.MOVIE
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE] == MediaType.MOVIE
     dmr_device_mock.media_class = "object.item.videoItem.videoBroadcast"
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_CONTENT_TYPE] == MediaType.TVSHOW
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE] == MediaType.TVSHOW
 
     # media_season & media_episode have a special case
     dmr_device_mock.media_season_number = "0"
     dmr_device_mock.media_episode_number = "123"
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_SEASON] == "1"
-    assert attrs[mp.ATTR_MEDIA_EPISODE] == "23"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_SEASON] == "1"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_EPISODE] == "23"
     dmr_device_mock.media_season_number = "0"
     dmr_device_mock.media_episode_number = "S1E23"  # Unexpected and not parsed
     attrs = await get_attrs(hass, mock_entity_id)
-    assert attrs[mp.ATTR_MEDIA_SEASON] == "0"
-    assert attrs[mp.ATTR_MEDIA_EPISODE] == "S1E23"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_SEASON] == "0"
+    assert attrs[MediaPlayerEntityStateAttribute.MEDIA_EPISODE] == "S1E23"
 
     # shuffle and repeat is based on device's play mode
     for play_mode, shuffle, repeat in (
@@ -605,13 +664,13 @@ async def test_attributes(
     ):
         dmr_device_mock.play_mode = play_mode
         attrs = await get_attrs(hass, mock_entity_id)
-        assert attrs[mp.ATTR_MEDIA_SHUFFLE] is shuffle
-        assert attrs[mp.ATTR_MEDIA_REPEAT] == repeat
+        assert attrs[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is shuffle
+        assert attrs[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == repeat
     for bad_play_mode in (None, PlayMode.VENDOR_DEFINED):
         dmr_device_mock.play_mode = bad_play_mode
         attrs = await get_attrs(hass, mock_entity_id)
-        assert mp.ATTR_MEDIA_SHUFFLE not in attrs
-        assert mp.ATTR_MEDIA_REPEAT not in attrs
+        assert MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE not in attrs
+        assert MediaPlayerEntityStateAttribute.MEDIA_REPEAT not in attrs
 
 
 async def test_services(
@@ -1346,9 +1405,9 @@ async def test_unavailable_device(
     for attr in PROP_TO_ATTR.values():
         assert attr not in attrs
 
-    assert attrs[ha_const.ATTR_FRIENDLY_NAME] == MOCK_DEVICE_NAME
-    assert attrs[ha_const.ATTR_SUPPORTED_FEATURES] == 0
-    assert mp.ATTR_SOUND_MODE_LIST not in attrs
+    assert attrs[EntityStateAttribute.FRIENDLY_NAME] == MOCK_DEVICE_NAME
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST not in attrs
 
     # Check service calls do nothing
     SERVICES: list[tuple[str, dict]] = [

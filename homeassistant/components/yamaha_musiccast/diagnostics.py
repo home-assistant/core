@@ -22,9 +22,10 @@ def _zone_diagnostics(zone: MusicCastZoneData) -> dict[str, Any]:
         **{
             key: value
             for key, value in vars(zone).items()
-            if key not in ("capabilities", "range_step")
+            if key not in ("capabilities", "range_step", "signal_info")
         },
         "features": _feature_names(zone.features),
+        "signal_info": asdict(zone.signal_info) if zone.signal_info else None,
         "range_step": {
             key: asdict(range_step) for key, range_step in zone.range_step.items()
         },

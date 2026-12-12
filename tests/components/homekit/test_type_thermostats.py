@@ -8,7 +8,6 @@ import pytest
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_HUMIDITY,
     DEFAULT_MIN_TEMP,
@@ -1901,7 +1900,6 @@ async def test_water_heater(
         entity_id,
         HVACMode.HEAT,
         {
-            ATTR_HVAC_MODE: HVACMode.HEAT,
             WaterHeaterStateAttribute.TARGET_TEMPERATURE: 56.0,
             WaterHeaterStateAttribute.CURRENT_TEMPERATURE: 35.0,
         },
@@ -1913,9 +1911,7 @@ async def test_water_heater(
     assert acc.char_current_heat_cool.value == 1
     assert acc.char_display_units.value == 0
 
-    hass.states.async_set(
-        entity_id, HVACMode.HEAT_COOL, {ATTR_HVAC_MODE: HVACMode.HEAT_COOL}
-    )
+    hass.states.async_set(entity_id, HVACMode.HEAT_COOL, {})
     await hass.async_block_till_done()
     assert acc.char_target_heat_cool.value == 1
     assert acc.char_current_heat_cool.value == 1

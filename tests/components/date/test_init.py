@@ -1,10 +1,22 @@
 """The tests for the date component."""
 
 from datetime import date
+from enum import StrEnum
+from types import ModuleType
 
-from pytest_homeassistant.common import setup_test_component_platform
+import pytest
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant_enum,
+    setup_test_component_platform,
+)
 
-from homeassistant.components.date import DOMAIN, DateService, DateServiceArgument
+from homeassistant.components import date as date_module
+from homeassistant.components.date import (
+    DOMAIN,
+    DateService,
+    DateServiceArgument,
+    const as date_const,
+)
 from homeassistant.const import CONF_PLATFORM, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -42,3 +54,30 @@ async def test_date(hass: HomeAssistant) -> None:
     date_entity = MockDateEntity(native_value=None)
     assert date_entity.state is None
     assert date_entity.state_attributes is None
+
+
+@pytest.mark.parametrize(
+    ("module", "replacement", "constant_prefix"),
+    [
+        pytest.param(
+            date_module, DateService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"
+        ),
+        pytest.param(
+            date_const,
+            DateService.SET_VALUE,
+            "SERVICE_",
+            id="const-SERVICE_SET_VALUE",
+        ),
+        pytest.param(date_module, DateServiceArgument.DATE, "ATTR_", id="ATTR_DATE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )

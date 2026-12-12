@@ -25,9 +25,19 @@ RESTART = "restart"
 ATTR_RSSI = "rssi"
 
 
+class LIFXComponent(StrEnum):
+    """A component of a Ceiling or Mirror, as the key of its light entity."""
+
+    UPLIGHT = "uplight"
+    DOWNLIGHT = "downlight"
+    FRONT = "front"
+    BACK = "back"
+
+
 class LIFXService(StrEnum):
     """Store keys for LIFX services."""
 
+    EFFECT_CLOUDS = "effect_clouds"
     EFFECT_COLORLOOP = "effect_colorloop"
     EFFECT_COLORSWEEP = "effect_colorsweep"
     EFFECT_FLAME = "effect_flame"
@@ -36,6 +46,8 @@ class LIFXService(StrEnum):
     EFFECT_PULSE = "effect_pulse"
     EFFECT_SKY = "effect_sky"
     EFFECT_STOP = "effect_stop"
+    EFFECT_SUNRISE = "effect_sunrise"
+    EFFECT_SUNSET = "effect_sunset"
     PAINT_THEME = "paint_theme"
     SET_HEV_CYCLE_STATE = "set_hev_cycle_state"
     SET_MOOD = "set_mood"
@@ -62,6 +74,7 @@ class LIFXServiceArgument(StrEnum):
     PALETTE = "palette"
     PERIOD = "period"
     POWER = "power"
+    POWER_OFF = "power_off"
     POWER_ON = "power_on"
     RGB_COLOR = "rgb_color"
     SATURATION_MAX = "saturation_max"

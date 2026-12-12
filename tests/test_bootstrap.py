@@ -3,8 +3,8 @@
 import asyncio
 from collections.abc import Generator, Iterable
 import contextlib
-import glob
 import os
+from pathlib import Path
 import sys
 from time import monotonic
 from typing import Any
@@ -34,16 +34,17 @@ from homeassistant.loader import Integration
 
 VERSION_PATH = os.path.join(get_test_config_dir(), config_util.VERSION_FILE)
 
-CONFIG_LOG_FILE = get_test_config_dir("home-assistant.log")
-ARG_LOG_FILE = "test.log"
 
-
-def cleanup_log_files() -> None:
-    """Remove all log files."""
-    for f in glob.glob(f"{CONFIG_LOG_FILE}*"):
-        os.remove(f)
-    for f in glob.glob(f"{ARG_LOG_FILE}*"):
-        os.remove(f)
+@pytest.fixture
+def config_log_file(
+    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Isolate the default and relative log paths for this test."""
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    hass.config.config_dir = str(config_dir)
+    monkeypatch.chdir(tmp_path)
+    return config_dir / "home-assistant.log"
 
 
 @pytest.fixture(autouse=True)
@@ -94,14 +95,9 @@ async def test_home_assistant_core_config_validation(hass: HomeAssistant) -> Non
 
 
 async def test_async_enable_logging(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, config_log_file: Path
 ) -> None:
     """Test to ensure logging is migrated to the queue handlers."""
-
-    # Ensure we start with a clean slate
-    cleanup_log_files()
-    assert len(glob.glob(CONFIG_LOG_FILE)) == 0
-    assert len(glob.glob(ARG_LOG_FILE)) == 0
 
     with (
         patch("logging.getLogger"),
@@ -115,7 +111,7 @@ async def test_async_enable_logging(
     ):
         await bootstrap.async_enable_logging(hass)
         mock_async_activate_log_queue_handler.assert_called_once()
-        assert len(glob.glob(CONFIG_LOG_FILE)) > 0
+        assert config_log_file.is_file()
 
         mock_async_activate_log_queue_handler.reset_mock()
         await bootstrap.async_enable_logging(
@@ -124,59 +120,41 @@ async def test_async_enable_logging(
             log_file="test.log",
         )
         mock_async_activate_log_queue_handler.assert_called_once()
-        assert len(glob.glob(ARG_LOG_FILE)) > 0
+        assert Path("test.log").is_file()
 
     assert "Error rolling over log file" in caplog.text
 
-    cleanup_log_files()
-
 
 @pytest.mark.parametrize(
-    (
-        "env",
-        "log_file_count",
-        "old_log_file_count",
-        "data_logging",
-        "data_logging_disabled_reason",
-    ),
+    ("env", "log_file_enabled", "data_logging_disabled_reason"),
     [
         pytest.param(
             {"SUPERVISOR": "1"},
-            0,
-            1,
-            None,
+            False,
             None,
             id="supervisor",
         ),
         pytest.param(
             {"SUPERVISOR": "1", "HA_DUPLICATE_LOG_FILE": "1"},
-            1,
-            0,
-            CONFIG_LOG_FILE,
+            True,
             None,
             id="supervisor-duplicate-log-file",
         ),
         pytest.param(
             {"HA_DISABLE_LOG_FILE": "1"},
-            0,
-            1,
-            None,
+            False,
             "environment",
             id="disable-log-file",
         ),
         pytest.param(
             {"HA_DISABLE_LOG_FILE": "0"},
-            1,
-            0,
-            CONFIG_LOG_FILE,
+            True,
             None,
             id="disable-log-file-false",
         ),
         pytest.param(
             {"HA_DISABLE_LOG_FILE": "invalid"},
-            1,
-            0,
-            CONFIG_LOG_FILE,
+            True,
             None,
             id="disable-log-file-invalid",
         ),
@@ -186,17 +164,13 @@ async def test_async_enable_logging_log_file_disable_control(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
     env: dict[str, str],
-    log_file_count: int,
-    old_log_file_count: int,
-    data_logging: str | None,
+    config_log_file: Path,
+    log_file_enabled: bool,
     data_logging_disabled_reason: str | None,
 ) -> None:
     """Test the default log file disable controls."""
-
-    # Ensure we start with a clean slate
-    cleanup_log_files()
-    assert len(glob.glob(CONFIG_LOG_FILE)) == 0
-    assert len(glob.glob(ARG_LOG_FILE)) == 0
+    old_log_file = config_log_file.with_suffix(".log.old")
+    data_logging = str(config_log_file) if log_file_enabled else None
 
     for env_var in ("SUPERVISOR", "HA_DUPLICATE_LOG_FILE", "HA_DISABLE_LOG_FILE"):
         monkeypatch.delenv(env_var, raising=False)
@@ -210,7 +184,8 @@ async def test_async_enable_logging_log_file_disable_control(
         patch("logging.getLogger"),
     ):
         await bootstrap.async_enable_logging(hass)
-        assert len(glob.glob(CONFIG_LOG_FILE)) == log_file_count
+        assert config_log_file.is_file() is log_file_enabled
+        assert not old_log_file.exists()
         assert hass.data.get(bootstrap.DATA_LOGGING) == data_logging
         assert (
             hass.data.get(bootstrap.DATA_LOGGING_DISABLED_REASON)
@@ -222,20 +197,11 @@ async def test_async_enable_logging_log_file_disable_control(
         mock_async_activate_log_queue_handler.assert_called_once()
         mock_async_activate_log_queue_handler.reset_mock()
 
-        # Check that if the log file exists, it is renamed
-        def write_log_file() -> None:
-            with open(
-                get_test_config_dir("home-assistant.log"), "w", encoding="utf8"
-            ) as f:
-                f.write("test")
-
-        await hass.async_add_executor_job(write_log_file)
-        assert len(glob.glob(CONFIG_LOG_FILE)) == 1
-        assert len(glob.glob(f"{CONFIG_LOG_FILE}.old")) == 0
-
+        # Simulate a log left by a previous run.
+        await hass.async_add_executor_job(config_log_file.touch)
         await bootstrap.async_enable_logging(hass)
-        assert len(glob.glob(CONFIG_LOG_FILE)) == log_file_count
-        assert len(glob.glob(f"{CONFIG_LOG_FILE}.old")) == old_log_file_count
+        assert config_log_file.is_file() is log_file_enabled
+        assert old_log_file.is_file() is not log_file_enabled
         assert hass.data.get(bootstrap.DATA_LOGGING) == data_logging
         assert (
             hass.data.get(bootstrap.DATA_LOGGING_DISABLED_REASON)
@@ -251,10 +217,8 @@ async def test_async_enable_logging_log_file_disable_control(
         )
         mock_async_activate_log_queue_handler.assert_called_once()
         # The log file should be created if it is explicitly specified.
-        assert len(glob.glob(ARG_LOG_FILE)) > 0
+        assert Path("test.log").is_file()
         assert bootstrap.DATA_LOGGING in hass.data
-
-    cleanup_log_files()
 
 
 async def test_load_hassio(hass: HomeAssistant) -> None:

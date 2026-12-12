@@ -450,12 +450,6 @@
       "reset_summation_delivered": {
         "name": "Reset summation delivered"
       },
-      "reset_summation_delivered_left": {
-        "name": "Reset left summation delivered"
-      },
-      "reset_summation_delivered_right": {
-        "name": "Reset right summation delivered"
-      },
       "reset_total_energy": {
         "name": "Reset total energy"
       },
@@ -600,9 +594,6 @@
             }
           }
         }
-      },
-      "fan_group": {
-        "name": "Fan group"
       }
     },
     "light": {
@@ -615,9 +606,6 @@
             }
           }
         }
-      },
-      "light_group": {
-        "name": "Light group"
       }
     },
     "lock": {
@@ -1100,9 +1088,6 @@
       "presence_sensor_sensitivity": {
         "name": "Presence sensor sensitivity"
       },
-      "presence_timeout": {
-        "name": "Fade time"
-      },
       "proportional_gain": {
         "name": "Proportional gain (Kp)"
       },
@@ -1274,20 +1259,8 @@
       "turn_off_delay": {
         "name": "Turn off delay"
       },
-      "turn_off_delay_left": {
-        "name": "Turn off delay left"
-      },
-      "turn_off_delay_right": {
-        "name": "Turn off delay right"
-      },
       "turn_on_delay": {
         "name": "Turn on delay"
-      },
-      "turn_on_delay_left": {
-        "name": "Turn on delay left"
-      },
-      "turn_on_delay_right": {
-        "name": "Turn on delay right"
       },
       "turnaround_guard_time": {
         "name": "Turnaround guard time"
@@ -1606,12 +1579,6 @@
       "status_indication": {
         "name": "Status indication"
       },
-      "switch_action_l1": {
-        "name": "Switch action L1"
-      },
-      "switch_action_l2": {
-        "name": "Switch action L2"
-      },
       "switch_actions": {
         "name": "Switch actions"
       },
@@ -1629,12 +1596,6 @@
       },
       "switch_type_id": {
         "name": "{id} switch type"
-      },
-      "switch_type_l1": {
-        "name": "Switch type L1"
-      },
-      "switch_type_l2": {
-        "name": "Switch type L2"
       },
       "temperature_display_mode": {
         "name": "Temperature display mode"
@@ -1656,9 +1617,6 @@
       },
       "weather_delay": {
         "name": "Weather delay"
-      },
-      "window_covering_mode": {
-        "name": "Curtain mode"
       },
       "window_covering_type": {
         "name": "Window covering type"
@@ -2201,9 +2159,6 @@
       "detach_relay": {
         "name": "Detach relay"
       },
-      "detach_relay_id": {
-        "name": "Detach relay {id}"
-      },
       "detached": {
         "name": "Detached mode"
       },
@@ -2257,9 +2212,6 @@
       },
       "factory_reset": {
         "name": "Factory reset"
-      },
-      "find_switch": {
-        "name": "Distance switch"
       },
       "firmware_progress_led": {
         "name": "Firmware progress LED"

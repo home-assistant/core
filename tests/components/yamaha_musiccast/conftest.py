@@ -9,6 +9,7 @@ from aiomusiccast.musiccast_data import (
     Dimmer,
     MusicCastAlarmDetails,
     MusicCastData,
+    MusicCastSignalInfo,
     MusicCastZoneData,
     RangeStep,
 )
@@ -160,6 +161,9 @@ def mock_musiccast_device() -> Generator[MagicMock]:
         | ZoneFeature.SOUND_PROGRAM
     )
     main_zone.range_step = {"volume": RangeStep(0, 60, 1)}
+    main_zone.signal_info = MusicCastSignalInfo(
+        format="PCM", sample_rate="48 kHz", bit_depth="24 bit", bitrate=0, error=0
+    )
     sub_zone = MusicCastZoneData()
     sub_zone.name = "Zone 2"
     # A capability on the sub-zone makes the switch platform register the

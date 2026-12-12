@@ -1,4 +1,4 @@
-"""Fixtures for the Collection Image integration tests."""
+"""Fixtures for the Image Collection integration tests."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -49,7 +49,7 @@ class MediaSourceMocks:
 
 @pytest.fixture
 def config_entry() -> MockConfigEntry:
-    """Return the default collection-image config entry."""
+    """Return the default Image Collection config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="Random Image",
@@ -113,7 +113,7 @@ def media_source_state() -> MediaSourceState:
 def mock_media_source(
     media_source_state: MediaSourceState,
 ) -> Iterator[MediaSourceMocks]:
-    """Patch media-source calls made by the collection-image integration."""
+    """Patch media-source calls made by the Image Collection integration."""
 
     async def browse_side_effect(
         _hass: HomeAssistant,

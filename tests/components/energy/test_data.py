@@ -12,6 +12,7 @@ from homeassistant.components.energy.data import (
     FLOW_FROM_GRID_SOURCE_SCHEMA,
     FLOW_TO_GRID_SOURCE_SCHEMA,
     GAS_SOURCE_SCHEMA,
+    HEAT_SOURCE_SCHEMA,
     POWER_CONFIG_SCHEMA,
     STORAGE_MINOR_VERSION,
     WATER_SOURCE_SCHEMA,
@@ -83,6 +84,80 @@ async def test_energy_preferences_load_resolves_renamed_power_sensor(
 
     assert manager.data is not None
     assert manager.data["energy_sources"][0]["stat_rate"] == "sensor.renamed_power"
+
+
+async def test_energy_preferences_migration_from_version_1_6(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test that power transforms of external statistics are removed."""
+    grid_external = {"type": "grid", "stat_energy_from": "external:grid_import"}
+    battery_external = {
+        "type": "battery",
+        "stat_energy_from": "sensor.battery_energy_from",
+        "stat_energy_to": "sensor.battery_energy_to",
+    }
+    grid_standard = {
+        "type": "grid",
+        "stat_energy_from": "sensor.grid_import",
+        "power_config": {"stat_rate": "external:grid_power"},
+        "stat_rate": "external:grid_power",
+    }
+    battery_entity = {
+        "type": "battery",
+        "stat_energy_from": "sensor.battery_2_energy_from",
+        "stat_energy_to": "sensor.battery_2_energy_to",
+        "power_config": {"stat_rate_inverted": "sensor.Battery_Power"},
+        "stat_rate": "sensor.battery_power_inverted",
+    }
+    hass_storage["energy"] = {
+        "version": 1,
+        "minor_version": 6,
+        "key": "energy",
+        "data": {
+            "energy_sources": [
+                {
+                    **grid_external,
+                    "power_config": {
+                        "stat_rate_from": "external:grid_import_power",
+                        "stat_rate_to": "external:grid_export_power",
+                    },
+                    "stat_rate": (
+                        "sensor.energy_grid_external:grid_import_power"
+                        "_external:grid_export_power_net_power"
+                    ),
+                },
+                {
+                    **battery_external,
+                    "power_config": {"stat_rate_inverted": "external:battery_power"},
+                    "stat_rate": "sensor.external:battery_power_inverted",
+                },
+                {
+                    "type": "grid",
+                    "stat_energy_from": None,
+                    "stat_energy_to": None,
+                    "power_config": {"stat_rate_inverted": "external:grid_power"},
+                    "stat_rate": "sensor.external:grid_power_inverted",
+                },
+                grid_standard,
+                battery_entity,
+            ],
+            "device_consumption": [],
+            "device_consumption_water": [],
+            "device_consumption_gas": [],
+            "fixed_costs": [],
+        },
+    }
+
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+
+    assert manager.data is not None
+    assert manager.data["energy_sources"] == [
+        grid_external,
+        battery_external,
+        grid_standard,
+        battery_entity,
+    ]
 
 
 async def test_energy_preferences_default(hass: HomeAssistant) -> None:
@@ -191,6 +266,30 @@ async def test_energy_preferences_migration_from_version_1_4(
         grid_source,
         gas_source,
     ]
+
+
+async def test_energy_preferences_migration_from_version_1_7(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test that device_consumption_heat is added when migrating from v1.7 to v1.8."""
+    hass_storage["energy"] = {
+        "version": 1,
+        "minor_version": 7,
+        "key": "energy",
+        "data": {
+            "energy_sources": [],
+            "device_consumption": [],
+            "device_consumption_water": [],
+            "device_consumption_gas": [],
+            "fixed_costs": [],
+        },
+    }
+
+    manager = EnergyManager(hass)
+    await manager.async_initialize()
+
+    assert manager.data is not None
+    assert manager.data["device_consumption_heat"] == []
 
 
 async def test_battery_power_config_inverted_sets_stat_rate(
@@ -556,6 +655,52 @@ async def test_power_config_validation_passes() -> None:
         "stat_rate_from": "sensor.discharge",
         "stat_rate_to": "sensor.charge",
     }
+
+    # Test standard stat_rate allows external statistics
+    result = POWER_CONFIG_SCHEMA({"stat_rate": "external:grid_power"})
+    assert result == {"stat_rate": "external:grid_power"}
+
+    # Test mixed case entity IDs are kept as they are
+    result = POWER_CONFIG_SCHEMA({"stat_rate_inverted": "sensor.Grid_Power"})
+    assert result == {"stat_rate_inverted": "sensor.Grid_Power"}
+
+
+@pytest.mark.parametrize(
+    "power_config",
+    [
+        pytest.param(
+            {"stat_rate_inverted": "external:grid_power"},
+            id="inverted_external",
+        ),
+        pytest.param(
+            {
+                "stat_rate_from": "external:grid_import",
+                "stat_rate_to": "external:grid_export",
+            },
+            id="two_sensors_both_external",
+        ),
+        pytest.param(
+            {
+                "stat_rate_from": "external:grid_import",
+                "stat_rate_to": "sensor.grid_export",
+            },
+            id="two_sensors_from_external",
+        ),
+        pytest.param(
+            {
+                "stat_rate_from": "sensor.grid_import",
+                "stat_rate_to": "external:grid_export",
+            },
+            id="two_sensors_to_external",
+        ),
+    ],
+)
+async def test_power_config_rejects_external_stats_for_transforms(
+    power_config: dict[str, str],
+) -> None:
+    """Test power_config rejects external statistics for transform sensors."""
+    with pytest.raises(probatio.Invalid, match="Power sensor must be an entity"):
+        POWER_CONFIG_SCHEMA(power_config)
 
 
 async def test_grid_power_config_standard_stat_rate(hass: HomeAssistant) -> None:
@@ -1275,6 +1420,60 @@ async def test_water_allows_price_with_stat_cost_for_external_stat() -> None:
     assert result["number_energy_price"] == 0.005
 
 
+async def test_heat_rejects_entity_price_for_external_stat() -> None:
+    """Test that heat schema rejects entity price for external statistics."""
+    with pytest.raises(probatio.Invalid, match="not supported for external statistics"):
+        HEAT_SOURCE_SCHEMA(
+            {
+                "type": "heat",
+                "stat_energy_from": "external:heat_consumption",
+                "entity_energy_price": "sensor.heat_price",
+            }
+        )
+
+
+async def test_heat_rejects_number_price_for_external_stat() -> None:
+    """Test that heat schema rejects number price for external statistics."""
+    with pytest.raises(probatio.Invalid, match="not supported for external statistics"):
+        HEAT_SOURCE_SCHEMA(
+            {
+                "type": "heat",
+                "stat_energy_from": "external:heat_consumption",
+                "number_energy_price": 0.08,
+            }
+        )
+
+
+async def test_heat_allows_price_with_stat_cost_for_external_stat() -> None:
+    """Test that heat schema allows price when stat_cost is set for external stats."""
+    result = HEAT_SOURCE_SCHEMA(
+        {
+            "type": "heat",
+            "stat_energy_from": "external:heat_consumption",
+            "stat_cost": "external:heat_cost",
+            "entity_energy_price": "sensor.heat_price",
+        }
+    )
+    assert result["stat_cost"] == "external:heat_cost"
+    assert result["entity_energy_price"] == "sensor.heat_price"
+
+
+async def test_heat_energy_source_schema_round_trip_price_defaults() -> None:
+    """Test heat price field defaults survive ENERGY_SOURCE_SCHEMA validation."""
+    result = ENERGY_SOURCE_SCHEMA(
+        [
+            {
+                "type": "heat",
+                "stat_energy_from": "sensor.heat_consumption",
+                "number_energy_price": 0.5,
+            }
+        ]
+    )
+    assert result[0]["stat_cost"] is None
+    assert result[0]["entity_energy_price"] is None
+    assert result[0]["number_energy_price"] == 0.5
+
+
 BATTERY_DIRECTIONS_ENERGY = {
     "stat_energy_from_grid": "sensor.battery_from_grid",
     "stat_energy_from_solar": "sensor.battery_from_solar",
@@ -1521,8 +1720,19 @@ async def test_battery_measurement_schema_valid(sources: list[dict[str, Any]]) -
                     "power_config": {"stat_rate_to_home": "external:battery_power"},
                 }
             ],
-            "Battery direction power must be an entity",
+            "Power sensor must be an entity",
             id="external_direction_power",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "battery",
+                    **BATTERY_DIRECTIONS_ENERGY,
+                    "power_config": {"stat_rate_to_home": "sensor.Battery_Power"},
+                }
+            ],
+            "Power sensor must be an entity",
+            id="mixed_case_direction_power",
         ),
         pytest.param(
             [{**GRID, "power_config": {"stat_rate_to_home": "sensor.power"}}],
@@ -1715,6 +1925,7 @@ FIXED_COST = {
                     "period": "year",
                 },
                 {**FIXED_COST, "id": "water", "type": "water"},
+                {**FIXED_COST, "id": "heat", "type": "heat"},
             ],
             [
                 FIXED_COST,
@@ -1726,6 +1937,7 @@ FIXED_COST = {
                     "period": "year",
                 },
                 {**FIXED_COST, "id": "water", "type": "water"},
+                {**FIXED_COST, "id": "heat", "type": "heat"},
             ],
             id="several_with_negative_amount",
         ),

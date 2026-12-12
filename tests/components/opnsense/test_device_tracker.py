@@ -3,7 +3,7 @@
 from datetime import timedelta
 from unittest import mock
 
-from aiopnsense import OPNsenseConnectionError
+from aiopnsense import OPNsenseClient, OPNsenseConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -20,6 +20,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from . import make_arp_table
 from .const import ARP
 
 
@@ -147,29 +148,38 @@ async def test_device_tracker_with_interfaces_filter(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_device_tracker_coordinator_update_failure(
+@pytest.mark.parametrize(
+    ("arp_result", "expected_state"),
+    [
+        pytest.param(OPNsenseConnectionError, STATE_UNAVAILABLE, id="connection-error"),
+        pytest.param(None, STATE_UNAVAILABLE, id="missing-table"),
+        pytest.param(make_arp_table(), STATE_NOT_HOME, id="empty-table"),
+    ],
+)
+async def test_device_tracker_coordinator_arp_update(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opnsense_client: mock.AsyncMock,
     freezer: FrozenDateTimeFactory,
+    arp_result: type[OPNsenseConnectionError] | OPNsenseClient.ArpNdpTable | None,
+    expected_state: str,
 ) -> None:
-    """Test coordinator wraps client errors as UpdateFailed."""
+    """Test a failed ARP lookup does not mark clients away."""
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert hass.states.get("device_tracker.desktop").state != STATE_UNAVAILABLE
+    entity_id = "device_tracker.desktop"
+    assert hass.states.get(entity_id).state == STATE_HOME
 
-    mock_opnsense_client.get_arp_table.side_effect = OPNsenseConnectionError(
-        "connection failed"
-    )
+    mock_opnsense_client.get_arp_entries.side_effect = [arp_result]
 
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get("device_tracker.desktop").state == STATE_UNAVAILABLE
+    assert hass.states.get(entity_id).state == expected_state
 
-    assert mock_opnsense_client.get_arp_table.call_count == 2
+    assert mock_opnsense_client.get_arp_entries.call_count == 2
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -218,10 +228,10 @@ async def test_device_tracker_device_names(
         == "Desktop"
     )
 
-    mock_opnsense_client.get_arp_table.return_value = [
+    mock_opnsense_client.get_arp_entries.return_value = make_arp_table(
         {**ARP[0], "hostname": "Laptop"},
         {**ARP[1], "hostname": "Workstation"},
-    ]
+    )
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -242,7 +252,7 @@ async def test_device_tracker_device_names(
     )
 
     # Offline clients and clients losing their hostname keep their device name
-    mock_opnsense_client.get_arp_table.return_value = [ARP[0]]
+    mock_opnsense_client.get_arp_entries.return_value = make_arp_table(ARP[0])
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -268,7 +278,9 @@ async def test_reload_without_hostname_keeps_device_name(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    mock_opnsense_client.get_arp_table.return_value = [{**ARP[1], "hostname": ""}]
+    mock_opnsense_client.get_arp_entries.return_value = make_arp_table(
+        {**ARP[1], "hostname": ""}
+    )
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -303,10 +315,10 @@ async def test_disabled_tracker_device_renamed(
     assert registry_entry is not None
     assert registry_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
-    mock_opnsense_client.get_arp_table.return_value = [
+    mock_opnsense_client.get_arp_entries.return_value = make_arp_table(
         ARP[0],
         {**ARP[1], "hostname": new_hostname},
-    ]
+    )
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)

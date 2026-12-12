@@ -34,7 +34,6 @@ STANDARD_SUPPORTED_FEATURES = (
     | MediaPlayerEntityFeature.VOLUME_STEP
     | MediaPlayerEntityFeature.VOLUME_MUTE
     | MediaPlayerEntityFeature.STOP
-    | MediaPlayerEntityFeature.PLAY_MEDIA
 )
 
 
@@ -104,6 +103,9 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Return dynamically supported features based on current media."""
         features = STANDARD_SUPPORTED_FEATURES
+
+        if self.device.voice_control_supported:
+            features |= MediaPlayerEntityFeature.PLAY_MEDIA
 
         if self.media_state is None:
             return features

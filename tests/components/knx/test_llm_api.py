@@ -20,6 +20,7 @@ from xknx.dpt import DPTArray, DPTTime
 
 from homeassistant.components.knx import llm_api
 from homeassistant.components.knx.const import DOMAIN, KNX_MODULE_KEY
+from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
 from homeassistant.components.knx.storage.entity_suggestions.base import (
     SuggestionProvider,
 )
@@ -1053,14 +1054,19 @@ async def test_find_similar_channels_unknown_reference(hass: HomeAssistant) -> N
     assert result["aligned_group_objects"] == []
 
 
-def _suggestion(suggestion_id: str, platforms: list[str], address: str) -> Any:
+def _suggestion(
+    suggestion_id: str,
+    platforms: list[str],
+    address: str,
+    space_id: str | None = None,
+) -> Any:
     """Build a suggestion as a provider would return it."""
     return ProviderSuggestion(
         id=suggestion_id,
         suggested_name=f"Suggested {suggestion_id}",
         group_id="1.1.1",
         group_name="Device",
-        space_id=None,
+        space_id=space_id,
         secondary_info="Channel",
         platform_options=platforms,
         suggestions={
@@ -1298,6 +1304,76 @@ async def test_create_entity_from_suggestion(
     assert config_store.get_entity_config("light.ceiling")["data"]["knx"][
         "ga_switch"
     ] == {"write": "1/2/3", "state": "1/2/9", "passive": []}
+
+
+async def test_create_entity_in_suggested_area(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_admin_user: MockUser,
+    hass_storage: dict[str, Any],
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """An entity from a suggestion is created in its suggested area."""
+    hass_storage[KNX_PROJECT_STORAGE_KEY] = {
+        "version": 1,
+        "data": {
+            "info": {
+                "xknxproject_version": "3.11.1",
+                "group_address_style": "ThreeLevel",
+            },
+            "group_addresses": {},
+            "devices": {},
+            "communication_objects": {},
+            "locations": {
+                "R-1": {
+                    "type": "Room",
+                    "identifier": "R-1",
+                    "name": "Kitchen",
+                    "spaces": {},
+                }
+            },
+        },
+    }
+    await knx.setup_integration()
+
+    class _AreaProvider(_StubProvider):
+        @override
+        async def async_get_suggestions(
+            self, hass: HomeAssistant, knx: Any
+        ) -> ProviderResult:
+            return ProviderResult(
+                suggestions=[_suggestion("d", ["switch"], "1/2/6", "R-1")],
+                hints={"state": "ok"},
+            )
+
+    with patch(
+        "homeassistant.components.knx.storage.entity_suggestions.SUGGESTION_PROVIDERS",
+        [_AreaProvider()],
+    ):
+        result = await _call_api(
+            hass, hass_admin_user, "create_entity", {"suggestion_id": "stub_d"}
+        )
+        assert result == {"success": True, "entity_id": "switch.kitchen_suggested_d"}
+        entity = entity_registry.async_get("switch.kitchen_suggested_d")
+        # the area is created if missing
+        assert area_registry.async_get_area(entity.area_id).name == "Kitchen"
+
+        # an entity of a device takes the area of its device
+        device = await _call_api(
+            hass, hass_admin_user, "create_device", {"name": "Actuator"}
+        )
+        result = await _call_api(
+            hass,
+            hass_admin_user,
+            "create_entity",
+            {
+                "suggestion_id": "stub_d",
+                "entity": {"name": "Socket", "device_info": device["device_info"]},
+            },
+        )
+    assert result == {"success": True, "entity_id": "switch.actuator_socket"}
+    assert entity_registry.async_get("switch.actuator_socket").area_id is None
 
 
 @pytest.mark.usefixtures("stub_suggestions")

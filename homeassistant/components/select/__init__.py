@@ -1,31 +1,43 @@
 """Component to allow selecting an option from a list as platforms."""
 
 from datetime import timedelta
+from functools import partial
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_OPTION, SERVICE_SELECT_OPTION
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_CYCLE,
-    ATTR_OPTIONS,
+    _DEPRECATED_ATTR_CYCLE as _DEPRECATED_ATTR_CYCLE,
+    _DEPRECATED_ATTR_OPTIONS as _DEPRECATED_ATTR_OPTIONS,
+    _DEPRECATED_SERVICE_SELECT_FIRST as _DEPRECATED_SERVICE_SELECT_FIRST,
+    _DEPRECATED_SERVICE_SELECT_LAST as _DEPRECATED_SERVICE_SELECT_LAST,
+    _DEPRECATED_SERVICE_SELECT_NEXT as _DEPRECATED_SERVICE_SELECT_NEXT,
+    _DEPRECATED_SERVICE_SELECT_PREVIOUS as _DEPRECATED_SERVICE_SELECT_PREVIOUS,
     DATA_COMPONENT,
     DOMAIN,
-    SERVICE_SELECT_FIRST,
-    SERVICE_SELECT_LAST,
-    SERVICE_SELECT_NEXT,
-    SERVICE_SELECT_PREVIOUS,
     SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
 from .entity import SelectEntity, SelectEntityDescription
 from .services import async_setup_services
+
+_DEPRECATED_ATTR_OPTION = DeprecatedConstantEnum(
+    SelectServiceArgument.OPTION, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SELECT_OPTION = DeprecatedConstantEnum(
+    SelectService.SELECT_OPTION, "2028.2.0"
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,3 +95,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

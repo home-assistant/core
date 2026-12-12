@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
+from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import wave
@@ -21,6 +22,7 @@ from pytest_homeassistant.common import (
     MockModule,
     async_fire_time_changed,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     load_fixture_bytes,
     mock_integration,
     mock_platform,
@@ -3587,3 +3589,39 @@ async def test_load_cache_file_error(
         "path": str(tmp_path / "speech.mp3")
     }
     assert "key" not in manager.file_cache
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(tts, id="tts"),
+        pytest.param(tts.const, id="tts.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(TextToSpeechServiceArgument.CACHE, "ATTR_", id="ATTR_CACHE"),
+        pytest.param(TextToSpeechServiceArgument.LANGUAGE, "ATTR_", id="ATTR_LANGUAGE"),
+        pytest.param(
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID,
+            "ATTR_",
+            id="ATTR_MEDIA_PLAYER_ENTITY_ID",
+        ),
+        pytest.param(TextToSpeechServiceArgument.MESSAGE, "ATTR_", id="ATTR_MESSAGE"),
+        pytest.param(TextToSpeechServiceArgument.OPTIONS, "ATTR_", id="ATTR_OPTIONS"),
+        pytest.param(
+            TextToSpeechService.CLEAR_CACHE, "SERVICE_", id="SERVICE_CLEAR_CACHE"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: TextToSpeechService | TextToSpeechServiceArgument,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )

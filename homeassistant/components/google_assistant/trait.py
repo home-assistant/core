@@ -144,6 +144,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.network import get_url
 from homeassistant.util import color as color_util, dt as dt_util
 from homeassistant.util.dt import utcnow
@@ -187,6 +188,7 @@ TRAIT_LOCK_UNLOCK = f"{PREFIX_TRAITS}LockUnlock"
 TRAIT_MEDIA_STATE = f"{PREFIX_TRAITS}MediaState"
 TRAIT_MODES = f"{PREFIX_TRAITS}Modes"
 TRAIT_OBJECT_DETECTION = f"{PREFIX_TRAITS}ObjectDetection"
+TRAIT_OCCUPANCY_SENSING = f"{PREFIX_TRAITS}OccupancySensing"
 TRAIT_ON_OFF = f"{PREFIX_TRAITS}OnOff"
 TRAIT_OPEN_CLOSE = f"{PREFIX_TRAITS}OpenClose"
 TRAIT_SCENE = f"{PREFIX_TRAITS}Scene"
@@ -356,6 +358,16 @@ class _Trait(ABC):
         self.state = state
         self.config = config
 
+    # Set when supported_by_entity checks more than the state
+    depends_on_entity = False
+
+    def supported_by_entity(self) -> bool:
+        """Return if the entity behind the state supports the trait.
+
+        For checks that need more than the state, e.g. the entity itself.
+        """
+        return True
+
     def sync_attributes(self) -> dict[str, Any]:
         """Return attributes for a sync request."""
         raise NotImplementedError
@@ -456,6 +468,27 @@ class CameraStreamTrait(_Trait):
             return features & CameraEntityFeature.STREAM
 
         return False
+
+    depends_on_entity = True
+
+    @override
+    def supported_by_entity(self) -> bool:
+        """Return if the camera can play an HLS stream.
+
+        A camera that only streams over WebRTC has no HLS stream. The camera
+        is looked up whether or not it's on, as discovery doesn't depend on it.
+        """
+        if (
+            component := self.hass.data.get(DATA_INSTANCES, {}).get(CAMERA_DOMAIN)
+        ) is None or not isinstance(
+            camera_entity := component.get_entity(self.state.entity_id),
+            camera.Camera,
+        ):
+            return False
+        return (
+            camera.StreamType.HLS
+            in camera_entity.camera_capabilities.frontend_stream_types
+        )
 
     @override
     def sync_attributes(self) -> dict[str, Any]:
@@ -1243,7 +1276,9 @@ class TemperatureControlTrait(_Trait):
             unit = self.state.attributes[
                 WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT
             ]
-            target_temp = self.state.attributes[WaterHeaterStateAttribute.TEMPERATURE]
+            target_temp = self.state.attributes[
+                WaterHeaterStateAttribute.TARGET_TEMPERATURE
+            ]
             current_temp = self.state.attributes[
                 WaterHeaterStateAttribute.CURRENT_TEMPERATURE
             ]
@@ -3211,3 +3246,38 @@ class SensorStateTrait(_Trait):
         return create_sensor_state(
             binary_sensor_data[0], current_state=binary_sensor_data[1][value]
         )
+
+
+@register_trait
+class OccupancySensingTrait(_Trait):
+    """Trait to report occupancy.
+
+    https://developers.home.google.com/cloud-to-cloud/traits/occupancysensing
+    """
+
+    name = TRAIT_OCCUPANCY_SENSING
+    commands: list[str] = []
+
+    @staticmethod
+    @override
+    def supported(domain, features, device_class, _) -> bool:
+        """Test if state is supported."""
+        return domain == BINARY_SENSOR_DOMAIN and device_class in (
+            binary_sensor.BinarySensorDeviceClass.MOTION,
+            binary_sensor.BinarySensorDeviceClass.OCCUPANCY,
+        )
+
+    @override
+    def sync_attributes(self) -> dict[str, Any]:
+        """Return OccupancySensing attributes for a sync request."""
+        # The detection method is unknown, so no sensor configuration is sent.
+        return {}
+
+    @override
+    def query_attributes(self) -> dict[str, Any]:
+        """Return OccupancySensing query attributes."""
+        occupancy = {
+            STATE_ON: "OCCUPIED",
+            STATE_OFF: "UNOCCUPIED",
+        }.get(self.state.state, "UNKNOWN_OCCUPANCY_STATE")
+        return {"occupancy": occupancy}

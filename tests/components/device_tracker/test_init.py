@@ -22,23 +22,20 @@ from pytest_homeassistant.common import (
 from homeassistant.components import device_tracker, zone
 from homeassistant.components.device_tracker import (
     DOMAIN,
+    DeviceTrackerEntityStateAttribute,
     SourceType,
     TrackerEntity,
+    TrackerEntityStateAttribute,
     TrackingType,
     const,
     legacy,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_GPS_ACCURACY,
-    ATTR_ICON,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     CONF_PLATFORM,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -363,9 +360,9 @@ async def test_entity_attributes(
 
     attrs = hass.states.get(entity_id).attributes
 
-    assert friendly_name == attrs.get(ATTR_FRIENDLY_NAME)
-    assert icon == attrs.get(ATTR_ICON)
-    assert picture == attrs.get(ATTR_ENTITY_PICTURE)
+    assert friendly_name == attrs.get(EntityStateAttribute.FRIENDLY_NAME)
+    assert icon == attrs.get(EntityStateAttribute.ICON)
+    assert picture == attrs.get(EntityStateAttribute.ENTITY_PICTURE)
 
 
 @patch("homeassistant.components.device_tracker.legacy.DeviceTracker.async_see")
@@ -649,10 +646,10 @@ async def test_see_failures(
 async def test_async_added_to_hass(hass: HomeAssistant) -> None:
     """Test restoring state."""
     attr = {
-        ATTR_LONGITUDE: 18,
-        ATTR_LATITUDE: -33,
-        const.ATTR_SOURCE_TYPE: "gps",
-        ATTR_GPS_ACCURACY: 2,
+        EntityStateAttribute.LONGITUDE: 18,
+        EntityStateAttribute.LATITUDE: -33,
+        DeviceTrackerEntityStateAttribute.SOURCE_TYPE: "gps",
+        TrackerEntityStateAttribute.GPS_ACCURACY: 2,
         const.ATTR_BATTERY: 100,
     }
     mock_restore_cache(hass, [State("device_tracker.jk", "home", attr)])

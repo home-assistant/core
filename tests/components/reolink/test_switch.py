@@ -57,7 +57,7 @@ async def test_all_entities_dual_lens(
 ) -> None:
     """Test all entities."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "privacy_mask":
             return True
         if ch is not None and ch > 0:
@@ -146,6 +146,56 @@ async def test_switch(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+
+async def test_sub_channel_switch(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+) -> None:
+    """Test PTZ patrol switch entity on a sub channel."""
+
+    def mock_supported(ch, capability, sub_channel=None):
+        if capability == "ptz_patrol":
+            return sub_channel == 1
+        return sub_channel is None
+
+    reolink_host.sub_channels.return_value = {None, 0, 1}
+    reolink_host.supported = mock_supported
+    reolink_host.ctrl_ptz_patrol = AsyncMock()
+    reolink_host.baichuan.ptz_patrol_cruising.side_effect = lambda ch, sub=None: (
+        sub == 1
+    )
+
+    with patch("homeassistant.components.reolink.PLATFORMS", [Platform.SWITCH]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    entity_id = f"{Platform.SWITCH}.{TEST_CAM_NAME}_ptz_patrol"
+    patrol_ids = [
+        eid
+        for eid in hass.states.async_entity_ids(SWITCH_DOMAIN)
+        if "ptz_patrol" in eid
+    ]
+    assert patrol_ids == [entity_id]
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    reolink_host.ctrl_ptz_patrol.assert_called_with(0, False, 1)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    reolink_host.ctrl_ptz_patrol.assert_called_with(0, True, 1)
 
 
 async def test_host_switch(

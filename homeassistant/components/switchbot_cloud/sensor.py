@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from switchbot_api import Device, Remote, SwitchBotAPI, SwitchbotCloudDeviceLockState
+from switchbot_api.vacuum import VacuumTaskType, VacuumWorkingStatus
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -13,6 +14,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -181,11 +183,56 @@ LOCK_SENSOR_TYPE_LOCK_STATE_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
     ),
 )
 
+# https://github.com/OpenWonderLabs/SwitchBotAPI/blob/main/devices/robot-vacuum/robot-vacuum-k11-pro.md#webhook-events
+K11_PLUS_PRO_TASK_STATES = {
+    task.value: task.name.lower()
+    for task in (
+        VacuumTaskType.STANDBY,
+        VacuumTaskType.EXPLORE,
+        VacuumTaskType.CLEAN_ALL,
+        VacuumTaskType.CLEAN_AREA,
+        VacuumTaskType.CLEAN_ROOM,
+        VacuumTaskType.DEEP_WASHING,
+        VacuumTaskType.BACK_TO_CHARGE,
+        VacuumTaskType.DRYING,
+        VacuumTaskType.COLLECT_DUST,
+        VacuumTaskType.REMOTE_CONTROL,
+        VacuumTaskType.CLEAN_WITH_EXPLORER,
+    )
+}
+
+# https://github.com/OpenWonderLabs/SwitchBotAPI/blob/main/devices/robot-vacuum/robot-vacuum-k11-pro.md#device-status
+K11_PLUS_PRO_ROBOT_STATES = {
+    status.value: status.name.lower() for status in VacuumWorkingStatus
+}
+
+K11_PLUS_PRO_TASK_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
+    key="taskType",
+    device_class=SensorDeviceClass.ENUM,
+    translation_key="vacuum_task",
+    options=list(K11_PLUS_PRO_TASK_STATES.values()),
+    value_fn=K11_PLUS_PRO_TASK_STATES.get,
+)
+
+K11_PLUS_PRO_ROBOT_STATUS_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
+    key="workingStatus",
+    device_class=SensorDeviceClass.ENUM,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    translation_key="vacuum_robot_status",
+    options=list(K11_PLUS_PRO_ROBOT_STATES.values()),
+    value_fn=K11_PLUS_PRO_ROBOT_STATES.get,
+)
+
 SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Bot": (BATTERY_DESCRIPTION,),
     "Battery Circulator Fan": (BATTERY_DESCRIPTION,),
     "Standing Fan": (BATTERY_DESCRIPTION,),
     "Battery Circulator Fan 2 Pro": (BATTERY_DESCRIPTION,),
+    "Robot Vacuum Cleaner K11 Plus Pro": (
+        BATTERY_DESCRIPTION,
+        K11_PLUS_PRO_TASK_DESCRIPTION,
+        K11_PLUS_PRO_ROBOT_STATUS_DESCRIPTION,
+    ),
     "Meter": (
         TEMPERATURE_DESCRIPTION,
         HUMIDITY_DESCRIPTION,
@@ -254,6 +301,11 @@ SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Lock Vision": (BATTERY_DESCRIPTION,),
     "Lock Vision Pro": (BATTERY_DESCRIPTION,),
     "Smart Lock Pro Wifi": (BATTERY_DESCRIPTION,),
+    "Smart SwitchBot UWB Lock": (BATTERY_DESCRIPTION,),
+    "Smart Lock Nano": (BATTERY_DESCRIPTION,),
+    "Keypad Touch": (BATTERY_DESCRIPTION,),
+    "Keypad Vision": (BATTERY_DESCRIPTION,),
+    "Keypad Vision Pro": (BATTERY_DESCRIPTION,),
     "Relay Switch 2PM": (
         RELAY_SWITCH_2PM_POWER_DESCRIPTION,
         RELAY_SWITCH_2PM_VOLTAGE_DESCRIPTION,

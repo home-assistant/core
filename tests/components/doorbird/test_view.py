@@ -63,6 +63,24 @@ async def test_webhook_event_entity_id(
     assert events[0].data[ATTR_ENTITY_ID] == expected_entity_id
 
 
+async def test_webhook_event_live_image_url(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    doorbird_mocker: DoorbirdMockerType,
+) -> None:
+    """Test the fired event carries the live image URL."""
+    doorbird_entry = await doorbird_mocker()
+    doorbird_entry.api.live_image_url.return_value = "http://1.2.3.4/image.cgi"
+    events = async_capture_events(hass, "doorbird_mydoorbird_doorbell")
+    client = await hass_client()
+
+    await mock_webhook_call(doorbird_entry.entry, client, "mydoorbird_doorbell")
+    await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data["live_image_url"] == "http://1.2.3.4/image.cgi"
+
+
 @pytest.mark.parametrize(
     ("event", "removed_entity_id", "expected_entity_id"),
     [

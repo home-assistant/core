@@ -38,14 +38,13 @@ from homeassistant.const import (
     UnitOfVolumetricFlux,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from . import WeatherFlowConfigEntry
-from .const import DOMAIN, LOGGER
-from .util import format_dispatch_call
+from .const import LOGGER
+from .coordinator import WeatherFlowConfigEntry
+from .entity import WeatherFlowEntity
 
 
 def precipitation_raw_conversion_fn(raw_data: Enum):
@@ -361,18 +360,17 @@ async def async_setup_entry(
     config_entry.async_on_unload(
         async_dispatcher_connect(
             hass,
-            format_dispatch_call(config_entry),
+            config_entry.runtime_data.signal_device_add,
             async_add_sensor,
         )
     )
 
 
-class WeatherFlowSensorEntity(RestoreSensor):
+class WeatherFlowSensorEntity(WeatherFlowEntity, RestoreSensor):
     """Defines a WeatherFlow sensor entity."""
 
     entity_description: WeatherFlowSensorEntityDescription
-    _attr_should_poll = False
-    _attr_has_entity_name = True
+    device: WeatherFlowSensorDevice
 
     def __init__(
         self,
@@ -380,20 +378,8 @@ class WeatherFlowSensorEntity(RestoreSensor):
         description: WeatherFlowSensorEntityDescription,
     ) -> None:
         """Initialize a WeatherFlow sensor entity."""
-        self.device = device
-        self.entity_description = description
+        super().__init__(device, description)
         self._last_reset: datetime | None = None
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.serial_number)},
-            manufacturer="WeatherFlow",
-            model=device.model,
-            name=device.serial_number,
-            serial_number=device.serial_number,
-            sw_version=device.firmware_revision,
-        )
-
-        self._attr_unique_id = f"{device.serial_number}_{description.key}"
 
     @property
     @override
@@ -421,6 +407,7 @@ class WeatherFlowSensorEntity(RestoreSensor):
     @override
     async def async_added_to_hass(self) -> None:
         """Restore the last value if configured, then subscribe to events."""
+        await super().async_added_to_hass()
         if (
             self.entity_description.restore_last_value
             and self.entity_description.get_raw_value(self.device) is None

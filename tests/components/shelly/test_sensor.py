@@ -45,7 +45,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.device_registry import DeviceRegistry
-from homeassistant.helpers.entity_registry import EntityRegistry
+from homeassistant.helpers.entity_registry import EntityRegistry, RegistryEntryDisabler
 from homeassistant.setup import async_setup_component
 
 from . import (
@@ -569,6 +569,76 @@ async def test_rpc_rssi_sensor_removal(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "-63"
+
+
+async def test_rpc_wifi_bssid_sensor(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test RPC Wi-Fi BSSID sensor."""
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "wifi", "bssid", "aa:bb:cc:dd:ee:01"
+    )
+    entity_id = register_entity(
+        hass, SENSOR_DOMAIN, "test_name_wi_fi_bssid", "wifi-bssid"
+    )
+    await init_integration(hass, 2)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "aa:bb:cc:dd:ee:01"
+
+    # Device roamed to another access point
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "wifi", "bssid", "aa:bb:cc:dd:ee:02"
+    )
+    await mock_polling_rpc_update(hass, freezer)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "aa:bb:cc:dd:ee:02"
+
+    # Wi-Fi disconnected, the device drops bssid from its status
+    new_status = deepcopy(mock_rpc_device.status)
+    del new_status["wifi"]["bssid"]
+    monkeypatch.setattr(mock_rpc_device, "status", new_status)
+    await mock_polling_rpc_update(hass, freezer)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNKNOWN
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.unique_id == "123456789ABC-wifi-bssid"
+
+
+async def test_rpc_wifi_bssid_sensor_disabled_by_default(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test RPC Wi-Fi BSSID sensor is disabled by default."""
+    entity_id = f"{SENSOR_DOMAIN}.test_name_wi_fi_bssid"
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "wifi", "bssid", "aa:bb:cc:dd:ee:01"
+    )
+    await init_integration(hass, 2)
+
+    assert hass.states.get(entity_id) is None
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.disabled_by is RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_rpc_wifi_bssid_sensor_not_reported(
+    hass: HomeAssistant, mock_rpc_device: Mock
+) -> None:
+    """Test no RPC Wi-Fi BSSID sensor if the firmware does not report bssid."""
+    await init_integration(hass, 2)
+
+    assert hass.states.get(f"{SENSOR_DOMAIN}.test_name_signal_strength")
+    assert hass.states.get(f"{SENSOR_DOMAIN}.test_name_wi_fi_bssid") is None
 
 
 async def test_rpc_illuminance_sensor(

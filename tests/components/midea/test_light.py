@@ -13,17 +13,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -85,17 +79,25 @@ async def test_light_state_and_services(
 
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 2700
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 6500
-    assert state.attributes[ATTR_EFFECT] == EFFECT_OFF
-    assert state.attributes[ATTR_EFFECT_LIST] == [
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 2700
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 6500
+    )
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
         EFFECT_OFF,
         *(effect for effect in X13_EFFECTS if effect != "none"),
     ]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
 
     device.calls.clear()
     await hass.services.async_call(
@@ -248,11 +250,12 @@ async def test_light_color_mode_fallbacks(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_light"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_COLOR_MODE] == expected_color_mode
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == expected_color_mode
     assert (
-        state.attributes[ATTR_SUPPORTED_COLOR_MODES] == expected_supported_color_modes
+        state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+        == expected_supported_color_modes
     )
-    assert (ATTR_EFFECT in state.attributes) == expected_has_effect
+    assert (LightEntityStateAttribute.EFFECT in state.attributes) == expected_has_effect
 
 
 async def test_light_effect_none_when_device_reports_non_string(
@@ -268,7 +271,7 @@ async def test_light_effect_none_when_device_reports_non_string(
 
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_light"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
 
 async def test_light_not_created_for_other_device_type(

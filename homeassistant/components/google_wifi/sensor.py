@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import override
 
-from googlewifiapi import GoogleWifiAPI, GoogleWifiStatus
+from googlewifiapi import GoogleWifiStatus
 import probatio
 
 from homeassistant.components.sensor import (
@@ -13,19 +13,25 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
+    CONF_ENTITY_NAMESPACE,
     CONF_HOST,
     CONF_MONITORED_CONDITIONS,
     CONF_NAME,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from . import GoogleWifiConfigEntry
 from .const import (
     ATTR_CURRENT_VERSION,
     ATTR_LAST_RESTART,
@@ -35,8 +41,11 @@ from .const import (
     ATTR_UPTIME,
     DEFAULT_HOST,
     DEFAULT_NAME,
+    DOMAIN,
 )
 from .coordinator import GoogleWifiCoordinator
+
+PARALLEL_UPDATES = 0  # Coordinator fetches the data
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -87,72 +96,106 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     ),
 )
 
-SENSOR_KEYS: list[str] = [desc.key for desc in SENSOR_TYPES]
-
-DATA_SCHEMA = probatio.Schema(
+PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
         probatio.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
-    }
-)
-
-PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(DATA_SCHEMA).extend(
-    {
-        probatio.Optional(CONF_MONITORED_CONDITIONS, default=SENSOR_KEYS): probatio.All(
-            probatio.EnsureList(), [probatio.In(SENSOR_KEYS)]
-        ),
+        # Kept so existing YAML still imports. The value is ignored.
+        probatio.Optional(CONF_MONITORED_CONDITIONS): probatio.EnsureList(),
         probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
     }
 )
 
 
+async def async_setup_entry(
+    _: HomeAssistant,
+    entry: GoogleWifiConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the Google Wifi sensors."""
+    coordinator = entry.runtime_data
+
+    async_add_entities(
+        GoogleWifiSensor(coordinator, description) for description in SENSOR_TYPES
+    )
+
+
 async def async_setup_platform(
     hass: HomeAssistant,
     config: ConfigType,
-    add_entities: AddEntitiesCallback,
-    _: DiscoveryInfoType | None = None,
+    _: AddEntitiesCallback,
+    _discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Set up the Google Wifi sensor."""
-    name = config[CONF_NAME]
-    host = config[CONF_HOST]
-    monitored_conditions = config[CONF_MONITORED_CONDITIONS]
+    """Migrate YAML sensor platform configuration to a config entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
+    )
+    if (
+        result["type"] is FlowResultType.ABORT
+        and result["reason"] != "already_configured"
+    ):
+        reason = result["reason"]
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"deprecated_yaml_import_issue_{reason}",
+            breaks_in_ha_version="2027.6.0",
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=f"deprecated_yaml_import_issue_{reason}",
+            translation_placeholders={
+                "domain": DOMAIN,
+                "integration_title": "Google Wifi",
+            },
+        )
+        return
 
-    api = GoogleWifiAPI(host, sess=async_get_clientsession(hass))
-    coordinator = GoogleWifiCoordinator(hass, api)
-    entities = [
-        GoogleWifiSensor(coordinator, name, description)
-        for description in SENSOR_TYPES
-        if description.key in monitored_conditions
-    ]
-    add_entities(entities)
-    hass.async_create_task(coordinator.async_refresh())
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version="2027.6.0",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={"domain": DOMAIN, "integration_title": "Google Wifi"},
+    )
 
 
 class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
     """Representation of a Google Wifi sensor."""
 
+    # pyrefly: ignore[bad-override-mutable-attribute]
     entity_description: GoogleWifiSensorEntityDescription
 
     def __init__(
         self,
         coordinator: GoogleWifiCoordinator,
-        name: str,
         description: GoogleWifiSensorEntityDescription,
     ) -> None:
         """Initialize a Google Wifi sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_name = f"{name}_{description.key}"
+        self._attr_name = (
+            f"{coordinator.config_entry.title} "
+            f"{description.key.replace('_', ' ').title()}"
+        )
+        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
 
     @property
     @override
-    def available(self) -> bool:
-        """Check if the entity is available."""
-        return super().available and self.coordinator.data is not None
+    def suggested_object_id(self) -> str | None:
+        """Return the entity id, including a legacy YAML namespace."""
+        if namespace := self.coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
+            return (
+                f"{namespace} {self.coordinator.config_entry.title}_"
+                f"{self.entity_description.key}"
+            )
+        return super().suggested_object_id
 
     @property
     @override
     def native_value(self) -> bool | datetime | float | str | None:
         """Return the sensor value."""
-        if self.coordinator.data is None:
-            return None
         return self.entity_description.value_fn(self.coordinator.data)

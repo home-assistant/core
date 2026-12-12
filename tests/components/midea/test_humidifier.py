@@ -13,15 +13,14 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.humidifier import (
-    ATTR_AVAILABLE_MODES,
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_HUMIDITY,
     DOMAIN as HUMIDIFIER_DOMAIN,
+    HumidifierEntityCapabilityAttribute,
+    HumidifierEntityStateAttribute,
     HumidifierService,
     HumidifierServiceArgument,
 )
 from homeassistant.components.midea.const import DOMAIN
-from homeassistant.const import ATTR_MODE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -142,10 +141,13 @@ async def test_a1_humidifier_services(
 
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "on"
-    assert state.attributes[ATTR_HUMIDITY] == 55
-    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 60
-    assert state.attributes[ATTR_MODE] == "auto"
-    assert state.attributes[ATTR_AVAILABLE_MODES] == device.modes
+    assert state.attributes[HumidifierEntityStateAttribute.HUMIDITY] == 55
+    assert state.attributes[HumidifierEntityStateAttribute.CURRENT_HUMIDITY] == 60
+    assert state.attributes[HumidifierEntityStateAttribute.MODE] == "auto"
+    assert (
+        state.attributes[HumidifierEntityCapabilityAttribute.AVAILABLE_MODES]
+        == device.modes
+    )
 
     await _assert_service_call(
         hass,
@@ -224,9 +226,9 @@ async def test_humidifier_unknown_mode_and_power_return_none(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_humidifier"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "unknown"
-    assert state.attributes.get(ATTR_HUMIDITY) is None
-    assert state.attributes.get(ATTR_CURRENT_HUMIDITY) is None
-    assert state.attributes.get(ATTR_MODE) is None
+    assert state.attributes.get(HumidifierEntityStateAttribute.HUMIDITY) is None
+    assert state.attributes.get(HumidifierEntityStateAttribute.CURRENT_HUMIDITY) is None
+    assert state.attributes.get(HumidifierEntityStateAttribute.MODE) is None
 
 
 async def test_humidifier_turn_on_raises_on_device_communication_error(

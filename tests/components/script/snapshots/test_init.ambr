@@ -1,0 +1,44 @@
+# serializer version: 1
+# name: test_bad_config_validation_file_and_line[hass_config_yaml_files0][issues]
+  dict({
+    'script.blueprint_inputs_validation_failed_blueprint': '''
+      Time period should be positive at 'sequence[0].delay' (scripts.yaml, line 41). Got -1
+      value should be a string at 'sequence[1].action' (scripts.yaml, line 42). Got {'dict': 'not allowed'}
+      Time period should be positive at 'sequence[2].delay' (blueprints/script/input_blueprint.yaml, line 12). Got -1
+    ''',
+    'script.blueprint_instance_validation_failed_blueprint': '''
+      offset not_a_delay should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'sequence[0].delay' (scripts.yaml, line 25). Got 'not_a_delay'
+      Unable to determine action at 'sequence[1]' (blueprints/script/bad_blueprint.yaml, line 6). Got {'not_an_action': 1}
+    ''',
+    'script.missing_key_validation_failed_schema': "at least one of ['count', 'for_each', 'while', 'until'] is required at 'sequence[0].repeat' (scripts.yaml, line 30). Got {'sequence': []}",
+    'script.missing_section_validation_failed_schema': "required key not provided at 'sequence' (scripts.yaml, line 34). Got None",
+    'script.string_value_validation_failed_schema': "invalid template (TemplateSyntaxError: unexpected end of template, expected 'end of print statement'.) at 'sequence[0].wait_template' (scripts.yaml, line 15). Got '{{ broken'",
+    'script.two_errors_validation_failed_schema': '''
+      value must be one of ['parallel', 'queued', 'restart', 'single'] at 'mode' (scripts.yaml, line 3). Got 'not_a_mode'
+      Unable to determine action at 'sequence[1]' (scripts.yaml, line 6). Got {'not_an_action': 1}
+      offset not_a_delay should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'sequence[2].repeat.sequence[0].delay' (scripts.yaml, line 10). Got 'not_a_delay'
+    ''',
+  })
+# ---
+# name: test_bad_config_validation_file_and_line[hass_config_yaml_files0][log]
+  list([
+    '''
+      Script with alias 'two_errors' could not be validated and has been disabled: value must be one of ['parallel', 'queued', 'restart', 'single'] at 'mode' (scripts.yaml, line 3). Got 'not_a_mode'
+      Unable to determine action at 'sequence[1]' (scripts.yaml, line 6). Got {'not_an_action': 1}
+      offset not_a_delay should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'sequence[2].repeat.sequence[0].delay' (scripts.yaml, line 10). Got 'not_a_delay'
+    ''',
+    "Script with alias 'string_value' could not be validated and has been disabled: invalid template (TemplateSyntaxError: unexpected end of template, expected 'end of print statement'.) at 'sequence[0].wait_template' (scripts.yaml, line 15). Got '{{ broken'",
+    "Script with object id 'Bad Object Id' has invalid object id and has been disabled: invalid slug Bad Object Id (try bad_object_id) (scripts.yaml, line 17). Got 'Bad Object Id'",
+    '''
+      Blueprint 'Bad blueprint' generated invalid script with inputs {'a_delay': 'not_a_delay'}: offset not_a_delay should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'sequence[0].delay' (scripts.yaml, line 25). Got 'not_a_delay'
+      Unable to determine action at 'sequence[1]' (blueprints/script/bad_blueprint.yaml, line 6). Got {'not_an_action': 1}
+    ''',
+    "Script with alias 'missing_key' could not be validated and has been disabled: at least one of ['count', 'for_each', 'while', 'until'] is required at 'sequence[0].repeat' (scripts.yaml, line 30). Got {'sequence': []}",
+    "Script with alias 'missing_section' could not be validated and has been disabled: required key not provided at 'sequence' (scripts.yaml, line 34). Got None",
+    '''
+      Blueprint 'Input blueprint' generated invalid script with inputs {'a_delay': -1, 'an_action': {'dict': 'not allowed'}}: Time period should be positive at 'sequence[0].delay' (scripts.yaml, line 41). Got -1
+      value should be a string at 'sequence[1].action' (scripts.yaml, line 42). Got {'dict': 'not allowed'}
+      Time period should be positive at 'sequence[2].delay' (blueprints/script/input_blueprint.yaml, line 12). Got -1
+    ''',
+  ])
+# ---

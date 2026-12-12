@@ -1,7 +1,5 @@
 """Tests for pylint hass_enforce_config_flow_no_name plugin."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

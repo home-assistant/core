@@ -193,7 +193,7 @@ class ZWaveHumidifier(ZWaveBaseEntity, HumidifierEntity):
     def min_humidity(self) -> float:
         """Return the minimum humidity."""
         min_value: float = DEFAULT_MIN_HUMIDITY
-        if self._setpoint and self._setpoint.metadata.min:
+        if self._setpoint and self._setpoint.metadata.min is not None:
             min_value = self._setpoint.metadata.min
         return min_value
 
@@ -202,7 +202,7 @@ class ZWaveHumidifier(ZWaveBaseEntity, HumidifierEntity):
     def max_humidity(self) -> float:
         """Return the maximum humidity."""
         max_value: float = DEFAULT_MAX_HUMIDITY
-        if self._setpoint and self._setpoint.metadata.max:
+        if self._setpoint and self._setpoint.metadata.max is not None:
             max_value = self._setpoint.metadata.max
         return max_value
 

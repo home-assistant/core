@@ -81,7 +81,10 @@ class BusyConfigFlow(ConfigFlow, domain=DOMAIN):
             timeout=10,
         ) as client:
             try:
-                mode = (await client.access()).mode
+                over_usb = (await client.transport()).type == "usb"
+                # The access mode only applies to Wi-Fi; over USB the bar
+                # accepts requests without a key.
+                mode = "enabled" if over_usb else (await client.access()).mode
             except (BusyBarError, ValueError) as err:
                 return self._async_show_pair_form(step_id, _pair_error(err))
             if mode == "disabled":

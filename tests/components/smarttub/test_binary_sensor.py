@@ -1,14 +1,24 @@
 """Test the SmartTub binary sensor platform."""
 
-from unittest.mock import MagicMock, create_autospec
+from collections.abc import Generator
+from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 import smarttub
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+
+
+@pytest.fixture(autouse=True)
+def platforms() -> Generator[None]:
+    """Limit the loaded platforms to binary_sensor."""
+    with patch("homeassistant.components.smarttub.PLATFORMS", [Platform.BINARY_SENSOR]):
+        yield
 
 
 async def test_binary_sensors(spa, setup_entry, hass: HomeAssistant) -> None:
@@ -25,15 +35,16 @@ async def test_binary_sensors(spa, setup_entry, hass: HomeAssistant) -> None:
     assert state.state == STATE_OFF
 
 
-async def test_reminders(spa, setup_entry, hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_reminders(
+    setup_entry,
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+) -> None:
     """Test the reminder sensor."""
-
-    entity_id = f"binary_sensor.{spa.brand}_{spa.model}_myfilter_reminder"
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == STATE_OFF
-    assert state.attributes["snoozed"] is False
-    assert state.attributes["days"] == 2
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 @pytest.fixture

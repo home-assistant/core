@@ -16,9 +16,18 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_mock_service,
 )
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.camera import CameraEntityFeature
-from homeassistant.components.mobile_app.const import CONF_SECRET, DATA_DEVICES, DOMAIN
+from homeassistant.components.mobile_app.const import (
+    CONF_SECRET,
+    DATA_DELETED_IDS,
+    DATA_DEVICES,
+    DOMAIN,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+    STORAGE_VERSION_MINOR,
+)
 from homeassistant.components.tag import EVENT_TAG_SCANNED
 from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.const import (
@@ -1410,3 +1419,125 @@ async def test_sending_sensor_state(
     state = hass.states.get("sensor.test_1_battery_health")
     assert state is not None
     assert state.state == "okay-ish"
+
+
+async def test_webhook_deleted_webhook_id(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test that a deleted webhook ID is gone."""
+    hass_storage[STORAGE_KEY] = {
+        "key": STORAGE_KEY,
+        "version": STORAGE_VERSION,
+        "minor_version": STORAGE_VERSION_MINOR,
+        "data": {DATA_DELETED_IDS: ["deleted-webhook-id"], "live_activity_tokens": {}},
+    }
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    client = await hass_client()
+
+    resp = await client.post("/api/webhook/deleted-webhook-id", json=RENDER_TEMPLATE)
+
+    assert resp.status == HTTPStatus.GONE
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param({"data": {}}, id="missing_type"),
+        pytest.param({"type": "unknown_type", "data": {}}, id="unknown_type"),
+    ],
+)
+async def test_webhook_invalid_request_ignored(
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+    payload: dict[str, Any],
+) -> None:
+    """Test that invalid webhook requests are ignored."""
+    resp = await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}", json=payload
+    )
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {}
+
+
+async def test_webhook_handle_call_service_error(
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a failing service call is logged."""
+    await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}",
+        json=CALL_SERVICE,
+    )
+
+    assert (
+        "Error when calling service during mobile_app webhook (device name: Test 1)"
+        in caplog.text
+    )
+
+
+async def test_webhook_enable_encryption_already_enabled(
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+) -> None:
+    """Test that encryption cannot be enabled twice."""
+    registration = create_registrations[0]
+
+    resp = await webhook_client.post(
+        f"/api/webhook/{registration['webhook_id']}",
+        json={
+            "type": "enable_encryption",
+            "encrypted": True,
+            "encrypted_data": encrypt_payload(registration["secret"], {}),
+        },
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {
+        "success": False,
+        "error": {
+            "code": "encryption_already_enabled",
+            "message": "Encryption already enabled",
+        },
+    }
+
+
+async def test_webhook_update_sensor_states_invalid_sensor(
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+) -> None:
+    """Test that an invalid sensor update is reported."""
+    webhook_url = f"/api/webhook/{create_registrations[1]['webhook_id']}"
+
+    reg_resp = await webhook_client.post(
+        webhook_url,
+        json={
+            "type": "register_sensor",
+            "data": {
+                "name": "Battery State",
+                "state": 100,
+                "type": "sensor",
+                "unique_id": "abcd",
+            },
+        },
+    )
+    assert reg_resp.status == HTTPStatus.CREATED
+
+    resp = await webhook_client.post(
+        webhook_url,
+        json={
+            "type": "update_sensor_states",
+            "data": [{"state": [50], "type": "sensor", "unique_id": "abcd"}],
+        },
+    )
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {
+        "abcd": {
+            "success": False,
+            "error": {"code": "invalid_format", "message": ANY},
+        }
+    }

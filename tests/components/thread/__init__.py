@@ -289,6 +289,9 @@ ROUTER_DISCOVERY_HASS_NO_STATE_BITMAP = {
 }
 
 
+# Availability 3 is not a valid value, so the state bitmap can't be decoded. The
+# is_active bit is clear, so a decoded bitmap would mark the router as
+# unconfigured: unconfigured staying None shows that the decode failed.
 ROUTER_DISCOVERY_HASS_BAD_STATE_BITMAP = {
     "type_": "_meshcop._udp.local.",
     "name": "HomeAssistant OpenThreadBorderRouter #0BBF._meshcop._udp.local.",
@@ -306,7 +309,7 @@ ROUTER_DISCOVERY_HASS_BAD_STATE_BITMAP = {
         b"xp": b"\xe6\x0f\xc7\xc1\x86!,\xe5",
         b"tv": b"1.3.0",
         b"xa": b"\xae\xeb/YKW\x0b\xbf",
-        b"sb": b"\xff\x00\x01\xb1",
+        b"sb": b"\x00\x00\x01\x71",
         b"at": b"\x00\x00\x00\x00\x00\x01\x00\x00",
         b"pt": b"\x8f\x06Q~",
         b"sq": b"3",
@@ -344,4 +347,15 @@ ROUTER_DISCOVERY_HASS_STATE_BITMAP_NOT_ACTIVE = {
         b"omr": b"@\xfd \xbe\x89IZ\x00\x01",
     },
     "interface_index": None,
+}
+
+
+# Some bits not assigned yet are set, which doesn't stop the state bitmap from
+# being decoded: the router is still found to be not active.
+ROUTER_DISCOVERY_HASS_STATE_BITMAP_UNASSIGNED_BITS = {
+    **ROUTER_DISCOVERY_HASS_STATE_BITMAP_NOT_ACTIVE,
+    "properties": {
+        **ROUTER_DISCOVERY_HASS_STATE_BITMAP_NOT_ACTIVE["properties"],
+        b"sb": b"\xff\x00\x01\x31",
+    },
 }

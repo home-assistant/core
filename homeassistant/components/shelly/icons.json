@@ -26,6 +26,39 @@
         }
       }
     },
+    "light": {
+      "ledstrip": {
+        "state_attributes": {
+          "effect": {
+            "default": "mdi:shimmer",
+            "state": {
+              "audiomono": "mdi:microphone",
+              "audiosolid": "mdi:microphone",
+              "audiosplit": "mdi:microphone",
+              "audiosplitgrow": "mdi:microphone",
+              "beatburst": "mdi:microphone",
+              "beatcolor": "mdi:microphone",
+              "beatflash": "mdi:microphone",
+              "beatshift": "mdi:microphone",
+              "beatsparkle": "mdi:microphone",
+              "beatsplash": "mdi:microphone",
+              "blurz": "mdi:microphone",
+              "centerlevel": "mdi:microphone",
+              "centerspectrum": "mdi:microphone",
+              "dancingdots": "mdi:microphone",
+              "freqwave": "mdi:microphone",
+              "lava": "mdi:microphone",
+              "levelbar": "mdi:microphone",
+              "pixeldance": "mdi:microphone",
+              "ripple": "mdi:microphone",
+              "soundcolor": "mdi:microphone",
+              "splashes": "mdi:microphone",
+              "tonesparks": "mdi:microphone"
+            }
+          }
+        }
+      }
+    },
     "number": {
       "display_brightness": {
         "default": "mdi:brightness-6"
@@ -132,6 +165,9 @@
       },
       "valve_status": {
         "default": "mdi:valve"
+      },
+      "wifi_bssid": {
+        "default": "mdi:wifi"
       }
     },
     "switch": {

@@ -1459,6 +1459,7 @@ class OptionsFlowHandler(OptionsFlowWithReload):
                         SelectSelectorConfig(
                             options=BLE_SCANNER_OPTIONS,
                             translation_key=CONF_BLE_SCANNER_MODE,
+                            mode=SelectSelectorMode.DROPDOWN,
                         ),
                     ),
                 }

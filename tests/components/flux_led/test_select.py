@@ -12,8 +12,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.flux_led.const import CONF_WHITE_CHANNEL_TYPE, DOMAIN
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION, CONF_HOST, CONF_NAME
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectServiceArgument,
+)
+from homeassistant.const import CONF_HOST, CONF_NAME, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -59,7 +62,7 @@ async def test_switch_power_restore_state(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: "Always On"},
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "Always On"},
         blocking=True,
     )
     switch.async_set_power_restore.assert_called_once_with(
@@ -136,13 +139,16 @@ async def test_select_addressable_strip_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: wiring_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: wiring_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: wiring_entity_id, ATTR_OPTION: "GRBW"},
+        {TargetKey.ENTITY_ID: wiring_entity_id, SelectServiceArgument.OPTION: "GRBW"},
         blocking=True,
     )
     bulb.async_set_device_config.assert_called_once_with(wiring="GRBW")
@@ -152,7 +158,10 @@ async def test_select_addressable_strip_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: ic_type_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: ic_type_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
 
@@ -162,7 +171,10 @@ async def test_select_addressable_strip_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: ic_type_entity_id, ATTR_OPTION: "UCS1618"},
+            {
+                TargetKey.ENTITY_ID: ic_type_entity_id,
+                SelectServiceArgument.OPTION: "UCS1618",
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -194,7 +206,10 @@ async def test_select_mutable_0x25_strip_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: operating_mode_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: operating_mode_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
 
@@ -204,7 +219,10 @@ async def test_select_mutable_0x25_strip_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: operating_mode_entity_id, ATTR_OPTION: "CCT"},
+            {
+                TargetKey.ENTITY_ID: operating_mode_entity_id,
+                SelectServiceArgument.OPTION: "CCT",
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -229,7 +247,10 @@ async def test_select_24ghz_remote_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: remote_config_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: remote_config_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
 
@@ -237,7 +258,10 @@ async def test_select_24ghz_remote_config(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: remote_config_entity_id, ATTR_OPTION: "Disabled"},
+        {
+            TargetKey.ENTITY_ID: remote_config_entity_id,
+            SelectServiceArgument.OPTION: "Disabled",
+        },
         blocking=True,
     )
     bulb.async_config_remotes.assert_called_once_with(RemoteConfig.DISABLED)
@@ -247,7 +271,10 @@ async def test_select_24ghz_remote_config(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: remote_config_entity_id, ATTR_OPTION: "Paired Only"},
+        {
+            TargetKey.ENTITY_ID: remote_config_entity_id,
+            SelectServiceArgument.OPTION: "Paired Only",
+        },
         blocking=True,
     )
     bulb.async_config_remotes.assert_called_once_with(RemoteConfig.PAIRED_ONLY)
@@ -278,7 +305,10 @@ async def test_select_white_channel_type(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: operating_mode_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: operating_mode_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
 
@@ -289,8 +319,8 @@ async def test_select_white_channel_type(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             "select_option",
             {
-                ATTR_ENTITY_ID: operating_mode_entity_id,
-                ATTR_OPTION: WhiteChannelType.NATURAL.name.title(),
+                TargetKey.ENTITY_ID: operating_mode_entity_id,
+                SelectServiceArgument.OPTION: WhiteChannelType.NATURAL.name.title(),
             },
             blocking=True,
         )

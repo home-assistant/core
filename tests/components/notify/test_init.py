@@ -1,6 +1,7 @@
 """The tests for notify entity platform."""
 
 import copy
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import probatio
@@ -9,6 +10,7 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     MockEntity,
     MockModule,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_restore_cache,
@@ -387,3 +389,38 @@ async def test_record_notification(
 
     state = hass.states.get("notify.test")
     assert state.state == "2021-01-01T23:59:59+00:00"
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(notify, id="notify"),
+        pytest.param(notify.const, id="notify.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(NotifyServiceArgument.DATA, "ATTR_", id="ATTR_DATA"),
+        pytest.param(NotifyServiceArgument.MESSAGE, "ATTR_", id="ATTR_MESSAGE"),
+        pytest.param(NotifyServiceArgument.TARGET, "ATTR_", id="ATTR_TARGET"),
+        pytest.param(NotifyServiceArgument.TITLE, "ATTR_", id="ATTR_TITLE"),
+        pytest.param(NotifyService.NOTIFY, "SERVICE_", id="SERVICE_NOTIFY"),
+        pytest.param(
+            NotifyService.PERSISTENT_NOTIFICATION,
+            "SERVICE_",
+            id="SERVICE_PERSISTENT_NOTIFICATION",
+        ),
+        pytest.param(NotifyService.SEND_MESSAGE, "SERVICE_", id="SERVICE_SEND_MESSAGE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: NotifyService | NotifyServiceArgument,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )

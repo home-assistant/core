@@ -90,6 +90,7 @@ class NMBSLiveBoard(SensorEntity):
     """Get the next train from a station's liveboard."""
 
     _attr_attribution = "https://api.irail.be/"
+    _attr_entity_registry_enabled_default = False
 
     def __init__(
         self,
@@ -109,8 +110,6 @@ class NMBSLiveBoard(SensorEntity):
         self._attrs: LiveboardDeparture | None = None
 
         self._state: str | None = None
-
-        self.entity_registry_enabled_default = False
 
     @property
     @override

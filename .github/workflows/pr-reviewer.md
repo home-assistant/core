@@ -92,16 +92,17 @@ safe-outputs:
 jobs:
   prepare:
     # Resolves the pull request from the trigger run's name (or the dispatch
-    # input) and checks there is something to review. `skip` is true when there
-    # is no open, non-draft pull request to `dev`, or no new diff to review. That
-    # skips the (token-spending) agent.
+    # input) and checks there is something to review, then waits for Copilot's
+    # review. `skip` is true when there is no open, non-draft pull request to
+    # `dev`, or no new diff to review. That skips the (token-spending) agent.
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      skip: ${{ steps.pr.outputs.skip || steps.task.outputs.skip }}
+      skip: ${{ steps.pr.outputs.skip || steps.task.outputs.skip || steps.copilot.outputs.skip }}
       pr_number: ${{ steps.pr.outputs.pr_number }}
       head_sha: ${{ steps.task.outputs.head_sha }}
     steps:
@@ -128,6 +129,14 @@ jobs:
         # A fork's trigger run can name any pull request in its run name. Passing the run's head commit
         # makes collect.py skip unless that pull request's head is this commit.
         run: script/pr_reviewer/collect.py --write-github-output "${PR_NUMBER}" "${RUNNER_TEMP}/pr-reviewer" "${RUN_HEAD_SHA}"
+      - name: Wait for Copilot to finish reviewing
+        id: copilot
+        if: steps.pr.outputs.skip != 'true' && steps.task.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.task.outputs.head_sha }}
+        run: script/pr_reviewer/wait_for_copilot.py "${PR_NUMBER}" "${HEAD_SHA}"
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.id || inputs.pull_request_number }}
   cancel-in-progress: true

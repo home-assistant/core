@@ -6,6 +6,9 @@
       }
     },
     "number": {
+      "auto_delete_days": {
+        "default": "mdi:delete-clock"
+      },
       "history_days": {
         "default": "mdi:calendar-clock"
       }

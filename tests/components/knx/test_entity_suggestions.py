@@ -170,7 +170,12 @@ async def test_ws_get_entity_suggestions_areas(
         result = await get_entity_suggestions()
 
     assert {s["id"]: s["suggested_area"] for s in result["suggestions"]} == {
-        "stub_light": {"name": "Kitchen", "floor": None, "area_id": kitchen.id},
+        "stub_light": {
+            "name": "Kitchen",
+            "floor": None,
+            "area_id": kitchen.id,
+            "floor_id": None,
+        },
         # a building is no area
         "stub_cover": None,
         "stub_configured": None,

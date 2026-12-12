@@ -2981,9 +2981,8 @@ async def test_state_firing_event_matches_context_id_ulid_time(
     event = events[0]
     assert len(event.context.id) == 26
     # ULIDs store time to 3 decimal places compared to python timestamps
-    assert _ulid_timestamp(event.context.id) == int(
-        events[0].time_fired.timestamp() * 1000
-    )
+    # time_fired rounds to microseconds, which can round up to the next millisecond
+    assert _ulid_timestamp(event.context.id) == int(event.time_fired_timestamp * 1000)
 
 
 async def test_event_context(hass: HomeAssistant) -> None:
@@ -3735,6 +3734,28 @@ async def test_verify_event_loop_thread_decorator(
         match=re.escape(f"Detected code that calls {what} from a thread other than"),
     ):
         await hass.async_add_executor_job(functools.partial(target, value=1, extra=2))
+
+
+async def test_verify_event_loop_thread_decorator_patched_class(
+    hass: HomeAssistant,
+) -> None:
+    """Test the decorator resolves hass while the HomeAssistant class is patched."""
+
+    @ha.verify_event_loop_thread("test.patched")
+    def decorated(hass: HomeAssistant) -> bool:
+        return True
+
+    # Resolution happens on the first call, which must not use the patched name.
+    with patch("homeassistant.core.HomeAssistant", MagicMock()):
+        assert decorated(hass) is True
+
+    with pytest.raises(
+        RuntimeError,
+        match=re.escape(
+            "Detected code that calls test.patched from a thread other than"
+        ),
+    ):
+        await hass.async_add_executor_job(decorated, hass)
 
 
 async def test_async_set_updates_last_reported(hass: HomeAssistant) -> None:

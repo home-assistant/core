@@ -14,7 +14,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('velbus', '1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'light',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'light.bedroom_kid_1_led_buttonon',

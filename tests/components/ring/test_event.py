@@ -1,5 +1,6 @@
 """The tests for the Ring event platform."""
 
+from dataclasses import replace
 from datetime import datetime
 import time
 from unittest.mock import Mock
@@ -108,3 +109,59 @@ async def test_event(
     assert state is not None
     assert state.state == start_time_str
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == event_type
+
+
+async def test_motion_event_details(
+    hass: HomeAssistant,
+    mock_ring_client: Mock,
+    mock_ring_event_listener_class: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Enrich the current motion event without firing it twice."""
+    await setup_platform(hass, Platform.EVENT)
+    listener = mock_ring_event_listener_class.return_value
+    on_event = listener.add_notification_callback.call_args.args[0]
+    entity_id = "event.front_door_motion"
+    event = RingEvent(
+        1,
+        FRONT_DOOR_DEVICE_ID,
+        "Front Door",
+        "doorbell",
+        time.time(),
+        180,
+        kind="motion",
+        state="active",
+        detection_type="person",
+    )
+    mock_ring_client.active_alerts.return_value = [event]
+    on_event(event)
+    assert (original := hass.states.get(entity_id))
+    assert original.attributes["detection_type"] == "person"
+
+    freezer.tick(2)
+    details = replace(
+        event,
+        is_update=True,
+        detection_type=None,
+        description="Person at the door",
+        description_provider="ring",
+    )
+    mock_ring_client.active_alerts.return_value = [details]
+    on_event(details)
+    assert (enriched := hass.states.get(entity_id))
+    assert enriched.state == original.state
+    assert enriched.attributes["description"] == "Person at the door"
+    assert enriched.attributes["description_provider"] == "ring"
+    assert enriched.attributes["detection_type"] == "person"
+
+    second = replace(event, id=2, now=time.time(), detection_type=None)
+    mock_ring_client.active_alerts.return_value = [second]
+    on_event(second)
+    assert (current := hass.states.get(entity_id))
+    assert current.state != original.state
+    assert "description" not in current.attributes
+    assert "detection_type" not in current.attributes
+
+    mock_ring_client.active_alerts.return_value = [details]
+    on_event(details)
+    assert hass.states.get(entity_id) == current

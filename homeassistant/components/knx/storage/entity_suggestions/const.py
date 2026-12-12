@@ -72,6 +72,10 @@ class SuggestedArea(TypedDict):
     floor: str | None
     # id of an existing area of this name; None if it has to be created
     area_id: str | None
+    # id of an existing floor named like `floor`, or else like the floor space
+    # itself (eg. "House / Ground floor", then "Ground floor") - a new area is
+    # put on it; None if there is no such floor
+    floor_id: str | None
 
 
 class ProjectArea(SuggestedArea):

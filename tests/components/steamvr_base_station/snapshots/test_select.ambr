@@ -29,7 +29,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry connections=[('bluetooth', 'AA:BB:CC:DD:EE:01')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'select.lhb_747a9bc5_channel',

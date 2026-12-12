@@ -10,7 +10,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('playstation_network', 'my-psn-id')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'notify',
     'entity_category': None,
     'entity_id': 'notify.testuser_direct_message_publicuniversalfriend',

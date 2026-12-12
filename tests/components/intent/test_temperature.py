@@ -15,7 +15,6 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components import conversation
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntity,
     ClimateEntityFeature,
@@ -211,7 +210,6 @@ async def test_get_temperature(
             wrong_temperature_entry.entity_id,
             "10.0",
             {
-                ATTR_TEMPERATURE: "Temperature",
                 EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
             },
         )
@@ -226,7 +224,6 @@ async def test_get_temperature(
         office_temperature_id,
         "15.5",
         {
-            ATTR_TEMPERATURE: "Temperature",
             EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
@@ -238,7 +235,6 @@ async def test_get_temperature(
         attic_temperature_id,
         "18.1",
         {
-            ATTR_TEMPERATURE: "Temperature",
             EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )

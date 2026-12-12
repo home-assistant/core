@@ -11,6 +11,8 @@ from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -34,6 +36,7 @@ from homeassistant.exceptions import (
     ServiceNotSupported,
     ServiceValidationError,
 )
+from homeassistant.helpers import entity_registry as er
 
 from .common import (
     DEVICE_COMMAND,
@@ -105,7 +108,12 @@ async def test_climate_devices(
 
 
 async def test_thermostat_off(
-    hass: HomeAssistant, setup_platform: PlatformSetup, create_device: CreateDevice
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+    setup_platform: PlatformSetup,
+    create_device: CreateDevice,
 ) -> None:
     """Test a thermostat that is not running."""
     create_device.create(
@@ -125,34 +133,16 @@ async def test_thermostat_off(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.OFF
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
-    )
-    assert thermostat.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 40.6
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 16.2
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
-    assert ClimateEntityStateAttribute.PRESET_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.PRESET_MODES not in thermostat.attributes
-    assert ClimateEntityStateAttribute.FAN_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.FAN_MODES not in thermostat.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_heat(
-    hass: HomeAssistant, setup_platform: PlatformSetup, create_device: CreateDevice
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+    setup_platform: PlatformSetup,
+    create_device: CreateDevice,
 ) -> None:
     """Test a thermostat that is heating."""
     create_device.create(
@@ -177,33 +167,16 @@ async def test_thermostat_heat(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.HEAT
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
-        == HVACAction.HEATING
-    )
-    assert thermostat.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 40.6
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 16.2
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
-    assert ClimateEntityStateAttribute.PRESET_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.PRESET_MODES not in thermostat.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_cool(
-    hass: HomeAssistant, setup_platform: PlatformSetup, create_device: CreateDevice
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+    setup_platform: PlatformSetup,
+    create_device: CreateDevice,
 ) -> None:
     """Test a thermostat that is cooling."""
     create_device.create(
@@ -225,32 +198,16 @@ async def test_thermostat_cool(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.COOL
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
-        == HVACAction.COOLING
-    )
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 29.9
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 28.0
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
-    assert ClimateEntityStateAttribute.PRESET_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.PRESET_MODES not in thermostat.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_heatcool(
-    hass: HomeAssistant, setup_platform: PlatformSetup, create_device: CreateDevice
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+    setup_platform: PlatformSetup,
+    create_device: CreateDevice,
 ) -> None:
     """Test a thermostat that is cooling in heatcool mode."""
     create_device.create(
@@ -273,32 +230,16 @@ async def test_thermostat_heatcool(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.HEAT_COOL
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
-        == HVACAction.COOLING
-    )
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 29.9
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 22.0
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 28.0
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
-    assert ClimateEntityStateAttribute.PRESET_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.PRESET_MODES not in thermostat.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_eco_off(
-    hass: HomeAssistant, setup_platform: PlatformSetup, create_device: CreateDevice
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+    setup_platform: PlatformSetup,
+    create_device: CreateDevice,
 ) -> None:
     """Test a thermostat cooling with eco off."""
     create_device.create(
@@ -327,35 +268,16 @@ async def test_thermostat_eco_off(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.HEAT_COOL
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
-        == HVACAction.COOLING
-    )
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 29.9
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 22.0
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 28.0
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
-    assert thermostat.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
-        PRESET_ECO,
-        PRESET_NONE,
-    ]
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_eco_on(
-    hass: HomeAssistant, setup_platform: PlatformSetup, create_device: CreateDevice
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+    setup_platform: PlatformSetup,
+    create_device: CreateDevice,
 ) -> None:
     """Test a thermostat in eco mode."""
     create_device.create(
@@ -384,35 +306,16 @@ async def test_thermostat_eco_on(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.HEAT_COOL
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
-        == HVACAction.COOLING
-    )
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 29.9
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 21.0
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 29.0
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
-    assert thermostat.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
-        PRESET_ECO,
-        PRESET_NONE,
-    ]
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_eco_heat_only(
-    hass: HomeAssistant, setup_platform: PlatformSetup, create_device: CreateDevice
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+    setup_platform: PlatformSetup,
+    create_device: CreateDevice,
 ) -> None:
     """Test a thermostat in eco mode that only supports heat."""
     create_device.create(
@@ -438,29 +341,7 @@ async def test_thermostat_eco_heat_only(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.HEAT
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
-        == HVACAction.IDLE
-    )
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 29.9
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
-    assert ClimateEntityStateAttribute.TARGET_TEMP_LOW not in thermostat.attributes
-    assert ClimateEntityStateAttribute.TARGET_TEMP_HIGH not in thermostat.attributes
-    assert thermostat.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
-    assert thermostat.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
-        PRESET_ECO,
-        PRESET_NONE,
-    ]
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_set_hvac_mode(
@@ -1052,6 +933,9 @@ async def test_thermostat_set_heat_cool(
 
 async def test_thermostat_fan_off(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
     setup_platform: PlatformSetup,
     create_device: CreateDevice,
 ) -> None:
@@ -1077,36 +961,7 @@ async def test_thermostat_fan_off(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.COOL
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
-        == HVACAction.IDLE
-    )
-    assert thermostat.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 40.6
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 16.2
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_OFF
-    assert thermostat.attributes[ClimateEntityCapabilityAttribute.FAN_MODES] == [
-        FAN_ON,
-        FAN_OFF,
-    ]
-    assert thermostat.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
-        ClimateEntityFeature.TARGET_TEMPERATURE
-        | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
-        | ClimateEntityFeature.FAN_MODE
-        | ClimateEntityFeature.TURN_OFF
-        | ClimateEntityFeature.TURN_ON
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_fan_on(
@@ -1905,6 +1760,9 @@ async def test_thermostat_unexpected_hvac_status(
 
 async def test_thermostat_missing_set_point(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
     setup_platform: PlatformSetup,
     create_device: CreateDevice,
 ) -> None:
@@ -1920,34 +1778,14 @@ async def test_thermostat_missing_set_point(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.HEAT_COOL
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
-        == HVACAction.IDLE
-    )
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
-    assert ClimateEntityStateAttribute.PRESET_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.PRESET_MODES not in thermostat.attributes
-    assert ClimateEntityStateAttribute.FAN_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.FAN_MODES not in thermostat.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_unexepected_hvac_mode(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
     setup_platform: PlatformSetup,
     create_device: CreateDevice,
 ) -> None:
@@ -1963,29 +1801,7 @@ async def test_thermostat_unexepected_hvac_mode(
     )
     await setup_platform()
 
-    assert len(hass.states.async_all()) == 1
-    thermostat = hass.states.get("climate.my_thermostat")
-    assert thermostat is not None
-    assert thermostat.state == HVACMode.OFF
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
-    )
-    assert (
-        thermostat.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
-    )
-    assert set(thermostat.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == {
-        HVACMode.HEAT,
-        HVACMode.COOL,
-        HVACMode.HEAT_COOL,
-        HVACMode.OFF,
-    }
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
-    assert thermostat.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
-    assert ClimateEntityStateAttribute.PRESET_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.PRESET_MODES not in thermostat.attributes
-    assert ClimateEntityStateAttribute.FAN_MODE not in thermostat.attributes
-    assert ClimateEntityCapabilityAttribute.FAN_MODES not in thermostat.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_invalid_set_preset_mode(

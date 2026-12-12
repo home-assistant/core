@@ -9,7 +9,7 @@ from homeassistant.components.knx.storage.entity_suggestions.areas import (
     space_names,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, floor_registry as fr
 
 
 def _space(
@@ -193,7 +193,11 @@ def test_space_names() -> None:
 
 
 def test_space_names_numbered() -> None:
-    """Test a numbered name doesn't take the name of another space."""
+    """Test numbered names.
+
+    A number doesn't take the name of another space, and names told apart by
+    the number only don't get the prefixes.
+    """
     locations = {
         "F-1": _space(
             "F-1",
@@ -209,15 +213,31 @@ def test_space_names_numbered() -> None:
     }
     assert space_names(locations) == {
         "F-1": "Attic",
+        "R-1": "Store",
+        "R-2": "Store (3)",
+        "R-3": "Store (2)",
+        "R-4": "Store (2) (2)",
+    }
+
+    # prefixes still tell them apart from a room of that name on another floor
+    locations["F-2"] = _space(
+        "F-2", "Floor", "Cellar", {"R-5": _space("R-5", "Room", "Store")}
+    )
+    assert space_names(locations) == {
+        "F-1": "Attic",
         "R-1": "Attic / Store",
-        "R-2": "Attic / Store (3)",
-        "R-3": "Attic / Store (2)",
-        "R-4": "Attic / Store (2) (2)",
+        "R-2": "Attic / Store (2)",
+        "R-3": "Store (2)",
+        "R-4": "Store (2) (2)",
+        "F-2": "Cellar",
+        "R-5": "Cellar / Store",
     }
 
 
 async def test_suggested_areas(
-    hass: HomeAssistant, area_registry: ar.AreaRegistry
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    floor_registry: fr.FloorRegistry,
 ) -> None:
     """Test the area of each space within a room, corridor, stairway or area.
 
@@ -225,54 +245,94 @@ async def test_suggested_areas(
     everything outside of a room - have no area.
     """
     garden = area_registry.async_create("garden")
+    # found by the name telling it apart first, then by the floor's own name
+    house_ground_floor = floor_registry.async_create("House / Ground floor")
+    ground_floor = floor_registry.async_create("ground floor")
 
     assert async_suggested_areas(hass, LOCATIONS) == {
         "R-1": {
             "name": "Ground floor / Kitchen",
             "floor": "House / Ground floor",
             "area_id": None,
+            "floor_id": house_ground_floor.floor_id,
         },
         # a segment belongs to the room it is in
         "S-1": {
             "name": "Ground floor / Kitchen",
             "floor": "House / Ground floor",
             "area_id": None,
+            "floor_id": house_ground_floor.floor_id,
         },
-        "C-1": {"name": "Hall", "floor": "House / Ground floor", "area_id": None},
-        "T-1": {"name": "Stairs", "floor": "House / Ground floor", "area_id": None},
+        "C-1": {
+            "name": "Hall",
+            "floor": "House / Ground floor",
+            "area_id": None,
+            "floor_id": house_ground_floor.floor_id,
+        },
+        "T-1": {
+            "name": "Stairs",
+            "floor": "House / Ground floor",
+            "area_id": None,
+            "floor_id": house_ground_floor.floor_id,
+        },
         "R-2": {
             "name": "First floor / Kitchen",
             "floor": "First floor",
             "area_id": None,
+            "floor_id": None,
         },
-        "R-3": {"name": "Workshop", "floor": None, "area_id": None},
-        "R-4": {"name": "Bath", "floor": "Annex / Ground floor", "area_id": None},
+        "R-3": {"name": "Workshop", "floor": None, "area_id": None, "floor_id": None},
+        "R-4": {
+            "name": "Bath",
+            "floor": "Annex / Ground floor",
+            "area_id": None,
+            "floor_id": ground_floor.floor_id,
+        },
         "R-5": {
             "name": "Ground floor / Bath1",
             "floor": "House / Ground floor",
             "area_id": None,
+            "floor_id": house_ground_floor.floor_id,
         },
         "R-6": {
             "name": "First floor / bath 1",
             "floor": "First floor",
             "area_id": None,
+            "floor_id": None,
         },
         "R-7": {
             "name": "Technical room",
             "floor": "House / Ground floor",
             "area_id": None,
+            "floor_id": house_ground_floor.floor_id,
         },
-        "R-8": {"name": "Attic", "floor": "Attic", "area_id": None},
-        "R-9": {"name": "Annex / Attic / Store", "floor": "Attic", "area_id": None},
+        "R-8": {"name": "Attic", "floor": "Attic", "area_id": None, "floor_id": None},
+        "R-9": {"name": "Store", "floor": "Attic", "area_id": None, "floor_id": None},
         "R-10": {
-            "name": "Annex / Attic / store (2)",
+            "name": "store (2)",
             "floor": "Attic",
             "area_id": None,
+            "floor_id": None,
         },
-        "R-11": {"name": "Boiler", "floor": "Annex / Cellar", "area_id": None},
-        "R-12": {"name": "Laundry", "floor": "Annex / Cellar (2)", "area_id": None},
+        "R-11": {
+            "name": "Boiler",
+            "floor": "Cellar",
+            "area_id": None,
+            "floor_id": None,
+        },
+        "R-12": {
+            "name": "Laundry",
+            "floor": "Cellar (2)",
+            "area_id": None,
+            "floor_id": None,
+        },
         # an existing area is found by its normalized name
-        "A-1": {"name": "Garden", "floor": None, "area_id": garden.id},
+        "A-1": {
+            "name": "Garden",
+            "floor": None,
+            "area_id": garden.id,
+            "floor_id": None,
+        },
     }
 
 
