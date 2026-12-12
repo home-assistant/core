@@ -92,6 +92,7 @@ from .const import (
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_TOP_P,
+    RECOMMENDED_TTS_MODEL,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_TTS_SPEED,
     RECOMMENDED_VERBOSITY,
@@ -133,7 +134,7 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for OpenAI Conversation."""
 
     VERSION = 2
-    MINOR_VERSION = 8
+    MINOR_VERSION = 9
 
     @override
     async def async_step_user(
@@ -878,14 +879,23 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 probatio.Optional(CONF_PROMPT): TextSelector(
                     TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
                 ),
+                probatio.Optional(CONF_CHAT_MODEL): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[RECOMMENDED_TTS_MODEL, "gpt-realtime-2.1"],
+                        mode=SelectSelectorMode.DROPDOWN,
+                        custom_value=True,
+                    )
+                ),
                 probatio.Optional(
                     CONF_TTS_SPEED, default=RECOMMENDED_TTS_SPEED
-                ): NumberSelector(NumberSelectorConfig(min=0.25, max=4.0, step=0.01)),
+                ): NumberSelector(NumberSelectorConfig(min=0.25, max=1.5, step=0.01)),
             }
         )
 
         if user_input is not None:
             options.update(user_input)
+            if not user_input.get(CONF_CHAT_MODEL):
+                options.pop(CONF_CHAT_MODEL, None)
             if not errors:
                 if self._is_new:
                     return self.async_create_entry(
@@ -904,6 +914,7 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 probatio.Schema(step_schema), options
             ),
             errors=errors,
+            description_placeholders={"default_model": RECOMMENDED_TTS_MODEL},
         )
 
 

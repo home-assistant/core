@@ -1902,7 +1902,7 @@ open-meteo==1.0.1
 # homeassistant.components.open_router
 # homeassistant.components.openai_conversation
 # homeassistant.components.ovhcloud_ai_endpoints
-openai==3.60.0
+openai[realtime]==3.60.0
 
 # homeassistant.components.openerz
 openerz-api==0.3.0
@@ -3159,6 +3159,7 @@ sensoterra==2.0.1
 
 # homeassistant.components.elevenlabs
 # homeassistant.components.google_cloud
+# homeassistant.components.openai_conversation
 sentence-stream==1.3.0
 
 # homeassistant.components.sentry
