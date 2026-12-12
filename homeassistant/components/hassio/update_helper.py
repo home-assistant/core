@@ -60,6 +60,9 @@ async def _async_supervisor_busy(hass: HomeAssistant) -> bool:
         jobs = (await get_supervisor_client(hass).jobs.info()).jobs
     except SupervisorConnectionError:
         return True
+    except SupervisorError:
+        # The update request reports what is wrong
+        return False
     return any(job.name == "supervisor_update" and job.done is False for job in jobs)
 
 

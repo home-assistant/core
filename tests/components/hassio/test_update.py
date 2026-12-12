@@ -1729,6 +1729,20 @@ async def test_update_core_ignores_stale_supervisor_update_job(
     supervisor_client.homeassistant.update.assert_called_once()
 
 
+async def test_update_core_not_queued_when_jobs_unknown(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    jobs_info: AsyncMock,
+) -> None:
+    """Test a core update starts when Supervisor fails to report its jobs."""
+    supervisor_client.homeassistant.update.return_value = None
+    await _setup_hassio(hass)
+
+    jobs_info.side_effect = SupervisorError
+    await _install_core_update(hass)
+    supervisor_client.homeassistant.update.assert_called_once()
+
+
 async def test_update_core_queued_when_supervisor_unreachable(
     hass: HomeAssistant,
     hass_supervisor_ws_client: WebSocketGenerator,
