@@ -29,6 +29,7 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .const import (
     CONF_AVOID_FERRIES,
+    CONF_AVOID_HIGHWAYS,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
     CONF_BASE_COORDINATES,
@@ -87,6 +88,7 @@ OPTIONS_SCHEMA = probatio.Schema(
         probatio.Optional(CONF_AVOID_TOLL_ROADS): BooleanSelector(),
         probatio.Optional(CONF_AVOID_SUBSCRIPTION_ROADS): BooleanSelector(),
         probatio.Optional(CONF_AVOID_FERRIES): BooleanSelector(),
+        probatio.Optional(CONF_AVOID_HIGHWAYS): BooleanSelector(),
         probatio.Optional(CONF_TIME_DELTA): DurationSelector(
             DurationSelectorConfig(
                 allow_negative=True,
@@ -163,7 +165,7 @@ class WazeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Waze Travel Time."""
 
     VERSION = 2
-    MINOR_VERSION = 4
+    MINOR_VERSION = 5
 
     @staticmethod
     @callback
