@@ -5,6 +5,55 @@ from homeassistant.util.signal_type import SignalTypeFormat
 
 # #### Misc ####
 DEBOUNCE_TIMEOUT = 0.5
+MAX_DEVICES = 150  # includes the bridge
+
+# The domains Apple Home shares by domain, in the order the Apple Home page
+# lists them. Cameras and locks are paired on their own instead.
+SHARED_DOMAINS = [
+    "light",
+    "switch",
+    "input_boolean",
+    "remote",
+    "cover",
+    "climate",
+    "fan",
+    "humidifier",
+    "water_heater",
+    "media_player",
+    "vacuum",
+    "lawn_mower",
+    "valve",
+    "binary_sensor",
+    "sensor",
+    "person",
+    "device_tracker",
+    "alarm_control_panel",
+    "scene",
+    "script",
+    "automation",
+    "button",
+    "input_button",
+    "select",
+    "input_select",
+]
+# Shared unless the user changes it, as the config flow did; alarm panels can
+# disarm the home, so they are off
+DEFAULT_SHARED_DOMAINS = frozenset(
+    {
+        "light",
+        "switch",
+        "remote",
+        "cover",
+        "climate",
+        "fan",
+        "humidifier",
+        "water_heater",
+        "media_player",
+        "vacuum",
+        "lawn_mower",
+        "valve",
+    }
+)
 DEVICE_PRECISION_LEEWAY = 6
 DOMAIN = "homekit"
 PERSIST_LOCK_DATA = f"{DOMAIN}_persist_lock"
