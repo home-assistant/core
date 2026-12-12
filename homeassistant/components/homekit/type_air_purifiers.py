@@ -9,13 +9,7 @@ from pyhap.service import Service
 from pyhap.util import callback as pyhap_callback
 
 from homeassistant.components.fan import FanEntityStateAttribute
-from homeassistant.const import (
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    EntityStateAttribute,
-    UnitOfTemperature,
-)
+from homeassistant.const import STATE_ON, EntityStateAttribute, UnitOfTemperature
 from homeassistant.core import (
     Event,
     EventStateChangedData,
@@ -43,6 +37,7 @@ from .const import (
     CONF_LINKED_HUMIDITY_SENSOR,
     CONF_LINKED_PM25_SENSOR,
     CONF_LINKED_TEMPERATURE_SENSOR,
+    IGNORED_STATES,
     SERV_AIR_PURIFIER,
     SERV_AIR_QUALITY_SENSOR,
     SERV_FILTER_MAINTENANCE,
@@ -67,8 +62,6 @@ TARGET_STATE_MANUAL = 0
 TARGET_STATE_AUTO = 1
 FILTER_CHANGE_FILTER = 1
 FILTER_OK = 0
-
-IGNORED_STATES = {STATE_UNAVAILABLE, STATE_UNKNOWN}
 
 
 @TYPES.register("AirPurifier")
