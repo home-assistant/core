@@ -138,6 +138,11 @@ async def test_firmware_catalog_channel_change(
     release_firmware: Firmware,
 ) -> None:
     """Test the latest firmware version follows the device's channel on refresh."""
+    info = await async_load_json_object_fixture(hass, "info.json", DOMAIN)
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info.from_dict(
+        {**info, "fw_channel": "dev", "sel_fw_channel": None}
+    )
     catalogs = {
         ("dev", catalog_mode): [dev_firmware],
         ("release", catalog_mode): [release_firmware],
@@ -150,10 +155,8 @@ async def test_firmware_catalog_channel_change(
     latest = UpdateEntityStateAttribute.LATEST_VERSION
     assert hass.states.get(entity_id).attributes[latest] == dev_firmware.ver
 
-    info = await async_load_json_object_fixture(hass, "info.json", DOMAIN)
-    mock_smlight_client.get_info.side_effect = None
     mock_smlight_client.get_info.return_value = Info.from_dict(
-        {**info, "sel_fw_channel": "release"}
+        {**info, "fw_channel": "dev", "sel_fw_channel": "release"}
     )
     freezer.tick(SCAN_FIRMWARE_INTERVAL)
     async_fire_time_changed(hass)
@@ -334,13 +337,6 @@ async def test_catalog_connection_error_recovery(
         ),
     ],
 )
-@pytest.mark.parametrize(
-    ("selected_channel", "expected_channel"),
-    [
-        pytest.param("release", "release", id="selected-channel"),
-        pytest.param(None, "dev", id="fallback-channel"),
-    ],
-)
 async def test_unsupported_radio_catalog(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -349,8 +345,6 @@ async def test_unsupported_radio_catalog(
     radio_type: int,
     radio_idx: int,
     latest_version: str,
-    selected_channel: str | None,
-    expected_channel: str,
 ) -> None:
     """Test unsupported slots are skipped without shifting supported catalogs."""
     mock_smlight_client.get_info.side_effect = None
@@ -359,7 +353,6 @@ async def test_unsupported_radio_catalog(
         model="SLZB-Ultima3",
         addons={"zwave": True},
         fw_channel="dev",
-        sel_fw_channel=selected_channel,
         sw_version="v2.3.6",
         radios=radios,
     )
@@ -367,15 +360,15 @@ async def test_unsupported_radio_catalog(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_smlight_client.get_firmware_version.await_args_list == [
-        call(expected_channel, device="SLZB-Ultima3"),
+        call("dev", device="SLZB-Ultima3"),
         call(
-            expected_channel,
+            "dev",
             device="SLZB-Ultima3",
             mode="zigbee",
             zb_type=radio_type,
             idx=radio_idx,
         ),
-        call(expected_channel, device="SLZB-Ultima3", mode="zigbee", zb_type=5, idx=2),
+        call("dev", device="SLZB-Ultima3", mode="zigbee", zb_type=5, idx=2),
     ]
     assert set(hass.states.async_entity_ids(UPDATE_DOMAIN)) == {
         "update.mock_title_core_firmware",
