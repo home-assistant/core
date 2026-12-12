@@ -343,3 +343,159 @@ def test_enforce_platform_class_bad(
         ),
     ):
         walk_checker(linter, enforce_class_module_checker, root_node)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "homeassistant.components.sensor",
+        "homeassistant.components.pylint_test.sensor",
+        "homeassistant.components.pylint_test.sensor.descriptions",
+    ],
+)
+def test_enforce_entity_description_module_good(
+    linter: UnittestLinter,
+    enforce_class_module_checker: BaseChecker,
+    path: str,
+) -> None:
+    """Good test cases for entity description instances."""
+    code = """
+    class SensorEntityDescription:
+        pass
+
+    class CustomSensorEntityDescription(SensorEntityDescription):
+        pass
+
+    SENSOR = SensorEntityDescription(key="sensor")
+    CUSTOM = CustomSensorEntityDescription(key="custom")
+    """
+    root_node = astroid.parse(code, path)
+
+    with assert_no_messages(linter):
+        walk_checker(linter, enforce_class_module_checker, root_node)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "homeassistant.components.pylint_test",
+        "homeassistant.components.pylint_test.const",
+        "homeassistant.components.pylint_test.diagnostics",
+    ],
+)
+def test_enforce_entity_description_module_references_good(
+    linter: UnittestLinter,
+    enforce_class_module_checker: BaseChecker,
+    path: str,
+) -> None:
+    """Referencing an entity description class outside the platform is fine."""
+    code = """
+    from homeassistant.components.sensor import SensorEntityDescription
+
+    def is_sensor(description: SensorEntityDescription) -> bool:
+        return isinstance(description, SensorEntityDescription)
+
+    DESCRIPTIONS: tuple[SensorEntityDescription, ...] = ()
+    other = EntityDescription(key="other")
+    """
+    root_node = astroid.parse(code, path)
+
+    with assert_no_messages(linter):
+        walk_checker(linter, enforce_class_module_checker, root_node)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "homeassistant.components.pylint_test",
+        "homeassistant.components.pylint_test.const",
+        "homeassistant.components.pylint_test.binary_sensor",
+    ],
+)
+def test_enforce_entity_description_module_bad(
+    linter: UnittestLinter,
+    enforce_class_module_checker: BaseChecker,
+    path: str,
+) -> None:
+    """Bad test cases for entity description instances."""
+    root_node = astroid.parse(
+        """
+    from homeassistant.components import sensor
+
+    class SensorEntityDescription:
+        pass
+
+    SENSOR = SensorEntityDescription(key="sensor")
+    OTHER = sensor.SensorEntityDescription(key="other")
+    """,
+        path,
+    )
+
+    with assert_adds_messages(
+        linter,
+        MessageTest(
+            msg_id="home-assistant-enforce-entity-description-module",
+            line=7,
+            node=root_node.body[2].value,
+            args=("SensorEntityDescription", "sensor"),
+            confidence=UNDEFINED,
+            col_offset=9,
+            end_line=7,
+            end_col_offset=46,
+        ),
+        MessageTest(
+            msg_id="home-assistant-enforce-entity-description-module",
+            line=8,
+            node=root_node.body[3].value,
+            args=("SensorEntityDescription", "sensor"),
+            confidence=UNDEFINED,
+            col_offset=8,
+            end_line=8,
+            end_col_offset=51,
+        ),
+    ):
+        walk_checker(linter, enforce_class_module_checker, root_node)
+
+
+def test_enforce_entity_description_module_subclass_bad(
+    linter: UnittestLinter,
+    enforce_class_module_checker: BaseChecker,
+) -> None:
+    """Instances of entity description subclasses are checked too."""
+    root_node = astroid.parse(
+        """
+    class SensorEntityDescription:
+        pass
+
+    class CustomSensorEntityDescription(SensorEntityDescription):
+        pass
+
+    SENSOR = CustomSensorEntityDescription(key="sensor")
+    """,
+        "homeassistant.components.pylint_test.const",
+    )
+
+    with assert_adds_messages(
+        linter,
+        MessageTest(
+            msg_id="home-assistant-enforce-class-module",
+            line=5,
+            node=root_node.body[1],
+            args=("SensorEntityDescription", "sensor"),
+            confidence=UNDEFINED,
+            col_offset=0,
+            end_line=5,
+            end_col_offset=35,
+        ),
+        MessageTest(
+            msg_id="home-assistant-enforce-entity-description-module",
+            line=8,
+            node=root_node.body[2].value,
+            args=("CustomSensorEntityDescription", "sensor"),
+            confidence=UNDEFINED,
+            col_offset=9,
+            end_line=8,
+            end_col_offset=52,
+        ),
+    ):
+        walk_checker(linter, enforce_class_module_checker, root_node)
