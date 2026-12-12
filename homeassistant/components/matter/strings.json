@@ -357,6 +357,12 @@
       "travel_time_up": {
         "name": "Travel time up"
       },
+      "unoccupied_cooling_setpoint": {
+        "name": "Unoccupied cooling setpoint"
+      },
+      "unoccupied_heating_setpoint": {
+        "name": "Unoccupied heating setpoint"
+      },
       "user_code_temporary_disable_time": {
         "name": "User code temporary disable time"
       },
