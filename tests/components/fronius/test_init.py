@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from fronius_solarapi import FroniusError
+import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -155,6 +156,61 @@ async def test_inverter_rescan_interruption(
         len(dr.async_entries_for_config_entry(device_registry, config_entry.entry_id))
         == 2
     )
+
+
+async def test_meter_offline_at_startup_rescan(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test adding a meter that was offline while setting up.
+
+    A meter powered from behind the grid disconnector is offline after a power
+    outage until the grid is back, while the inverter and Home Assistant may
+    already be running on backup power.
+    """
+    mock_responses(
+        aioclient_mock,
+        override_data={"symo/GetMeterRealtimeData.json": [(["Body", "Data"], {})]},
+    )
+    config_entry = await setup_fronius_integration(hass)
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.smart_meter_63a_real_power") is None
+
+    # the meter is back
+    mock_responses(aioclient_mock)
+    freezer.tick(timedelta(minutes=SOLAR_NET_RESCAN_TIMER))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.smart_meter_63a_real_power")
+    assert state
+    assert state.state == "5592.57"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_power_flow_unavailable_at_startup_rescan(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test adding power flow sensors and binary sensors found on a re-scan."""
+    mock_responses(aioclient_mock, fixture_set="gen24")
+    with patch(
+        "fronius_solarapi.FroniusSolarApi.power_flow",
+        side_effect=FroniusError,
+    ):
+        config_entry = await setup_fronius_integration(hass, is_logger=False)
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.solarnet_power_grid") is None
+    assert hass.states.get("binary_sensor.solarnet_backup_mode") is None
+
+    freezer.tick(timedelta(minutes=SOLAR_NET_RESCAN_TIMER))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.solarnet_power_grid")
+    assert hass.states.get("binary_sensor.solarnet_backup_mode")
 
 
 async def test_device_remove_devices(
