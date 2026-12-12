@@ -363,13 +363,15 @@ class Preview:
 def async_preview_rules(
     hass: HomeAssistant,
     rules: Rules,
+    current: Rules,
     bridges: Mapping[str, list[str]],
     scope: Collection[str],
     accessories: Collection[str],
 ) -> Preview:
-    """Return what applying the rules to the bridges in scope would do.
+    """Return what replacing the current rules of the bridges in scope would do.
 
     Entities on any bridge, or paired on their own, are never added again.
+    Ones the current rules already don't share are left to the repair.
     """
     lookup = LocationLookup(hass)
     states = {state.entity_id: state for state in hass.states.async_all()}
@@ -379,6 +381,9 @@ def async_preview_rules(
         for entity_id in bridges[entry_id]
         # One unavailable can look unsupported, so only the rules judge it
         if (state := states.get(entity_id)) is not None
+        and async_match_state(
+            current, state, lookup, by_state=state.state != STATE_UNAVAILABLE
+        )
         and not async_match_state(
             rules, state, lookup, by_state=state.state != STATE_UNAVAILABLE
         )
