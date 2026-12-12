@@ -33,13 +33,22 @@ MATTER_MAX_MIREDS = 65279
 class MatterService(StrEnum):
     """Store keys for Matter services."""
 
+    CLEAR_HOLIDAY_SCHEDULE = "clear_holiday_schedule"
     CLEAR_LOCK_CREDENTIAL = "clear_lock_credential"
     CLEAR_LOCK_USER = "clear_lock_user"
+    CLEAR_WEEK_DAY_SCHEDULE = "clear_week_day_schedule"
+    CLEAR_YEAR_DAY_SCHEDULE = "clear_year_day_schedule"
+    GET_HOLIDAY_SCHEDULE = "get_holiday_schedule"
     GET_LOCK_CREDENTIAL_STATUS = "get_lock_credential_status"
     GET_LOCK_INFO = "get_lock_info"
     GET_LOCK_USERS = "get_lock_users"
+    GET_WEEK_DAY_SCHEDULE = "get_week_day_schedule"
+    GET_YEAR_DAY_SCHEDULE = "get_year_day_schedule"
+    SET_HOLIDAY_SCHEDULE = "set_holiday_schedule"
     SET_LOCK_CREDENTIAL = "set_lock_credential"
     SET_LOCK_USER = "set_lock_user"
+    SET_WEEK_DAY_SCHEDULE = "set_week_day_schedule"
+    SET_YEAR_DAY_SCHEDULE = "set_year_day_schedule"
     WATER_HEATER_BOOST = "water_heater_boost"
 
 
@@ -57,6 +66,15 @@ class MatterServiceArgument(StrEnum):
     DURATION = "duration"
     EMERGENCY_BOOST = "emergency_boost"
     TEMPORARY_SETPOINT = "temporary_setpoint"
+    WEEK_DAY_INDEX = "week_day_index"
+    DAYS = "days"
+    START_TIME = "start_time"
+    END_TIME = "end_time"
+    YEAR_DAY_INDEX = "year_day_index"
+    START_DATE_TIME = "start_date_time"
+    END_DATE_TIME = "end_date_time"
+    HOLIDAY_INDEX = "holiday_index"
+    OPERATING_MODE = "operating_mode"
 
 
 # --- Lock domain constants ---
@@ -146,6 +164,44 @@ SERVICE_CREDENTIAL_TYPES = [
     CRED_TYPE_FINGER_VEIN,
     CRED_TYPE_FACE,
 ]
+
+# --- Lock schedule (WDSCH/YDSCH/HDSCH) constants ---
+
+# Matter spec: pass to Clear*Schedule as the schedule index to clear all
+# schedules of that type for the given user. Distinct from CLEAR_ALL_INDEX,
+# which is the 16-bit sentinel used for user/credential indices.
+SCHEDULE_CLEAR_ALL_INDEX = 0xFE
+
+# Matter spec: UserIndex for the WDSCH/YDSCH schedule commands is a plain
+# uint16 index with no "all users" sentinel defined. 0xFFFE and 0xFFFF are
+# reserved elsewhere (CLEAR_ALL_INDEX, Matter's Null), so they stay excluded.
+SCHEDULE_USER_INDEX_MAX = 0xFFFD
+
+# Day-of-week mapping (Matter DoorLock DaysMaskBitmap)
+_DaysMaskBitmap = clusters.DoorLock.Bitmaps.DaysMaskBitmap
+WEEKDAY_MAP: dict[str, int] = {
+    "monday": _DaysMaskBitmap.kMonday,
+    "tuesday": _DaysMaskBitmap.kTuesday,
+    "wednesday": _DaysMaskBitmap.kWednesday,
+    "thursday": _DaysMaskBitmap.kThursday,
+    "friday": _DaysMaskBitmap.kFriday,
+    "saturday": _DaysMaskBitmap.kSaturday,
+    "sunday": _DaysMaskBitmap.kSunday,
+}
+
+# Operating mode mapping (Matter DoorLock OperatingModeEnum), used by
+# HolidaySchedule to set the lock's behavior for the schedule's duration.
+_OperatingMode = clusters.DoorLock.Enums.OperatingModeEnum
+OPERATING_MODE_MAP: dict[int, str] = {
+    _OperatingMode.kNormal: "normal",
+    _OperatingMode.kVacation: "vacation",
+    _OperatingMode.kPrivacy: "privacy",
+    _OperatingMode.kNoRemoteLockUnlock: "no_remote_lock_unlock",
+    _OperatingMode.kPassage: "passage",
+}
+OPERATING_MODE_REVERSE_MAP: dict[str, int] = {
+    v: k for k, v in OPERATING_MODE_MAP.items()
+}
 
 CONCENTRATION_BECQUERELS_PER_CUBIC_METER: Final = "Bq/m³"
 

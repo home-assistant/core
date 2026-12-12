@@ -908,8 +908,20 @@
     "credential_type_not_supported": {
       "message": "The lock does not support credential type `{credential_type}`."
     },
+    "get_schedule_failed": {
+      "message": "Failed to get schedule: lock returned status `{status}`."
+    },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
+    },
+    "invalid_schedule_time": {
+      "message": "Invalid schedule time: end time must be after start time."
+    },
+    "schedule_date_out_of_range": {
+      "message": "Invalid schedule date: {field} time must be between 2000-01-01 00:00:00 and 2136-02-07 06:28:15."
+    },
+    "schedule_time_has_seconds": {
+      "message": "Invalid schedule time: seconds are not supported, start and end time must be on a whole minute."
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
@@ -930,6 +942,16 @@
     }
   },
   "services": {
+    "clear_holiday_schedule": {
+      "description": "Deletes a holiday schedule from a lock. Use holiday index 254 to clear all holiday schedules on the lock.",
+      "fields": {
+        "holiday_index": {
+          "description": "The holiday schedule slot index (1-based), or 254 to clear all holiday schedules.",
+          "name": "Holiday index"
+        }
+      },
+      "name": "Clear holiday schedule"
+    },
     "clear_lock_credential": {
       "description": "Removes a credential from a lock.",
       "fields": {
@@ -954,6 +976,44 @@
       },
       "name": "Clear lock user"
     },
+    "clear_week_day_schedule": {
+      "description": "Deletes a week day schedule from a lock user. Use week day index 254 to clear all schedules for the user, and/or user index 65534 to clear schedules for all users.",
+      "fields": {
+        "user_index": {
+          "description": "The user slot index (1-based), or 65534 to clear all users.",
+          "name": "User index"
+        },
+        "week_day_index": {
+          "description": "The week day schedule slot index (1-based), or 254 to clear all schedules for the user.",
+          "name": "Week day index"
+        }
+      },
+      "name": "Clear week day schedule"
+    },
+    "clear_year_day_schedule": {
+      "description": "Deletes a year day schedule from a lock user. Use year day index 254 to clear all schedules for the user, and/or user index 65534 to clear schedules for all users.",
+      "fields": {
+        "user_index": {
+          "description": "The user slot index (1-based), or 65534 to clear all users.",
+          "name": "User index"
+        },
+        "year_day_index": {
+          "description": "The year day schedule slot index (1-based), or 254 to clear all schedules for the user.",
+          "name": "Year day index"
+        }
+      },
+      "name": "Clear year day schedule"
+    },
+    "get_holiday_schedule": {
+      "description": "Returns a holiday schedule from a lock.",
+      "fields": {
+        "holiday_index": {
+          "description": "The holiday schedule slot index (1-based) to query.",
+          "name": "Holiday index"
+        }
+      },
+      "name": "Get holiday schedule"
+    },
     "get_lock_credential_status": {
       "description": "Returns the status of a credential slot on a lock.",
       "fields": {
@@ -976,6 +1036,34 @@
       "description": "Returns all users configured on a lock with their credentials.",
       "name": "Get lock users"
     },
+    "get_week_day_schedule": {
+      "description": "Returns a week day schedule for a lock user.",
+      "fields": {
+        "user_index": {
+          "description": "The user slot index (1-based) to query.",
+          "name": "User index"
+        },
+        "week_day_index": {
+          "description": "The week day schedule slot index (1-based) to query.",
+          "name": "Week day index"
+        }
+      },
+      "name": "Get week day schedule"
+    },
+    "get_year_day_schedule": {
+      "description": "Returns a year day schedule for a lock user.",
+      "fields": {
+        "user_index": {
+          "description": "The user slot index (1-based) to query.",
+          "name": "User index"
+        },
+        "year_day_index": {
+          "description": "The year day schedule slot index (1-based) to query.",
+          "name": "Year day index"
+        }
+      },
+      "name": "Get year day schedule"
+    },
     "open_commissioning_window": {
       "description": "Allows adding one of your devices to another Matter network by opening the commissioning window for this Matter device for 60 seconds.",
       "fields": {
@@ -985,6 +1073,28 @@
         }
       },
       "name": "Open commissioning window"
+    },
+    "set_holiday_schedule": {
+      "description": "Adds or replaces a lock-wide holiday schedule.",
+      "fields": {
+        "end_date_time": {
+          "description": "The date and time the holiday schedule ends.",
+          "name": "End date/time"
+        },
+        "holiday_index": {
+          "description": "The holiday schedule slot index (1-based).",
+          "name": "Holiday index"
+        },
+        "operating_mode": {
+          "description": "The lock's operating mode while the schedule is active.",
+          "name": "Operating mode"
+        },
+        "start_date_time": {
+          "description": "The date and time the holiday schedule starts.",
+          "name": "Start date/time"
+        }
+      },
+      "name": "Set holiday schedule"
     },
     "set_lock_credential": {
       "description": "Adds or updates a credential on a lock.",
@@ -1037,6 +1147,54 @@
         }
       },
       "name": "Set lock user"
+    },
+    "set_week_day_schedule": {
+      "description": "Adds or replaces a week day schedule for a lock user. Only restricts access for a user whose type supports a week day schedule; the lock may change the user's type to apply it.",
+      "fields": {
+        "days": {
+          "description": "The days of the week the schedule applies to.",
+          "name": "Days"
+        },
+        "end_time": {
+          "description": "The time of day the access window ends.",
+          "name": "End time"
+        },
+        "start_time": {
+          "description": "The time of day the access window starts.",
+          "name": "Start time"
+        },
+        "user_index": {
+          "description": "The user slot index (1-based) to set the schedule for.",
+          "name": "User index"
+        },
+        "week_day_index": {
+          "description": "The week day schedule slot index (1-based).",
+          "name": "Week day index"
+        }
+      },
+      "name": "Set week day schedule"
+    },
+    "set_year_day_schedule": {
+      "description": "Adds or replaces a year day schedule for a lock user. Only restricts access for a user whose type supports a year day schedule; the lock may change the user's type to apply it.",
+      "fields": {
+        "end_date_time": {
+          "description": "The date and time the access window ends.",
+          "name": "End date/time"
+        },
+        "start_date_time": {
+          "description": "The date and time the access window starts.",
+          "name": "Start date/time"
+        },
+        "user_index": {
+          "description": "The user slot index (1-based) to set the schedule for.",
+          "name": "User index"
+        },
+        "year_day_index": {
+          "description": "The year day schedule slot index (1-based).",
+          "name": "Year day index"
+        }
+      },
+      "name": "Set year day schedule"
     },
     "water_heater_boost": {
       "description": "Enables water heater boost for a specific duration.",
