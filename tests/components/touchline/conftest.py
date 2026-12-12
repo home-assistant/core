@@ -22,6 +22,7 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 
 TEST_HOST = "1.2.3.4"
+TEST_URL = f"http://{TEST_HOST}"
 TEST_UNIQUE_ID = "1"
 
 CONTROLLER_STATUS = ControllerStatus(
@@ -69,7 +70,7 @@ ROOM_STATUS = RoomStatus(
 DISCOVERED_CONTROLLER = DiscoveredController(
     controller_id=1,
     unique_id="51FF6E064965525706340287",
-    url=f"http://{TEST_HOST}",
+    url=TEST_URL,
     ip_address=TEST_HOST,
     mac_address="5C-C2-13-00-81-49",
     name="ID10655-47951974",
@@ -104,7 +105,7 @@ def mock_touchline_controller_class() -> Generator[MagicMock]:
 def mock_touchline_controller(mock_touchline_controller_class: MagicMock) -> MagicMock:
     """Mock the TouchlineController instance."""
     instance = mock_touchline_controller_class.return_value
-    instance.url = TEST_HOST
+    instance.url = TEST_URL
     instance.fetch_async.return_value = make_state(ROOM_STATUS)
     instance.set_room_target_temperature_async.return_value = True
     instance.set_room_operation_mode_async.return_value = True
@@ -141,9 +142,9 @@ def mock_setup_entry() -> Generator[MagicMock]:
 def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(
-        title=TEST_HOST,
+        title=TEST_URL,
         domain=DOMAIN,
-        data={CONF_HOST: TEST_HOST},
+        data={CONF_HOST: TEST_URL},
         unique_id=TEST_UNIQUE_ID,
     )
 

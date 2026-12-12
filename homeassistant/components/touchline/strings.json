@@ -18,7 +18,7 @@
           "host": "[%key:common::config_flow::data::host%]"
         },
         "data_description": {
-          "host": "The URL of your Roth Touchline controller, for example `http://192.168.1.1`."
+          "host": "The IP address or URL of your Roth Touchline controller, for example `192.168.1.1` or `http://192.168.1.1`."
         }
       },
       "user": {
