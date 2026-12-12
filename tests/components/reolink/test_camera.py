@@ -57,7 +57,7 @@ async def test_camera(
 ) -> None:
     """Test camera entity with fluent."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "ext_stream":
             return False
         return True
@@ -103,7 +103,7 @@ async def test_camera_two_way_audio(
 ) -> None:
     """Test two way audio capability of the camera entity."""
     reolink_host.protocol = protocol
-    reolink_host.supported.side_effect = lambda ch, capability: {
+    reolink_host.supported.side_effect = lambda ch, capability, sub=None: {
         "ext_stream": False,
         "two_way_audio": two_way_audio_supported,
     }.get(capability, True)
