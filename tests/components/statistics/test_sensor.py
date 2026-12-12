@@ -1816,6 +1816,95 @@ async def test_initialize_from_database_with_maxage(
     ) + timedelta(hours=1)
 
 
+@pytest.mark.freeze_time(
+    datetime(dt_util.utcnow().year + 1, 8, 2, 12, 23, 42, tzinfo=dt_util.UTC)
+)
+async def test_initialize_from_database_with_maxage_and_keep_last_sample(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Test initializing from the database keeps the last sample.
+
+    Regression test for https://github.com/home-assistant/core/issues/197453:
+    with max_age and keep_last_sample, a source that has not changed within
+    max_age must still initialize from the last state recorded before the
+    window instead of staying unavailable until the source changes again.
+    """
+    current_time = dt_util.utcnow()
+
+    # enable and pre-fill the recorder
+    await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+
+    with freeze_time(current_time) as freezer:
+        for value in (5, 7, 9):
+            hass.states.async_set(
+                "sensor.test_monitored",
+                str(value),
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            )
+            await hass.async_block_till_done()
+            current_time += timedelta(hours=1)
+            freezer.move_to(current_time)
+
+        await async_wait_recording_done(hass)
+
+        # Move beyond max_age so that every recorded state is older
+        # than the window, then create the statistics sensors.
+        current_time += timedelta(hours=4)
+        freezer.move_to(current_time)
+
+        assert await async_setup_component(
+            hass,
+            "sensor",
+            {
+                "sensor": [
+                    {
+                        "platform": "statistics",
+                        "name": "test_keep",
+                        "entity_id": "sensor.test_monitored",
+                        "state_characteristic": "change",
+                        "sampling_size": 20,
+                        "max_age": {"hours": 3},
+                        "keep_last_sample": True,
+                    },
+                    {
+                        "platform": "statistics",
+                        "name": "test_keep_mean",
+                        "entity_id": "sensor.test_monitored",
+                        "state_characteristic": "mean",
+                        "sampling_size": 20,
+                        "max_age": {"hours": 3},
+                        "keep_last_sample": True,
+                    },
+                    {
+                        "platform": "statistics",
+                        "name": "test_no_keep",
+                        "entity_id": "sensor.test_monitored",
+                        "state_characteristic": "mean",
+                        "sampling_size": 20,
+                        "max_age": {"hours": 3},
+                    },
+                ]
+            },
+        )
+        await hass.async_block_till_done()
+
+    # The last sample before the window is kept: change is 0, mean is 9.
+    state = hass.states.get("sensor.test_keep")
+    assert state is not None
+    assert state.state == "0.0"
+
+    state = hass.states.get("sensor.test_keep_mean")
+    assert state is not None
+    assert state.state == "9.0"
+
+    # Without keep_last_sample the sensor still has no samples to
+    # initialize from and stays unavailable.
+    state = hass.states.get("sensor.test_no_keep")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+
 async def test_reload(recorder_mock: Recorder, hass: HomeAssistant) -> None:
     """Verify we can reload statistics sensors."""
 
