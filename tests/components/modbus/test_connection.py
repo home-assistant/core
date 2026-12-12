@@ -16,6 +16,7 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.modbus.connection import (
     DATA_MODBUS_CONNECTIONS,
+    ModbusDeviceInUseError,
     async_get_temporary_unit,
     async_get_unit,
 )
@@ -150,7 +151,7 @@ async def test_a_serial_framing_over_a_socket_keeps_the_line_speed_asked_for(
 
     with (
         pytest.deprecated_call(),
-        pytest.raises(HomeAssistantError) as exc_info,
+        pytest.raises(ModbusDeviceInUseError) as exc_info,
     ):
         async_get_unit(
             hass, entry, ModbusTcpParams(host="1.2.3.4", port=502, framer="rtu"), 2
@@ -171,9 +172,11 @@ async def test_one_device_cannot_be_used_with_two_link_settings(
 
     async_get_unit(hass, entry, ModbusTcpParams(host="1.2.3.4", port=502), 1)
 
-    with pytest.raises(HomeAssistantError) as exc_info:
+    with pytest.raises(ModbusDeviceInUseError) as exc_info:
         async_get_unit(hass, entry, ModbusTlsParams(host="1.2.3.4", port=502), 2)
     assert exc_info.value.translation_key == "device_in_use"
+    # Consumers that catch the broader error keep working
+    assert isinstance(exc_info.value, HomeAssistantError)
 
 
 async def test_the_last_consumer_closes_the_connection(
@@ -363,7 +366,7 @@ async def test_a_temporary_unit_cannot_clash_with_held_link_settings(
     await hass.config_entries.async_setup(entry.entry_id)
     async_get_unit(hass, entry, ModbusTcpParams(host="1.2.3.4", port=502), 1)
 
-    with pytest.raises(HomeAssistantError) as exc_info:
+    with pytest.raises(ModbusDeviceInUseError) as exc_info:
         async with async_get_temporary_unit(
             hass, ModbusTlsParams(host="1.2.3.4", port=502), 2
         ):
