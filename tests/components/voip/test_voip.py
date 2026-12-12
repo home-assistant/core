@@ -95,7 +95,16 @@ async def test_register_then_call(
     account = "sip:phone@home-assistant"
     contact = "sip:phone@192.168.1.210:5062"
 
-    def send(method: str, seq: int, to: str, contact_uri: str, body: str = "") -> bytes:
+    def send(
+        method: str,
+        seq: int,
+        to: str,
+        contact_uri: str,
+        body: str = "",
+        *,
+        extra_header: str = "Expires: 3600",
+        source: tuple[str, int] = peer,
+    ) -> bytes:
         request = "\r\n".join(
             [
                 f"{method} sip:192.168.1.10 SIP/2.0",
@@ -105,17 +114,17 @@ async def test_register_then_call(
                 f"Contact: <{contact_uri}>",
                 f"Call-ID: {method}@phone",
                 f"CSeq: {seq} {method}",
-                *(["Content-Type: application/sdp"] if body else ["Expires: 3600"]),
+                extra_header,
                 f"Content-Length: {len(body)}",
                 "",
                 body,
             ]
         )
         transport.sendto.reset_mock()
-        protocol.datagram_received(request.encode(), peer)
+        protocol.datagram_received(request.encode(), source)
         transport.sendto.assert_called_once()
         response, address = transport.sendto.call_args.args
-        assert address == peer
+        assert address == source
         return response.split(b"\r\n", 1)[0]
 
     assert send("REGISTER", 1, account, contact) == b"SIP/2.0 403 Forbidden"
@@ -126,6 +135,11 @@ async def test_register_then_call(
     assert entry is not None
     assert entry.name == peer[0]
     assert entry.configuration_url == f"http://{peer[0]}"
+    assert (
+        send("REGISTER", 2, account, contact, source=("192.168.1.211", 5062))
+        == b"SIP/2.0 403 Forbidden"
+    )
+    assert device_registry.async_get(device.device_id) is entry
     switch_id = entity_registry.async_get_entity_id(
         "switch", voip.DOMAIN, f"{account}-allow_call"
     )
@@ -134,7 +148,8 @@ async def test_register_then_call(
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": switch_id}, blocking=True
     )
-    assert send("REGISTER", 2, account, contact) == b"SIP/2.0 200 OK"
+    assert send("REGISTER", 3, account, contact) == b"SIP/2.0 200 OK"
+    assert device.contact is None
 
     call_contact = "sip:phone@192.168.1.210:5064"
     offer = (
@@ -151,12 +166,23 @@ async def test_register_then_call(
     ):
         allocate.return_value[0].getsockname.return_value = ("", 5006)
         assert (
-            send("INVITE", 3, "sip:192.168.1.10", call_contact, offer)
+            send(
+                "INVITE",
+                1,
+                "sip:192.168.1.10",
+                call_contact,
+                offer,
+                extra_header="Content-Type: application/sdp",
+            )
             == b"SIP/2.0 200 OK"
         )
         await hass.async_block_till_done()
     assert start_media.await_args.args[0] is protocol.valid_protocol_factory
     assert list(voip_devices) == [device]
+    assert (
+        device_registry.async_get(device.device_id).configuration_url
+        == f"http://{peer[0]}"
+    )
     assert device.contact == SipEndpoint(f"<{call_contact}>")
     assert send("REGISTER", 4, account, contact) == b"SIP/2.0 200 OK"
     assert device.contact == SipEndpoint(f"<{call_contact}>")

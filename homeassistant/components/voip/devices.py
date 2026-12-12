@@ -10,6 +10,7 @@ from voip_utils.sip import SipEndpoint
 
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.typing import Undefined
 
 from .const import DOMAIN
 from .store import DeviceContact, DeviceContacts, VoipStore
@@ -157,8 +158,19 @@ class VoIPDevices:
             raise RuntimeError("Could not identify VOIP caller")
         voip_id = call_info.caller_endpoint.uri
         voip_device = self.devices.get(voip_id)
+        first_request_for_uri = voip_device is None
 
-        if voip_device is None:
+        if isinstance(call_info, RegistrationInfo):
+            # An unauthenticated registration can discover a phone, but cannot
+            # change the metadata or outbound contact of an existing device.
+            if voip_device is not None:
+                return voip_device
+            host = call_info.peer_address[0]
+        else:
+            # Calls can arrive through a proxy.
+            host = call_info.caller_endpoint.host
+
+        if voip_device is None and isinstance(call_info, CallInfo):
             # If we couldn't find the device based on SIP URI, see if we can
             # find an old device based on just the host/IP and migrate it
             old_id = call_info.caller_endpoint.host
@@ -190,20 +202,14 @@ class VoIPDevices:
                 )
 
         # Update device with latest info
-        # The SIP account host can be the registrar rather than the phone.
-        host = (
-            call_info.peer_address[0]
-            if call_info.peer_address
-            else call_info.caller_endpoint.host
-        )
         device = dev_reg.async_get_or_create(
             config_entry_id=self.config_entry.entry_id,
             identifiers={(DOMAIN, voip_id)},
-            name=host,
+            name=host if first_request_for_uri else Undefined,
             manufacturer=manuf,
             model=model,
             sw_version=fw_version,
-            configuration_url=f"http://{host}",
+            configuration_url=f"http://{host}" if first_request_for_uri else Undefined,
         )
 
         if voip_device is not None:

@@ -21,7 +21,8 @@ async def test_device_registry_info(
     device_registry: dr.DeviceRegistry,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Test info in device registry."""
+    """Test info in device registry when a call arrives through a proxy."""
+    call_info.peer_address = ("192.168.1.99", 5060)
     voip_device = voip_devices.async_get_or_create(call_info)
     assert not voip_device.async_allow_call(hass)
 
@@ -30,6 +31,7 @@ async def test_device_registry_info(
     )
     assert device is not None
     assert device.name == call_info.caller_endpoint.host
+    assert device.configuration_url == f"http://{call_info.caller_endpoint.host}"
     assert device.manufacturer == "Grandstream"
     assert device.model == "HT801"
     assert device.sw_version == "1.0.17.5"
