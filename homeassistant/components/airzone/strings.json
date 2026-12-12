@@ -29,6 +29,18 @@
       "air_demand": {
         "name": "Air demand"
       },
+      "api_feature_dhw": {
+        "name": "DHW API feature"
+      },
+      "api_feature_iaq": {
+        "name": "IAQ API feature"
+      },
+      "api_feature_systems": {
+        "name": "Systems API feature"
+      },
+      "api_feature_webserver": {
+        "name": "WebServer API feature"
+      },
       "cloud_connected": {
         "name": "Cloud"
       },
@@ -40,6 +52,9 @@
       },
       "heat_demand": {
         "name": "Heat demand"
+      },
+      "mqtt_online": {
+        "name": "MQTT online"
       }
     },
     "select": {

@@ -22,6 +22,18 @@ async def test_airzone_create_binary_sensors(hass: HomeAssistant) -> None:
     state = hass.states.get("binary_sensor.airzone_webserver_cloud")
     assert state.state == STATE_OFF
 
+    state = hass.states.get("binary_sensor.airzone_webserver_dhw_api_feature")
+    assert state.state == STATE_ON
+
+    state = hass.states.get("binary_sensor.airzone_webserver_iaq_api_feature")
+    assert state.state == STATE_OFF
+
+    state = hass.states.get("binary_sensor.airzone_webserver_systems_api_feature")
+    assert state.state == STATE_ON
+
+    state = hass.states.get("binary_sensor.airzone_webserver_webserver_api_feature")
+    assert state.state == STATE_ON
+
     # Zones
     state = hass.states.get("binary_sensor.despacho_air_demand")
     assert state.state == STATE_OFF
