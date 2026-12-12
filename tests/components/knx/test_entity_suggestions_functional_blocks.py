@@ -414,7 +414,8 @@ def test_functional_block_platforms() -> None:
         "1002": [Platform.BINARY_SENSOR],
         "1014": [Platform.BINARY_SENSOR],
         "1021": [Platform.BINARY_SENSOR],
-        "1018": [Platform.LOCK, Platform.SWITCH],
+        # switch is the default here
+        "1018": [Platform.SWITCH, Platform.LOCK],
         "180": [Platform.SENSOR],
         "187": [Platform.SENSOR],
         "320": [Platform.SENSOR],
