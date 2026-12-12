@@ -53,15 +53,39 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         *,
         api_version: int | None = None,
     ) -> dict[str, str]:
-        """Reusable Auth Helper."""
+        """Test the connection, optionally using a fixed API version."""
         slide = SlideLocalApi()
 
-        api_versions = (api_version,) if api_version is not None else (2, 1)
-        for version in api_versions:
+        if api_version in (None, 2):
             await slide.slide_add(
                 user_input[CONF_HOST],
                 user_input.get(CONF_PASSWORD, ""),
-                version,
+                2,
+            )
+
+            try:
+                result = await slide.slide_info(user_input[CONF_HOST])
+            except ClientConnectionError, ClientTimeoutError:
+                return {"base": "cannot_connect"}
+            except AuthenticationFailed, DigestAuthCalcError:
+                return {"base": "invalid_auth"}
+            except Exception:
+                _LOGGER.exception("Exception occurred during connection test")
+                return {"base": "unknown"}
+
+            if result is not None:
+                self._api_version = 2
+                self._mac = format_mac(result["mac"])
+                return {}
+
+            if api_version == 2:
+                return {"base": "unknown"}
+
+        if api_version in (None, 1):
+            await slide.slide_add(
+                user_input[CONF_HOST],
+                user_input.get(CONF_PASSWORD, ""),
+                1,
             )
 
             try:
@@ -75,9 +99,9 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
                 return {"base": "unknown"}
 
             if result is None:
-                continue
+                return {"base": "unknown"}
 
-            self._api_version = version
+            self._api_version = 1
             self._mac = format_mac(result["mac"])
             return {}
 
