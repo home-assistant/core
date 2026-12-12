@@ -15,7 +15,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_ELEVATION,
     ATTR_MODE,
     ATTR_TIME,
     EntityCategory,
@@ -34,6 +33,7 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 ATTR_CLIMB = "climb"
+ATTR_ELEVATION = "elevation"
 ATTR_LATITUDE = "latitude"
 ATTR_LONGITUDE = "longitude"
 ATTR_SPEED = "speed"
