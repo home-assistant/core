@@ -149,9 +149,14 @@ def _merge_exceptions(manager: AppleHomeManager, rules: Rules) -> list[str]:
             and (entry := manager.hass.config_entries.async_get_entry(entry_id))
             and entry.disabled_by is None
         ],
-        # The main bridge's own repairs keep asking about what it shares
+        # The repairs keep asking about what the rules of a bridge dropped,
+        # and the main bridge's about all it shares
         {
-            entry_id: entities
+            entry_id: [
+                entity_id
+                for entity_id in entities
+                if entity_id not in manager.no_longer_matching.get(entry_id, ())
+            ]
             for entry_id, entities in data.bridges.items()
             if entry_id != data.main_bridge
         },
