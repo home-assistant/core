@@ -1,15 +1,14 @@
 """Reproduce an Input text state."""
-from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
 import logging
 from typing import Any
 
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 
-from . import ATTR_VALUE, DOMAIN, SERVICE_SET_VALUE
+from .const import DOMAIN, InputTextService, InputTextServiceArgument
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -22,10 +21,8 @@ async def _async_reproduce_state(
     reproduce_options: dict[str, Any] | None = None,
 ) -> None:
     """Reproduce a single state."""
-    cur_state = hass.states.get(state.entity_id)
-
     # Return if we can't find the entity
-    if cur_state is None:
+    if (cur_state := hass.states.get(state.entity_id)) is None:
         _LOGGER.warning("Unable to find entity %s", state.entity_id)
         return
 
@@ -34,8 +31,11 @@ async def _async_reproduce_state(
         return
 
     # Call service
-    service = SERVICE_SET_VALUE
-    service_data = {ATTR_ENTITY_ID: state.entity_id, ATTR_VALUE: state.state}
+    service = InputTextService.SET_VALUE
+    service_data: dict[str, Any] = {
+        TargetKey.ENTITY_ID: state.entity_id,
+        InputTextServiceArgument.VALUE: state.state,
+    }
 
     await hass.services.async_call(
         DOMAIN, service, service_data, context=context, blocking=True

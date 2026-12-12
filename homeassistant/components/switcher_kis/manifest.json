@@ -1,9 +1,15 @@
 {
   "domain": "switcher_kis",
   "name": "Switcher",
-  "documentation": "https://www.home-assistant.io/integrations/switcher_kis/",
-  "codeowners": ["@tomerfi","@thecode"],
-  "requirements": ["aioswitcher==2.0.6"],
+  "categories": ["plugs_switches", "climate.water_heaters", "blinds_curtains"],
+  "codeowners": ["@thecode", "@YogevBokobza"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "documentation": "https://www.home-assistant.io/integrations/switcher_kis",
+  "integration_type": "hub",
   "iot_class": "local_push",
-  "config_flow": true
+  "loggers": ["aioswitcher"],
+  "quality_scale": "platinum",
+  "requirements": ["aioswitcher==6.8.1"],
+  "single_config_entry": true
 }

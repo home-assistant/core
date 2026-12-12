@@ -1,294 +1,280 @@
 """Allows the creation of a sensor that breaks out state_attributes."""
-from __future__ import annotations
 
-import voluptuous as vol
+from collections.abc import Callable
+from datetime import date, datetime
+from decimal import Decimal
+import logging
+from typing import Any, override
+
+import probatio
 
 from homeassistant.components.sensor import (
     CONF_STATE_CLASS,
     DEVICE_CLASSES_SCHEMA,
     DOMAIN as SENSOR_DOMAIN,
     ENTITY_ID_FORMAT,
-    PLATFORM_SCHEMA,
     STATE_CLASSES_SCHEMA,
-    SensorEntity,
+    RestoreSensor,
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+    SensorEntityStateAttribute,
+    SensorExtraStoredData,
+    SensorStateClass,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_CLASS,
-    CONF_ENTITY_PICTURE_TEMPLATE,
-    CONF_FRIENDLY_NAME,
-    CONF_FRIENDLY_NAME_TEMPLATE,
-    CONF_ICON,
-    CONF_ICON_TEMPLATE,
-    CONF_NAME,
-    CONF_SENSORS,
     CONF_STATE,
-    CONF_UNIQUE_ID,
     CONF_UNIT_OF_MEASUREMENT,
-    CONF_VALUE_TEMPLATE,
+    Platform,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import TemplateError
-from homeassistant.helpers import config_validation as cv, template
-from homeassistant.helpers.entity import async_generate_entity_id
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType, StateType
+from homeassistant.util import dt as dt_util
 
-from .const import (
-    CONF_ATTRIBUTE_TEMPLATES,
-    CONF_ATTRIBUTES,
-    CONF_AVAILABILITY,
-    CONF_AVAILABILITY_TEMPLATE,
-    CONF_OBJECT_ID,
-    CONF_PICTURE,
-    CONF_TRIGGER,
+from . import validators as tcv
+from .const import DEFAULT_NAMES
+from .coordinator import TriggerUpdateCoordinator
+from .entity import AbstractTemplateEntity
+from .helpers import (
+    async_setup_template_entry,
+    async_setup_template_platform,
+    async_setup_template_preview,
+)
+from .schemas import (
+    TEMPLATE_ENTITY_COMMON_CONFIG_ENTRY_SCHEMA,
+    make_template_entity_common_schema,
 )
 from .template_entity import TemplateEntity
 from .trigger_entity import TriggerEntity
 
-LEGACY_FIELDS = {
-    CONF_ICON_TEMPLATE: CONF_ICON,
-    CONF_ENTITY_PICTURE_TEMPLATE: CONF_PICTURE,
-    CONF_AVAILABILITY_TEMPLATE: CONF_AVAILABILITY,
-    CONF_ATTRIBUTE_TEMPLATES: CONF_ATTRIBUTES,
-    CONF_FRIENDLY_NAME_TEMPLATE: CONF_NAME,
-    CONF_FRIENDLY_NAME: CONF_NAME,
-    CONF_VALUE_TEMPLATE: CONF_STATE,
-}
+CONF_LAST_RESET = "last_reset"
+DEFAULT_NAME = DEFAULT_NAMES[Platform.SENSOR]
 
 
-SENSOR_SCHEMA = vol.Schema(
-    {
-        vol.Optional(CONF_NAME): cv.template,
-        vol.Required(CONF_STATE): cv.template,
-        vol.Optional(CONF_ICON): cv.template,
-        vol.Optional(CONF_PICTURE): cv.template,
-        vol.Optional(CONF_AVAILABILITY): cv.template,
-        vol.Optional(CONF_ATTRIBUTES): vol.Schema({cv.string: cv.template}),
-        vol.Optional(CONF_UNIT_OF_MEASUREMENT): cv.string,
-        vol.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
-        vol.Optional(CONF_UNIQUE_ID): cv.string,
-        vol.Optional(CONF_STATE_CLASS): STATE_CLASSES_SCHEMA,
-    }
-)
-
-
-LEGACY_SENSOR_SCHEMA = vol.All(
-    cv.deprecated(ATTR_ENTITY_ID),
-    vol.Schema(
-        {
-            vol.Required(CONF_VALUE_TEMPLATE): cv.template,
-            vol.Optional(CONF_ICON_TEMPLATE): cv.template,
-            vol.Optional(CONF_ENTITY_PICTURE_TEMPLATE): cv.template,
-            vol.Optional(CONF_FRIENDLY_NAME_TEMPLATE): cv.template,
-            vol.Optional(CONF_AVAILABILITY_TEMPLATE): cv.template,
-            vol.Optional(CONF_ATTRIBUTE_TEMPLATES, default={}): vol.Schema(
-                {cv.string: cv.template}
-            ),
-            vol.Optional(CONF_FRIENDLY_NAME): cv.string,
-            vol.Optional(CONF_UNIT_OF_MEASUREMENT): cv.string,
-            vol.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
-            vol.Optional(ATTR_ENTITY_ID): cv.entity_ids,
-            vol.Optional(CONF_UNIQUE_ID): cv.string,
-        }
-    ),
-)
-
-
-def extra_validation_checks(val):
+def validate_last_reset(val):
     """Run extra validation checks."""
-    if CONF_TRIGGER in val:
-        raise vol.Invalid(
-            "You can only add triggers to template entities if they are defined under `template:`. "
-            "See the template documentation for more information: https://www.home-assistant.io/integrations/template/"
+    if (
+        val.get(CONF_LAST_RESET) is not None
+        and val.get(CONF_STATE_CLASS) != SensorStateClass.TOTAL
+    ):
+        raise probatio.Invalid(
+            "last_reset is only valid for template sensors with state_class 'total'"
         )
-
-    if CONF_SENSORS not in val and SENSOR_DOMAIN not in val:
-        raise vol.Invalid(f"Required key {SENSOR_DOMAIN} not defined")
 
     return val
 
 
-def rewrite_legacy_to_modern_conf(cfg: dict[str, dict]) -> list[dict]:
-    """Rewrite a legacy sensor definitions to modern ones."""
-    sensors = []
-
-    for object_id, entity_cfg in cfg.items():
-        entity_cfg = {**entity_cfg, CONF_OBJECT_ID: object_id}
-
-        for from_key, to_key in LEGACY_FIELDS.items():
-            if from_key not in entity_cfg or to_key in entity_cfg:
-                continue
-
-            val = entity_cfg.pop(from_key)
-            if isinstance(val, str):
-                val = template.Template(val)
-            entity_cfg[to_key] = val
-
-        if CONF_NAME not in entity_cfg:
-            entity_cfg[CONF_NAME] = template.Template(object_id)
-
-        sensors.append(entity_cfg)
-
-    return sensors
-
-
-PLATFORM_SCHEMA = vol.All(
-    PLATFORM_SCHEMA.extend(
-        {
-            vol.Optional(CONF_TRIGGER): cv.match_all,  # to raise custom warning
-            vol.Required(CONF_SENSORS): cv.schema_with_slug_keys(LEGACY_SENSOR_SCHEMA),
-        }
-    ),
-    extra_validation_checks,
+SENSOR_COMMON_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_STATE): cv.template,
+        probatio.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
+        probatio.Optional(CONF_STATE_CLASS): STATE_CLASSES_SCHEMA,
+        probatio.Optional(CONF_UNIT_OF_MEASUREMENT): cv.string,
+    }
 )
 
+_BLOCKED_ATTRIBUTES = tcv.BlockedTemplateAttributes(
+    attributes=(SensorEntityCapabilityAttribute, SensorEntityStateAttribute),
+    device_class=True,
+    allowed_attributes=(SensorEntityCapabilityAttribute.OPTIONS,),
+)
 
-@callback
-def _async_create_template_tracking_entities(
-    async_add_entities, hass, definitions: list[dict], unique_id_prefix: str | None
-):
-    """Create the template sensors."""
-    sensors = []
+SENSOR_YAML_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            probatio.Optional(CONF_LAST_RESET): cv.template,
+        }
+    )
+    .extend(SENSOR_COMMON_SCHEMA.schema)
+    .extend(make_template_entity_common_schema(SENSOR_DOMAIN, DEFAULT_NAME).schema),
+    validate_last_reset,
+)
 
-    for entity_conf in definitions:
-        # Still available on legacy
-        object_id = entity_conf.get(CONF_OBJECT_ID)
+SENSOR_CONFIG_ENTRY_SCHEMA = SENSOR_COMMON_SCHEMA.extend(
+    TEMPLATE_ENTITY_COMMON_CONFIG_ENTRY_SCHEMA.schema
+)
 
-        state_template = entity_conf[CONF_STATE]
-        icon_template = entity_conf.get(CONF_ICON)
-        entity_picture_template = entity_conf.get(CONF_PICTURE)
-        availability_template = entity_conf.get(CONF_AVAILABILITY)
-        friendly_name_template = entity_conf.get(CONF_NAME)
-        unit_of_measurement = entity_conf.get(CONF_UNIT_OF_MEASUREMENT)
-        device_class = entity_conf.get(CONF_DEVICE_CLASS)
-        attribute_templates = entity_conf.get(CONF_ATTRIBUTES, {})
-        unique_id = entity_conf.get(CONF_UNIQUE_ID)
-        state_class = entity_conf.get(CONF_STATE_CLASS)
-
-        if unique_id and unique_id_prefix:
-            unique_id = f"{unique_id_prefix}-{unique_id}"
-
-        sensors.append(
-            SensorTemplate(
-                hass,
-                object_id,
-                friendly_name_template,
-                unit_of_measurement,
-                state_template,
-                icon_template,
-                entity_picture_template,
-                availability_template,
-                device_class,
-                attribute_templates,
-                unique_id,
-                state_class,
-            )
-        )
-
-    async_add_entities(sensors)
+_LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
     """Set up the template sensors."""
-    if discovery_info is None:
-        _async_create_template_tracking_entities(
-            async_add_entities,
-            hass,
-            rewrite_legacy_to_modern_conf(config[CONF_SENSORS]),
-            None,
-        )
-        return
-
-    if "coordinator" in discovery_info:
-        async_add_entities(
-            TriggerSensorEntity(hass, discovery_info["coordinator"], config)
-            for config in discovery_info["entities"]
-        )
-        return
-
-    _async_create_template_tracking_entities(
-        async_add_entities,
+    await async_setup_template_platform(
         hass,
-        discovery_info["entities"],
-        discovery_info["unique_id"],
+        SENSOR_DOMAIN,
+        config,
+        StateSensorEntity,
+        TriggerSensorEntity,
+        async_add_entities,
+        discovery_info,
     )
 
 
-class SensorTemplate(TemplateEntity, SensorEntity):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Initialize config entry."""
+    await async_setup_template_entry(
+        hass,
+        config_entry,
+        async_add_entities,
+        StateSensorEntity,
+        SENSOR_CONFIG_ENTRY_SCHEMA,
+    )
+
+
+@callback
+def async_create_preview_sensor(
+    hass: HomeAssistant, name: str, config: dict[str, Any]
+) -> StateSensorEntity:
+    """Create a preview sensor."""
+    return async_setup_template_preview(
+        hass, name, config, StateSensorEntity, SENSOR_CONFIG_ENTRY_SCHEMA
+    )
+
+
+def validate_datetime(
+    entity: AbstractTemplateSensor,
+    attribute: str,
+    resolve_as: SensorDeviceClass,
+    **kwargs,
+) -> Callable[[Any], datetime | date | None]:
+    """Converts the template result into a datetime or date."""
+
+    def convert(result: Any) -> datetime | date | None:
+        if resolve_as in (SensorDeviceClass.TIMESTAMP, SensorDeviceClass.UPTIME):
+            if isinstance(result, datetime):
+                return result
+
+            if (parsed_timestamp := dt_util.parse_datetime(result)) is None:
+                tcv.log_validation_result_error(
+                    entity, attribute, result, "expected a valid timestamp"
+                )
+                return None
+
+            if kwargs.get("require_tzinfo", True) and parsed_timestamp.tzinfo is None:
+                tcv.log_validation_result_error(
+                    entity,
+                    attribute,
+                    result,
+                    "expected a valid timestamp with a timezone",
+                )
+                return None
+
+            return parsed_timestamp
+
+        if (parsed_date := dt_util.parse_date(result)) is not None:
+            return parsed_date
+
+        tcv.log_validation_result_error(
+            entity, attribute, result, "expected a valid date"
+        )
+        return None
+
+    return convert
+
+
+class AbstractTemplateSensor(AbstractTemplateEntity, RestoreSensor):
+    """Representation of a template sensor features."""
+
+    _entity_id_format = ENTITY_ID_FORMAT
+    _state_option = CONF_STATE
+    _restore_state_extra_data = SensorExtraStoredData
+    _restore_state_properties = ("_attr_native_value",)
+    _blocked_attributes = _BLOCKED_ATTRIBUTES
+
+    # The super init is not called because TemplateEntity
+    # and TriggerEntity will call
+    # AbstractTemplateEntity.__init__. This ensures that
+    # the __init__ on AbstractTemplateEntity is not
+    # called twice.
+    def __init__(self, config: ConfigType) -> None:  # pylint: disable=super-init-not-called
+        """Initialize the features."""
+        self._attr_native_unit_of_measurement = config.get(CONF_UNIT_OF_MEASUREMENT)
+        self._attr_device_class = config.get(CONF_DEVICE_CLASS)
+        self._attr_state_class = config.get(CONF_STATE_CLASS)
+        self._attr_last_reset = None
+
+        self.setup_state_template(
+            "_attr_native_value",
+            self._validate_state,
+        )
+        self.setup_template(
+            CONF_LAST_RESET,
+            "_attr_last_reset",
+            validate_datetime(
+                self, CONF_LAST_RESET, SensorDeviceClass.TIMESTAMP, require_tzinfo=False
+            ),
+        )
+
+    def _validate_state(
+        self, result: Any
+    ) -> StateType | date | datetime | Decimal | None:
+        """Validate the state."""
+        if self._numeric_state_expected:
+            if not isinstance(result, bool) and isinstance(result, (int, float)):
+                return result
+
+            return tcv.number(self, CONF_STATE)(result)
+
+        if result is None or self.device_class not in (
+            SensorDeviceClass.DATE,
+            SensorDeviceClass.TIMESTAMP,
+            SensorDeviceClass.UPTIME,
+        ):
+            return result
+
+        return validate_datetime(self, CONF_STATE, self.device_class)(result)
+
+    @override
+    def restore_extra_data(self, extra_data: SensorExtraStoredData) -> None:
+        """Restore the extra data."""
+        # Do not restore native_unit_of_measurement, this is always pulled from the
+        # sensor configuration.
+        self._attr_native_value = extra_data.native_value
+
+
+class StateSensorEntity(TemplateEntity, AbstractTemplateSensor):
     """Representation of a Template Sensor."""
+
+    _attr_should_poll = False
+    _entity_id_format = ENTITY_ID_FORMAT
 
     def __init__(
         self,
         hass: HomeAssistant,
-        object_id: str | None,
-        friendly_name_template: template.Template | None,
-        unit_of_measurement: str | None,
-        state_template: template.Template,
-        icon_template: template.Template | None,
-        entity_picture_template: template.Template | None,
-        availability_template: template.Template | None,
-        device_class: str | None,
-        attribute_templates: dict[str, template.Template],
+        config: dict[str, Any],
         unique_id: str | None,
-        state_class: str | None,
     ) -> None:
         """Initialize the sensor."""
-        super().__init__(
-            attribute_templates=attribute_templates,
-            availability_template=availability_template,
-            icon_template=icon_template,
-            entity_picture_template=entity_picture_template,
-        )
-        if object_id is not None:
-            self.entity_id = async_generate_entity_id(
-                ENTITY_ID_FORMAT, object_id, hass=hass
-            )
-
-        self._friendly_name_template = friendly_name_template
-
-        # Try to render the name as it can influence the entity ID
-        if friendly_name_template:
-            friendly_name_template.hass = hass
-            try:
-                self._attr_name = friendly_name_template.async_render(
-                    parse_result=False
-                )
-            except template.TemplateError:
-                pass
-
-        self._attr_native_unit_of_measurement = unit_of_measurement
-        self._template = state_template
-        self._attr_device_class = device_class
-        self._attr_state_class = state_class
-        self._attr_unique_id = unique_id
-
-    async def async_added_to_hass(self):
-        """Register callbacks."""
-        self.add_template_attribute(
-            "_attr_native_value", self._template, None, self._update_state
-        )
-        if self._friendly_name_template and not self._friendly_name_template.is_static:
-            self.add_template_attribute("_attr_name", self._friendly_name_template)
-
-        await super().async_added_to_hass()
-
-    @callback
-    def _update_state(self, result):
-        super()._update_state(result)
-        self._attr_native_value = None if isinstance(result, TemplateError) else result
+        TemplateEntity.__init__(self, hass, config, unique_id)
+        AbstractTemplateSensor.__init__(self, config)
 
 
-class TriggerSensorEntity(TriggerEntity, SensorEntity):
+class TriggerSensorEntity(TriggerEntity, AbstractTemplateSensor):
     """Sensor entity based on trigger data."""
 
     domain = SENSOR_DOMAIN
-    extra_template_keys = (CONF_STATE,)
 
-    @property
-    def native_value(self) -> str | None:
-        """Return state of the sensor."""
-        return self._rendered.get(CONF_STATE)
-
-    @property
-    def state_class(self) -> str | None:
-        """Sensor state class."""
-        return self._config.get(CONF_STATE_CLASS)
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: TriggerUpdateCoordinator,
+        config: ConfigType,
+    ) -> None:
+        """Initialize."""
+        TriggerEntity.__init__(self, hass, coordinator, config)
+        AbstractTemplateSensor.__init__(self, config)

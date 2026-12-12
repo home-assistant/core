@@ -1,9 +1,16 @@
 {
   "domain": "fireservicerota",
   "name": "FireServiceRota",
-  "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/fireservicerota",
-  "requirements": ["pyfireservicerota==0.0.43"],
+  "categories": [
+    "messaging_notifications.push_notifications",
+    "productivity_information.calendars_todos"
+  ],
   "codeowners": ["@cyberjunky"],
-  "iot_class": "cloud_polling"
+  "config_flow": true,
+  "connectivity": ["cloud"],
+  "documentation": "https://www.home-assistant.io/integrations/fireservicerota",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "loggers": ["pyfireservicerota"],
+  "requirements": ["pyfireservicerota==0.0.51"]
 }

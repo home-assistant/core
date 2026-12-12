@@ -1,179 +1,243 @@
 """BSBLAN platform to control a compatible Climate Device."""
-from __future__ import annotations
 
-from datetime import timedelta
-import logging
-from typing import Any
+from typing import Any, Final, override
 
-from bsblan import BSBLan, BSBLanError, Info, State
+from bsblan import get_hvac_action_category
 
-from homeassistant.components.climate import ClimateEntity
-from homeassistant.components.climate.const import (
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
-    HVAC_MODE_AUTO,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_OFF,
+from homeassistant.components.climate import (
+    PRESET_COMFORT,
     PRESET_ECO,
-    PRESET_NONE,
-    SUPPORT_PRESET_MODE,
-    SUPPORT_TARGET_TEMPERATURE,
-)
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_IDENTIFIERS,
-    ATTR_MANUFACTURER,
-    ATTR_MODEL,
-    ATTR_NAME,
-    ATTR_TEMPERATURE,
-    TEMP_CELSIUS,
-    TEMP_FAHRENHEIT,
+    ClimateEntity,
+    ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACAction,
+    HVACMode,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_TARGET_TEMPERATURE, DATA_BSBLAN_CLIENT, DOMAIN
-
-_LOGGER = logging.getLogger(__name__)
+from . import BSBLanConfigEntry, BSBLanData
+from .const import Setpoint
+from .entity import BSBLanCircuitEntity
+from .helpers import circuit_temperature_bounds, first_temperature
 
 PARALLEL_UPDATES = 1
-SCAN_INTERVAL = timedelta(seconds=20)
-
-SUPPORT_FLAGS = SUPPORT_TARGET_TEMPERATURE | SUPPORT_PRESET_MODE
 
 HVAC_MODES = [
-    HVAC_MODE_AUTO,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_OFF,
+    HVACMode.AUTO,
+    HVACMode.HEAT,
+    HVACMode.OFF,
 ]
 
 PRESET_MODES = [
+    PRESET_COMFORT,
     PRESET_ECO,
-    PRESET_NONE,
 ]
 
-HA_STATE_TO_BSBLAN = {
-    HVAC_MODE_AUTO: "1",
-    HVAC_MODE_HEAT: "3",
-    HVAC_MODE_OFF: "0",
+BSBLAN_AUTOMATIC_MODE: Final = 1
+
+# Mapping from Home Assistant HVACMode to BSB-LAN integer values
+# BSB-LAN uses: 0=off, 1=auto, 2=eco/reduced, 3=heat/comfort
+HA_TO_BSBLAN_HVAC_MODE: Final[dict[HVACMode, int]] = {
+    HVACMode.OFF: 0,
+    HVACMode.AUTO: BSBLAN_AUTOMATIC_MODE,
+    HVACMode.HEAT: 3,
 }
 
-BSBLAN_TO_HA_STATE = {value: key for key, value in HA_STATE_TO_BSBLAN.items()}
-
-HA_PRESET_TO_BSBLAN = {
-    PRESET_ECO: "2",
+# Mapping from BSB-LAN integer values to Home Assistant HVACMode
+BSBLAN_TO_HA_HVAC_MODE: Final[dict[int, HVACMode]] = {
+    0: HVACMode.OFF,
+    BSBLAN_AUTOMATIC_MODE: HVACMode.AUTO,
+    2: HVACMode.HEAT,  # permanent reduced, exposed as HEAT with the eco preset
+    3: HVACMode.HEAT,
 }
 
-BSBLAN_TO_HA_PRESET = {
-    2: PRESET_ECO,
+# Outside automatic mode, a preset switches the permanent operating mode
+PRESET_TO_BSBLAN_HVAC_MODE: Final[dict[str, int]] = {
+    PRESET_COMFORT: 3,
+    PRESET_ECO: 2,
+}
+BSBLAN_HVAC_MODE_TO_PRESET: Final[dict[int, str]] = {
+    v: k for k, v in PRESET_TO_BSBLAN_HVAC_MODE.items()
+}
+
+# In automatic mode, a preset overrides the time program until its next
+# switch point (0=no override, 1=reduced, 2=comfort)
+PRESET_TO_BSBLAN_TEMPORARY_MODE: Final[dict[str, int]] = {
+    PRESET_COMFORT: 2,
+    PRESET_ECO: 1,
 }
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: BSBLanConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up BSBLan device based on a config entry."""
-    bsblan: BSBLan = hass.data[DOMAIN][entry.entry_id][DATA_BSBLAN_CLIENT]
-    info = await bsblan.info()
-    async_add_entities([BSBLanClimate(entry.entry_id, bsblan, info)], True)
+    """Set up BSBLAN device based on a config entry."""
+    data = entry.runtime_data
+    async_add_entities(
+        BSBLANClimate(data, circuit) for circuit in data.available_circuits
+    )
 
 
-class BSBLanClimate(ClimateEntity):
-    """Defines a BSBLan climate device."""
+class BSBLANClimate(BSBLanCircuitEntity, ClimateEntity):
+    """Defines a BSBLAN climate device."""
 
-    _attr_supported_features = SUPPORT_FLAGS
-    _attr_hvac_modes = HVAC_MODES
+    _attr_name = None
+    # Determine preset modes
+    _attr_supported_features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.PRESET_MODE
+        | ClimateEntityFeature.TURN_OFF
+        | ClimateEntityFeature.TURN_ON
+    )
+
     _attr_preset_modes = PRESET_MODES
+    _attr_hvac_modes = HVAC_MODES
 
     def __init__(
         self,
-        entry_id: str,
-        bsblan: BSBLan,
-        info: Info,
+        data: BSBLanData,
+        circuit: int,
     ) -> None:
-        """Initialize BSBLan climate device."""
-        self._attr_available = True
-        self._store_hvac_mode = None
-        self.bsblan = bsblan
-        self._attr_name = self._attr_unique_id = info.device_identification
-        self._attr_device_info = {
-            ATTR_IDENTIFIERS: {(DOMAIN, info.device_identification)},
-            ATTR_NAME: "BSBLan Device",
-            ATTR_MANUFACTURER: "BSBLan",
-            ATTR_MODEL: info.controller_variant,
-        }
+        """Initialize BSBLAN climate device."""
+        super().__init__(data.fast_coordinator, data.slow_coordinator, data, circuit)
+        mac = format_mac(data.device.MAC)
 
-    async def async_set_preset_mode(self, preset_mode):
-        """Set preset mode."""
-        _LOGGER.debug("Setting preset mode to: %s", preset_mode)
-        if preset_mode == PRESET_NONE:
-            # restore previous hvac mode
-            self._attr_hvac_mode = self._store_hvac_mode
+        # Backward compatible unique ID: circuit 1 keeps old format
+        if circuit == 1:
+            # Legacy format, kept as migrating existing unique IDs is not worth the risk
+            self._attr_unique_id = f"{mac}-climate"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
         else:
-            # Store hvac mode.
-            self._store_hvac_mode = self._attr_hvac_mode
-            await self.async_set_data(preset_mode=preset_mode)
+            # Legacy format, kept as migrating existing unique IDs is not worth the risk
+            self._attr_unique_id = f"{mac}-climate-{circuit}"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
 
-    async def async_set_hvac_mode(self, hvac_mode):
-        """Set HVAC mode."""
-        _LOGGER.debug("Setting HVAC mode to: %s", hvac_mode)
-        # preset should be none when hvac mode is set
-        self._attr_preset_mode = PRESET_NONE
-        await self.async_set_data(hvac_mode=hvac_mode)
-
-    async def async_set_temperature(self, **kwargs):
-        """Set new target temperatures."""
-        await self.async_set_data(**kwargs)
-
-    async def async_set_data(self, **kwargs: Any) -> None:
-        """Set device settings using BSBLan."""
-        data = {}
-
-        if ATTR_TEMPERATURE in kwargs:
-            data[ATTR_TARGET_TEMPERATURE] = kwargs[ATTR_TEMPERATURE]
-            _LOGGER.debug("Set temperature data = %s", data)
-
-        if ATTR_HVAC_MODE in kwargs:
-            data[ATTR_HVAC_MODE] = HA_STATE_TO_BSBLAN[kwargs[ATTR_HVAC_MODE]]
-            _LOGGER.debug("Set hvac mode data = %s", data)
-
-        if ATTR_PRESET_MODE in kwargs:
-            # for now we set the preset as hvac_mode as the api expect this
-            data[ATTR_HVAC_MODE] = HA_PRESET_TO_BSBLAN[kwargs[ATTR_PRESET_MODE]]
-
-        try:
-            await self.bsblan.thermostat(**data)
-        except BSBLanError:
-            _LOGGER.error("An error occurred while updating the BSBLan device")
-            self._attr_available = False
-
-    async def async_update(self) -> None:
-        """Update BSBlan entity."""
-        try:
-            state: State = await self.bsblan.state()
-        except BSBLanError:
-            if self.available:
-                _LOGGER.error("An error occurred while updating the BSBLan device")
-            self._attr_available = False
-            return
-
-        self._attr_available = True
-
-        self._attr_current_temperature = float(state.current_temperature.value)
-        self._attr_target_temperature = float(state.target_temperature.value)
-
-        # check if preset is active else get hvac mode
-        _LOGGER.debug("state hvac/preset mode: %s", state.hvac_mode.value)
-        if state.hvac_mode.value == "2":
-            self._attr_preset_mode = PRESET_ECO
-        else:
-            self._attr_hvac_mode = BSBLAN_TO_HA_STATE[state.hvac_mode.value]
-            self._attr_preset_mode = PRESET_NONE
-
-        self._attr_temperature_unit = (
-            TEMP_CELSIUS
-            if state.current_temperature.unit == "&deg;C"
-            else TEMP_FAHRENHEIT
+        min_temp, max_temp = circuit_temperature_bounds(data.static.get(circuit))
+        if min_temp is not None:
+            self._attr_min_temp = min_temp
+        if max_temp is not None:
+            self._attr_max_temp = max_temp
+        self._attr_native_temperature_unit = (
+            data.fast_coordinator.client.get_temperature_unit
         )
+        # PPS accepts neither the temporary override nor permanent reduced mode
+        if data.device.is_pps_bus:
+            self._attr_supported_features &= ~ClimateEntityFeature.PRESET_MODE
+
+    @property
+    @override
+    def native_current_temperature(self) -> float | None:
+        """Return the current temperature."""
+        if (current_temp := self._circuit_state.current_temperature) is None:
+            return None
+        return current_temp.value
+
+    @property
+    @override
+    def native_target_temperature(self) -> float | None:
+        """Return the setpoint the controller currently applies."""
+        state = self._circuit_state
+        return first_temperature(state.current_setpoint, state.target_temperature)
+
+    @property
+    def _current_setpoint(self) -> float | None:
+        """Return the setpoint the controller applies right now."""
+        return first_temperature(self._circuit_state.current_setpoint)
+
+    @property
+    def _hvac_mode_value(self) -> int | None:
+        """Return the raw hvac_mode value from the coordinator."""
+        if (hvac_mode := self._circuit_state.hvac_mode) is None:
+            return None
+        return hvac_mode.value
+
+    @property
+    @override
+    def hvac_mode(self) -> HVACMode | None:
+        """Return hvac operation ie. heat, cool mode."""
+        if (hvac_mode_value := self._hvac_mode_value) is None:
+            return None
+        return BSBLAN_TO_HA_HVAC_MODE.get(hvac_mode_value)
+
+    @property
+    @override
+    def hvac_action(self) -> HVACAction | None:
+        """Return the current running hvac action."""
+        if (action := self._circuit_state.hvac_action) is None or action.value is None:
+            return None
+        hvac_action = HVACAction(get_hvac_action_category(action.value).name.lower())
+        # In protection mode the circuit is off unless frost protection heats
+        if hvac_action is HVACAction.IDLE and self.hvac_mode is HVACMode.OFF:
+            return HVACAction.OFF
+        return hvac_action
+
+    @property
+    @override
+    def preset_mode(self) -> str | None:
+        """Return the comfort level currently in effect."""
+        if (hvac_mode_value := self._hvac_mode_value) is None:
+            return None
+        if hvac_mode_value != BSBLAN_AUTOMATIC_MODE:
+            return BSBLAN_HVAC_MODE_TO_PRESET.get(hvac_mode_value)
+        if (current := self._current_setpoint) is None:
+            return None
+        if current == self._comfort_setpoint:
+            return PRESET_COMFORT
+        if current == self._reduced_setpoint:
+            return PRESET_ECO
+        return None
+
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Set hvac mode."""
+        # Heat covers permanent comfort and reduced, rewriting it would drop eco
+        if hvac_mode == self.hvac_mode == HVACMode.HEAT:
+            return
+        if (
+            hvac_mode == self.hvac_mode == HVACMode.AUTO
+            and self.supported_features & ClimateEntityFeature.PRESET_MODE
+        ):
+            # Ends the temporary override a preset starts in auto
+            await self._async_thermostat(temporary_mode=0)
+            return
+        await self._async_thermostat(hvac_mode=HA_TO_BSBLAN_HVAC_MODE[hvac_mode])
+
+    @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Set preset mode."""
+        if self._hvac_mode_value == BSBLAN_AUTOMATIC_MODE:
+            await self._async_thermostat(
+                temporary_mode=PRESET_TO_BSBLAN_TEMPORARY_MODE[preset_mode]
+            )
+        else:
+            await self._async_thermostat(
+                hvac_mode=PRESET_TO_BSBLAN_HVAC_MODE[preset_mode]
+            )
+
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Set the setpoint of the comfort level currently in effect."""
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
+        if (
+            (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE))
+            == self.hvac_mode
+            == HVACMode.HEAT
+        ):
+            hvac_mode = None
+        if (hvac_mode or self.hvac_mode) in (HVACMode.AUTO, HVACMode.OFF):
+            # BSB-LAN can't override the setpoint the controller applies in these modes
+            if hvac_mode is not None:
+                await self.async_set_hvac_mode(hvac_mode)
+            return
+        # Switching to heat writes the comfort setpoint
+        setpoint = (
+            Setpoint.REDUCED
+            if hvac_mode is None and self.preset_mode == PRESET_ECO
+            else Setpoint.NORMAL
+        )
+        self._validate_setpoint(temperature, setpoint)
+        if hvac_mode is not None:
+            await self.async_set_hvac_mode(hvac_mode)
+        await self._async_set_setpoint(temperature, setpoint)

@@ -1,272 +1,271 @@
 """Support for Vallox ventilation unit sensors."""
-from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-import logging
+from datetime import datetime, time
+from typing import override
+
+from vallox_websocket_api import MetricData
 
 from homeassistant.components.sensor import (
-    STATE_CLASS_MEASUREMENT,
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
 from homeassistant.const import (
-    CONCENTRATION_PARTS_PER_MILLION,
-    DEVICE_CLASS_CO2,
-    DEVICE_CLASS_HUMIDITY,
-    DEVICE_CLASS_TEMPERATURE,
-    DEVICE_CLASS_TIMESTAMP,
-    PERCENTAGE,
-    TEMP_CELSIUS,
+    CONF_NAME,
+    REVOLUTIONS_PER_MINUTE,
+    EntityCategory,
+    UnitOfRatio,
+    UnitOfTemperature,
+    UnitOfTime,
 )
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
-from . import ValloxStateProxy
 from .const import (
-    DOMAIN,
-    METRIC_KEY_MODE,
-    MODE_ON,
-    SIGNAL_VALLOX_STATE_UPDATE,
-    VALLOX_PROFILE_TO_STR_REPORTABLE,
+    PRESET_MODE_TO_VALLOX_PROFILE,
+    VALLOX_CELL_STATE_TO_STR,
+    VALLOX_PROFILE_TO_PRESET_MODE,
 )
+from .coordinator import ValloxConfigEntry, ValloxDataUpdateCoordinator
+from .entity import ValloxEntity
 
-_LOGGER = logging.getLogger(__name__)
+
+@dataclass(frozen=True, kw_only=True)
+class ValloxMetricSensorEntityDescription(SensorEntityDescription):
+    """Describes a Vallox sensor that reports a single metric."""
+
+    metric_key: str
 
 
-class ValloxSensor(SensorEntity):
+@dataclass(frozen=True, kw_only=True)
+class ValloxComputedSensorEntityDescription(SensorEntityDescription):
+    """Describes a Vallox sensor whose value is computed from the metrics."""
+
+    value_fn: Callable[[MetricData], StateType | datetime]
+
+
+class ValloxSensorEntity(ValloxEntity, SensorEntity):
     """Representation of a Vallox sensor."""
 
-    _attr_should_poll = False
-    entity_description: ValloxSensorEntityDescription
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
         name: str,
-        state_proxy: ValloxStateProxy,
-        description: ValloxSensorEntityDescription,
+        coordinator: ValloxDataUpdateCoordinator,
+        description: SensorEntityDescription,
     ) -> None:
         """Initialize the Vallox sensor."""
-        self._state_proxy = state_proxy
+        super().__init__(name, coordinator)
 
         self.entity_description = description
 
-        self._attr_name = f"{name} {description.name}"
-        self._attr_available = False
-
-    async def async_added_to_hass(self) -> None:
-        """Call to update."""
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, SIGNAL_VALLOX_STATE_UPDATE, self._update_callback
-            )
-        )
-
-    @callback
-    def _update_callback(self) -> None:
-        """Call update method."""
-        self.async_schedule_update_ha_state(True)
-
-    async def async_update(self) -> None:
-        """Fetch state from the ventilation unit."""
-        metric_key = self.entity_description.metric_key
-
-        if metric_key is None:
-            self._attr_available = False
-            _LOGGER.error("Error updating sensor. Empty metric key")
-            return
-
-        try:
-            self._attr_native_value = self._state_proxy.fetch_metric(metric_key)
-
-        except (OSError, KeyError, TypeError) as err:
-            self._attr_available = False
-            _LOGGER.error("Error updating sensor: %s", err)
-            return
-
-        self._attr_available = True
+        self._attr_unique_id = f"{self._device_uuid}-{description.key}"
 
 
-class ValloxProfileSensor(ValloxSensor):
-    """Child class for profile reporting."""
+class ValloxMetricSensorEntity(ValloxSensorEntity):
+    """Representation of a Vallox sensor that reports a single metric."""
 
-    async def async_update(self) -> None:
-        """Fetch state from the ventilation unit."""
-        try:
-            vallox_profile = self._state_proxy.get_profile()
+    entity_description: ValloxMetricSensorEntityDescription
 
-        except OSError as err:
-            self._attr_available = False
-            _LOGGER.error("Error updating sensor: %s", err)
-            return
-
-        self._attr_native_value = VALLOX_PROFILE_TO_STR_REPORTABLE.get(vallox_profile)
-        self._attr_available = True
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the value reported by the sensor."""
+        return self.coordinator.data.get(self.entity_description.metric_key)
 
 
-# There seems to be a quirk with respect to the fan speed reporting. The device keeps on reporting
-# the last valid fan speed from when the device was in regular operation mode, even if it left that
-# state and has been shut off in the meantime.
-#
-# Therefore, first query the overall state of the device, and report zero percent fan speed in case
-# it is not in regular operation mode.
-class ValloxFanSpeedSensor(ValloxSensor):
-    """Child class for fan speed reporting."""
+class ValloxComputedSensorEntity(ValloxSensorEntity):
+    """Representation of a Vallox sensor whose value is computed from the metrics."""
 
-    async def async_update(self) -> None:
-        """Fetch state from the ventilation unit."""
-        try:
-            fan_on = self._state_proxy.fetch_metric(METRIC_KEY_MODE) == MODE_ON
+    entity_description: ValloxComputedSensorEntityDescription
 
-        except (OSError, KeyError, TypeError) as err:
-            self._attr_available = False
-            _LOGGER.error("Error updating sensor: %s", err)
-            return
-
-        if fan_on:
-            await super().async_update()
-        else:
-            # Report zero percent otherwise.
-            self._attr_native_value = 0
-            self._attr_available = True
+    @property
+    @override
+    def native_value(self) -> StateType | datetime:
+        """Return the value reported by the sensor."""
+        return self.entity_description.value_fn(self.coordinator.data)
 
 
-class ValloxFilterRemainingSensor(ValloxSensor):
-    """Child class for filter remaining time reporting."""
-
-    async def async_update(self) -> None:
-        """Fetch state from the ventilation unit."""
-        await super().async_update()
-
-        # Check if the update in the super call was a success.
-        if not self._attr_available:
-            return
-
-        if not isinstance(self._attr_native_value, (int, float)):
-            self._attr_available = False
-            _LOGGER.error(
-                "Value has unexpected type: %s", type(self._attr_native_value)
-            )
-            return
-
-        # Since only a delta of days is received from the device, fix the time so the timestamp does
-        # not change with every update.
-        days_remaining = float(self._attr_native_value)
-        days_remaining_delta = timedelta(days=days_remaining)
-        now = datetime.utcnow().replace(hour=13, minute=0, second=0, microsecond=0)
-
-        self._attr_native_value = (now + days_remaining_delta).isoformat()
+def _fan_speed(data: MetricData, metric_key: str) -> StateType:
+    """Return a fan speed, or 0 while the unit is switched off."""
+    if (switched_on := data.is_switched_on) is None:
+        return None
+    # The unit keeps reporting its last fan speeds after it is switched off.
+    return data.get(metric_key) if switched_on else 0
 
 
-@dataclass
-class ValloxSensorEntityDescription(SensorEntityDescription):
-    """Describes Vallox sensor entity."""
+def _next_filter_change(data: MetricData) -> datetime | None:
+    """Return when the filter is due for a change."""
+    if (next_filter_change_date := data.next_filter_change_date) is None:
+        return None
 
-    metric_key: str | None = None
-    sensor_type: type[ValloxSensor] = ValloxSensor
+    return datetime.combine(
+        next_filter_change_date,
+        time(hour=13, minute=0, second=0, tzinfo=dt_util.get_default_time_zone()),
+    )
 
 
-SENSORS: tuple[ValloxSensorEntityDescription, ...] = (
-    ValloxSensorEntityDescription(
-        key="current_profile",
-        name="Current Profile",
-        icon="mdi:gauge",
-        sensor_type=ValloxProfileSensor,
-    ),
-    ValloxSensorEntityDescription(
-        key="fan_speed",
-        name="Fan Speed",
-        metric_key="A_CYC_FAN_SPEED",
-        icon="mdi:fan",
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
-        sensor_type=ValloxFanSpeedSensor,
-    ),
-    ValloxSensorEntityDescription(
-        key="remaining_time_for_filter",
-        name="Remaining Time For Filter",
-        metric_key="A_CYC_REMAINING_TIME_FOR_FILTER",
-        device_class=DEVICE_CLASS_TIMESTAMP,
-        sensor_type=ValloxFilterRemainingSensor,
-    ),
-    ValloxSensorEntityDescription(
+def _cell_state(data: MetricData) -> str | None:
+    """Return the name of the cell state."""
+    if not isinstance(cell_state := data.get("A_CYC_CELL_STATE"), int):
+        return None
+    return VALLOX_CELL_STATE_TO_STR.get(cell_state)
+
+
+METRIC_SENSOR_ENTITIES: tuple[ValloxMetricSensorEntityDescription, ...] = (
+    ValloxMetricSensorEntityDescription(
         key="extract_air",
-        name="Extract Air",
+        translation_key="extract_air",
         metric_key="A_CYC_TEMP_EXTRACT_AIR",
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=TEMP_CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     ),
-    ValloxSensorEntityDescription(
+    ValloxMetricSensorEntityDescription(
         key="exhaust_air",
-        name="Exhaust Air",
+        translation_key="exhaust_air",
         metric_key="A_CYC_TEMP_EXHAUST_AIR",
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=TEMP_CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     ),
-    ValloxSensorEntityDescription(
+    ValloxMetricSensorEntityDescription(
         key="outdoor_air",
-        name="Outdoor Air",
+        translation_key="outdoor_air",
         metric_key="A_CYC_TEMP_OUTDOOR_AIR",
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=TEMP_CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     ),
-    ValloxSensorEntityDescription(
+    ValloxMetricSensorEntityDescription(
         key="supply_air",
-        name="Supply Air",
+        translation_key="supply_air",
         metric_key="A_CYC_TEMP_SUPPLY_AIR",
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=TEMP_CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     ),
-    ValloxSensorEntityDescription(
+    ValloxMetricSensorEntityDescription(
+        key="supply_cell_air",
+        translation_key="supply_cell_air",
+        metric_key="A_CYC_TEMP_SUPPLY_CELL_AIR",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+    ),
+    ValloxMetricSensorEntityDescription(
+        key="optional_air",
+        translation_key="optional_air",
+        metric_key="A_CYC_TEMP_OPTIONAL",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        entity_registry_enabled_default=False,
+    ),
+    ValloxMetricSensorEntityDescription(
         key="humidity",
-        name="Humidity",
         metric_key="A_CYC_RH_VALUE",
-        device_class=DEVICE_CLASS_HUMIDITY,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
+        device_class=SensorDeviceClass.HUMIDITY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
     ),
-    ValloxSensorEntityDescription(
+    ValloxMetricSensorEntityDescription(
         key="efficiency",
-        name="Efficiency",
+        translation_key="efficiency",
         metric_key="A_CYC_EXTRACT_EFFICIENCY",
-        icon="mdi:gauge",
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        entity_registry_enabled_default=False,
     ),
-    ValloxSensorEntityDescription(
+    ValloxMetricSensorEntityDescription(
         key="co2",
-        name="CO2",
         metric_key="A_CYC_CO2_VALUE",
-        device_class=DEVICE_CLASS_CO2,
-        state_class=STATE_CLASS_MEASUREMENT,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        device_class=SensorDeviceClass.CO2,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
+        entity_registry_enabled_default=False,
+    ),
+)
+
+COMPUTED_SENSOR_ENTITIES: tuple[ValloxComputedSensorEntityDescription, ...] = (
+    ValloxComputedSensorEntityDescription(
+        key="current_profile",
+        translation_key="current_profile",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(PRESET_MODE_TO_VALLOX_PROFILE),
+        value_fn=lambda data: VALLOX_PROFILE_TO_PRESET_MODE.get(data.profile),
+    ),
+    ValloxComputedSensorEntityDescription(
+        key="fan_speed",
+        translation_key="fan_speed",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        value_fn=lambda data: _fan_speed(data, "A_CYC_FAN_SPEED"),
+    ),
+    ValloxComputedSensorEntityDescription(
+        key="extract_fan_speed",
+        translation_key="extract_fan_speed",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: _fan_speed(data, "A_CYC_EXTR_FAN_SPEED"),
+    ),
+    ValloxComputedSensorEntityDescription(
+        key="supply_fan_speed",
+        translation_key="supply_fan_speed",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: _fan_speed(data, "A_CYC_SUPP_FAN_SPEED"),
+    ),
+    ValloxComputedSensorEntityDescription(
+        key="remaining_time_for_filter",
+        translation_key="remaining_time_for_filter",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_next_filter_change,
+    ),
+    ValloxComputedSensorEntityDescription(
+        key="cell_state",
+        translation_key="cell_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(VALLOX_CELL_STATE_TO_STR.values()),
+        value_fn=_cell_state,
+    ),
+    ValloxComputedSensorEntityDescription(
+        key="profile_duration",
+        translation_key="profile_duration",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        value_fn=lambda data: data.get_remaining_profile_duration(data.profile),
     ),
 )
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: ValloxConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the sensors."""
-    if discovery_info is None:
-        return
-
-    name = hass.data[DOMAIN]["name"]
-    state_proxy = hass.data[DOMAIN]["state_proxy"]
+    name = entry.data[CONF_NAME]
+    coordinator = entry.runtime_data
 
     async_add_entities(
         [
-            description.sensor_type(name, state_proxy, description)
-            for description in SENSORS
-        ],
-        update_before_add=False,
+            *(
+                ValloxMetricSensorEntity(name, coordinator, description)
+                for description in METRIC_SENSOR_ENTITIES
+            ),
+            *(
+                ValloxComputedSensorEntity(name, coordinator, description)
+                for description in COMPUTED_SENSOR_ENTITIES
+            ),
+        ]
     )

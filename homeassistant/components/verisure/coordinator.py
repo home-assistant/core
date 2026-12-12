@@ -1,114 +1,309 @@
 """DataUpdateCoordinator for the Verisure integration."""
-from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from time import sleep
+from typing import override
 
 from verisure import (
+    AuthenticationError as VerisureAuthenticationError,
+    CookieReadError as VerisureCookieReadError,
     Error as VerisureError,
+    LoginError as VerisureLoginError,
+    RateLimitError as VerisureRateLimitError,
+    RequestError as VerisureRequestError,
     ResponseError as VerisureResponseError,
     Session as Verisure,
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, HTTP_SERVICE_UNAVAILABLE
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.storage import STORAGE_DIR
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.util import Throttle
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import Throttle, dt as dt_util
 
-from .const import CONF_GIID, DEFAULT_SCAN_INTERVAL, DOMAIN, LOGGER
+from .const import (
+    CONF_GIID,
+    COOKIE_REFRESH_INTERVAL,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    LOGGER,
+    RATE_LIMIT_BACKOFF,
+)
+
+type VerisureConfigEntry = ConfigEntry[VerisureDataUpdateCoordinator]
+
+_MFA_REQUIRED_MESSAGE = (
+    "Multifactor authentication enabled, disable or create MFA cookie"
+)
 
 
-class VerisureDataUpdateCoordinator(DataUpdateCoordinator):
+def _requires_mfa_reauth(exc: VerisureLoginError) -> bool:
+    """Return True when password login cannot proceed without MFA."""
+    return _MFA_REQUIRED_MESSAGE in str(exc)
+
+
+class VerisureDataUpdateCoordinator(DataUpdateCoordinator[dict]):
     """A Verisure Data Update Coordinator."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    config_entry: VerisureConfigEntry
+
+    def __init__(self, hass: HomeAssistant, entry: VerisureConfigEntry) -> None:
         """Initialize the Verisure hub."""
-        self.imageseries = {}
-        self.entry = entry
+        self.imageseries: list[dict[str, str]] = []
+        self._overview: list[dict] = []
+        self._rate_limit_backoff_level = 0
+        self._last_successful_cookie_refresh: datetime | None = None
 
         self.verisure = Verisure(
             username=entry.data[CONF_EMAIL],
             password=entry.data[CONF_PASSWORD],
-            cookieFileName=hass.config.path(STORAGE_DIR, f"verisure_{entry.entry_id}"),
+            cookie_file_name=hass.config.path(
+                STORAGE_DIR, f"verisure_{entry.data[CONF_EMAIL]}"
+            ),
         )
 
         super().__init__(
-            hass, LOGGER, name=DOMAIN, update_interval=DEFAULT_SCAN_INTERVAL
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=DEFAULT_SCAN_INTERVAL,
         )
+
+    async def _async_password_login_after_cookie_read(self) -> None:
+        """Re-authenticate with password when the cookie file cannot be used."""
+        try:
+            await self.hass.async_add_executor_job(self.verisure.login)
+        except VerisureAuthenticationError as login_ex:
+            raise ConfigEntryAuthFailed(
+                "Verisure re-authentication failed after cookie could not be read"
+            ) from login_ex
+        except VerisureRateLimitError as login_ex:
+            self._raise_rate_limited(login_ex, "password login")
+        except (VerisureRequestError, VerisureResponseError) as login_ex:
+            raise UpdateFailed(
+                "Could not refresh Verisure session (transient)"
+            ) from login_ex
+        except VerisureLoginError as login_ex:
+            if _requires_mfa_reauth(login_ex):
+                raise ConfigEntryAuthFailed(
+                    "Verisure multifactor authentication required"
+                ) from login_ex
+            raise ConfigEntryAuthFailed(
+                "Verisure re-authentication failed after cookie could not be read"
+            ) from login_ex
+        except VerisureError as login_ex:
+            raise ConfigEntryAuthFailed(
+                "Verisure re-authentication failed after cookie could not be read"
+            ) from login_ex
+
+    async def _async_refresh_session_after_auth_failure(self) -> None:
+        """Recover session when cookie refresh indicates expired authentication."""
+        try:
+            await self.hass.async_add_executor_job(self.verisure.login_cookie)
+        except VerisureAuthenticationError as ex:
+            raise ConfigEntryAuthFailed(
+                "Verisure authentication rejected (invalid or expired session)"
+            ) from ex
+        except VerisureCookieReadError:
+            await self._async_password_login_after_cookie_read()
+        except VerisureLoginError as ex:
+            raise ConfigEntryAuthFailed("Credentials expired for Verisure") from ex
+        except VerisureRateLimitError as ex:
+            self._raise_rate_limited(ex, "session refresh")
+        except (VerisureRequestError, VerisureResponseError) as ex:
+            raise UpdateFailed("Could not refresh Verisure session (transient)") from ex
+        except VerisureError as ex:
+            raise UpdateFailed("Could not log in to Verisure") from ex
+
+    def _rate_limit_retry_seconds(self) -> float:
+        """Return the next retry delay and advance the backoff level."""
+        level = min(self._rate_limit_backoff_level, len(RATE_LIMIT_BACKOFF) - 1)
+        retry_after = RATE_LIMIT_BACKOFF[level].total_seconds()
+        if self._rate_limit_backoff_level < len(RATE_LIMIT_BACKOFF) - 1:
+            self._rate_limit_backoff_level += 1
+        return retry_after
+
+    def _raise_rate_limited(self, exc: VerisureRateLimitError, context: str) -> None:
+        """Defer the next poll after rate limiting."""
+        retry_after = self._rate_limit_retry_seconds()
+        raise UpdateFailed(
+            f"Verisure rate limited during {context}, {exc}; "
+            f"backing off {int(retry_after)} seconds",
+            retry_after=retry_after,
+        ) from exc
+
+    async def _async_refresh_cookie_if_needed(self) -> None:
+        """Refresh the session cookie when it is close to expiring."""
+        if (
+            self._last_successful_cookie_refresh is not None
+            and dt_util.utcnow() - self._last_successful_cookie_refresh
+            < COOKIE_REFRESH_INTERVAL
+        ):
+            return
+
+        try:
+            await self.hass.async_add_executor_job(self.verisure.update_cookie)
+        except VerisureAuthenticationError:
+            LOGGER.debug("Cookie expired, acquiring new cookies")
+            await self._async_refresh_session_after_auth_failure()
+        except VerisureCookieReadError:
+            LOGGER.debug("Cookie unreadable, re-authenticating with password")
+            await self._async_password_login_after_cookie_read()
+        except VerisureLoginError:
+            LOGGER.debug("Login token expired, refreshing session")
+            await self._async_refresh_session_after_auth_failure()
+        except VerisureRateLimitError as ex:
+            self._raise_rate_limited(ex, "cookie refresh")
+        except (VerisureRequestError, VerisureResponseError) as ex:
+            raise UpdateFailed(
+                f"Unable to update cookie - Verisure unreachable: {ex}"
+            ) from ex
+        except VerisureError as ex:
+            raise UpdateFailed("Unable to update cookie") from ex
+
+        self._last_successful_cookie_refresh = dt_util.utcnow()
 
     async def async_login(self) -> bool:
         """Login to Verisure."""
         try:
-            await self.hass.async_add_executor_job(self.verisure.login)
+            await self.hass.async_add_executor_job(self.verisure.login_cookie)
+        except VerisureAuthenticationError as ex:
+            raise ConfigEntryAuthFailed(
+                "Verisure authentication rejected (invalid or expired session)"
+            ) from ex
+        except VerisureCookieReadError:
+            try:
+                await self._async_password_login_after_cookie_read()
+            except UpdateFailed as ex:
+                LOGGER.warning(
+                    "Verisure login unavailable (likely transient), %s",
+                    ex,
+                )
+                return False
+        except VerisureLoginError as ex:
+            raise ConfigEntryAuthFailed("Credentials expired for Verisure") from ex
+        except (
+            VerisureRequestError,
+            VerisureResponseError,
+            VerisureRateLimitError,
+        ) as ex:
+            LOGGER.warning(
+                "Verisure login unavailable (likely transient), %s",
+                ex,
+            )
+            return False
         except VerisureError as ex:
-            LOGGER.error("Could not log in to verisure, %s", ex)
+            LOGGER.error("Could not log in to Verisure, %s", ex)
             return False
 
         await self.hass.async_add_executor_job(
-            self.verisure.set_giid, self.entry.data[CONF_GIID]
+            self.verisure.set_giid, self.config_entry.data[CONF_GIID]
         )
 
         return True
 
-    async def async_logout(self, _event: Event) -> bool:
-        """Logout from Verisure."""
-        try:
-            await self.hass.async_add_executor_job(self.verisure.logout)
-        except VerisureError as ex:
-            LOGGER.error("Could not log out from verisure, %s", ex)
-            return False
-        return True
-
+    @override
     async def _async_update_data(self) -> dict:
         """Fetch data from Verisure."""
+        await self._async_refresh_cookie_if_needed()
         try:
             overview = await self.hass.async_add_executor_job(
-                self.verisure.get_overview
+                self.verisure.request,
+                self.verisure.arm_state(),
+                self.verisure.broadband(),
+                self.verisure.cameras(),
+                self.verisure.climate(),
+                self.verisure.door_window(),
+                self.verisure.smart_lock(),
+                self.verisure.smartplugs(),
             )
-        except VerisureResponseError as ex:
-            LOGGER.error("Could not read overview, %s", ex)
-            if ex.status_code == HTTP_SERVICE_UNAVAILABLE:  # Service unavailable
-                LOGGER.info("Trying to log in again")
-                await self.async_login()
-                return {}
-            raise
+        except VerisureError as err:
+            raise UpdateFailed(f"Could not read overview: {err}") from err
+
+        def unpack(overview: list, value: str) -> dict | list | None:
+            """Return a field from the batched response, or None if it is missing."""
+            return next(
+                (
+                    installation[value]
+                    for item in overview
+                    if (installation := (item.get("data") or {}).get("installation"))
+                    and value in installation
+                ),
+                None,
+            )
 
         # Store data in a way Home Assistant can easily consume it
+        self._overview = overview
+        self._rate_limit_backoff_level = 0
         return {
-            "alarm": overview["armState"],
-            "ethernet": overview.get("ethernetConnectedNow"),
+            "alarm": unpack(overview, "armState"),
+            "broadband": unpack(overview, "broadband"),
             "cameras": {
-                device["deviceLabel"]: device
-                for device in overview["customerImageCameras"]
+                device["device"]["deviceLabel"]: device
+                for device in unpack(overview, "cameras") or []
             },
             "climate": {
-                device["deviceLabel"]: device for device in overview["climateValues"]
+                device["device"]["deviceLabel"]: device
+                for device in unpack(overview, "climates") or []
             },
             "door_window": {
-                device["deviceLabel"]: device
-                for device in overview["doorWindow"]["doorWindowDevice"]
+                device["device"]["deviceLabel"]: device
+                for device in unpack(overview, "doorWindows") or []
             },
             "locks": {
-                device["deviceLabel"]: device
-                for device in overview["doorLockStatusList"]
-            },
-            "mice": {
-                device["deviceLabel"]: device
-                for device in overview["eventCounts"]
-                if device["deviceType"] == "MOUSE1"
+                device["device"]["deviceLabel"]: device
+                for device in unpack(overview, "smartLocks") or []
             },
             "smart_plugs": {
-                device["deviceLabel"]: device for device in overview["smartPlugs"]
+                device["device"]["deviceLabel"]: device
+                for device in unpack(overview, "smartplugs") or []
             },
         }
 
     @Throttle(timedelta(seconds=60))
     def update_smartcam_imageseries(self) -> None:
         """Update the image series."""
-        self.imageseries = self.verisure.get_camera_imageseries()
+        image_data = self.verisure.request(self.verisure.cameras_image_series())
+        self.imageseries = [
+            content
+            for series in (
+                image_data.get("data", {})
+                .get("ContentProviderMediaSearch", {})
+                .get("mediaSeriesList", [])
+            )
+            for content in series.get("deviceMediaList", [])
+            if content.get("contentType") == "IMAGE_JPEG"
+        ]
 
     @Throttle(timedelta(seconds=30))
     def smartcam_capture(self, device_id: str) -> None:
         """Capture a new image from a smartcam."""
-        self.verisure.capture_image(device_id)
+        capture_request = self.verisure.request(
+            self.verisure.camera_get_request_id(device_id)
+        )
+        request_id = (
+            capture_request.get("data", {})
+            .get("ContentProviderCaptureImageRequest", {})
+            .get("requestId")
+        )
+        capture_status = None
+        attempts = 0
+        while capture_status != "AVAILABLE":
+            if attempts == 30:
+                break
+            if attempts > 1:
+                sleep(0.5)
+            attempts += 1
+            capture_data = self.verisure.request(
+                self.verisure.camera_capture(device_id, request_id)
+            )
+            capture_status = (
+                capture_data.get("data", {})
+                .get("installation", {})
+                .get("cameraContentProvider", {})
+                .get("captureImageRequestStatus", {})
+                .get("mediaRequestStatus")
+            )

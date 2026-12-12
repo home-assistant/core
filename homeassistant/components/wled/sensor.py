@@ -1,191 +1,312 @@
 """Support for WLED sensors."""
-from __future__ import annotations
 
-from datetime import timedelta
-from typing import Any
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, override
 
-from homeassistant.components.sensor import DEVICE_CLASS_CURRENT, SensorEntity
-from homeassistant.config_entries import ConfigEntry
+from wled import Device as WLEDDevice
+
+from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
 from homeassistant.const import (
-    DATA_BYTES,
-    DEVICE_CLASS_SIGNAL_STRENGTH,
-    DEVICE_CLASS_TIMESTAMP,
-    ELECTRIC_CURRENT_MILLIAMPERE,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    UnitOfElectricCurrent,
+    UnitOfInformation,
+    UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import utcnow
 
-from .const import ATTR_LED_COUNT, ATTR_MAX_POWER, DOMAIN
-from .coordinator import WLEDDataUpdateCoordinator
-from .models import WLEDEntity
+from .coordinator import WLEDConfigEntry, WLEDDataUpdateCoordinator
+from .entity import WLEDEntity
+
+# Coordinator is used to centralize the data updates
+PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class WLEDSensorEntityDescription(SensorEntityDescription):
+    """Describes WLED sensor entity."""
+
+    exists_fn: Callable[[WLEDDevice], bool] = lambda _: True
+    unit_fn: Callable[[WLEDDevice], str | None] | None = None
+    value_fn: Callable[[WLEDDevice], datetime | StateType]
+
+
+# The units usermods report their readings in, as Home Assistant knows them.
+_TEMPERATURE_UNITS = {
+    "°C": UnitOfTemperature.CELSIUS,
+    "C": UnitOfTemperature.CELSIUS,
+    "°F": UnitOfTemperature.FAHRENHEIT,
+    "F": UnitOfTemperature.FAHRENHEIT,
+}
+_HUMIDITY_UNITS = {
+    "RH": PERCENTAGE,
+    "%RH": PERCENTAGE,
+    "%": PERCENTAGE,
+}
+
+
+def _usermod_reading(
+    device: WLEDDevice, reading: str, units: Mapping[str, str]
+) -> tuple[float, str] | None:
+    """Return a usermod reading and its unit, if it's a number in a known unit."""
+    if (
+        device.info.sensor is None
+        or (sensor := device.info.sensor.get(reading)) is None
+        or sensor.unit is None
+        or (unit := units.get(sensor.unit.replace(" ", ""))) is None
+        or isinstance(sensor.value, bool)
+        or not isinstance(sensor.value, (int, float))
+    ):
+        return None
+
+    return sensor.value, unit
+
+
+def _usermod_sensor(
+    key: str, reading: str, units: Mapping[str, str], **kwargs: Any
+) -> WLEDSensorEntityDescription:
+    """Describe a sensor for a reading a usermod reports, like a temperature."""
+    return WLEDSensorEntityDescription(
+        key=key,
+        state_class=SensorStateClass.MEASUREMENT,
+        exists_fn=lambda device: _usermod_reading(device, reading, units) is not None,
+        unit_fn=lambda device: (
+            measured[1]
+            if (measured := _usermod_reading(device, reading, units))
+            else None
+        ),
+        value_fn=lambda device: (
+            measured[0]
+            if (measured := _usermod_reading(device, reading, units))
+            else None
+        ),
+        **kwargs,
+    )
+
+
+def _connected_over_wifi(device: WLEDDevice) -> bool:
+    """Return whether the device is connected over Wi-Fi, not wired."""
+    # Without a Wi-Fi connection, the library reports no signal strength.
+    return device.info.wifi is not None and device.info.wifi.rssi is not None
+
+
+SENSORS: tuple[WLEDSensorEntityDescription, ...] = (
+    WLEDSensorEntityDescription(
+        key="estimated_current",
+        translation_key="estimated_current",
+        native_unit_of_measurement=UnitOfElectricCurrent.MILLIAMPERE,
+        device_class=SensorDeviceClass.CURRENT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.info.leds.power,
+        # The power budget is only reported for a global current limit, while
+        # the estimate itself is also reported when limiting per output.
+        exists_fn=lambda device: bool(device.info.leds.power),
+    ),
+    WLEDSensorEntityDescription(
+        key="info_leds_count",
+        translation_key="info_leds_count",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.info.leds.count,
+    ),
+    WLEDSensorEntityDescription(
+        key="info_leds_max_power",
+        translation_key="info_leds_max_power",
+        native_unit_of_measurement=UnitOfElectricCurrent.MILLIAMPERE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.CURRENT,
+        value_fn=lambda device: device.info.leds.max_power,
+        exists_fn=lambda device: bool(device.info.leds.max_power),
+    ),
+    WLEDSensorEntityDescription(
+        key="uptime",
+        translation_key="uptime",
+        device_class=SensorDeviceClass.UPTIME,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda device: utcnow() - device.info.uptime,
+    ),
+    WLEDSensorEntityDescription(
+        key="free_heap",
+        translation_key="free_heap",
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda device: device.info.free_heap,
+    ),
+    WLEDSensorEntityDescription(
+        key="wifi_signal",
+        translation_key="wifi_signal",
+        exists_fn=_connected_over_wifi,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda device: device.info.wifi.signal if device.info.wifi else None,
+    ),
+    WLEDSensorEntityDescription(
+        key="wifi_rssi",
+        translation_key="wifi_rssi",
+        exists_fn=_connected_over_wifi,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda device: device.info.wifi.rssi if device.info.wifi else None,
+    ),
+    WLEDSensorEntityDescription(
+        key="wifi_channel",
+        translation_key="wifi_channel",
+        exists_fn=_connected_over_wifi,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda device: device.info.wifi.channel if device.info.wifi else None,
+    ),
+    WLEDSensorEntityDescription(
+        key="wifi_bssid",
+        translation_key="wifi_bssid",
+        exists_fn=_connected_over_wifi,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda device: device.info.wifi.bssid if device.info.wifi else None,
+    ),
+    WLEDSensorEntityDescription(
+        key="ip",
+        translation_key="ip",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.info.ip,
+    ),
+    # Usermods name their readings themselves: "temperature" is the
+    # Temperature usermod (like a DS18B20), "temp" and "humidity" the SHT one.
+    _usermod_sensor(
+        "usermod_temperature",
+        "temperature",
+        _TEMPERATURE_UNITS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+    ),
+    _usermod_sensor(
+        "usermod_sht_temperature",
+        "temp",
+        _TEMPERATURE_UNITS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+    ),
+    _usermod_sensor(
+        "usermod_sht_humidity",
+        "humidity",
+        _HUMIDITY_UNITS,
+        device_class=SensorDeviceClass.HUMIDITY,
+        native_unit_of_measurement=PERCENTAGE,
+    ),
+    _usermod_sensor(
+        "usermod_internal_temperature",
+        "Internal Temperature",
+        _TEMPERATURE_UNITS,
+        translation_key="internal_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+)
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: WLEDConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up WLED sensor based on a config entry."""
-    coordinator: WLEDDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
+    added: set[str] = set()
 
-    sensors = [
-        WLEDEstimatedCurrentSensor(coordinator),
-        WLEDUptimeSensor(coordinator),
-        WLEDFreeHeapSensor(coordinator),
-        WLEDWifiBSSIDSensor(coordinator),
-        WLEDWifiChannelSensor(coordinator),
-        WLEDWifiRSSISensor(coordinator),
-        WLEDWifiSignalSensor(coordinator),
-    ]
+    # Sensors added before stay, even when the device doesn't report what they
+    # need right now, like the current while the light is off.
+    registered = {
+        registry_entry.unique_id
+        for registry_entry in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+        if registry_entry.domain == SENSOR_DOMAIN
+    }
+    mac_address = coordinator.data.info.mac_address
 
-    async_add_entities(sensors)
+    @callback
+    def _async_add_sensors() -> None:
+        """Add the sensors the device reports, as soon as it does.
+
+        Some only show up later: WLED reports no current while the light is
+        off, so a device that's off when set up gets those sensors once it's on.
+        """
+        sensors = [
+            WLEDSensorEntity(coordinator, description)
+            for description in SENSORS
+            if description.key not in added
+            and (
+                description.exists_fn(coordinator.data)
+                or f"{mac_address}_{description.key}" in registered
+            )
+        ]
+        added.update(sensor.entity_description.key for sensor in sensors)
+        if sensors:
+            async_add_entities(sensors)
+
+    _async_add_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_sensors))
 
 
-class WLEDEstimatedCurrentSensor(WLEDEntity, SensorEntity):
-    """Defines a WLED estimated current sensor."""
+class WLEDSensorEntity(WLEDEntity, SensorEntity):
+    """Defines a WLED sensor entity."""
 
-    _attr_icon = "mdi:power"
-    _attr_native_unit_of_measurement = ELECTRIC_CURRENT_MILLIAMPERE
-    _attr_device_class = DEVICE_CLASS_CURRENT
+    entity_description: WLEDSensorEntityDescription
 
-    def __init__(self, coordinator: WLEDDataUpdateCoordinator) -> None:
-        """Initialize WLED estimated current sensor."""
+    def __init__(
+        self,
+        coordinator: WLEDDataUpdateCoordinator,
+        description: WLEDSensorEntityDescription,
+    ) -> None:
+        """Initialize a WLED sensor entity."""
         super().__init__(coordinator=coordinator)
-        self._attr_name = f"{coordinator.data.info.name} Estimated Current"
-        self._attr_unique_id = f"{coordinator.data.info.mac_address}_estimated_current"
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.data.info.mac_address}_{description.key}"
+        self._update_unit()
+
+    def _update_unit(self) -> None:
+        """Follow the unit the device reports, like Celsius or Fahrenheit.
+
+        While it reports none, like on a sensor error, the last one stays.
+        """
+        if (unit_fn := self.entity_description.unit_fn) is not None and (
+            unit := unit_fn(self.coordinator.data)
+        ) is not None:
+            self._attr_native_unit_of_measurement = unit
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._update_unit()
+        super()._handle_coordinator_update()
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the state attributes of the entity."""
-        return {
-            ATTR_LED_COUNT: self.coordinator.data.info.leds.count,
-            ATTR_MAX_POWER: self.coordinator.data.info.leds.max_power,
-        }
-
-    @property
-    def native_value(self) -> int:
+    @override
+    def native_value(self) -> datetime | StateType:
         """Return the state of the sensor."""
-        return self.coordinator.data.info.leds.power
-
-
-class WLEDUptimeSensor(WLEDEntity, SensorEntity):
-    """Defines a WLED uptime sensor."""
-
-    _attr_device_class = DEVICE_CLASS_TIMESTAMP
-    _attr_entity_registry_enabled_default = False
-
-    def __init__(self, coordinator: WLEDDataUpdateCoordinator) -> None:
-        """Initialize WLED uptime sensor."""
-        super().__init__(coordinator=coordinator)
-        self._attr_name = f"{coordinator.data.info.name} Uptime"
-        self._attr_unique_id = f"{coordinator.data.info.mac_address}_uptime"
-
-    @property
-    def native_value(self) -> str:
-        """Return the state of the sensor."""
-        uptime = utcnow() - timedelta(seconds=self.coordinator.data.info.uptime)
-        return uptime.replace(microsecond=0).isoformat()
-
-
-class WLEDFreeHeapSensor(WLEDEntity, SensorEntity):
-    """Defines a WLED free heap sensor."""
-
-    _attr_icon = "mdi:memory"
-    _attr_entity_registry_enabled_default = False
-    _attr_native_unit_of_measurement = DATA_BYTES
-
-    def __init__(self, coordinator: WLEDDataUpdateCoordinator) -> None:
-        """Initialize WLED free heap sensor."""
-        super().__init__(coordinator=coordinator)
-        self._attr_name = f"{coordinator.data.info.name} Free Memory"
-        self._attr_unique_id = f"{coordinator.data.info.mac_address}_free_heap"
-
-    @property
-    def native_value(self) -> int:
-        """Return the state of the sensor."""
-        return self.coordinator.data.info.free_heap
-
-
-class WLEDWifiSignalSensor(WLEDEntity, SensorEntity):
-    """Defines a WLED Wi-Fi signal sensor."""
-
-    _attr_icon = "mdi:wifi"
-    _attr_native_unit_of_measurement = PERCENTAGE
-    _attr_entity_registry_enabled_default = False
-
-    def __init__(self, coordinator: WLEDDataUpdateCoordinator) -> None:
-        """Initialize WLED Wi-Fi signal sensor."""
-        super().__init__(coordinator=coordinator)
-        self._attr_name = f"{coordinator.data.info.name} Wi-Fi Signal"
-        self._attr_unique_id = f"{coordinator.data.info.mac_address}_wifi_signal"
-
-    @property
-    def native_value(self) -> int | None:
-        """Return the state of the sensor."""
-        if not self.coordinator.data.info.wifi:
-            return None
-        return self.coordinator.data.info.wifi.signal
-
-
-class WLEDWifiRSSISensor(WLEDEntity, SensorEntity):
-    """Defines a WLED Wi-Fi RSSI sensor."""
-
-    _attr_device_class = DEVICE_CLASS_SIGNAL_STRENGTH
-    _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
-    _attr_entity_registry_enabled_default = False
-
-    def __init__(self, coordinator: WLEDDataUpdateCoordinator) -> None:
-        """Initialize WLED Wi-Fi RSSI sensor."""
-        super().__init__(coordinator=coordinator)
-        self._attr_name = f"{coordinator.data.info.name} Wi-Fi RSSI"
-        self._attr_unique_id = f"{coordinator.data.info.mac_address}_wifi_rssi"
-
-    @property
-    def native_value(self) -> int | None:
-        """Return the state of the sensor."""
-        if not self.coordinator.data.info.wifi:
-            return None
-        return self.coordinator.data.info.wifi.rssi
-
-
-class WLEDWifiChannelSensor(WLEDEntity, SensorEntity):
-    """Defines a WLED Wi-Fi Channel sensor."""
-
-    _attr_icon = "mdi:wifi"
-    _attr_entity_registry_enabled_default = False
-
-    def __init__(self, coordinator: WLEDDataUpdateCoordinator) -> None:
-        """Initialize WLED Wi-Fi Channel sensor."""
-        super().__init__(coordinator=coordinator)
-        self._attr_name = f"{coordinator.data.info.name} Wi-Fi Channel"
-        self._attr_unique_id = f"{coordinator.data.info.mac_address}_wifi_channel"
-
-    @property
-    def native_value(self) -> int | None:
-        """Return the state of the sensor."""
-        if not self.coordinator.data.info.wifi:
-            return None
-        return self.coordinator.data.info.wifi.channel
-
-
-class WLEDWifiBSSIDSensor(WLEDEntity, SensorEntity):
-    """Defines a WLED Wi-Fi BSSID sensor."""
-
-    _attr_icon = "mdi:wifi"
-    _attr_entity_registry_enabled_default = False
-
-    def __init__(self, coordinator: WLEDDataUpdateCoordinator) -> None:
-        """Initialize WLED Wi-Fi BSSID sensor."""
-        super().__init__(coordinator=coordinator)
-        self._attr_name = f"{coordinator.data.info.name} Wi-Fi BSSID"
-        self._attr_unique_id = f"{coordinator.data.info.mac_address}_wifi_bssid"
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the state of the sensor."""
-        if not self.coordinator.data.info.wifi:
-            return None
-        return self.coordinator.data.info.wifi.bssid
+        return self.entity_description.value_fn(self.coordinator.data)

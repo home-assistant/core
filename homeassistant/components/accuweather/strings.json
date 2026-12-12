@@ -1,35 +1,370 @@
 {
   "config": {
-    "step": {
-      "user": {
-        "title": "AccuWeather",
-        "description": "If you need help with the configuration have a look here: https://www.home-assistant.io/integrations/accuweather/\n\nSome sensors are not enabled by default. You can enable them in the entity registry after the integration configuration.\nWeather forecast is not enabled by default. You can enable it in the integration options.",
-        "data": {
-          "name": "[%key:common::config_flow::data::name%]",
-          "api_key": "[%key:common::config_flow::data::api_key%]",
-          "latitude": "[%key:common::config_flow::data::latitude%]",
-          "longitude": "[%key:common::config_flow::data::longitude%]"
-        }
-      }
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_location%]"
+    },
+    "create_entry": {
+      "default": "Some sensors are not enabled by default. You can enable them in the entity registry after the integration configuration."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_api_key": "[%key:common::config_flow::error::invalid_api_key%]",
-      "requests_exceeded": "The allowed number of requests to Accuweather API has been exceeded. You have to wait or change API Key."
+      "requests_exceeded": "The allowed number of requests to the AccuWeather API has been exceeded. You have to wait or change the API key."
     },
-    "abort": {
-      "single_instance_allowed": "[%key:common::config_flow::abort::single_instance_allowed%]"
-    }
-  },
-  "options": {
     "step": {
-      "user": {
-        "title": "AccuWeather Options",
-        "description": "Due to the limitations of the free version of the AccuWeather API key, when you enable weather forecast, data updates will be performed every 80 minutes instead of every 40 minutes.",
+      "reauth_confirm": {
         "data": {
-          "forecast": "Weather forecast"
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "[%key:component::accuweather::config::step::user::data_description::api_key%]"
+        }
+      },
+      "reconfigure": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "[%key:component::accuweather::config::step::user::data_description::api_key%]"
+        }
+      },
+      "user": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "location": "[%key:common::config_flow::data::location%]"
+        },
+        "data_description": {
+          "api_key": "API key generated in the AccuWeather APIs portal.",
+          "location": "The location to get the weather data for. Defaults to the home location configured in Home Assistant."
         }
       }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "air_quality": {
+        "name": "Air quality day {forecast_day}",
+        "state": {
+          "good": "Good",
+          "hazardous": "Hazardous",
+          "moderate": "Moderate",
+          "unhealthy": "Unhealthy",
+          "very_unhealthy": "Very unhealthy"
+        },
+        "state_attributes": {
+          "options": {
+            "state": {
+              "good": "[%key:component::accuweather::entity::sensor::air_quality::state::good%]",
+              "hazardous": "[%key:component::accuweather::entity::sensor::air_quality::state::hazardous%]",
+              "moderate": "[%key:component::accuweather::entity::sensor::air_quality::state::moderate%]",
+              "unhealthy": "[%key:component::accuweather::entity::sensor::air_quality::state::unhealthy%]",
+              "very_unhealthy": "[%key:component::accuweather::entity::sensor::air_quality::state::very_unhealthy%]"
+            }
+          }
+        }
+      },
+      "apparent_temperature": {
+        "name": "Apparent temperature"
+      },
+      "cloud_ceiling": {
+        "name": "Cloud ceiling"
+      },
+      "cloud_cover": {
+        "name": "Cloud cover"
+      },
+      "cloud_cover_day": {
+        "name": "Cloud cover day {forecast_day}"
+      },
+      "cloud_cover_night": {
+        "name": "Cloud cover night {forecast_day}"
+      },
+      "condition_day": {
+        "name": "Condition day {forecast_day}"
+      },
+      "condition_night": {
+        "name": "Condition night {forecast_day}"
+      },
+      "dew_point": {
+        "name": "Dew point"
+      },
+      "grass_pollen": {
+        "name": "Grass pollen day {forecast_day}",
+        "state_attributes": {
+          "level": {
+            "name": "Level",
+            "state": {
+              "extreme": "Extreme",
+              "high": "[%key:common::state::high%]",
+              "low": "[%key:common::state::low%]",
+              "moderate": "Moderate",
+              "very_high": "[%key:common::state::very_high%]"
+            }
+          }
+        }
+      },
+      "hours_of_sun": {
+        "name": "Hours of sun day {forecast_day}"
+      },
+      "mold_pollen": {
+        "name": "Mold pollen day {forecast_day}",
+        "state_attributes": {
+          "level": {
+            "name": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::name%]",
+            "state": {
+              "extreme": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::extreme%]",
+              "high": "[%key:common::state::high%]",
+              "low": "[%key:common::state::low%]",
+              "moderate": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::moderate%]",
+              "very_high": "[%key:common::state::very_high%]"
+            }
+          }
+        }
+      },
+      "precipitation": {
+        "name": "[%key:component::sensor::entity_component::precipitation::name%]",
+        "state_attributes": {
+          "type": {
+            "name": "Precipitation type",
+            "state": {
+              "ice": "Ice",
+              "mixed": "Mixed",
+              "rain": "Rain",
+              "snow": "Snow"
+            }
+          }
+        }
+      },
+      "pressure_tendency": {
+        "name": "Pressure tendency",
+        "state": {
+          "falling": "Falling",
+          "rising": "Rising",
+          "steady": "Steady"
+        },
+        "state_attributes": {
+          "options": {
+            "state": {
+              "falling": "[%key:component::accuweather::entity::sensor::pressure_tendency::state::falling%]",
+              "rising": "[%key:component::accuweather::entity::sensor::pressure_tendency::state::rising%]",
+              "steady": "[%key:component::accuweather::entity::sensor::pressure_tendency::state::steady%]"
+            }
+          }
+        }
+      },
+      "ragweed_pollen": {
+        "name": "Ragweed pollen day {forecast_day}",
+        "state_attributes": {
+          "level": {
+            "name": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::name%]",
+            "state": {
+              "extreme": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::extreme%]",
+              "high": "[%key:common::state::high%]",
+              "low": "[%key:common::state::low%]",
+              "moderate": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::moderate%]",
+              "very_high": "[%key:common::state::very_high%]"
+            }
+          }
+        }
+      },
+      "realfeel_temperature": {
+        "name": "RealFeel temperature"
+      },
+      "realfeel_temperature_max": {
+        "name": "RealFeel temperature max day {forecast_day}"
+      },
+      "realfeel_temperature_min": {
+        "name": "RealFeel temperature min day {forecast_day}"
+      },
+      "realfeel_temperature_shade": {
+        "name": "RealFeel temperature shade"
+      },
+      "realfeel_temperature_shade_max": {
+        "name": "RealFeel temperature shade max day {forecast_day}"
+      },
+      "realfeel_temperature_shade_min": {
+        "name": "RealFeel temperature shade min day {forecast_day}"
+      },
+      "solar_irradiance_day": {
+        "name": "Solar irradiance day {forecast_day}"
+      },
+      "solar_irradiance_night": {
+        "name": "Solar irradiance night {forecast_day}"
+      },
+      "thunderstorm_probability_day": {
+        "name": "Thunderstorm probability day {forecast_day}"
+      },
+      "thunderstorm_probability_night": {
+        "name": "Thunderstorm probability night {forecast_day}"
+      },
+      "tree_pollen": {
+        "name": "Tree pollen day {forecast_day}",
+        "state_attributes": {
+          "level": {
+            "name": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::name%]",
+            "state": {
+              "extreme": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::extreme%]",
+              "high": "[%key:common::state::high%]",
+              "low": "[%key:common::state::low%]",
+              "moderate": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::moderate%]",
+              "very_high": "[%key:common::state::very_high%]"
+            }
+          }
+        }
+      },
+      "uv_index": {
+        "name": "UV index",
+        "state_attributes": {
+          "level": {
+            "name": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::name%]",
+            "state": {
+              "extreme": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::extreme%]",
+              "high": "[%key:common::state::high%]",
+              "low": "[%key:common::state::low%]",
+              "moderate": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::moderate%]",
+              "very_high": "[%key:common::state::very_high%]"
+            }
+          }
+        }
+      },
+      "uv_index_forecast": {
+        "name": "UV index day {forecast_day}",
+        "state_attributes": {
+          "level": {
+            "name": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::name%]",
+            "state": {
+              "extreme": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::extreme%]",
+              "high": "[%key:common::state::high%]",
+              "low": "[%key:common::state::low%]",
+              "moderate": "[%key:component::accuweather::entity::sensor::grass_pollen::state_attributes::level::state::moderate%]",
+              "very_high": "[%key:common::state::very_high%]"
+            }
+          }
+        }
+      },
+      "wet_bulb_temperature": {
+        "name": "Wet bulb temperature"
+      },
+      "wind_chill_temperature": {
+        "name": "Wind chill temperature"
+      },
+      "wind_gust_speed": {
+        "name": "[%key:component::weather::entity_component::_::state_attributes::wind_gust_speed::name%]"
+      },
+      "wind_gust_speed_day": {
+        "name": "Wind gust speed day {forecast_day}",
+        "state_attributes": {
+          "direction": {
+            "name": "Direction",
+            "state": {
+              "e": "E",
+              "ene": "ENE",
+              "ese": "ESE",
+              "n": "N",
+              "ne": "NE",
+              "nne": "NNE",
+              "nnw": "NNW",
+              "nw": "NW",
+              "s": "S",
+              "se": "SE",
+              "sse": "SSE",
+              "ssw": "SSW",
+              "sw": "SW",
+              "w": "W",
+              "wnw": "WNW",
+              "wsw": "WSW"
+            }
+          }
+        }
+      },
+      "wind_gust_speed_night": {
+        "name": "Wind gust speed night {forecast_day}",
+        "state_attributes": {
+          "direction": {
+            "name": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::name%]",
+            "state": {
+              "e": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::e%]",
+              "ene": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ene%]",
+              "ese": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ese%]",
+              "n": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::n%]",
+              "ne": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ne%]",
+              "nne": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nne%]",
+              "nnw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nnw%]",
+              "nw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nw%]",
+              "s": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::s%]",
+              "se": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::se%]",
+              "sse": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::sse%]",
+              "ssw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ssw%]",
+              "sw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::sw%]",
+              "w": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::w%]",
+              "wnw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::wnw%]",
+              "wsw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::wsw%]"
+            }
+          }
+        }
+      },
+      "wind_speed_day": {
+        "name": "Wind speed day {forecast_day}",
+        "state_attributes": {
+          "direction": {
+            "name": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::name%]",
+            "state": {
+              "e": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::e%]",
+              "ene": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ene%]",
+              "ese": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ese%]",
+              "n": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::n%]",
+              "ne": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ne%]",
+              "nne": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nne%]",
+              "nnw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nnw%]",
+              "nw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nw%]",
+              "s": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::s%]",
+              "se": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::se%]",
+              "sse": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::sse%]",
+              "ssw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ssw%]",
+              "sw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::sw%]",
+              "w": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::w%]",
+              "wnw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::wnw%]",
+              "wsw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::wsw%]"
+            }
+          }
+        }
+      },
+      "wind_speed_night": {
+        "name": "Wind speed night {forecast_day}",
+        "state_attributes": {
+          "direction": {
+            "name": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::name%]",
+            "state": {
+              "e": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::e%]",
+              "ene": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ene%]",
+              "ese": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ese%]",
+              "n": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::n%]",
+              "ne": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ne%]",
+              "nne": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nne%]",
+              "nnw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nnw%]",
+              "nw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::nw%]",
+              "s": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::s%]",
+              "se": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::se%]",
+              "sse": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::sse%]",
+              "ssw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::ssw%]",
+              "sw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::sw%]",
+              "w": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::w%]",
+              "wnw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::wnw%]",
+              "wsw": "[%key:component::accuweather::entity::sensor::wind_gust_speed_day::state_attributes::direction::state::wsw%]"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "auth_error": {
+      "message": "Authentication failed for {entry}, please update your API key"
+    },
+    "current_conditions_update_error": {
+      "message": "An error occurred while retrieving weather current conditions data from the AccuWeather API: {error}"
+    },
+    "forecast_update_error": {
+      "message": "An error occurred while retrieving weather forecast data from the AccuWeather API: {error}"
     }
   },
   "system_health": {

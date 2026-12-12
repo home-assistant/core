@@ -1,79 +1,481 @@
+.theme_selector: &theme_selector
+  select:
+    mode: dropdown
+    translation_key: theme
+    options:
+      - "arlington"
+      - "autumn_table"
+      - "baubles"
+      - "be_my_valentine"
+      - "bedroom_glow_up"
+      - "blood_moon"
+      - "bloodlust"
+      - "book_of_the_dead"
+      - "candy_cane"
+      - "candy_cane_twist"
+      - "cranberry_harvest"
+      - "crystal_twist"
+      - "deck_the_halls"
+      - "dinner_for_two"
+      - "eternal"
+      - "extraterrestrial"
+      - "fall"
+      - "fright_night"
+      - "ghostly"
+      - "gold_star"
+      - "graveyard_chill"
+      - "haunted_fog"
+      - "leprechaun_treasure"
+      - "lucky_shamrock"
+      - "menorah"
+      - "midnight_shadows"
+      - "mistletoe"
+      - "molly_malone"
+      - "movie_night_romance"
+      - "old_glory"
+      - "parade"
+      - "paranormal"
+      - "pine_glow"
+      - "poppy"
+      - "pumpkin_glow"
+      - "pumpkin_party"
+      - "pumpkin_spice"
+      - "redrum"
+      - "sage_and_cedar"
+      - "santas_candy"
+      - "santas_workshop"
+      - "scream_queen"
+      - "self_care_sanctuary"
+      - "slasher"
+      - "snake_banisher"
+      - "snowflake"
+      - "spiders_lair"
+      - "taps"
+      - "the_tricolour"
+      - "toxic_cauldron"
+      - "turkey_dinner"
+      - "vampires_den"
+      - "warm_ember"
+      - "whats_the_craic"
+      - "wheat_glow"
+      - "winter_night"
+      - "winter_wonderland"
+      - "witchs_ritual"
+      - "witchy"
+      - "zombie_apocalypse"
+      - "bijutsukai"
+      - "gauguin"
+      - "hokusai"
+      - "kandinsky"
+      - "klimt"
+      - "marc"
+      - "matisse"
+      - "mondrian"
+      - "monet"
+      - "munch"
+      - "rousseau"
+      - "van_gogh"
+      - "vermeer"
+      - "calaveras"
+      - "canada_day"
+      - "christmas"
+      - "diwali"
+      - "festive"
+      - "fireworks_finale"
+      - "halloween"
+      - "hanukkah"
+      - "independence"
+      - "kwanzaa"
+      - "memorial_day"
+      - "oktoberfest"
+      - "ramadan"
+      - "st_patricks_day"
+      - "thanksgiving"
+      - "valentines"
+      - "arctic"
+      - "autumn"
+      - "bias_lighting"
+      - "cherry_blossom"
+      - "cyberpunk"
+      - "deep_sea"
+      - "desert"
+      - "epic"
+      - "evening"
+      - "fire"
+      - "focusing"
+      - "galaxy"
+      - "holly"
+      - "hygge"
+      - "intense"
+      - "love"
+      - "neon"
+      - "proud"
+      - "pumpkin"
+      - "relaxing"
+      - "santa"
+      - "serene"
+      - "shamrock"
+      - "sports"
+      - "spring"
+      - "tropical"
+      - "vaporwave"
+      - "water"
+      - "blissful"
+      - "cheerful"
+      - "dream"
+      - "energizing"
+      - "focus"
+      - "gentle"
+      - "mellow"
+      - "peaceful"
+      - "powerful"
+      - "pride"
+      - "romance"
+      - "sleepy"
+      - "soothing"
+      - "tranquil"
+      - "warming"
+      - "classic_rock"
+      - "classical"
+      - "dance_pop"
+      - "disco"
+      - "funk"
+      - "garage_rock"
+      - "hip_hop_rap"
+      - "indie_pop"
+      - "jazz"
+      - "lo_fi"
+      - "pop"
+      - "psychedelic_rock"
+      - "punk"
+      - "synthwave"
+      - "aurora"
+      - "beach"
+      - "clouds"
+      - "coral_reef"
+      - "forrest"
+      - "ocean"
+      - "outback"
+      - "storm_front"
+      - "summer_dusk"
+      - "exciting"
+      - "fantasy"
+      - "party"
+      - "sci_fi"
+      - "spacey"
+      - "stardust"
+      - "zombie"
+      - "earth"
+      - "jupiter"
+      - "mars"
+      - "mercury"
+      - "moon"
+      - "neptune"
+      - "pluto"
+      - "saturn"
+      - "sun"
+      - "uranus"
+      - "venus"
+      - "afghanistan"
+      - "albania"
+      - "algeria"
+      - "andorra"
+      - "angola"
+      - "antigua_and_barbuda"
+      - "argentina"
+      - "armenia"
+      - "australia"
+      - "austria"
+      - "azerbaijan"
+      - "bahamas"
+      - "bahrain"
+      - "bangladesh"
+      - "barbados"
+      - "belarus"
+      - "belgium"
+      - "belize"
+      - "benin"
+      - "bhutan"
+      - "bolivia"
+      - "bosnia_and_herzegovina"
+      - "botswana"
+      - "brazil"
+      - "brunei"
+      - "bulgaria"
+      - "burkina_faso"
+      - "burundi"
+      - "cabo_verde"
+      - "cambodia"
+      - "cameroon"
+      - "canada"
+      - "central_african_republic"
+      - "chad"
+      - "chile"
+      - "china"
+      - "colombia"
+      - "comoros"
+      - "costa_rica"
+      - "cote_divoire"
+      - "croatia"
+      - "cuba"
+      - "curacao"
+      - "cyprus"
+      - "czechia"
+      - "denmark"
+      - "djibouti"
+      - "dominica"
+      - "dominican_republic"
+      - "dr_congo"
+      - "ecuador"
+      - "egypt"
+      - "el_salvador"
+      - "england"
+      - "equatorial_guinea"
+      - "eritrea"
+      - "estonia"
+      - "eswatini"
+      - "ethiopia"
+      - "european_union"
+      - "fiji"
+      - "finland"
+      - "france"
+      - "gabon"
+      - "gambia"
+      - "georgia"
+      - "germany"
+      - "ghana"
+      - "greece"
+      - "grenada"
+      - "guatemala"
+      - "guinea"
+      - "guinea_bissau"
+      - "guyana"
+      - "haiti"
+      - "honduras"
+      - "hong_kong"
+      - "hungary"
+      - "iceland"
+      - "india"
+      - "indonesia"
+      - "iran"
+      - "iraq"
+      - "israel"
+      - "italy"
+      - "jamaica"
+      - "japan"
+      - "jordan"
+      - "kazakhstan"
+      - "kenya"
+      - "kiribati"
+      - "kosovo"
+      - "kuwait"
+      - "kyrgyzstan"
+      - "laos"
+      - "latvia"
+      - "lebanon"
+      - "lesotho"
+      - "liberia"
+      - "libya"
+      - "liechtenstein"
+      - "lithuania"
+      - "luxembourg"
+      - "madagascar"
+      - "malawi"
+      - "malaysia"
+      - "maldives"
+      - "mali"
+      - "malta"
+      - "marshall_islands"
+      - "mauritania"
+      - "mauritius"
+      - "mexico"
+      - "micronesia"
+      - "moldova"
+      - "monaco"
+      - "mongolia"
+      - "montenegro"
+      - "morocco"
+      - "mozambique"
+      - "myanmar"
+      - "namibia"
+      - "nauru"
+      - "nepal"
+      - "netherlands"
+      - "new_zealand"
+      - "nicaragua"
+      - "niger"
+      - "nigeria"
+      - "north_korea"
+      - "north_macedonia"
+      - "northern_ireland"
+      - "norway"
+      - "oman"
+      - "pakistan"
+      - "palau"
+      - "palestine"
+      - "panama"
+      - "papua_new_guinea"
+      - "paraguay"
+      - "peru"
+      - "philippines"
+      - "poland"
+      - "portugal"
+      - "puerto_rico"
+      - "qatar"
+      - "republic_of_ireland"
+      - "republic_of_the_congo"
+      - "romania"
+      - "russia"
+      - "rwanda"
+      - "saint_kitts_and_nevis"
+      - "saint_lucia"
+      - "saint_vincent_and_the_grenadines"
+      - "samoa"
+      - "san_marino"
+      - "sao_tome_and_principe"
+      - "saudi_arabia"
+      - "scotland"
+      - "senegal"
+      - "serbia"
+      - "seychelles"
+      - "sierra_leone"
+      - "singapore"
+      - "slovakia"
+      - "slovenia"
+      - "solomon_islands"
+      - "somalia"
+      - "south_africa"
+      - "south_korea"
+      - "south_sudan"
+      - "spain"
+      - "sri_lanka"
+      - "sudan"
+      - "suriname"
+      - "sweden"
+      - "switzerland"
+      - "syria"
+      - "taiwan"
+      - "tajikistan"
+      - "tanzania"
+      - "thailand"
+      - "timor_leste"
+      - "togo"
+      - "tonga"
+      - "trinidad_and_tobago"
+      - "tunisia"
+      - "turkiye"
+      - "turkmenistan"
+      - "tuvalu"
+      - "uganda"
+      - "ukraine"
+      - "united_arab_emirates"
+      - "united_kingdom"
+      - "uruguay"
+      - "usa"
+      - "uzbekistan"
+      - "vanuatu"
+      - "vatican_city"
+      - "venezuela"
+      - "vietnam"
+      - "wales"
+      - "yemen"
+      - "zambia"
+      - "zimbabwe"
+
+set_hev_cycle_state:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    power:
+      required: true
+      example: true
+      selector:
+        boolean:
+    duration:
+      required: false
+      default: 7200
+      example: 3600
+      selector:
+        number:
+          min: 0
+          max: 86400
+          unit_of_measurement: seconds
 set_state:
-  name: Set State
-  description: Set a color/brightness and possibly turn the light on/off.
   target:
     entity:
       integration: lifx
       domain: light
   fields:
     infrared:
-      name: infrared
-      description: Automatic infrared level when light brightness is low.
       selector:
         number:
           min: 0
           max: 255
     zones:
-      name: Zones
-      description: List of zone numbers to affect (8 per LIFX Z, starts at 0).
       example: "[0,5]"
       selector:
         object:
     transition:
-      name: Transition
-      description: Duration it takes to get to the final state.
       selector:
         number:
           min: 0
           max: 3600
           unit_of_measurement: seconds
     power:
-      name: Power
-      description: Turn the light on or off. Leave out to keep the power as it is.
       selector:
         boolean:
 
 effect_pulse:
-  name: Pulse effect
-  description: Run a flash effect by changing to a color and back.
   target:
     entity:
       integration: lifx
       domain: light
   fields:
     mode:
-      name: Mode
-      description: "Decides how colors are changed."
       selector:
         select:
           options:
-            - 'blink'
-            - 'breathe'
-            - 'ping'
-            - 'strobe'
-            - 'solid'
+            - "blink"
+            - "breathe"
+            - "ping"
+            - "strobe"
+            - "solid"
     brightness:
-      name: Brightness
-      description: Number indicating brightness of the temporary color.
       selector:
         number:
-          min: 0
+          min: 1
           max: 255
+    brightness_pct:
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
     color_name:
-      name: Color name
-      description: A human readable color name.
       example: "red"
       selector:
         text:
     rgb_color:
-      name: RGB color
-      description: The temporary color in RGB-format.
       example: "[255, 100, 100]"
       selector:
         object:
+    hs_color:
+      example: "[300, 70]"
+      selector:
+        object:
+    xy_color:
+      example: "[0.52, 0.43]"
+      selector:
+        object:
+    color_temp_kelvin:
+      selector:
+        color_temp:
+          unit: "kelvin"
+          min: 1500
+          max: 9000
     period:
-      name: Period
-      description: Duration of the effect.
       default: 1.0
       selector:
         number:
@@ -82,38 +484,55 @@ effect_pulse:
           step: 0.05
           unit_of_measurement: seconds
     cycles:
-      name: Cycles
-      description: Number of times the effect should run.
       default: 1
       selector:
         number:
           min: 1
           max: 10000
     power_on:
-      name: Power on
-      description: Powered off lights are temporarily turned on during the effect.
       default: true
       selector:
         boolean:
 
 effect_colorloop:
-  name: Color loop effect
-  description: Run an effect with looping colors.
   target:
     entity:
       integration: lifx
       domain: light
   fields:
     brightness:
-      name: Brightness
-      description: Number indicating brightness of the effect. Leave this out to maintain the current brightness of each participating light.
       selector:
         number:
           min: 0
           max: 255
+    brightness_pct:
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    saturation_min:
+      default: 80
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    saturation_max:
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    transition:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 3600
+          unit_of_measurement: seconds
     period:
-      name: Period
-      description: Duration between color changes.
       default: 60
       selector:
         number:
@@ -122,34 +541,341 @@ effect_colorloop:
           step: 0.05
           unit_of_measurement: seconds
     change:
-      name: Change
-      description: Hue movement per period, in degrees on a color wheel.
       default: 20
       selector:
         number:
-          min: 0
-          max: 360
-          unit_of_measurement: '°'
+          min: 1
+          max: 179
+          unit_of_measurement: "°"
     spread:
-      name: Spread
-      description: Maximum hue difference between participating lights, in degrees on a color wheel.
       default: 30
       selector:
         number:
           min: 0
           max: 360
-          unit_of_measurement: '°'
+          unit_of_measurement: "°"
     power_on:
-      name: Power on
-      description: Powered off lights are temporarily turned on during the effect.
       default: true
       selector:
         boolean:
-
-effect_stop:
-  name: Stop effect
-  description: Stop a running effect.
+effect_move:
   target:
     entity:
       integration: lifx
       domain: light
+  fields:
+    speed:
+      default: 3.0
+      example: 3.0
+      selector:
+        number:
+          min: 0.1
+          max: 60
+          step: 0.1
+          unit_of_measurement: seconds
+    direction:
+      default: right
+      example: right
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - right
+            - left
+    theme:
+      example: exciting
+      selector: *theme_selector
+    power_on:
+      default: true
+      selector:
+        boolean:
+effect_colorsweep:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    speed:
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 25
+          step: 1
+          unit_of_measurement: seconds
+    duration:
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 1
+          unit_of_measurement: seconds
+    palette:
+      example:
+        - "[[0, 0, 100, 1500], [0, 0, 100, 6500]]"
+      selector:
+        object:
+    power_on:
+      default: true
+      selector:
+        boolean:
+effect_flame:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    speed:
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 25
+          step: 1
+          unit_of_measurement: seconds
+    power_on:
+      default: true
+      selector:
+        boolean:
+effect_morph:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    speed:
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 25
+          step: 1
+          unit_of_measurement: seconds
+    palette:
+      example:
+        - "[[0, 100, 100, 3500], [60, 100, 100, 3500]]"
+      selector:
+        object:
+    theme:
+      selector: *theme_selector
+    power_on:
+      default: true
+      selector:
+        boolean:
+effect_clouds:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    power_on:
+      default: true
+      selector:
+        boolean:
+    speed:
+      default: 50
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 86400
+          step: 1
+          unit_of_measurement: seconds
+    duration:
+      default: 0
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 86400
+          step: 1
+          unit_of_measurement: seconds
+    cloud_saturation_min:
+      default: 50
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 255
+    cloud_saturation_max:
+      default: 180
+      example: 180
+      selector:
+        number:
+          min: 0
+          max: 255
+    palette:
+      example:
+        - "[200, 1, 1, 3500]"
+        - "[241, 1, 0.01, 3500]"
+        - "[189, 1, 0.08, 3500]"
+        - "[40, 1, 1, 3500]"
+        - "[40, 0.5, 1, 3500]"
+        - "[40, 0, 1, 6500]"
+      selector:
+        object:
+effect_sunrise:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    power_on:
+      default: true
+      selector:
+        boolean:
+    duration:
+      default: 1800
+      example: 1800
+      selector:
+        number:
+          min: 1
+          max: 86400
+          step: 1
+          unit_of_measurement: seconds
+    palette:
+      example:
+        - "[200, 1, 1, 3500]"
+        - "[241, 1, 0.01, 3500]"
+        - "[189, 1, 0.08, 3500]"
+        - "[40, 1, 1, 3500]"
+        - "[40, 0.5, 1, 3500]"
+        - "[40, 0, 1, 6500]"
+      selector:
+        object:
+effect_sunset:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    power_on:
+      default: true
+      selector:
+        boolean:
+    power_off:
+      default: true
+      selector:
+        boolean:
+    duration:
+      default: 1800
+      example: 1800
+      selector:
+        number:
+          min: 1
+          max: 86400
+          step: 1
+          unit_of_measurement: seconds
+    palette:
+      example:
+        - "[200, 1, 1, 3500]"
+        - "[241, 1, 0.01, 3500]"
+        - "[189, 1, 0.08, 3500]"
+        - "[40, 1, 1, 3500]"
+        - "[40, 0.5, 1, 3500]"
+        - "[40, 0, 1, 6500]"
+      selector:
+        object:
+effect_sky:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    power_on:
+      default: true
+      selector:
+        boolean:
+    speed:
+      default: 50
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 86400
+          step: 1
+          unit_of_measurement: seconds
+    duration:
+      default: 0
+      example: 1800
+      selector:
+        number:
+          min: 0
+          max: 86400
+          step: 1
+          unit_of_measurement: seconds
+    sky_type:
+      default: "Clouds"
+      example: "Clouds"
+      selector:
+        select:
+          options:
+            - "Clouds"
+            - "Sunrise"
+            - "Sunset"
+    cloud_saturation_min:
+      default: 50
+      example: 50
+      selector:
+        number:
+          min: 0
+          max: 255
+    cloud_saturation_max:
+      default: 180
+      example: 180
+      selector:
+        number:
+          min: 0
+          max: 255
+    palette:
+      example:
+        - "[200, 1, 1, 3500]"
+        - "[241, 1, 0.01, 3500]"
+        - "[189, 1, 0.08, 3500]"
+        - "[40, 1, 1, 3500]"
+        - "[40, 0.5, 1, 3500]"
+        - "[40, 0, 1, 6500]"
+      selector:
+        object:
+effect_stop:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+paint_theme:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    palette:
+      example:
+        - "[[0, 100, 100, 3500], [60, 100, 100, 3500]]"
+      selector:
+        object:
+    theme:
+      example: exciting
+      default: exciting
+      selector: *theme_selector
+    transition:
+      selector:
+        number:
+          min: 0
+          max: 3600
+          unit_of_measurement: seconds
+    power_on:
+      default: true
+      selector:
+        boolean:
+
+set_mood:
+  target:
+    entity:
+      integration: lifx
+      domain: light
+  fields:
+    mood:
+      required: true
+      example: dream
+      selector: *theme_selector

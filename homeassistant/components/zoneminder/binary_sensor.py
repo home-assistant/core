@@ -1,45 +1,44 @@
 """Support for ZoneMinder binary sensors."""
+
+from zoneminder.zm import ZoneMinder
+
 from homeassistant.components.binary_sensor import (
-    DEVICE_CLASS_CONNECTIVITY,
+    BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.const import CONF_HOST
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import DOMAIN as ZONEMINDER_DOMAIN
+from . import ZoneMinderConfigEntry
 
 
-async def async_setup_platform(hass, config, add_entities, discovery_info=None):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ZoneMinderConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up the ZoneMinder binary sensor platform."""
-    sensors = []
-    for host_name, zm_client in hass.data[ZONEMINDER_DOMAIN].items():
-        sensors.append(ZMAvailabilitySensor(host_name, zm_client))
-    add_entities(sensors)
-    return True
+    async_add_entities(
+        [
+            ZMAvailabilitySensor(
+                entry.data[CONF_HOST], entry.entry_id, entry.runtime_data.client
+            )
+        ]
+    )
 
 
 class ZMAvailabilitySensor(BinarySensorEntity):
     """Representation of the availability of ZoneMinder as a binary sensor."""
 
-    def __init__(self, host_name, client):
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+
+    def __init__(self, host_name: str, entry_id: str, client: ZoneMinder) -> None:
         """Initialize availability sensor."""
-        self._state = None
-        self._name = host_name
+        self._attr_name = host_name
+        self._attr_unique_id = f"{entry_id}_availability"
         self._client = client
 
-    @property
-    def name(self):
-        """Return the name of this binary sensor."""
-        return self._name
-
-    @property
-    def is_on(self):
-        """Return true if the binary sensor is on."""
-        return self._state
-
-    @property
-    def device_class(self):
-        """Return the class of this device, from component DEVICE_CLASSES."""
-        return DEVICE_CLASS_CONNECTIVITY
-
-    def update(self):
+    def update(self) -> None:
         """Update the state of this sensor (availability of ZoneMinder)."""
-        self._state = self._client.is_available
+        self._attr_is_on = self._client.is_available

@@ -1,10 +1,28 @@
 """Define tests for the GeoNet NZ Volcano general setup."""
+
 from unittest.mock import AsyncMock, patch
 
-from homeassistant.components.geonetnz_volcano import DOMAIN, FEED
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.components.geonetnz_volcano.const import (
+    DOMAIN,
+    IMPERIAL_UNITS,
+    METRIC_UNITS,
+)
+from homeassistant.config_entries import ConfigEntryState, async_setup_component
+from homeassistant.const import (
+    CONF_LATITUDE,
+    CONF_LOCATION,
+    CONF_LONGITUDE,
+    CONF_RADIUS,
+    CONF_UNIT_SYSTEM,
+)
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 
-async def test_component_unload_config_entry(hass, config_entry):
+async def test_component_unload_config_entry(hass: HomeAssistant, config_entry) -> None:
     """Test that loading and unloading of a config entry works."""
     config_entry.add_to_hass(hass)
     with patch(
@@ -15,8 +33,76 @@ async def test_component_unload_config_entry(hass, config_entry):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
         assert mock_feed_manager_update.call_count == 1
-        assert hass.data[DOMAIN][FEED][config_entry.entry_id] is not None
+
         # Unload config entry.
         assert await hass.config_entries.async_unload(config_entry.entry_id)
         await hass.async_block_till_done()
-        assert hass.data[DOMAIN][FEED].get(config_entry.entry_id) is None
+
+
+async def test_import(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test yaml import."""
+    with patch("aio_geojson_geonetnz_volcano.GeonetnzVolcanoFeedManager.update"):
+        await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                DOMAIN: {
+                    CONF_LATITUDE: -41.2,
+                    CONF_LONGITUDE: 174.7,
+                    CONF_RADIUS: 25,
+                },
+            },
+        )
+
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(
+        domain=HOMEASSISTANT_DOMAIN,
+        issue_id=f"deprecated_yaml_{DOMAIN}",
+    )
+
+
+@pytest.mark.parametrize(
+    ("unit_system", "radius"),
+    [
+        pytest.param(IMPERIAL_UNITS, 40233.6, id="unhinged"),
+        pytest.param(METRIC_UNITS, 25000, id="normal"),
+    ],
+)
+async def test_migrate_entry(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    unit_system: str,
+    radius: float,
+) -> None:
+    """Test migration of config entry."""
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_LATITUDE: -41.2,
+            CONF_LONGITUDE: 174.7,
+            CONF_RADIUS: 25,
+            CONF_UNIT_SYSTEM: unit_system,
+        },
+        title="-41.2, 174.7",
+    )
+    config_entry.add_to_hass(hass)
+    with patch("aio_geojson_geonetnz_volcano.GeonetnzVolcanoFeedManager.update"):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert config_entry.data == {
+        CONF_LOCATION: {
+            CONF_LATITUDE: -41.2,
+            CONF_LONGITUDE: 174.7,
+            CONF_RADIUS: radius,
+        },
+        CONF_UNIT_SYSTEM: unit_system,
+    }
+    assert config_entry.version == 2
+    assert config_entry.unique_id == "-41.2, 174.7"

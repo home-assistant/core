@@ -1,9 +1,13 @@
 {
   "domain": "panasonic_viera",
   "name": "Panasonic Viera",
-  "documentation": "https://www.home-assistant.io/integrations/panasonic_viera",
-  "requirements": ["panasonic_viera==0.3.6"],
-  "codeowners": [],
+  "categories": ["media_entertainment.tv_streaming"],
+  "codeowners": ["@jerome-pouiller"],
   "config_flow": true,
-  "iot_class": "local_polling"
+  "connectivity": ["network"],
+  "documentation": "https://www.home-assistant.io/integrations/panasonic_viera",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "loggers": ["panasonic_viera"],
+  "requirements": ["panasonic-viera==0.4.6"]
 }

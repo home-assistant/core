@@ -1,5 +1,9 @@
 """Support for Nexia / Trane XL thermostats."""
+
+from typing import Any, override
+
 from nexia.const import (
+    HOLD_PERMANENT,
     OPERATION_MODE_AUTO,
     OPERATION_MODE_COOL,
     OPERATION_MODE_HEAT,
@@ -7,64 +11,29 @@ from nexia.const import (
     SYSTEM_STATUS_COOL,
     SYSTEM_STATUS_HEAT,
     SYSTEM_STATUS_IDLE,
-    UNIT_FAHRENHEIT,
 )
-import voluptuous as vol
+from nexia.thermostat import NexiaThermostat
+from nexia.util import find_humidity_setpoint
+from nexia.zone import NexiaThermostatZone
 
-from homeassistant.components.climate import ClimateEntity
-from homeassistant.components.climate.const import (
-    ATTR_HUMIDITY,
-    ATTR_MAX_HUMIDITY,
-    ATTR_MIN_HUMIDITY,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    CURRENT_HVAC_COOL,
-    CURRENT_HVAC_HEAT,
-    CURRENT_HVAC_IDLE,
-    CURRENT_HVAC_OFF,
-    HVAC_MODE_AUTO,
-    HVAC_MODE_COOL,
-    HVAC_MODE_HEAT,
-    HVAC_MODE_HEAT_COOL,
-    HVAC_MODE_OFF,
-    SUPPORT_AUX_HEAT,
-    SUPPORT_FAN_MODE,
-    SUPPORT_PRESET_MODE,
-    SUPPORT_TARGET_HUMIDITY,
-    SUPPORT_TARGET_TEMPERATURE,
-    SUPPORT_TARGET_TEMPERATURE_RANGE,
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACAction,
+    HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, TEMP_CELSIUS, TEMP_FAHRENHEIT
-from homeassistant.helpers import entity_platform
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.dispatcher import dispatcher_send
+from homeassistant.const import UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    ATTR_AIRCLEANER_MODE,
-    ATTR_DEHUMIDIFY_SETPOINT,
-    ATTR_DEHUMIDIFY_SUPPORTED,
-    ATTR_HUMIDIFY_SETPOINT,
-    ATTR_HUMIDIFY_SUPPORTED,
-    ATTR_ZONE_STATUS,
-    DOMAIN,
-    NEXIA_DEVICE,
-    SIGNAL_THERMOSTAT_UPDATE,
-    SIGNAL_ZONE_UPDATE,
-    UPDATE_COORDINATOR,
-)
+from .const import ATTR_DEHUMIDIFY_SETPOINT, ATTR_HUMIDIFY_SETPOINT
+from .coordinator import NexiaDataUpdateCoordinator
 from .entity import NexiaThermostatZoneEntity
+from .types import NexiaConfigEntry
 from .util import percent_conv
 
-SERVICE_SET_AIRCLEANER_MODE = "set_aircleaner_mode"
-SERVICE_SET_HUMIDIFY_SETPOINT = "set_humidify_setpoint"
-
-SET_AIRCLEANER_SCHEMA = {
-    vol.Required(ATTR_AIRCLEANER_MODE): cv.string,
-}
-
-SET_HUMIDITY_SCHEMA = {
-    vol.Required(ATTR_HUMIDITY): vol.All(vol.Coerce(int), vol.Range(min=35, max=65)),
-}
+PARALLEL_UPDATES = 1  # keep data in sync with only one connection at a time
 
 
 #
@@ -77,79 +46,87 @@ SET_HUMIDITY_SCHEMA = {
 #
 #
 HA_TO_NEXIA_HVAC_MODE_MAP = {
-    HVAC_MODE_HEAT: OPERATION_MODE_HEAT,
-    HVAC_MODE_COOL: OPERATION_MODE_COOL,
-    HVAC_MODE_HEAT_COOL: OPERATION_MODE_AUTO,
-    HVAC_MODE_AUTO: OPERATION_MODE_AUTO,
-    HVAC_MODE_OFF: OPERATION_MODE_OFF,
+    HVACMode.HEAT: OPERATION_MODE_HEAT,
+    HVACMode.COOL: OPERATION_MODE_COOL,
+    HVACMode.HEAT_COOL: OPERATION_MODE_AUTO,
+    HVACMode.AUTO: OPERATION_MODE_AUTO,
+    HVACMode.OFF: OPERATION_MODE_OFF,
 }
 NEXIA_TO_HA_HVAC_MODE_MAP = {
     value: key for key, value in HA_TO_NEXIA_HVAC_MODE_MAP.items()
 }
 
+HVAC_MODES = [
+    HVACMode.OFF,
+    HVACMode.AUTO,
+    HVACMode.HEAT_COOL,
+    HVACMode.HEAT,
+    HVACMode.COOL,
+]
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
+NEXIA_SUPPORTED = (
+    ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+    | ClimateEntityFeature.TARGET_TEMPERATURE
+    | ClimateEntityFeature.FAN_MODE
+    | ClimateEntityFeature.PRESET_MODE
+    | ClimateEntityFeature.TURN_OFF
+    | ClimateEntityFeature.TURN_ON
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: NexiaConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up climate for a Nexia device."""
+    coordinator = config_entry.runtime_data
+    nexia_home = coordinator.nexia_home
 
-    nexia_data = hass.data[DOMAIN][config_entry.entry_id]
-    nexia_home = nexia_data[NEXIA_DEVICE]
-    coordinator = nexia_data[UPDATE_COORDINATOR]
-
-    platform = entity_platform.async_get_current_platform()
-
-    platform.async_register_entity_service(
-        SERVICE_SET_HUMIDIFY_SETPOINT,
-        SET_HUMIDITY_SCHEMA,
-        SERVICE_SET_HUMIDIFY_SETPOINT,
-    )
-    platform.async_register_entity_service(
-        SERVICE_SET_AIRCLEANER_MODE, SET_AIRCLEANER_SCHEMA, SERVICE_SET_AIRCLEANER_MODE
-    )
-
-    entities = []
+    entities: list[NexiaZone] = []
     for thermostat_id in nexia_home.get_thermostat_ids():
-        thermostat = nexia_home.get_thermostat_by_id(thermostat_id)
+        thermostat: NexiaThermostat = nexia_home.get_thermostat_by_id(thermostat_id)
         for zone_id in thermostat.get_zone_ids():
-            zone = thermostat.get_zone_by_id(zone_id)
+            zone: NexiaThermostatZone = thermostat.get_zone_by_id(zone_id)
             entities.append(NexiaZone(coordinator, zone))
 
-    async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
     """Provides Nexia Climate support."""
 
-    def __init__(self, coordinator, zone):
+    _attr_name = None
+
+    def __init__(
+        self, coordinator: NexiaDataUpdateCoordinator, zone: NexiaThermostatZone
+    ) -> None:
         """Initialize the thermostat."""
-        super().__init__(
-            coordinator, zone, name=zone.get_name(), unique_id=zone.zone_id
-        )
-        self._undo_humidfy_dispatcher = None
-        self._undo_aircleaner_dispatcher = None
+        super().__init__(coordinator, zone, str(zone.zone_id))
+        thermostat = self._thermostat
+        unit = thermostat.get_unit()
+        min_humidity, max_humidity = thermostat.get_humidity_setpoint_limits()
+        min_setpoint, max_setpoint = thermostat.get_setpoint_limits()
         # The has_* calls are stable for the life of the device
         # and do not do I/O
-        self._has_relative_humidity = self._thermostat.has_relative_humidity()
-        self._has_emergency_heat = self._thermostat.has_emergency_heat()
-        self._has_humidify_support = self._thermostat.has_humidify_support()
-        self._has_dehumidify_support = self._thermostat.has_dehumidify_support()
-
-    @property
-    def supported_features(self):
-        """Return the list of supported features."""
-        supported = (
-            SUPPORT_TARGET_TEMPERATURE_RANGE
-            | SUPPORT_TARGET_TEMPERATURE
-            | SUPPORT_FAN_MODE
-            | SUPPORT_PRESET_MODE
-        )
-
+        self._has_relative_humidity = thermostat.has_relative_humidity()
+        self._has_emergency_heat = thermostat.has_emergency_heat()
+        self._has_humidify_support = thermostat.has_humidify_support()
+        self._has_dehumidify_support = thermostat.has_dehumidify_support()
+        self._attr_supported_features = NEXIA_SUPPORTED
         if self._has_humidify_support or self._has_dehumidify_support:
-            supported |= SUPPORT_TARGET_HUMIDITY
-
-        if self._has_emergency_heat:
-            supported |= SUPPORT_AUX_HEAT
-
-        return supported
+            self._attr_supported_features |= ClimateEntityFeature.TARGET_HUMIDITY
+        self._attr_preset_modes = zone.get_presets()
+        self._attr_fan_modes = thermostat.get_fan_modes()
+        self._attr_hvac_modes = HVAC_MODES
+        self._attr_min_humidity = percent_conv(min_humidity)
+        self._attr_max_humidity = percent_conv(max_humidity)
+        self._attr_min_temp = min_setpoint
+        self._attr_max_temp = max_setpoint
+        self._attr_native_temperature_unit = (
+            UnitOfTemperature.CELSIUS if unit == "C" else UnitOfTemperature.FAHRENHEIT
+        )
+        self._attr_target_temperature_step = 0.5 if unit == "C" else 1.0
 
     @property
     def is_fan_on(self):
@@ -157,76 +134,100 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
         return self._thermostat.is_blower_active()
 
     @property
-    def temperature_unit(self):
-        """Return the unit of measurement."""
-        return TEMP_CELSIUS if self._thermostat.get_unit() == "C" else TEMP_FAHRENHEIT
-
-    @property
-    def current_temperature(self):
+    @override
+    def native_current_temperature(self) -> float:
         """Return the current temperature."""
         return self._zone.get_temperature()
 
     @property
-    def fan_mode(self):
+    @override
+    def fan_mode(self) -> str | None:
         """Return the fan setting."""
         return self._thermostat.get_fan_mode()
 
-    @property
-    def fan_modes(self):
-        """Return the list of available fan modes."""
-        return self._thermostat.get_fan_modes()
-
-    @property
-    def min_temp(self):
-        """Minimum temp for the current setting."""
-        return (self._thermostat.get_setpoint_limits())[0]
-
-    @property
-    def max_temp(self):
-        """Maximum temp for the current setting."""
-        return (self._thermostat.get_setpoint_limits())[1]
-
-    def set_fan_mode(self, fan_mode):
+    @override
+    async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
-        self._thermostat.set_fan_mode(fan_mode)
+        await self._thermostat.set_fan_mode(fan_mode)
+        self._signal_thermostat_update()
+
+    async def async_set_hvac_run_mode(
+        self, run_mode: str | None = None, hvac_mode: HVACMode | None = None
+    ) -> None:
+        """Set the hvac run mode."""
+        if run_mode is not None:
+            if run_mode == HOLD_PERMANENT:
+                await self._zone.set_permanent_hold()
+            else:
+                await self._zone.call_return_to_schedule()
+        if hvac_mode is not None:
+            await self._zone.set_mode(mode=HA_TO_NEXIA_HVAC_MODE_MAP[hvac_mode])
         self._signal_thermostat_update()
 
     @property
-    def preset_mode(self):
+    @override
+    def preset_mode(self) -> str | None:
         """Preset that is active."""
         return self._zone.get_preset()
 
-    @property
-    def preset_modes(self):
-        """All presets."""
-        return self._zone.get_presets()
+    @override
+    async def async_set_humidity(self, humidity: int) -> None:
+        """Set humidity targets.
 
-    def set_humidity(self, humidity):
-        """Dehumidify target."""
-        if self._thermostat.has_dehumidify_support():
-            self._thermostat.set_dehumidify_setpoint(humidity / 100.0)
+        HA doesn't support separate humidify and dehumidify targets.
+        Set the target for the current mode if in [heat, cool]
+        otherwise set both targets to the clamped values.
+        """
+        zone_current_mode = self._zone.get_current_mode()
+        if zone_current_mode == OPERATION_MODE_HEAT:
+            if self._thermostat.has_humidify_support():
+                await self.async_set_humidify_setpoint(humidity)
+        elif zone_current_mode == OPERATION_MODE_COOL:
+            if self._thermostat.has_dehumidify_support():
+                await self.async_set_dehumidify_setpoint(humidity)
         else:
-            self._thermostat.set_humidify_setpoint(humidity / 100.0)
+            if self._thermostat.has_humidify_support():
+                await self.async_set_humidify_setpoint(humidity)
+            if self._thermostat.has_dehumidify_support():
+                await self.async_set_dehumidify_setpoint(humidity)
         self._signal_thermostat_update()
 
     @property
-    def target_humidity(self):
-        """Humidity indoors setpoint."""
+    @override
+    def target_humidity(self) -> float | None:
+        """Humidity indoors setpoint.
+
+        In systems that support both humidification and dehumidification,
+        two values for target exist. We must choose one to return.
+
+        :return: The target humidity setpoint.
+        """
+
+        # If heat is on, always return humidify value first
+        if (
+            self._has_humidify_support
+            and self._zone.get_current_mode() == OPERATION_MODE_HEAT
+        ):
+            return percent_conv(self._thermostat.get_humidify_setpoint())
+        # Fall back to previous behavior of returning dehumidify value then humidify
         if self._has_dehumidify_support:
             return percent_conv(self._thermostat.get_dehumidify_setpoint())
         if self._has_humidify_support:
             return percent_conv(self._thermostat.get_humidify_setpoint())
+
         return None
 
     @property
-    def current_humidity(self):
+    @override
+    def current_humidity(self) -> float | None:
         """Humidity indoors."""
         if self._has_relative_humidity:
             return percent_conv(self._thermostat.get_relative_humidity())
         return None
 
     @property
-    def target_temperature(self):
+    @override
+    def native_target_temperature(self) -> float | None:
         """Temperature we try to reach."""
         current_mode = self._zone.get_current_mode()
 
@@ -237,14 +238,8 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
         return None
 
     @property
-    def target_temperature_step(self):
-        """Step size of temperature units."""
-        if self._thermostat.get_unit() == UNIT_FAHRENHEIT:
-            return 1.0
-        return 0.5
-
-    @property
-    def target_temperature_high(self):
+    @override
+    def native_target_temperature_high(self) -> float | None:
         """Highest temperature we are trying to reach."""
         current_mode = self._zone.get_current_mode()
 
@@ -253,7 +248,8 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
         return self._zone.get_cooling_setpoint()
 
     @property
-    def target_temperature_low(self):
+    @override
+    def native_target_temperature_low(self) -> float | None:
         """Lowest temperature we are trying to reach."""
         current_mode = self._zone.get_current_mode()
 
@@ -262,25 +258,27 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
         return self._zone.get_heating_setpoint()
 
     @property
-    def hvac_action(self) -> str:
+    @override
+    def hvac_action(self) -> HVACAction:
         """Operation ie. heat, cool, idle."""
         system_status = self._thermostat.get_system_status()
         zone_called = self._zone.is_calling()
 
         if self._zone.get_requested_mode() == OPERATION_MODE_OFF:
-            return CURRENT_HVAC_OFF
+            return HVACAction.OFF
         if not zone_called:
-            return CURRENT_HVAC_IDLE
+            return HVACAction.IDLE
         if system_status == SYSTEM_STATUS_COOL:
-            return CURRENT_HVAC_COOL
+            return HVACAction.COOLING
         if system_status == SYSTEM_STATUS_HEAT:
-            return CURRENT_HVAC_HEAT
+            return HVACAction.HEATING
         if system_status == SYSTEM_STATUS_IDLE:
-            return CURRENT_HVAC_IDLE
-        return CURRENT_HVAC_IDLE
+            return HVACAction.IDLE
+        return HVACAction.IDLE
 
     @property
-    def hvac_mode(self):
+    @override
+    def hvac_mode(self) -> HVACMode:
         """Return current mode, as the user-visible name."""
         mode = self._zone.get_requested_mode()
         hold = self._zone.is_in_permanent_hold()
@@ -291,26 +289,16 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
         # heating and cooling to the
         # temp range.
         if hold and mode == OPERATION_MODE_AUTO:
-            return HVAC_MODE_HEAT_COOL
+            return HVACMode.HEAT_COOL
 
         return NEXIA_TO_HA_HVAC_MODE_MAP[mode]
 
-    @property
-    def hvac_modes(self):
-        """List of HVAC available modes."""
-        return [
-            HVAC_MODE_OFF,
-            HVAC_MODE_AUTO,
-            HVAC_MODE_HEAT_COOL,
-            HVAC_MODE_HEAT,
-            HVAC_MODE_COOL,
-        ]
-
-    def set_temperature(self, **kwargs):
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        new_heat_temp = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        new_cool_temp = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        set_temp = kwargs.get(ATTR_TEMPERATURE)
+        new_heat_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        new_cool_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        set_temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
 
         deadband = self._thermostat.get_deadband()
         cur_cool_temp = self._zone.get_cooling_setpoint()
@@ -338,7 +326,7 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
         ):
             new_heat_temp = new_cool_temp - deadband
 
-        self._zone.set_heat_cool_temp(
+        await self._zone.set_heat_cool_temp(
             heat_temperature=new_heat_temp,
             cool_temperature=new_cool_temp,
             set_temperature=set_temp,
@@ -346,108 +334,76 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
         self._signal_zone_update()
 
     @property
-    def is_aux_heat(self):
-        """Emergency heat state."""
-        return self._thermostat.is_emergency_heat_active()
-
-    @property
-    def extra_state_attributes(self):
+    @override
+    def extra_state_attributes(self) -> dict[str, str] | None:
         """Return the device specific state attributes."""
-        data = super().extra_state_attributes
-
-        data[ATTR_ZONE_STATUS] = self._zone.get_status()
-
         if not self._has_relative_humidity:
-            return data
+            return None
 
-        min_humidity = percent_conv(self._thermostat.get_humidity_setpoint_limits()[0])
-        max_humidity = percent_conv(self._thermostat.get_humidity_setpoint_limits()[1])
-        data.update(
-            {
-                ATTR_MIN_HUMIDITY: min_humidity,
-                ATTR_MAX_HUMIDITY: max_humidity,
-                ATTR_DEHUMIDIFY_SUPPORTED: self._has_dehumidify_support,
-                ATTR_HUMIDIFY_SUPPORTED: self._has_humidify_support,
-            }
-        )
-
+        attrs = {}
         if self._has_dehumidify_support:
             dehumdify_setpoint = percent_conv(
                 self._thermostat.get_dehumidify_setpoint()
             )
-            data[ATTR_DEHUMIDIFY_SETPOINT] = dehumdify_setpoint
-
+            attrs[ATTR_DEHUMIDIFY_SETPOINT] = dehumdify_setpoint
         if self._has_humidify_support:
             humdify_setpoint = percent_conv(self._thermostat.get_humidify_setpoint())
-            data[ATTR_HUMIDIFY_SETPOINT] = humdify_setpoint
+            attrs[ATTR_HUMIDIFY_SETPOINT] = humdify_setpoint
+        return attrs
 
-        return data
-
-    def set_preset_mode(self, preset_mode: str):
+    @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the preset mode."""
-        self._zone.set_preset(preset_mode)
+        await self._zone.set_preset(preset_mode)
         self._signal_zone_update()
 
-    def turn_aux_heat_off(self):
-        """Turn. Aux Heat off."""
-        self._thermostat.set_emergency_heat(False)
-        self._signal_thermostat_update()
-
-    def turn_aux_heat_on(self):
-        """Turn. Aux Heat on."""
-        self._thermostat.set_emergency_heat(True)
-        self._signal_thermostat_update()
-
-    def turn_off(self):
-        """Turn. off the zone."""
-        self.set_hvac_mode(OPERATION_MODE_OFF)
+    @override
+    async def async_turn_off(self) -> None:
+        """Turn off the zone."""
+        await self.async_set_hvac_mode(HVACMode.OFF)
         self._signal_zone_update()
 
-    def turn_on(self):
-        """Turn. on the zone."""
-        self.set_hvac_mode(OPERATION_MODE_AUTO)
+    @override
+    async def async_turn_on(self) -> None:
+        """Turn on the zone."""
+        await self.async_set_hvac_mode(HVACMode.AUTO)
         self._signal_zone_update()
 
-    def set_hvac_mode(self, hvac_mode: str) -> None:
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the system mode (Auto, Heat_Cool, Cool, Heat, etc)."""
-        if hvac_mode == HVAC_MODE_AUTO:
-            self._zone.call_return_to_schedule()
-            self._zone.set_mode(mode=OPERATION_MODE_AUTO)
+        if hvac_mode == HVACMode.OFF:
+            await self._zone.call_permanent_off()
+        elif hvac_mode == HVACMode.AUTO:
+            await self._zone.call_return_to_schedule()
+            await self._zone.set_mode(mode=OPERATION_MODE_AUTO)
         else:
-            self._zone.call_permanent_hold()
-            self._zone.set_mode(mode=HA_TO_NEXIA_HVAC_MODE_MAP[hvac_mode])
+            await self._zone.set_permanent_hold()
+            await self._zone.set_mode(mode=HA_TO_NEXIA_HVAC_MODE_MAP[hvac_mode])
 
-        self.schedule_update_ha_state()
+        self._signal_zone_update()
 
-    def set_aircleaner_mode(self, aircleaner_mode):
+    async def async_set_aircleaner_mode(self, aircleaner_mode):
         """Set the aircleaner mode."""
-        self._thermostat.set_air_cleaner(aircleaner_mode)
+        await self._thermostat.set_air_cleaner(aircleaner_mode)
         self._signal_thermostat_update()
 
-    def set_humidify_setpoint(self, humidity):
+    async def async_set_humidify_setpoint(self, humidity):
         """Set the humidify setpoint."""
-        self._thermostat.set_humidify_setpoint(humidity / 100.0)
+        target_humidity = find_humidity_setpoint(humidity / 100.0)
+        if self._thermostat.get_humidify_setpoint() == target_humidity:
+            # Trying to set the humidify setpoint to the
+            # same value will cause the api to timeout
+            return
+        await self._thermostat.set_humidify_setpoint(target_humidity)
         self._signal_thermostat_update()
 
-    def _signal_thermostat_update(self):
-        """Signal a thermostat update.
-
-        Whenever the underlying library does an action against
-        a thermostat, the data for the thermostat and all
-        connected zone is updated.
-
-        Update all the zones on the thermostat.
-        """
-        dispatcher_send(
-            self.hass, f"{SIGNAL_THERMOSTAT_UPDATE}-{self._thermostat.thermostat_id}"
-        )
-
-    def _signal_zone_update(self):
-        """Signal a zone update.
-
-        Whenever the underlying library does an action against
-        a zone, the data for the zone is updated.
-
-        Update a single zone.
-        """
-        dispatcher_send(self.hass, f"{SIGNAL_ZONE_UPDATE}-{self._zone.zone_id}")
+    async def async_set_dehumidify_setpoint(self, humidity):
+        """Set the dehumidify setpoint."""
+        target_humidity = find_humidity_setpoint(humidity / 100.0)
+        if self._thermostat.get_dehumidify_setpoint() == target_humidity:
+            # Trying to set the dehumidify setpoint to the
+            # same value will cause the api to timeout
+            return
+        await self._thermostat.set_dehumidify_setpoint(target_humidity)
+        self._signal_thermostat_update()

@@ -1,180 +1,271 @@
 """Tests for the WLED switch platform."""
-from unittest.mock import MagicMock
 
+from collections.abc import Generator
+from unittest.mock import MagicMock, patch
+
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from wled import WLEDConnectionError, WLEDError
-
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.components.wled.const import (
-    ATTR_DURATION,
-    ATTR_FADE,
-    ATTR_TARGET_BRIGHTNESS,
-    ATTR_UDP_PORT,
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+    snapshot_platform,
 )
+from syrupy.assertion import SnapshotAssertion
+from wled import Device as WLEDDevice, WLEDConnectionError, WLEDError
+
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.wled.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ICON,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from tests.common import MockConfigEntry
+pytestmark = pytest.mark.usefixtures("init_integration")
 
 
-async def test_switch_state(
-    hass: HomeAssistant, init_integration: MockConfigEntry
+@pytest.fixture(autouse=True)
+def override_platforms() -> Generator[None]:
+    """Override PLATFORMS."""
+    with patch("homeassistant.components.wled.PLATFORMS", [Platform.SWITCH]):
+        yield
+
+
+@pytest.mark.parametrize("device_fixture", ["rgb_single_segment", "rgb"])
+async def test_snapshots(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test the creation and values of the WLED switches."""
-    entity_registry = er.async_get(hass)
+    """Test snapshot of the platform."""
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
-    state = hass.states.get("switch.wled_rgb_light_nightlight")
-    assert state
-    assert state.attributes.get(ATTR_DURATION) == 60
-    assert state.attributes.get(ATTR_ICON) == "mdi:weather-night"
-    assert state.attributes.get(ATTR_TARGET_BRIGHTNESS) == 0
-    assert state.attributes.get(ATTR_FADE)
+
+@pytest.mark.parametrize(
+    ("entity_id", "method", "called_with_on", "called_with_off"),
+    [
+        (
+            "switch.wled_rgb_light_nightlight",
+            "nightlight",
+            {"on": True},
+            {"on": False},
+        ),
+        (
+            "switch.wled_rgb_light_freeze",
+            "segment",
+            {"segment_id": 0, "freeze": True},
+            {"segment_id": 0, "freeze": False},
+        ),
+        (
+            "switch.wled_rgb_light_reverse",
+            "segment",
+            {"segment_id": 0, "reverse": True},
+            {"segment_id": 0, "reverse": False},
+        ),
+        (
+            "switch.wled_rgb_light_sync_receive",
+            "sync",
+            {"receive": True},
+            {"receive": False},
+        ),
+        (
+            "switch.wled_rgb_light_sync_send",
+            "sync",
+            {"send": True},
+            {"send": False},
+        ),
+        (
+            "switch.wled_rgb_light_audio_reactive",
+            "audio_reactive",
+            {"on": True},
+            {"on": False},
+        ),
+    ],
+)
+async def test_switch_state(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_wled: MagicMock,
+    entity_id: str,
+    method: str,
+    called_with_on: dict[str, bool | int],
+    called_with_off: dict[str, bool | int],
+) -> None:
+    """Test the behavior of the switch."""
+    # Test on/off services
+    method_mock = getattr(mock_wled, method)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    assert method_mock.call_count == 1
+    method_mock.assert_called_with(**called_with_on)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    assert method_mock.call_count == 2
+    method_mock.assert_called_with(**called_with_off)
+
+    # Test invalid response, not becoming unavailable
+    method_mock.side_effect = WLEDError
+    with pytest.raises(HomeAssistantError, match="Invalid response from WLED API"):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+
+    assert method_mock.call_count == 3
+    assert (state := hass.states.get(entity_id))
+    assert state.state != STATE_UNAVAILABLE
+
+    # Test connection error, leading to becoming unavailable
+    method_mock.side_effect = WLEDConnectionError
+    with pytest.raises(HomeAssistantError, match="Error communicating with WLED API"):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: state.entity_id},
+            blocking=True,
+        )
+
+    assert method_mock.call_count == 4
+    assert (state := hass.states.get(state.entity_id))
+    assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("device_fixture", ["rgb_single_segment"])
+async def test_switch_dynamically_handle_segments(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_wled: MagicMock,
+) -> None:
+    """Test if a new/deleted segment is dynamically added/removed."""
+
+    assert (segment0_freeze := hass.states.get("switch.wled_rgb_light_freeze"))
+    assert segment0_freeze.state == STATE_OFF
+    assert (segment0_reverse := hass.states.get("switch.wled_rgb_light_reverse"))
+    assert segment0_reverse.state == STATE_OFF
+    assert not hass.states.get("switch.wled_rgb_light_segment_1_freeze")
+    assert not hass.states.get("switch.wled_rgb_light_segment_1_reverse")
+
+    # Test adding a segment dynamically...
+    return_value = mock_wled.update.return_value
+    mock_wled.update.return_value = WLEDDevice.from_dict(
+        await async_load_json_object_fixture(hass, "rgb.json", DOMAIN)
+    )
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (segment0_freeze := hass.states.get("switch.wled_rgb_light_freeze"))
+    assert segment0_freeze.state == STATE_OFF
+    assert (segment0_reverse := hass.states.get("switch.wled_rgb_light_reverse"))
+    assert segment0_reverse.state == STATE_OFF
+    assert (
+        segment1_freeze := hass.states.get("switch.wled_rgb_light_segment_1_freeze")
+    )
+    assert segment1_freeze.state == STATE_ON
+    assert (
+        segment1_reverse := hass.states.get("switch.wled_rgb_light_segment_1_reverse")
+    )
+    assert segment1_reverse.state == STATE_ON
+
+    # Test remove segment again...
+    mock_wled.update.return_value = return_value
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (segment0_freeze := hass.states.get("switch.wled_rgb_light_freeze"))
+    assert segment0_freeze.state == STATE_OFF
+    assert (segment0_reverse := hass.states.get("switch.wled_rgb_light_reverse"))
+    assert segment0_reverse.state == STATE_OFF
+
+    assert (
+        segment1_freeze := hass.states.get("switch.wled_rgb_light_segment_1_freeze")
+    )
+    assert segment1_freeze.state == STATE_UNAVAILABLE
+    assert (
+        segment1_reverse := hass.states.get("switch.wled_rgb_light_segment_1_reverse")
+    )
+    assert segment1_reverse.state == STATE_UNAVAILABLE
+
+
+async def test_audio_reactive_switch_follows_device(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_wled: MagicMock,
+) -> None:
+    """Test the AudioReactive switch follows the usermod's state on the device."""
+    assert (state := hass.states.get("switch.wled_rgb_light_audio_reactive"))
     assert state.state == STATE_OFF
 
-    entry = entity_registry.async_get("switch.wled_rgb_light_nightlight")
-    assert entry
-    assert entry.unique_id == "aabbccddeeff_nightlight"
+    data = await async_load_json_object_fixture(hass, "rgb.json", DOMAIN)
+    data["state"]["AudioReactive"]["on"] = True
+    mock_wled.update.return_value.update_from_dict(data)
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
-    state = hass.states.get("switch.wled_rgb_light_sync_send")
-    assert state
-    assert state.attributes.get(ATTR_ICON) == "mdi:upload-network-outline"
-    assert state.attributes.get(ATTR_UDP_PORT) == 21324
-    assert state.state == STATE_OFF
-
-    entry = entity_registry.async_get("switch.wled_rgb_light_sync_send")
-    assert entry
-    assert entry.unique_id == "aabbccddeeff_sync_send"
-
-    state = hass.states.get("switch.wled_rgb_light_sync_receive")
-    assert state
-    assert state.attributes.get(ATTR_ICON) == "mdi:download-network-outline"
-    assert state.attributes.get(ATTR_UDP_PORT) == 21324
+    assert (state := hass.states.get("switch.wled_rgb_light_audio_reactive"))
     assert state.state == STATE_ON
 
-    entry = entity_registry.async_get("switch.wled_rgb_light_sync_receive")
-    assert entry
-    assert entry.unique_id == "aabbccddeeff_sync_receive"
-
-
-async def test_switch_change_state(
-    hass: HomeAssistant, init_integration: MockConfigEntry, mock_wled: MagicMock
-) -> None:
-    """Test the change of state of the WLED switches."""
-
-    # Nightlight
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wled_rgb_light_nightlight"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    assert mock_wled.nightlight.call_count == 1
-    mock_wled.nightlight.assert_called_with(on=True)
-
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.wled_rgb_light_nightlight"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    assert mock_wled.nightlight.call_count == 2
-    mock_wled.nightlight.assert_called_with(on=False)
-
-    # Sync send
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wled_rgb_light_sync_send"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    assert mock_wled.sync.call_count == 1
-    mock_wled.sync.assert_called_with(send=True)
-
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.wled_rgb_light_sync_send"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    assert mock_wled.sync.call_count == 2
-    mock_wled.sync.assert_called_with(send=False)
-
-    # Sync receive
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.wled_rgb_light_sync_receive"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    assert mock_wled.sync.call_count == 3
-    mock_wled.sync.assert_called_with(receive=False)
-
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wled_rgb_light_sync_receive"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    assert mock_wled.sync.call_count == 4
-    mock_wled.sync.assert_called_with(receive=True)
-
-
-async def test_switch_error(
-    hass: HomeAssistant,
-    init_integration: MockConfigEntry,
-    mock_wled: MagicMock,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test error handling of the WLED switches."""
-    mock_wled.nightlight.side_effect = WLEDError
-
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wled_rgb_light_nightlight"},
-        blocking=True,
-    )
+    # The usermod is gone, like after flashing firmware without it.
+    del data["state"]["AudioReactive"]
+    mock_wled.update.return_value.update_from_dict(data)
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    state = hass.states.get("switch.wled_rgb_light_nightlight")
-    assert state
-    assert state.state == STATE_OFF
-    assert "Invalid response from API" in caplog.text
-
-
-async def test_switch_connection_error(
-    hass: HomeAssistant,
-    init_integration: MockConfigEntry,
-    mock_wled: MagicMock,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test error handling of the WLED switches."""
-    mock_wled.nightlight.side_effect = WLEDConnectionError
-
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wled_rgb_light_nightlight"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-
-    state = hass.states.get("switch.wled_rgb_light_nightlight")
-    assert state
+    assert (state := hass.states.get("switch.wled_rgb_light_audio_reactive"))
     assert state.state == STATE_UNAVAILABLE
-    assert "Error communicating with API" in caplog.text
+
+
+@pytest.mark.parametrize("device_fixture", ["rgb_single_segment"])
+async def test_audio_reactive_switch_once_usermod_shows_up(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_wled: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the AudioReactive switch is added once the usermod shows up."""
+    assert not hass.states.get("switch.wled_rgb_light_audio_reactive")
+
+    # Like after flashing firmware with the usermod.
+    data = await async_load_json_object_fixture(hass, "rgb_single_segment.json", DOMAIN)
+    data["state"]["AudioReactive"] = {"on": True}
+    mock_wled.update.return_value.update_from_dict(data)
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("switch.wled_rgb_light_audio_reactive"))
+    assert state.state == STATE_ON
+
+    # Later updates don't add it a second time.
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert "does not generate unique IDs" not in caplog.text

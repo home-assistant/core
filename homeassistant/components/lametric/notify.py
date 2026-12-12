@@ -1,146 +1,184 @@
 """Support for LaMetric notifications."""
-import logging
 
-from lmnotify import Model, SimpleFrame, Sound
-from oauthlib.oauth2 import TokenExpiredError
-from requests.exceptions import ConnectionError as RequestsConnectionError
-import voluptuous as vol
+from typing import TYPE_CHECKING, Any, override
+
+from demetriek import (
+    AlarmSound,
+    LaMetricError,
+    Model,
+    Notification,
+    NotificationIconType,
+    NotificationPriority,
+    NotificationSound,
+    Simple,
+    Sound,
+    SoundURL,
+)
+import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyEntity,
+    NotifyServiceArgument,
 )
-from homeassistant.const import CONF_ICON
-import homeassistant.helpers.config_validation as cv
+from homeassistant.const import CONF_ICON, CONF_REPEAT
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.util.enum import try_parse_enum
 
-from . import DOMAIN as LAMETRIC_DOMAIN
-
-_LOGGER = logging.getLogger(__name__)
-
-AVAILABLE_PRIORITIES = ["info", "warning", "critical"]
-AVAILABLE_ICON_TYPES = ["none", "info", "alert"]
-
-CONF_CYCLES = "cycles"
-CONF_LIFETIME = "lifetime"
-CONF_PRIORITY = "priority"
-CONF_ICON_TYPE = "icon_type"
-
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Optional(CONF_ICON, default="a7956"): cv.string,
-        vol.Optional(CONF_LIFETIME, default=10): cv.positive_int,
-        vol.Optional(CONF_CYCLES, default=1): cv.positive_int,
-        vol.Optional(CONF_PRIORITY, default="warning"): vol.In(AVAILABLE_PRIORITIES),
-        vol.Optional(CONF_ICON_TYPE, default="info"): vol.In(AVAILABLE_ICON_TYPES),
-    }
+from .const import (
+    CONF_CYCLES,
+    CONF_ICON_TYPE,
+    CONF_PRIORITY,
+    CONF_SOUND,
+    CONF_SOUND_URL,
+    DOMAIN,
+)
+from .coordinator import LaMetricConfigEntry, LaMetricDataUpdateCoordinator
+from .entity import LaMetricEntity
+from .helpers import (
+    async_resolve_sound_url,
+    has_audio,
+    lametric_exception_handler,
+    media_content_id,
 )
 
+PARALLEL_UPDATES = 1
 
-def get_service(hass, config, discovery_info=None):
+REPEAT_SCHEMA = probatio.All(probatio.Coerce(int), probatio.Range(min=0))
+
+
+def _coerce_repeat(repeat: Any) -> int:
+    """Coerce the sound repeat count, refusing invalid or negative values."""
+    try:
+        return REPEAT_SCHEMA(repeat)
+    except probatio.Invalid as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_repeat",
+            translation_placeholders={"repeat": str(repeat)},
+        ) from err
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: LaMetricConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up LaMetric notify entity based on a config entry."""
+    async_add_entities([LaMetricNotifyEntity(entry.runtime_data)])
+
+
+class LaMetricNotifyEntity(LaMetricEntity, NotifyEntity):
+    """Representation of a LaMetric notify entity."""
+
+    _attr_translation_key = "message"
+
+    def __init__(self, coordinator: LaMetricDataUpdateCoordinator) -> None:
+        """Initialize the notify entity."""
+        super().__init__(coordinator=coordinator)
+        self._attr_unique_id = f"{coordinator.data.serial_number}-message"
+
+    @lametric_exception_handler
+    @override
+    async def async_send_message(self, message: str, title: str | None = None) -> None:
+        """Send a message to the LaMetric device."""
+        await self.coordinator.lametric.notify(
+            notification=Notification(
+                icon_type=NotificationIconType.NONE,
+                priority=NotificationPriority.INFO,
+                model=Model(frames=[Simple(text=message)]),
+            )
+        )
+
+
+async def async_get_service(
+    hass: HomeAssistant,
+    config: ConfigType,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> LaMetricNotificationService | None:
     """Get the LaMetric notification service."""
-    hlmn = hass.data.get(LAMETRIC_DOMAIN)
-    return LaMetricNotificationService(
-        hlmn,
-        config[CONF_ICON],
-        config[CONF_LIFETIME] * 1000,
-        config[CONF_CYCLES],
-        config[CONF_PRIORITY],
-        config[CONF_ICON_TYPE],
+    if discovery_info is None:
+        return None
+    entry: LaMetricConfigEntry | None = hass.config_entries.async_get_entry(
+        discovery_info["entry_id"]
     )
+    if TYPE_CHECKING:
+        assert entry is not None
+    return LaMetricNotificationService(entry.runtime_data)
 
 
 class LaMetricNotificationService(BaseNotificationService):
     """Implement the notification service for LaMetric."""
 
-    def __init__(
-        self, hasslametricmanager, icon, lifetime, cycles, priority, icon_type
-    ):
+    def __init__(self, coordinator: LaMetricDataUpdateCoordinator) -> None:
         """Initialize the service."""
-        self.hasslametricmanager = hasslametricmanager
-        self._icon = icon
-        self._lifetime = lifetime
-        self._cycles = cycles
-        self._priority = priority
-        self._icon_type = icon_type
-        self._devices = []
+        self.coordinator = coordinator
 
-    def send_message(self, message="", **kwargs):
-        """Send a message to some LaMetric device."""
+    @override
+    async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
+        """Send a message to a LaMetric device."""
+        if not (data := kwargs.get(NotifyServiceArgument.DATA)):
+            data = {}
 
-        targets = kwargs.get(ATTR_TARGET)
-        data = kwargs.get(ATTR_DATA)
-        _LOGGER.debug("Targets/Data: %s/%s", targets, data)
-        icon = self._icon
-        cycles = self._cycles
-        sound = None
-        priority = self._priority
-        icon_type = self._icon_type
+        # Validated up front, so an invalid count is refused even when it can
+        # only apply to a fallback sound, or to none at all.
+        repeat = _coerce_repeat(data.get(CONF_REPEAT, 1))
 
-        # Additional data?
-        if data is not None:
-            if "icon" in data:
-                icon = data["icon"]
-            if "sound" in data:
-                try:
-                    sound = Sound(category="notifications", sound_id=data["sound"])
-                    _LOGGER.debug("Adding notification sound %s", data["sound"])
-                except AssertionError:
-                    _LOGGER.error("Sound ID %s unknown, ignoring", data["sound"])
-            if "cycles" in data:
-                cycles = int(data["cycles"])
-            if "icon_type" in data:
-                if data["icon_type"] in AVAILABLE_ICON_TYPES:
-                    icon_type = data["icon_type"]
-                else:
-                    _LOGGER.warning(
-                        "Priority %s invalid, using default %s",
-                        data["priority"],
-                        priority,
+        builtin_sound: Sound | None = None
+        if CONF_SOUND in data:
+            snd: AlarmSound | NotificationSound | None
+            if (snd := try_parse_enum(AlarmSound, data[CONF_SOUND])) is None and (
+                snd := try_parse_enum(NotificationSound, data[CONF_SOUND])
+            ) is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="unknown_sound",
+                    translation_placeholders={"sound": str(data[CONF_SOUND])},
+                )
+            builtin_sound = Sound(
+                sound=snd,
+                category=None,
+                repeat=repeat,
+            )
+
+        # A built-in sound given as well plays when the URL cannot be fetched.
+        sound: Sound | SoundURL | None = builtin_sound
+        if CONF_SOUND_URL in data:
+            sound = SoundURL(
+                url=await async_resolve_sound_url(
+                    self.hass, media_content_id(data[CONF_SOUND_URL])
+                ),
+                fallback=builtin_sound,
+            )
+
+        # Leave the sound out for a device that cannot play it, rather than have
+        # it refuse the whole notification.
+        if not has_audio(self.coordinator.data):
+            sound = None
+
+        notification = Notification(
+            icon_type=NotificationIconType(data.get(CONF_ICON_TYPE, "none")),
+            priority=NotificationPriority(data.get(CONF_PRIORITY, "info")),
+            model=Model(
+                frames=[
+                    Simple(
+                        icon=data.get(CONF_ICON, "a7956"),
+                        text=message,
                     )
-            if "priority" in data:
-                if data["priority"] in AVAILABLE_PRIORITIES:
-                    priority = data["priority"]
-                else:
-                    _LOGGER.warning(
-                        "Priority %s invalid, using default %s",
-                        data["priority"],
-                        priority,
-                    )
-        text_frame = SimpleFrame(icon, message)
-        _LOGGER.debug(
-            "Icon/Message/Cycles/Lifetime: %s, %s, %d, %d",
-            icon,
-            message,
-            self._cycles,
-            self._lifetime,
+                ],
+                cycles=int(data.get(CONF_CYCLES, 1)),
+                sound=sound,
+            ),
         )
 
-        frames = [text_frame]
-
-        model = Model(frames=frames, cycles=cycles, sound=sound)
-        lmn = self.hasslametricmanager.manager
         try:
-            self._devices = lmn.get_devices()
-        except TokenExpiredError:
-            _LOGGER.debug("Token expired, fetching new token")
-            lmn.get_token()
-            self._devices = lmn.get_devices()
-        except RequestsConnectionError:
-            _LOGGER.warning(
-                "Problem connecting to LaMetric, using cached devices instead"
-            )
-        for dev in self._devices:
-            if targets is None or dev["name"] in targets:
-                try:
-                    lmn.set_device(dev)
-                    lmn.send_notification(
-                        model,
-                        lifetime=self._lifetime,
-                        priority=priority,
-                        icon_type=icon_type,
-                    )
-                    _LOGGER.debug("Sent notification to LaMetric %s", dev["name"])
-                except OSError:
-                    _LOGGER.warning("Cannot connect to LaMetric %s", dev["name"])
+            await self.coordinator.lametric.notify(notification=notification)
+        except LaMetricError as ex:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="notification_failed",
+                translation_placeholders={"error": str(ex)},
+            ) from ex

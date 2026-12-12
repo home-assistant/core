@@ -1,0 +1,63 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
+      "unsupported_device": "This device is not supported."
+    },
+    "error": {
+      "device_not_found": "Device could not be found.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "flow_title": "{name}",
+    "step": {
+      "bluetooth_confirm": {
+        "description": "[%key:component::bluetooth::config::step::bluetooth_confirm::description%]"
+      },
+      "user": {
+        "data": {
+          "address": "[%key:common::config_flow::data::device%]"
+        },
+        "data_description": {
+          "address": "Select Acaia scale you want to set up"
+        },
+        "description": "[%key:component::bluetooth::config::step::user::description%]"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "timer_running": {
+        "name": "Timer running"
+      }
+    },
+    "button": {
+      "reset_timer": {
+        "name": "Reset timer"
+      },
+      "start_stop": {
+        "name": "Start/stop timer"
+      },
+      "tare": {
+        "name": "Tare"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not connect to the scale."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "idle_timeout": "Idle disconnect timeout"
+        },
+        "data_description": {
+          "idle_timeout": "Disconnect from the scale once its weight has not changed for this long, so that it can turn itself off. Home Assistant reconnects when the scale is turned back on after being off for more than 30 seconds. Set to 0 to stay connected."
+        }
+      }
+    }
+  }
+}

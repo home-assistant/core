@@ -1,8 +1,8 @@
 """The Control4 integration."""
-from __future__ import annotations
 
-import json
+from dataclasses import dataclass
 import logging
+from typing import Any
 
 from aiohttp import client_exceptions
 from pyControl4.account import C4Account
@@ -13,179 +13,194 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
-    CONF_SCAN_INTERVAL,
     CONF_TOKEN,
     CONF_USERNAME,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import aiohttp_client, device_registry as dr
-from homeassistant.helpers.update_coordinator import (
-    CoordinatorEntity,
-    DataUpdateCoordinator,
-)
 
 from .const import (
-    CONF_ACCOUNT,
-    CONF_CONFIG_LISTENER,
+    API_RETRY_TIMES,
+    CLIMATE_VARIABLES,
     CONF_CONTROLLER_UNIQUE_ID,
-    CONF_DIRECTOR,
-    CONF_DIRECTOR_ALL_ITEMS,
-    CONF_DIRECTOR_MODEL,
-    CONF_DIRECTOR_SW_VERSION,
-    CONF_DIRECTOR_TOKEN_EXPIRATION,
-    DEFAULT_SCAN_INTERVAL,
+    CONTROL4_DIMMER_VARS,
+    CONTROL4_NON_DIMMER_VAR,
+    COVER_VARIABLES,
     DOMAIN,
+    ROOM_VARIABLES,
 )
+from .coordinator import Control4DataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["light"]
+PLATFORMS = [Platform.CLIMATE, Platform.COVER, Platform.LIGHT, Platform.MEDIA_PLAYER]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+@dataclass
+class Control4RuntimeData:
+    """Control4 runtime data."""
+
+    account: C4Account
+    controller_unique_id: str
+    director: C4Director
+    director_all_items: list[dict[str, Any]]
+    director_model: str
+    director_sw_version: str
+    ui_configuration: dict[str, Any] | None
+    climate_coordinator: Control4DataUpdateCoordinator
+    cover_coordinator: Control4DataUpdateCoordinator
+    dimmer_coordinator: Control4DataUpdateCoordinator
+    non_dimmer_coordinator: Control4DataUpdateCoordinator
+    room_coordinator: Control4DataUpdateCoordinator
+
+
+type Control4ConfigEntry = ConfigEntry[Control4RuntimeData]
+
+
+async def call_c4_api_retry(func, *func_args):
+    """Call C4 API function and retry on failure."""
+    exc = None
+    for i in range(API_RETRY_TIMES):
+        try:
+            return await func(*func_args)
+        except client_exceptions.ClientError as exception:
+            _LOGGER.debug(
+                "Attempt %d/%d failed connecting to Control4 account API: %s",
+                i + 1,
+                API_RETRY_TIMES,
+                exception,
+            )
+            exc = exception
+
+    raise ConfigEntryNotReady(
+        "Failed to connect to Control4 account API after"
+        f" {API_RETRY_TIMES} attempts: {exc}"
+    ) from exc
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> None:
     """Set up Control4 from a config entry."""
-    hass.data.setdefault(DOMAIN, {})
-    entry_data = hass.data[DOMAIN].setdefault(entry.entry_id, {})
     account_session = aiohttp_client.async_get_clientsession(hass)
 
     config = entry.data
     account = C4Account(config[CONF_USERNAME], config[CONF_PASSWORD], account_session)
     try:
-        await account.getAccountBearerToken()
+        await account.get_account_bearer_token()
     except client_exceptions.ClientError as exception:
-        _LOGGER.error("Error connecting to Control4 account API: %s", exception)
-        raise ConfigEntryNotReady from exception
+        raise ConfigEntryNotReady(
+            f"Error connecting to Control4 account API to get bearer token: {exception}"
+        ) from exception
     except BadCredentials as exception:
-        _LOGGER.error(
-            "Error authenticating with Control4 account API, incorrect username or password: %s",
-            exception,
-        )
-        return False
-    entry_data[CONF_ACCOUNT] = account
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_credentials",
+        ) from exception
 
-    controller_unique_id = config[CONF_CONTROLLER_UNIQUE_ID]
-    entry_data[CONF_CONTROLLER_UNIQUE_ID] = controller_unique_id
+    controller_unique_id: str = config[CONF_CONTROLLER_UNIQUE_ID]
 
-    director_token_dict = await account.getDirectorBearerToken(controller_unique_id)
+    director_token_dict = await call_c4_api_retry(
+        account.get_director_bearer_token, controller_unique_id
+    )
+
     director_session = aiohttp_client.async_get_clientsession(hass, verify_ssl=False)
-
     director = C4Director(
         config[CONF_HOST], director_token_dict[CONF_TOKEN], director_session
     )
-    entry_data[CONF_DIRECTOR] = director
-    entry_data[CONF_DIRECTOR_TOKEN_EXPIRATION] = director_token_dict["token_expiration"]
 
-    # Add Control4 controller to device registry
-    controller_href = (await account.getAccountControllers())["href"]
-    entry_data[CONF_DIRECTOR_SW_VERSION] = await account.getControllerOSVersion(
-        controller_href
+    controller_href = (await call_c4_api_retry(account.get_account_controllers))["href"]
+    director_sw_version = await call_c4_api_retry(
+        account.get_controller_os_version, controller_href
     )
 
     _, model, mac_address = controller_unique_id.split("_", 3)
-    entry_data[CONF_DIRECTOR_MODEL] = model.upper()
+    director_model = model.upper()
 
-    device_registry = await dr.async_get_registry(hass)
+    device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, controller_unique_id)},
         connections={(dr.CONNECTION_NETWORK_MAC, mac_address)},
         manufacturer="Control4",
         name=controller_unique_id,
-        model=entry_data[CONF_DIRECTOR_MODEL],
-        sw_version=entry_data[CONF_DIRECTOR_SW_VERSION],
+        model=director_model,
+        sw_version=director_sw_version,
     )
 
     # Store all items found on controller for platforms to use
-    director_all_items = await director.getAllItemInfo()
-    director_all_items = json.loads(director_all_items)
-    entry_data[CONF_DIRECTOR_ALL_ITEMS] = director_all_items
+    try:
+        director_all_items: list[dict[str, Any]] = await director.get_all_item_info()
+    except (TimeoutError, client_exceptions.ClientError) as err:
+        raise ConfigEntryNotReady(
+            f"Timeout connecting to Control4 controller at {config[CONF_HOST]}"
+        ) from err
 
-    # Load options from config entry
-    entry_data[CONF_SCAN_INTERVAL] = entry.options.get(
-        CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
+    # Check if OS version is 3 or higher to get UI configuration
+    ui_configuration: dict[str, Any] | None = None
+    if int(director_sw_version.split(".")[0]) >= 3:
+        try:
+            ui_configuration = await director.get_ui_configuration()
+        except (TimeoutError, client_exceptions.ClientError) as err:
+            raise ConfigEntryNotReady(
+                "Timeout getting UI configuration from"
+                f" Control4 controller at {config[CONF_HOST]}"
+            ) from err
+
+    climate_coordinator = Control4DataUpdateCoordinator(
+        hass, entry, "climate", CLIMATE_VARIABLES
+    )
+    cover_coordinator = Control4DataUpdateCoordinator(
+        hass, entry, "cover", COVER_VARIABLES
+    )
+    dimmer_coordinator = Control4DataUpdateCoordinator(
+        hass, entry, "dimmer light", {*CONTROL4_DIMMER_VARS}
+    )
+    non_dimmer_coordinator = Control4DataUpdateCoordinator(
+        hass, entry, "non-dimmer light", {CONTROL4_NON_DIMMER_VAR}
+    )
+    room_coordinator = Control4DataUpdateCoordinator(
+        hass, entry, "room", ROOM_VARIABLES
     )
 
-    entry_data[CONF_CONFIG_LISTENER] = entry.add_update_listener(update_listener)
+    entry.runtime_data = Control4RuntimeData(
+        account=account,
+        controller_unique_id=controller_unique_id,
+        director=director,
+        director_all_items=director_all_items,
+        director_model=director_model,
+        director_sw_version=director_sw_version,
+        ui_configuration=ui_configuration,
+        climate_coordinator=climate_coordinator,
+        cover_coordinator=cover_coordinator,
+        dimmer_coordinator=dimmer_coordinator,
+        non_dimmer_coordinator=non_dimmer_coordinator,
+        room_coordinator=room_coordinator,
+    )
 
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
+    for coordinator in (
+        climate_coordinator,
+        cover_coordinator,
+        dimmer_coordinator,
+        non_dimmer_coordinator,
+        room_coordinator,
+    ):
+        await coordinator.async_config_entry_first_refresh()
 
-    return True
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
-async def update_listener(hass, config_entry):
-    """Update when config_entry options update."""
-    _LOGGER.debug("Config entry was updated, rerunning setup")
-    await hass.config_entries.async_reload(config_entry.entry_id)
-
-
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
+async def async_unload_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-
-    hass.data[DOMAIN][entry.entry_id][CONF_CONFIG_LISTENER]()
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
-        _LOGGER.debug("Unloaded entry for %s", entry.entry_id)
-
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-async def get_items_of_category(hass: HomeAssistant, entry: ConfigEntry, category: str):
+async def get_items_of_category(
+    hass: HomeAssistant, entry: Control4ConfigEntry, category: str
+):
     """Return a list of all Control4 items with the specified category."""
-    director_all_items = hass.data[DOMAIN][entry.entry_id][CONF_DIRECTOR_ALL_ITEMS]
-    return_list = []
-    for item in director_all_items:
-        if "categories" in item and category in item["categories"]:
-            return_list.append(item)
-    return return_list
-
-
-class Control4Entity(CoordinatorEntity):
-    """Base entity for Control4."""
-
-    def __init__(
-        self,
-        entry_data: dict,
-        entry: ConfigEntry,
-        coordinator: DataUpdateCoordinator,
-        name: str,
-        idx: int,
-        device_name: str | None,
-        device_manufacturer: str | None,
-        device_model: str | None,
-        device_id: int,
-    ) -> None:
-        """Initialize a Control4 entity."""
-        super().__init__(coordinator)
-        self.entry = entry
-        self.entry_data = entry_data
-        self._name = name
-        self._idx = idx
-        self._controller_unique_id = entry_data[CONF_CONTROLLER_UNIQUE_ID]
-        self._device_name = device_name
-        self._device_manufacturer = device_manufacturer
-        self._device_model = device_model
-        self._device_id = device_id
-
-    @property
-    def name(self):
-        """Return name of entity."""
-        return self._name
-
-    @property
-    def unique_id(self) -> str:
-        """Return a unique ID."""
-        return str(self._idx)
-
-    @property
-    def device_info(self):
-        """Return info of parent Control4 device of entity."""
-        return {
-            "config_entry_id": self.entry.entry_id,
-            "identifiers": {(DOMAIN, self._device_id)},
-            "name": self._device_name,
-            "manufacturer": self._device_manufacturer,
-            "model": self._device_model,
-            "via_device": (DOMAIN, self._controller_unique_id),
-        }
+    return [
+        item
+        for item in entry.runtime_data.director_all_items
+        if "categories" in item and category in item["categories"]
+    ]

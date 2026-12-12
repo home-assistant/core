@@ -1,0 +1,281 @@
+# serializer version: 1
+# name: test_device_registry[1]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '1',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Velleman',
+    'model': 'VMB4RYLD',
+    'model_id': '99',
+    'name': 'Bedroom kid 1',
+    'name_by_user': None,
+    'serial_number': 'a1b2c3d4e5f6',
+    'sw_version': '1.0.0',
+    'via_device_id': None,
+  })
+# ---
+# name: test_device_registry[2]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '2',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Velleman',
+    'model': 'VMB7IN',
+    'model_id': '8',
+    'name': 'Input',
+    'name_by_user': None,
+    'serial_number': 'a1b2c3d4e5f6',
+    'sw_version': '1.0.0',
+    'via_device_id': None,
+  })
+# ---
+# name: test_device_registry[77]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '77',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Velleman',
+    'model': 'VMBPSU',
+    'model_id': '11',
+    'name': 'Power supply',
+    'name_by_user': None,
+    'serial_number': 'psu123456789',
+    'sw_version': '1.0.0',
+    'via_device_id': None,
+  })
+# ---
+# name: test_device_registry[88-10]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-10',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'Dimmer',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
+# name: test_device_registry[88-11]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-11',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'CoverNameNoPos',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
+# name: test_device_registry[88-2]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-2',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'ButtonCounter',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
+# name: test_device_registry[88-3]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-3',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'Temperature',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
+# name: test_device_registry[88-4]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-4',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'WaterCounter',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
+# name: test_device_registry[88-55]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-55',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'RelayName',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
+# name: test_device_registry[88-5]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-5',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'GasCounter',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
+# name: test_device_registry[88-9]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-9',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'CoverName',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
+# name: test_device_registry[88]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Velleman',
+    'model': 'VMB4RYNO',
+    'model_id': '3',
+    'name': 'Kitchen',
+    'name_by_user': None,
+    'serial_number': 'qwerty1234567',
+    'sw_version': '1.1.1',
+    'via_device_id': None,
+  })
+# ---

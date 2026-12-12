@@ -1,115 +1,95 @@
 """Litter-Robot entities for common data and methods."""
-from __future__ import annotations
 
-from datetime import time
-import logging
-from types import MethodType
-from typing import Any
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any, Concatenate, Generic, NoReturn, TypeVar, override
 
-from pylitterbot import Robot
-from pylitterbot.exceptions import InvalidCommandException
+from pylitterbot import Pet, Robot
+from pylitterbot.exceptions import LitterRobotException
+from pylitterbot.robot import EVENT_UPDATE
 
-from homeassistant.core import callback
-from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.event import async_call_later
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-import homeassistant.util.dt as dt_util
 
 from .const import DOMAIN
-from .hub import LitterRobotHub
+from .coordinator import LitterRobotDataUpdateCoordinator
 
-_LOGGER = logging.getLogger(__name__)
-
-REFRESH_WAIT_TIME_SECONDS = 8
+_WhiskerEntityT = TypeVar("_WhiskerEntityT", bound=Robot | Pet)
 
 
-class LitterRobotEntity(CoordinatorEntity):
+def whisker_command[_WhiskerEntityT2: LitterRobotEntity, **_P](
+    func: Callable[Concatenate[_WhiskerEntityT2, _P], Awaitable[None]],
+) -> Callable[Concatenate[_WhiskerEntityT2, _P], Coroutine[Any, Any, None]]:
+    """Wrap a Whisker command to handle exceptions."""
+
+    async def handler(
+        self: _WhiskerEntityT2, *args: _P.args, **kwargs: _P.kwargs
+    ) -> None:
+        try:
+            await func(self, *args, **kwargs)
+        except LitterRobotException as ex:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"error": str(ex)},
+            ) from ex
+
+    return handler
+
+
+def raise_update_failed(entity_id: str) -> NoReturn:
+    """Raise when the robot rejected an update without an error response."""
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="update_failed",
+        translation_placeholders={"entity_id": entity_id},
+    )
+
+
+def get_device_info(whisker_entity: Robot | Pet) -> DeviceInfo:
+    """Get device info for a robot or pet."""
+    if isinstance(whisker_entity, Robot):
+        return DeviceInfo(
+            identifiers={(DOMAIN, whisker_entity.serial)},
+            manufacturer="Whisker",
+            model=whisker_entity.model,
+            name=whisker_entity.name,
+            serial_number=whisker_entity.serial,
+            sw_version=getattr(whisker_entity, "firmware", None),
+        )
+    return DeviceInfo(
+        identifiers={(DOMAIN, whisker_entity.id)},
+        manufacturer="Whisker",
+        model=f"{whisker_entity.breed} {whisker_entity.pet_type}".strip().capitalize(),
+        name=whisker_entity.name,
+    )
+
+
+class LitterRobotEntity(
+    CoordinatorEntity[LitterRobotDataUpdateCoordinator],
+    Generic[_WhiskerEntityT],  # noqa: UP046
+):
     """Generic Litter-Robot entity representing common data and methods."""
 
-    def __init__(self, robot: Robot, entity_type: str, hub: LitterRobotHub) -> None:
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        robot: _WhiskerEntityT,
+        coordinator: LitterRobotDataUpdateCoordinator,
+        description: EntityDescription,
+    ) -> None:
         """Pass coordinator to CoordinatorEntity."""
-        super().__init__(hub.coordinator)
+        super().__init__(coordinator)
         self.robot = robot
-        self.entity_type = entity_type
-        self.hub = hub
+        self.entity_description = description
+        _id = robot.serial if isinstance(robot, Robot) else robot.id
+        self._attr_unique_id = f"{_id}-{description.key}"
+        self._attr_device_info = get_device_info(robot)
 
-    @property
-    def name(self) -> str:
-        """Return the name of this entity."""
-        return f"{self.robot.name} {self.entity_type}"
-
-    @property
-    def unique_id(self) -> str:
-        """Return a unique ID."""
-        return f"{self.robot.serial}-{self.entity_type}"
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return the device information for a Litter-Robot."""
-        return {
-            "identifiers": {(DOMAIN, self.robot.serial)},
-            "name": self.robot.name,
-            "manufacturer": "Litter-Robot",
-            "model": self.robot.model,
-        }
-
-
-class LitterRobotControlEntity(LitterRobotEntity):
-    """A Litter-Robot entity that can control the unit."""
-
-    def __init__(self, robot: Robot, entity_type: str, hub: LitterRobotHub) -> None:
-        """Init a Litter-Robot control entity."""
-        super().__init__(robot=robot, entity_type=entity_type, hub=hub)
-        self._refresh_callback = None
-
-    async def perform_action_and_refresh(
-        self, action: MethodType, *args: Any, **kwargs: Any
-    ) -> bool:
-        """Perform an action and initiates a refresh of the robot data after a few seconds."""
-
-        try:
-            await action(*args, **kwargs)
-        except InvalidCommandException as ex:  # pragma: no cover
-            # this exception should only occur if the underlying API for commands changes
-            _LOGGER.error(ex)
-            return False
-
-        self.async_cancel_refresh_callback()
-        self._refresh_callback = async_call_later(
-            self.hass, REFRESH_WAIT_TIME_SECONDS, self.async_call_later_callback
-        )
-        return True
-
-    async def async_call_later_callback(self, *_) -> None:
-        """Perform refresh request on callback."""
-        self._refresh_callback = None
-        await self.coordinator.async_request_refresh()
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Cancel refresh callback when entity is being removed from hass."""
-        self.async_cancel_refresh_callback()
-
-    @callback
-    def async_cancel_refresh_callback(self):
-        """Clear the refresh callback if it has not already fired."""
-        if self._refresh_callback is not None:
-            self._refresh_callback()
-            self._refresh_callback = None
-
-    @staticmethod
-    def parse_time_at_default_timezone(time_str: str) -> time | None:
-        """Parse a time string and add default timezone."""
-        parsed_time = dt_util.parse_time(time_str)
-
-        if parsed_time is None:
-            return None
-
-        return (
-            dt_util.start_of_local_day()
-            .replace(
-                hour=parsed_time.hour,
-                minute=parsed_time.minute,
-                second=parsed_time.second,
-            )
-            .timetz()
-        )
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Set up a listener for the entity."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self.robot.on(EVENT_UPDATE, self.async_write_ha_state))

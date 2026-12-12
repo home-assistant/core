@@ -1,22 +1,20 @@
 {
   "domain": "harmony",
   "name": "Logitech Harmony Hub",
+  "categories": ["buttons_remotes"],
+  "codeowners": ["@ehendrix23", "@bdraco", "@mkeesey", "@Aohzan"],
+  "config_flow": true,
+  "connectivity": ["bluetooth", "infrared"],
+  "dependencies": ["remote"],
   "documentation": "https://www.home-assistant.io/integrations/harmony",
-  "requirements": ["aioharmony==0.2.7"],
-  "codeowners": [
-    "@ehendrix23",
-    "@bramkragten",
-    "@bdraco",
-    "@mkeesey",
-    "@Aohzan"
-  ],
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "loggers": ["aioharmony", "slixmpp"],
+  "requirements": ["aioharmony==1.0.10"],
   "ssdp": [
     {
-      "manufacturer": "Logitech",
-      "deviceType": "urn:myharmony-com:device:harmony:1"
+      "deviceType": "urn:myharmony-com:device:harmony:1",
+      "manufacturer": "Logitech"
     }
-  ],
-  "dependencies": ["remote", "switch"],
-  "config_flow": true,
-  "iot_class": "local_push"
+  ]
 }

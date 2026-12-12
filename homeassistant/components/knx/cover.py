@@ -1,152 +1,175 @@
-"""Support for KNX/IP covers."""
-from __future__ import annotations
+"""Support for KNX cover entities."""
 
-from collections.abc import Callable
-from datetime import datetime
-from typing import Any
+from typing import Any, override
 
 from xknx import XKNX
-from xknx.devices import Cover as XknxCover, Device as XknxDevice
-from xknx.telegram.address import parse_device_group_address
+from xknx.devices import Cover as XknxCover
 
+from homeassistant import config_entries
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
-    DEVICE_CLASS_BLIND,
-    SUPPORT_CLOSE,
-    SUPPORT_CLOSE_TILT,
-    SUPPORT_OPEN,
-    SUPPORT_OPEN_TILT,
-    SUPPORT_SET_POSITION,
-    SUPPORT_SET_TILT_POSITION,
-    SUPPORT_STOP,
-    SUPPORT_STOP_TILT,
+    CoverDeviceClass,
     CoverEntity,
+    CoverEntityFeature,
+    CoverEntityStateAttribute,
+    CoverServiceArgument,
 )
-from homeassistant.const import CONF_DEVICE_CLASS, CONF_NAME
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_utc_time_change
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.const import (
+    CONF_DEVICE_CLASS,
+    CONF_NAME,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    async_get_current_platform,
+)
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
-from .knx_entity import KnxEntity
+from .const import CONF_SYNC_STATE, KNX_MODULE_KEY, CoverConf
+from .entity import (
+    KnxUiEntity,
+    KnxUiEntityPlatformController,
+    KnxYamlEntity,
+    build_yaml_unique_id,
+)
+from .knx_module import KNXModule
 from .schema import CoverSchema
+from .storage.entity_store_schema import CoverKnxConfig, KnxEntityData
+from .storage.knx_selector import state_and_passive, write_and_passive
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    config_entry: config_entries.ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up cover(s) for KNX platform."""
-    if not discovery_info or not discovery_info["platform_config"]:
-        return
-    platform_config = discovery_info["platform_config"]
-    xknx: XKNX = hass.data[DOMAIN].xknx
-
-    _async_migrate_unique_id(hass, platform_config)
-    async_add_entities(
-        KNXCover(xknx, entity_config) for entity_config in platform_config
+    """Set up the KNX cover platform."""
+    knx_module = hass.data[KNX_MODULE_KEY]
+    platform = async_get_current_platform()
+    knx_module.config_store.add_platform(
+        platform=Platform.COVER,
+        controller=KnxUiEntityPlatformController(
+            knx_module=knx_module,
+            entity_platform=platform,
+            entity_class=KnxUiCover,
+        ),
     )
 
-
-@callback
-def _async_migrate_unique_id(
-    hass: HomeAssistant, platform_config: list[ConfigType]
-) -> None:
-    """Change unique_ids used in 2021.4 to include position_target GA."""
-    entity_registry = er.async_get(hass)
-    for entity_config in platform_config:
-        # normalize group address strings - ga_updown was the old uid but is optional
-        updown_addresses = entity_config.get(CoverSchema.CONF_MOVE_LONG_ADDRESS)
-        if updown_addresses is None:
-            continue
-        ga_updown = parse_device_group_address(updown_addresses[0])
-        old_uid = str(ga_updown)
-
-        entity_id = entity_registry.async_get_entity_id("cover", DOMAIN, old_uid)
-        if entity_id is None:
-            continue
-        position_target_addresses = entity_config.get(CoverSchema.CONF_POSITION_ADDRESS)
-        ga_position_target = (
-            parse_device_group_address(position_target_addresses[0])
-            if position_target_addresses is not None
-            else None
+    entities: list[KnxYamlEntity | KnxUiEntity] = []
+    if yaml_platform_config := knx_module.config_yaml.get(Platform.COVER):
+        entities.extend(
+            KnxYamlCover(knx_module, entity_config)
+            for entity_config in yaml_platform_config
         )
-        new_uid = f"{ga_updown}_{ga_position_target}"
-        entity_registry.async_update_entity(entity_id, new_unique_id=new_uid)
+    if ui_config := knx_module.config_store.get_entity_configs(
+        Platform.COVER, CoverKnxConfig
+    ):
+        entities.extend(
+            KnxUiCover(knx_module, unique_id, config)
+            for unique_id, config in ui_config.items()
+        )
+    if entities:
+        async_add_entities(entities)
 
 
-class KNXCover(KnxEntity, CoverEntity):
+class _KnxCover(CoverEntity, RestoreEntity):
     """Representation of a KNX cover."""
 
     _device: XknxCover
+    _attr_open_tilt_position: int
+    _attr_closed_tilt_positions: list[int]
 
-    def __init__(self, xknx: XKNX, config: ConfigType) -> None:
-        """Initialize the cover."""
-        super().__init__(
-            device=XknxCover(
-                xknx,
-                name=config[CONF_NAME],
-                group_address_long=config.get(CoverSchema.CONF_MOVE_LONG_ADDRESS),
-                group_address_short=config.get(CoverSchema.CONF_MOVE_SHORT_ADDRESS),
-                group_address_stop=config.get(CoverSchema.CONF_STOP_ADDRESS),
-                group_address_position_state=config.get(
-                    CoverSchema.CONF_POSITION_STATE_ADDRESS
-                ),
-                group_address_angle=config.get(CoverSchema.CONF_ANGLE_ADDRESS),
-                group_address_angle_state=config.get(
-                    CoverSchema.CONF_ANGLE_STATE_ADDRESS
-                ),
-                group_address_position=config.get(CoverSchema.CONF_POSITION_ADDRESS),
-                travel_time_down=config[CoverSchema.CONF_TRAVELLING_TIME_DOWN],
-                travel_time_up=config[CoverSchema.CONF_TRAVELLING_TIME_UP],
-                invert_position=config[CoverSchema.CONF_INVERT_POSITION],
-                invert_angle=config[CoverSchema.CONF_INVERT_ANGLE],
-            )
-        )
-        self._unsubscribe_auto_updater: Callable[[], None] | None = None
-
-        self._attr_device_class = config.get(CONF_DEVICE_CLASS) or (
-            DEVICE_CLASS_BLIND if self._device.supports_angle else None
-        )
+    def init_base(self, open_tilt_position: int) -> None:
+        """Initialize common attributes - may be based on xknx device instance."""
+        self._attr_open_tilt_position = open_tilt_position
+        # KNX slats are at their limits at 0% and 100%. If they are open in
+        # between, they are closed at both ends.
+        if open_tilt_position == 100:
+            self._attr_closed_tilt_positions = [0]
+        elif open_tilt_position == 0:
+            self._attr_closed_tilt_positions = [100]
+        else:
+            self._attr_closed_tilt_positions = [0, 100]
         self._attr_supported_features = (
-            SUPPORT_CLOSE | SUPPORT_OPEN | SUPPORT_SET_POSITION
+            CoverEntityFeature.CLOSE | CoverEntityFeature.OPEN
         )
-        if self._device.supports_stop:
-            self._attr_supported_features |= SUPPORT_STOP | SUPPORT_STOP_TILT
-        if self._device.supports_angle:
-            self._attr_supported_features |= SUPPORT_SET_TILT_POSITION
+        if self._device.supports_position or self._device.supports_stop:
+            # when stop is supported, xknx travelcalculator can set position
+            self._attr_supported_features |= CoverEntityFeature.SET_POSITION
+        _supports_tilt = False
         if self._device.step.writable:
+            _supports_tilt = True
             self._attr_supported_features |= (
-                SUPPORT_CLOSE_TILT | SUPPORT_OPEN_TILT | SUPPORT_STOP_TILT
+                CoverEntityFeature.CLOSE_TILT
+                | CoverEntityFeature.OPEN_TILT
+                | CoverEntityFeature.STOP_TILT
             )
-        self._attr_unique_id = (
-            f"{self._device.updown.group_address}_"
-            f"{self._device.position_target.group_address}"
-        )
+        if self._device.supports_angle:
+            _supports_tilt = True
+            self._attr_supported_features |= CoverEntityFeature.SET_TILT_POSITION
+        if self._device.supports_stop:
+            self._attr_supported_features |= CoverEntityFeature.STOP
+            if _supports_tilt:
+                self._attr_supported_features |= CoverEntityFeature.STOP_TILT
 
-    @callback
-    async def after_update_callback(self, device: XknxDevice) -> None:
-        """Call after device was updated."""
-        self.async_write_ha_state()
-        if self._device.is_traveling():
-            self.start_auto_updater()
+        self._attr_device_class = CoverDeviceClass.BLIND if _supports_tilt else None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore last known position and tilt.
+
+        For readable group addresses this bridges the gap until the bus read
+        response arrives; for non-readable ones it is the only source of state.
+        """
+        await super().async_added_to_hass()
+        if (last_state := await self.async_get_last_state()) is None or (
+            last_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+        ):
+            return
+        if (
+            position := last_state.attributes.get(
+                CoverEntityStateAttribute.CURRENT_POSITION
+            )
+        ) is not None:
+            # In KNX 0 is open, 100 is closed.
+            self._device.travelcalculator.set_position(100 - position)
+        if (
+            tilt_position := last_state.attributes.get(
+                CoverEntityStateAttribute.CURRENT_TILT_POSITION
+            )
+        ) is not None:
+            self._device.angle.value = 100 - tilt_position
 
     @property
+    @override
+    def assumed_state(self) -> bool:
+        """Return True if unable to access real state of the entity."""
+        # Without a known position or movement value, the position is only
+        # read from the restored state in the travelcalculator. This prevents
+        # out-of-sync positions from disabling controls in the UI.
+        return (
+            self._device.position_current.value is None
+            and self._device.position_target.value is None
+            and self._device.updown.value is None
+        )
+
+    @property
+    @override
     def current_cover_position(self) -> int | None:
         """Return the current position of the cover.
 
         None is unknown, 0 is closed, 100 is fully open.
         """
         # In KNX 0 is open, 100 is closed.
-        pos = self._device.current_position()
-        return 100 - pos if pos is not None else None
+        if (pos := self._device.current_position()) is not None:
+            return 100 - pos
+        return None
 
     @property
+    @override
     def is_closed(self) -> bool | None:
         """Return if the cover is closed."""
         # state shall be "unknown" when xknx travelcalculator is not initialized
@@ -155,76 +178,160 @@ class KNXCover(KnxEntity, CoverEntity):
         return self._device.is_closed()
 
     @property
+    @override
     def is_opening(self) -> bool:
         """Return if the cover is opening or not."""
         return self._device.is_opening()
 
     @property
+    @override
     def is_closing(self) -> bool:
         """Return if the cover is closing or not."""
         return self._device.is_closing()
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
         await self._device.set_down()
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         await self._device.set_up()
 
+    @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        knx_position = 100 - kwargs[ATTR_POSITION]
+        knx_position = 100 - kwargs[CoverServiceArgument.POSITION]
         await self._device.set_position(knx_position)
 
+    @override
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
         await self._device.stop()
-        self.stop_auto_updater()
 
     @property
+    @override
     def current_cover_tilt_position(self) -> int | None:
         """Return current tilt position of cover."""
-        if not self._device.supports_angle:
-            return None
-        ang = self._device.current_angle()
-        return 100 - ang if ang is not None else None
+        if (angle := self._device.current_angle()) is not None:
+            return 100 - angle
+        return None
 
+    @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        knx_tilt_position = 100 - kwargs[ATTR_TILT_POSITION]
+        knx_tilt_position = 100 - kwargs[CoverServiceArgument.TILT_POSITION]
         await self._device.set_angle(knx_tilt_position)
 
+    def _closed_tilt_target(self) -> int:
+        """Return the closed tilt position to move the slats to."""
+        if len(self._attr_closed_tilt_positions) == 1:
+            return self._attr_closed_tilt_positions[0]
+        # Closed at both ends: don't move the slats through the open position
+        current = self.current_cover_tilt_position
+        if current is not None and current > self._attr_open_tilt_position:
+            return 100
+        return 0
+
+    @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
-        await self._device.set_short_up()
+        if self._device.angle.writable:
+            await self._device.set_angle(100 - self._attr_open_tilt_position)
+        else:
+            await self._device.set_short_up()
 
+    @override
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
         """Close the cover tilt."""
-        await self._device.set_short_down()
+        if self._device.angle.writable:
+            await self._device.set_angle(100 - self._closed_tilt_target())
+        else:
+            await self._device.set_short_down()
 
+    @override
     async def async_stop_cover_tilt(self, **kwargs: Any) -> None:
         """Stop the cover tilt."""
         await self._device.stop()
-        self.stop_auto_updater()
 
-    def start_auto_updater(self) -> None:
-        """Start the autoupdater to update Home Assistant while cover is moving."""
-        if self._unsubscribe_auto_updater is None:
-            self._unsubscribe_auto_updater = async_track_utc_time_change(
-                self.hass, self.auto_updater_hook
-            )
 
-    def stop_auto_updater(self) -> None:
-        """Stop the autoupdater."""
-        if self._unsubscribe_auto_updater is not None:
-            self._unsubscribe_auto_updater()
-            self._unsubscribe_auto_updater = None
+class KnxYamlCover(_KnxCover, KnxYamlEntity):
+    """Representation of a KNX cover configured from YAML."""
 
-    @callback
-    def auto_updater_hook(self, now: datetime) -> None:
-        """Call for the autoupdater."""
-        self.async_write_ha_state()
-        if self._device.position_reached():
-            self.hass.async_create_task(self._device.auto_stop_if_necessary())
-            self.stop_auto_updater()
+    _device: XknxCover
+
+    def __init__(self, knx_module: KNXModule, config: ConfigType) -> None:
+        """Initialize the cover."""
+        self._device = XknxCover(
+            xknx=knx_module.xknx,
+            name=config[CONF_NAME],
+            group_address_long=config.get(CoverSchema.CONF_MOVE_LONG_ADDRESS),
+            group_address_short=config.get(CoverSchema.CONF_MOVE_SHORT_ADDRESS),
+            group_address_stop=config.get(CoverSchema.CONF_STOP_ADDRESS),
+            group_address_position_state=config.get(
+                CoverSchema.CONF_POSITION_STATE_ADDRESS
+            ),
+            group_address_angle=config.get(CoverSchema.CONF_ANGLE_ADDRESS),
+            group_address_angle_state=config.get(CoverSchema.CONF_ANGLE_STATE_ADDRESS),
+            group_address_position=config.get(CoverSchema.CONF_POSITION_ADDRESS),
+            travel_time_down=config[CoverConf.TRAVELLING_TIME_DOWN],
+            travel_time_up=config[CoverConf.TRAVELLING_TIME_UP],
+            invert_updown=config[CoverConf.INVERT_UPDOWN],
+            invert_position=config[CoverConf.INVERT_POSITION],
+            invert_angle=config[CoverConf.INVERT_ANGLE],
+            sync_state=config[CONF_SYNC_STATE],
+        )
+        super().__init__(
+            knx_module=knx_module,
+            unique_id=build_yaml_unique_id(
+                self._device.updown.group_address,
+                self._device.position_target.group_address,
+            ),
+            entity_config=config,
+        )
+        self.init_base(config[CoverConf.OPEN_TILT_POSITION])
+        if custom_device_class := config.get(CONF_DEVICE_CLASS):
+            self._attr_device_class = custom_device_class
+
+
+def _create_ui_cover(xknx: XKNX, conf: CoverKnxConfig, name: str | None) -> XknxCover:
+    """Return a KNX Cover device to be used within XKNX."""
+    return XknxCover(
+        xknx=xknx,
+        name=name,
+        group_address_long=write_and_passive(conf.ga_up_down),
+        group_address_short=write_and_passive(conf.ga_step),
+        group_address_stop=write_and_passive(conf.ga_stop),
+        group_address_position=write_and_passive(conf.ga_position_set),
+        group_address_position_state=state_and_passive(conf.ga_position_state),
+        group_address_angle=conf.ga_angle.write if conf.ga_angle else None,
+        group_address_angle_state=state_and_passive(conf.ga_angle),
+        travel_time_down=conf.travelling_time_down,
+        travel_time_up=conf.travelling_time_up,
+        invert_updown=conf.invert_updown,
+        invert_position=conf.invert_position,
+        invert_angle=conf.invert_angle,
+        sync_state=conf.sync_state,
+    )
+
+
+class KnxUiCover(_KnxCover, KnxUiEntity):
+    """Representation of a KNX cover configured from the UI."""
+
+    _device: XknxCover
+
+    def __init__(
+        self,
+        knx_module: KNXModule,
+        unique_id: str,
+        config: KnxEntityData[CoverKnxConfig],
+    ) -> None:
+        """Initialize KNX cover."""
+        super().__init__(
+            knx_module=knx_module,
+            unique_id=unique_id,
+            entity_config=config.entity,
+        )
+        self._device = _create_ui_cover(knx_module.xknx, config.knx, config.entity.name)
+        self.init_base(config.knx.open_tilt_position)

@@ -1,28 +1,90 @@
 {
   "config": {
-    "step": {
-      "user": {
-        "title": "Goal Zero Yeti",
-        "description": "First, you need to download the Goal Zero app: https://www.goalzero.com/product-features/yeti-app/\n\nFollow the instructions to connect your Yeti to your Wi-fi network. DHCP reservation on your router is recommended. If not set up, the device may become unavailable until Home Assistant detects the new ip address. Refer to your router's user manual.",
-        "data": {
-          "host": "[%key:common::config_flow::data::host%]",
-          "name": "[%key:common::config_flow::data::name%]"
-        }
-      },
-      "confirm_discovery": {
-        "title": "Goal Zero Yeti",
-        "description": "DHCP reservation on your router is recommended. If not set up, the device may become unavailable until Home Assistant detects the new ip address. Refer to your router's user manual."
-      }
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
-    "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+    "step": {
+      "confirm_discovery": {
+        "description": "DHCP reservation on your router is recommended. If not set up, the device may become unavailable until Home Assistant detects the new IP address. Refer to your router's user manual."
+      },
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your Goal Zero Yeti."
+        },
+        "description": "Please refer to the documentation to make sure all requirements are met."
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "app_online": {
+        "name": "App online"
+      },
+      "backlight": {
+        "name": "Backlight"
+      },
+      "input_detected": {
+        "name": "Input detected"
+      }
+    },
+    "sensor": {
+      "amps_in": {
+        "name": "Current in"
+      },
+      "amps_out": {
+        "name": "Current out"
+      },
+      "ip_addr": {
+        "name": "IP address"
+      },
+      "soc_percent": {
+        "name": "State of charge percent"
+      },
+      "ssid": {
+        "name": "Wi-Fi SSID"
+      },
+      "time_to_empty_full": {
+        "name": "Time to empty/full"
+      },
+      "timestamp": {
+        "name": "Total run time"
+      },
+      "watts_in": {
+        "name": "Power in"
+      },
+      "watts_out": {
+        "name": "Power out"
+      },
+      "wh_out": {
+        "name": "Energy out"
+      },
+      "wh_stored": {
+        "name": "Energy stored"
+      },
+      "wifi_strength": {
+        "name": "Wi-Fi strength"
+      }
+    },
+    "switch": {
+      "ac_port_status": {
+        "name": "AC port status"
+      },
+      "usb_port_status": {
+        "name": "USB port status"
+      },
+      "v12_port_status": {
+        "name": "12V port status"
+      }
     }
   }
 }

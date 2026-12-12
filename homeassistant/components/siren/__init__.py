@@ -1,173 +1,108 @@
 """Component to interface with various sirens/chimes."""
-from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 import logging
-from typing import Any, TypedDict, cast, final
-
-import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import SERVICE_TOGGLE, SERVICE_TURN_OFF, SERVICE_TURN_ON
-from homeassistant.core import HomeAssistant, ServiceCall
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.config_validation import (  # noqa: F401
-    PLATFORM_SCHEMA,
-    PLATFORM_SCHEMA_BASE,
+from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
 )
-from homeassistant.helpers.entity import ToggleEntity, ToggleEntityDescription
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_AVAILABLE_TONES,
-    ATTR_DURATION,
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
+    _DEPRECATED_ATTR_AVAILABLE_TONES as _DEPRECATED_ATTR_AVAILABLE_TONES,
+    _DEPRECATED_ATTR_DURATION as _DEPRECATED_ATTR_DURATION,
+    _DEPRECATED_ATTR_TONE as _DEPRECATED_ATTR_TONE,
+    _DEPRECATED_ATTR_VOLUME_LEVEL as _DEPRECATED_ATTR_VOLUME_LEVEL,
+    DATA_COMPONENT,
     DOMAIN,
-    SUPPORT_DURATION,
-    SUPPORT_TONES,
-    SUPPORT_TURN_OFF,
-    SUPPORT_TURN_ON,
-    SUPPORT_VOLUME_SET,
+    SirenEntityCapabilityAttribute,
+    SirenEntityFeature,
+    SirenService,
+    SirenServiceArgument,
 )
+from .entity import SirenEntity, SirenEntityDescription
+from .services import (
+    TURN_ON_SCHEMA,
+    SirenTurnOnServiceParameters,
+    async_setup_services,
+    process_turn_on_params,
+)
+
+_DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(SirenService.TOGGLE, "2028.2.0")
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(SirenService.TURN_OFF, "2028.2.0")
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(SirenService.TURN_ON, "2028.2.0")
 
 _LOGGER = logging.getLogger(__name__)
 
+PLATFORM_SCHEMA = cv.PLATFORM_SCHEMA
+PLATFORM_SCHEMA_BASE = cv.PLATFORM_SCHEMA_BASE
 SCAN_INTERVAL = timedelta(seconds=60)
 
-TURN_ON_SCHEMA = {
-    vol.Optional(ATTR_TONE): vol.Any(vol.Coerce(int), cv.string),
-    vol.Optional(ATTR_DURATION): cv.positive_int,
-    vol.Optional(ATTR_VOLUME_LEVEL): cv.small_float,
-}
 
+__all__ = [
+    "ATTR_AVAILABLE_TONES",
+    "ATTR_DURATION",
+    "ATTR_TONE",
+    "ATTR_VOLUME_LEVEL",
+    "DOMAIN",
+    "PLATFORM_SCHEMA",
+    "PLATFORM_SCHEMA_BASE",
+    "SERVICE_TOGGLE",
+    "SERVICE_TURN_OFF",
+    "SERVICE_TURN_ON",
+    "STATE_OFF",
+    "STATE_ON",
+    "TURN_ON_SCHEMA",
+    "SirenEntity",
+    "SirenEntityCapabilityAttribute",
+    "SirenEntityDescription",
+    "SirenEntityFeature",
+    "SirenService",
+    "SirenServiceArgument",
+    "SirenTurnOnServiceParameters",
+    "process_turn_on_params",
+]
 
-class SirenTurnOnServiceParameters(TypedDict, total=False):
-    """Represent possible parameters to siren.turn_on service data dict type."""
-
-    tone: int | str
-    duration: int
-    volume_level: float
-
-
-def process_turn_on_params(
-    siren: SirenEntity, params: SirenTurnOnServiceParameters
-) -> SirenTurnOnServiceParameters:
-    """
-    Process turn_on service params.
-
-    Filters out unsupported params and validates the rest.
-    """
-    supported_features = siren.supported_features or 0
-
-    if not supported_features & SUPPORT_TONES:
-        params.pop(ATTR_TONE, None)
-    elif (tone := params.get(ATTR_TONE)) is not None:
-        # Raise an exception if the specified tone isn't available
-        is_tone_dict_value = bool(
-            isinstance(siren.available_tones, dict)
-            and tone in siren.available_tones.values()
-        )
-        if (
-            not siren.available_tones
-            or tone not in siren.available_tones
-            and not is_tone_dict_value
-        ):
-            raise ValueError(
-                f"Invalid tone specified for entity {siren.entity_id}: {tone}, "
-                "check the available_tones attribute for valid tones to pass in"
-            )
-
-        # If available tones is a dict, and the tone provided is a dict value, we need
-        # to transform it to the corresponding dict key before returning
-        if is_tone_dict_value:
-            assert isinstance(siren.available_tones, dict)
-            params[ATTR_TONE] = next(
-                key for key, value in siren.available_tones.items() if value == tone
-            )
-
-    if not supported_features & SUPPORT_DURATION:
-        params.pop(ATTR_DURATION, None)
-    if not supported_features & SUPPORT_VOLUME_SET:
-        params.pop(ATTR_VOLUME_LEVEL, None)
-
-    return params
+# mypy: disallow-any-generics
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up siren devices."""
-    component = hass.data[DOMAIN] = EntityComponent(
+    component = hass.data[DATA_COMPONENT] = EntityComponent[SirenEntity](
         _LOGGER, DOMAIN, hass, SCAN_INTERVAL
     )
     await component.async_setup(config)
 
-    async def async_handle_turn_on_service(
-        siren: SirenEntity, call: ServiceCall
-    ) -> None:
-        """Handle turning a siren on."""
-        data = {
-            k: v
-            for k, v in call.data.items()
-            if k in (ATTR_TONE, ATTR_DURATION, ATTR_VOLUME_LEVEL)
-        }
-        await siren.async_turn_on(
-            **process_turn_on_params(siren, cast(SirenTurnOnServiceParameters, data))
-        )
-
-    component.async_register_entity_service(
-        SERVICE_TURN_ON, TURN_ON_SCHEMA, async_handle_turn_on_service, [SUPPORT_TURN_ON]
-    )
-    component.async_register_entity_service(
-        SERVICE_TURN_OFF, {}, "async_turn_off", [SUPPORT_TURN_OFF]
-    )
-    component.async_register_entity_service(
-        SERVICE_TOGGLE, {}, "async_toggle", [SUPPORT_TURN_ON & SUPPORT_TURN_OFF]
-    )
+    async_setup_services(hass)
 
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
-    component: EntityComponent = hass.data[DOMAIN]
-    return await component.async_setup_entry(entry)
+    if not await hass.data[DATA_COMPONENT].async_setup_entry(entry):
+        raise ConfigEntryError(
+            translation_domain=HOMEASSISTANT_DOMAIN,
+            translation_key="platform_setup_failed",
+            translation_placeholders={"platform": entry.domain, "domain": DOMAIN},
+        )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    component: EntityComponent = hass.data[DOMAIN]
-    return await component.async_unload_entry(entry)
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)
 
 
-@dataclass
-class SirenEntityDescription(ToggleEntityDescription):
-    """A class that describes siren entities."""
-
-
-class SirenEntity(ToggleEntity):
-    """Representation of a siren device."""
-
-    entity_description: SirenEntityDescription
-    _attr_available_tones: list[int | str] | dict[int, str] | None = None
-
-    @final
-    @property
-    def capability_attributes(self) -> dict[str, Any] | None:
-        """Return capability attributes."""
-        supported_features = self.supported_features or 0
-
-        if supported_features & SUPPORT_TONES and self.available_tones is not None:
-            return {ATTR_AVAILABLE_TONES: self.available_tones}
-
-        return None
-
-    @property
-    def available_tones(self) -> list[int | str] | dict[int, str] | None:
-        """
-        Return a list of available tones.
-
-        Requires SUPPORT_TONES.
-        """
-        return self._attr_available_tones
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

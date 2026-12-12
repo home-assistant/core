@@ -1,31 +1,25 @@
 """Handle MySensors gateways."""
-from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 import logging
 import socket
 import sys
 from typing import Any
 
-import async_timeout
-from mysensors import BaseAsyncGateway, Message, Sensor, mysensors
-import voluptuous as vol
+from mysensors import BaseAsyncGateway, Message, Sensor, get_const, mysensors
+import probatio
 
-from homeassistant.components.mqtt import DOMAIN as MQTT_DOMAIN
-from homeassistant.components.mqtt.models import (
-    ReceiveMessage as MQTTReceiveMessage,
-    ReceivePayloadType,
-)
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_DEVICE, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
-import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service_info.mqtt import ReceivePayloadType
+from homeassistant.setup import SetupPhases, async_pause_setup
+from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from .const import (
     CONF_BAUD_RATE,
-    CONF_DEVICE,
     CONF_GATEWAY_TYPE,
     CONF_GATEWAY_TYPE_MQTT,
     CONF_GATEWAY_TYPE_SERIAL,
@@ -35,19 +29,17 @@ from .const import (
     CONF_TOPIC_IN_PREFIX,
     CONF_TOPIC_OUT_PREFIX,
     CONF_VERSION,
-    DOMAIN,
-    MYSENSORS_GATEWAY_START_TASK,
-    MYSENSORS_GATEWAYS,
+    MQTT_DOMAIN,
     ConfGatewayType,
-    GatewayId,
 )
 from .handler import HANDLERS
 from .helpers import (
+    discover_mysensors_node,
     discover_mysensors_platform,
-    on_unload,
     validate_child,
     validate_node,
 )
+from .models import MySensorsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,7 +53,7 @@ def is_serial_port(value: str) -> str:
         ports = (f"COM{idx + 1}" for idx in range(256))
         if value in ports:
             return value
-        raise vol.Invalid(f"{value} is not a serial port")
+        raise probatio.Invalid(f"{value} is not a serial port")
     return cv.isdevice(value)
 
 
@@ -69,9 +61,11 @@ def is_socket_address(value: str) -> str:
     """Validate that value is a valid address."""
     try:
         socket.getaddrinfo(value, None)
-        return value
     except OSError as err:
-        raise vol.Invalid("Device is not a valid domain name or ip address") from err
+        raise probatio.Invalid(
+            "Device is not a valid domain name or ip address"
+        ) from err
+    return value
 
 
 async def try_connect(
@@ -107,42 +101,32 @@ async def try_connect(
         connect_task = None
         try:
             connect_task = asyncio.create_task(gateway.start())
-            with async_timeout.timeout(GATEWAY_READY_TIMEOUT):
+            async with asyncio.timeout(GATEWAY_READY_TIMEOUT):
                 await gateway_ready.wait()
                 return True
-        except asyncio.TimeoutError:
-            _LOGGER.info("Try gateway connect failed with timeout")
+        except TimeoutError:
+            _LOGGER.warning("Try gateway connect failed with timeout")
             return False
         finally:
             if connect_task is not None and not connect_task.done():
                 connect_task.cancel()
-            asyncio.create_task(gateway.stop())
+            await gateway.stop()
     except OSError as err:
-        _LOGGER.info("Try gateway connect failed with exception", exc_info=err)
+        _LOGGER.warning("Try gateway connect failed with exception", exc_info=err)
         return False
 
 
-def get_mysensors_gateway(
-    hass: HomeAssistant, gateway_id: GatewayId
-) -> BaseAsyncGateway | None:
-    """Return the Gateway for a given GatewayId."""
-    if MYSENSORS_GATEWAYS not in hass.data[DOMAIN]:
-        hass.data[DOMAIN][MYSENSORS_GATEWAYS] = {}
-    gateways = hass.data[DOMAIN].get(MYSENSORS_GATEWAYS)
-    return gateways.get(gateway_id)
-
-
 async def setup_gateway(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: MySensorsConfigEntry
 ) -> BaseAsyncGateway | None:
     """Set up the Gateway for the given ConfigEntry."""
 
-    ready_gateway = await _get_gateway(
+    return await _get_gateway(
         hass,
         gateway_type=entry.data[CONF_GATEWAY_TYPE],
         device=entry.data[CONF_DEVICE],
         version=entry.data[CONF_VERSION],
-        event_callback=_gw_callback_factory(hass, entry.entry_id),
+        event_callback=_gw_callback_factory(hass, entry),
         persistence_file=entry.data.get(
             CONF_PERSISTENCE_FILE, f"mysensors_{entry.entry_id}.json"
         ),
@@ -152,7 +136,6 @@ async def setup_gateway(
         topic_out_prefix=entry.data.get(CONF_TOPIC_OUT_PREFIX),
         retain=entry.data.get(CONF_RETAIN, False),
     )
-    return ready_gateway
 
 
 async def _get_gateway(
@@ -171,6 +154,12 @@ async def _get_gateway(
 ) -> BaseAsyncGateway | None:
     """Return gateway after setup of the gateway."""
 
+    with async_pause_setup(hass, SetupPhases.WAIT_IMPORT_PACKAGES):
+        # get_const will import a const module based on the version
+        # so we need to import it here to avoid it being imported
+        # in the event loop
+        await hass.async_add_import_executor_job(get_const, version)
+
     if persistence_file is not None:
         # Interpret relative paths to be in hass config folder.
         # Absolute paths will be left as they are.
@@ -181,11 +170,16 @@ async def _get_gateway(
         # Naive check that doesn't consider config entry state.
         if MQTT_DOMAIN not in hass.config.components:
             return None
-        mqtt = hass.components.mqtt
+
+        from homeassistant.components.mqtt import (  # noqa: PLC0415
+            ReceiveMessage as MQTTReceiveMessage,
+            async_publish,
+            async_subscribe,
+        )
 
         def pub_callback(topic: str, payload: str, qos: int, retain: bool) -> None:
             """Call MQTT publish function."""
-            mqtt.async_publish(topic, payload, qos, retain)
+            hass.async_create_task(async_publish(hass, topic, payload, qos, retain))
 
         def sub_callback(
             topic: str, sub_cb: Callable[[str, ReceivePayloadType, int], None], qos: int
@@ -197,7 +191,7 @@ async def _get_gateway(
                 """Call callback."""
                 sub_cb(msg.topic, msg.payload, msg.qos)
 
-            hass.async_create_task(mqtt.async_subscribe(topic, internal_callback, qos))
+            hass.async_create_task(async_subscribe(hass, topic, internal_callback, qos))
 
         gateway = mysensors.AsyncMQTTGateway(
             pub_callback,
@@ -205,7 +199,6 @@ async def _get_gateway(
             in_prefix=topic_in_prefix,
             out_prefix=topic_out_prefix,
             retain=retain,
-            loop=hass.loop,
             event_callback=None,
             persistence=persistence,
             persistence_file=persistence_file,
@@ -215,7 +208,6 @@ async def _get_gateway(
         gateway = mysensors.AsyncSerialGateway(
             device,
             baud=baud_rate,
-            loop=hass.loop,
             event_callback=None,
             persistence=persistence,
             persistence_file=persistence_file,
@@ -225,42 +217,36 @@ async def _get_gateway(
         gateway = mysensors.AsyncTCPGateway(
             device,
             port=tcp_port,
-            loop=hass.loop,
             event_callback=None,
             persistence=persistence,
             persistence_file=persistence_file,
             protocol_version=version,
         )
     gateway.event_callback = event_callback
+    gateway.metric = hass.config.units is METRIC_SYSTEM
+
     if persistence:
         await gateway.start_persistence()
 
     return gateway
 
 
-async def finish_setup(
-    hass: HomeAssistant, entry: ConfigEntry, gateway: BaseAsyncGateway
-) -> None:
+async def finish_setup(hass: HomeAssistant, entry: MySensorsConfigEntry) -> None:
     """Load any persistent devices and platforms and start gateway."""
-    discover_tasks = []
-    start_tasks = []
-    discover_tasks.append(_discover_persistent_devices(hass, entry, gateway))
-    start_tasks.append(_gw_start(hass, entry, gateway))
-    if discover_tasks:
-        # Make sure all devices and platforms are loaded before gateway start.
-        await asyncio.wait(discover_tasks)
-    if start_tasks:
-        await asyncio.wait(start_tasks)
+    await _discover_persistent_devices(hass, entry)
+    await _gw_start(hass, entry)
 
 
 async def _discover_persistent_devices(
-    hass: HomeAssistant, entry: ConfigEntry, gateway: BaseAsyncGateway
+    hass: HomeAssistant, entry: MySensorsConfigEntry
 ) -> None:
     """Discover platforms for devices loaded via persistence file."""
+    gateway = entry.runtime_data.gateway
     new_devices = defaultdict(list)
     for node_id in gateway.sensors:
         if not validate_node(gateway, node_id):
             continue
+        discover_mysensors_node(hass, entry, node_id)
         node: Sensor = gateway.sensors[node_id]
         for child in node.children.values():  # child is of type ChildSensor
             validated = validate_child(entry.entry_id, gateway, node_id, child)
@@ -271,22 +257,18 @@ async def _discover_persistent_devices(
         discover_mysensors_platform(hass, entry.entry_id, platform, dev_ids)
 
 
-async def gw_stop(
-    hass: HomeAssistant, entry: ConfigEntry, gateway: BaseAsyncGateway
-) -> None:
+async def gw_stop(entry: MySensorsConfigEntry) -> None:
     """Stop the gateway."""
-    connect_task = hass.data[DOMAIN].pop(
-        MYSENSORS_GATEWAY_START_TASK.format(entry.entry_id), None
-    )
+    connect_task = entry.runtime_data.gateway_start_task
+    entry.runtime_data.gateway_start_task = None
     if connect_task is not None and not connect_task.done():
         connect_task.cancel()
-    await gateway.stop()
+    await entry.runtime_data.gateway.stop()
 
 
-async def _gw_start(
-    hass: HomeAssistant, entry: ConfigEntry, gateway: BaseAsyncGateway
-) -> None:
+async def _gw_start(hass: HomeAssistant, entry: MySensorsConfigEntry) -> None:
     """Start the gateway."""
+    gateway = entry.runtime_data.gateway
     gateway_ready = asyncio.Event()
 
     def gateway_connected(_: BaseAsyncGateway) -> None:
@@ -295,19 +277,13 @@ async def _gw_start(
 
     gateway.on_conn_made = gateway_connected
     # Don't use hass.async_create_task to avoid holding up setup indefinitely.
-    hass.data[DOMAIN][
-        MYSENSORS_GATEWAY_START_TASK.format(entry.entry_id)
-    ] = asyncio.create_task(
-        gateway.start()
-    )  # store the connect task so it can be cancelled in gw_stop
+    entry.runtime_data.gateway_start_task = asyncio.create_task(gateway.start())
 
     async def stop_this_gw(_: Event) -> None:
         """Stop the gateway."""
-        await gw_stop(hass, entry, gateway)
+        await gw_stop(entry)
 
-    on_unload(
-        hass,
-        entry.entry_id,
+    entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_this_gw),
     )
 
@@ -315,9 +291,9 @@ async def _gw_start(
         # Gatways connected via mqtt doesn't send gateway ready message.
         return
     try:
-        with async_timeout.timeout(GATEWAY_READY_TIMEOUT):
+        async with asyncio.timeout(GATEWAY_READY_TIMEOUT):
             await gateway_ready.wait()
-    except asyncio.TimeoutError:
+    except TimeoutError:
         _LOGGER.warning(
             "Gateway %s not connected after %s secs so continuing with setup",
             entry.data[CONF_DEVICE],
@@ -326,7 +302,7 @@ async def _gw_start(
 
 
 def _gw_callback_factory(
-    hass: HomeAssistant, gateway_id: GatewayId
+    hass: HomeAssistant, entry: MySensorsConfigEntry
 ) -> Callable[[Message], None]:
     """Return a new callback for the gateway."""
 
@@ -340,13 +316,11 @@ def _gw_callback_factory(
         _LOGGER.debug("Node update: node %s child %s", msg.node_id, msg.child_id)
 
         msg_type = msg.gateway.const.MessageType(msg.type)
-        msg_handler: Callable[
-            [HomeAssistant, GatewayId, Message], Coroutine[Any, Any, None]
-        ] | None = HANDLERS.get(msg_type.name)
+        msg_handler = HANDLERS.get(msg_type.name)
 
         if msg_handler is None:
             return
 
-        hass.async_create_task(msg_handler(hass, gateway_id, msg))
+        msg_handler(hass, entry, msg)
 
     return mysensors_callback

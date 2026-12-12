@@ -1,61 +1,72 @@
 """Support for MQTT lights."""
-import functools
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components import light
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.reload import async_setup_reload_service
-from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .. import DOMAIN, PLATFORMS
-from ..mixins import async_setup_entry_helper
-from .schema import CONF_SCHEMA, MQTT_LIGHT_SCHEMA_SCHEMA
-from .schema_basic import PLATFORM_SCHEMA_BASIC, async_setup_entity_basic
-from .schema_json import PLATFORM_SCHEMA_JSON, async_setup_entity_json
-from .schema_template import PLATFORM_SCHEMA_TEMPLATE, async_setup_entity_template
+from ..const import CONF_SCHEMA
+from ..entity import async_setup_entity_entry_helper
+from .schema import MQTT_LIGHT_SCHEMA_SCHEMA
+from .schema_basic import (
+    DISCOVERY_SCHEMA_BASIC,
+    PLATFORM_SCHEMA_MODERN_BASIC,
+    MqttLight,
+)
+from .schema_json import (
+    DISCOVERY_SCHEMA_JSON,
+    PLATFORM_SCHEMA_MODERN_JSON,
+    MqttLightJson,
+)
+from .schema_template import (
+    DISCOVERY_SCHEMA_TEMPLATE,
+    PLATFORM_SCHEMA_MODERN_TEMPLATE,
+    MqttLightTemplate,
+)
+
+PARALLEL_UPDATES = 0
 
 
-def validate_mqtt_light(value):
-    """Validate MQTT light schema."""
-    schemas = {
-        "basic": PLATFORM_SCHEMA_BASIC,
-        "json": PLATFORM_SCHEMA_JSON,
-        "template": PLATFORM_SCHEMA_TEMPLATE,
-    }
-    return schemas[value[CONF_SCHEMA]](value)
+DISCOVERY_SCHEMA = probatio.All(
+    MQTT_LIGHT_SCHEMA_SCHEMA.extend({}, extra=probatio.ALLOW_EXTRA),
+    probatio.TaggedUnion(
+        CONF_SCHEMA,
+        {
+            "basic": DISCOVERY_SCHEMA_BASIC,
+            "json": DISCOVERY_SCHEMA_JSON,
+            "template": DISCOVERY_SCHEMA_TEMPLATE,
+        },
+    ),
+)
 
-
-PLATFORM_SCHEMA = vol.All(
-    MQTT_LIGHT_SCHEMA_SCHEMA.extend({}, extra=vol.ALLOW_EXTRA), validate_mqtt_light
+PLATFORM_SCHEMA_MODERN = probatio.All(
+    MQTT_LIGHT_SCHEMA_SCHEMA.extend({}, extra=probatio.ALLOW_EXTRA),
+    probatio.TaggedUnion(
+        CONF_SCHEMA,
+        {
+            "basic": PLATFORM_SCHEMA_MODERN_BASIC,
+            "json": PLATFORM_SCHEMA_MODERN_JSON,
+            "template": PLATFORM_SCHEMA_MODERN_TEMPLATE,
+        },
+    ),
 )
 
 
-async def async_setup_platform(
-    hass: HomeAssistant, config: ConfigType, async_add_entities, discovery_info=None
-):
-    """Set up MQTT light through configuration.yaml."""
-    await async_setup_reload_service(hass, DOMAIN, PLATFORMS)
-    await _async_setup_entity(hass, async_add_entities, config)
-
-
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    """Set up MQTT light dynamically through MQTT discovery."""
-    setup = functools.partial(
-        _async_setup_entity, hass, async_add_entities, config_entry=config_entry
-    )
-    await async_setup_entry_helper(hass, light.DOMAIN, setup, PLATFORM_SCHEMA)
-
-
-async def _async_setup_entity(
-    hass, async_add_entities, config, config_entry=None, discovery_data=None
-):
-    """Set up a MQTT Light."""
-    setup_entity = {
-        "basic": async_setup_entity_basic,
-        "json": async_setup_entity_json,
-        "template": async_setup_entity_template,
-    }
-    await setup_entity[config[CONF_SCHEMA]](
-        hass, config, async_add_entities, config_entry, discovery_data
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up MQTT lights through YAML and through MQTT discovery."""
+    async_setup_entity_entry_helper(
+        hass,
+        config_entry,
+        None,
+        light.DOMAIN,
+        async_add_entities,
+        DISCOVERY_SCHEMA,
+        PLATFORM_SCHEMA_MODERN,
+        {"basic": MqttLight, "json": MqttLightJson, "template": MqttLightTemplate},
     )

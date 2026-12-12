@@ -1,78 +1,91 @@
-"""Test zha sensor."""
-from unittest import mock
+"""Test ZHA sensor."""
+
+from collections.abc import Callable, Coroutine
+from unittest.mock import patch
 
 import pytest
-import zigpy.profiles.zha
-import zigpy.zcl.clusters.general as general
-import zigpy.zcl.clusters.homeautomation as homeautomation
-import zigpy.zcl.clusters.measurement as measurement
-import zigpy.zcl.clusters.smartenergy as smartenergy
+from zhaquirks.builder import QuirkBuilder
+from zigpy.device import ZigbeeDevice
+from zigpy.profiles import zha
+from zigpy.zcl import Cluster
+from zigpy.zcl.clusters import general, homeautomation, hvac, measurement, smartenergy
+from zigpy.zcl.clusters.hvac import Thermostat
 
-from homeassistant.components.sensor import DOMAIN
-import homeassistant.config as config_util
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+)
+from homeassistant.components.zha.helpers import get_zha_gateway
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    CONF_UNIT_SYSTEM,
-    CONF_UNIT_SYSTEM_IMPERIAL,
-    CONF_UNIT_SYSTEM_METRIC,
-    DEVICE_CLASS_ENERGY,
-    ENERGY_KILO_WATT_HOUR,
     LIGHT_LUX,
     PERCENTAGE,
-    POWER_WATT,
-    PRESSURE_HPA,
-    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    TEMP_CELSIUS,
-    TEMP_FAHRENHEIT,
-    VOLUME_CUBIC_FEET,
-    VOLUME_CUBIC_METERS,
+    EntityStateAttribute,
+    Platform,
+    UnitOfApparentPower,
+    UnitOfElectricCurrent,
+    UnitOfElectricPotential,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfPressure,
+    UnitOfTemperature,
 )
-from homeassistant.helpers import restore_state
-from homeassistant.util import dt as dt_util
+from homeassistant.core import HomeAssistant
 
-from .common import (
-    async_enable_traffic,
-    async_test_rejoin,
-    find_entity_id,
-    find_entity_ids,
-    send_attribute_report,
-    send_attributes_report,
-)
-from .conftest import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_TYPE
+from .common import send_attributes_report
+from .conftest import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
 
-ENTITY_ID_PREFIX = "sensor.fakemanufacturer_fakemodel_e769900a_{}"
+ENTITY_ID_NO_PREFIX = "sensor.fakemanufacturer_fakemodel"
+ENTITY_ID_PREFIX = "sensor.fakemanufacturer_fakemodel_{}"
 
 
-async def async_test_humidity(hass, cluster, entity_id):
+@pytest.fixture(autouse=True)
+def sensor_platform_only():
+    """Only set up the sensor and required base platforms to speed up tests."""
+    with patch(
+        "homeassistant.components.zha.PLATFORMS",
+        (
+            Platform.DEVICE_TRACKER,
+            Platform.SENSOR,
+        ),
+    ):
+        yield
+
+
+async def async_test_humidity(hass: HomeAssistant, cluster: Cluster, entity_id: str):
     """Test humidity sensor."""
     await send_attributes_report(hass, cluster, {1: 1, 0: 1000, 2: 100})
     assert_state(hass, entity_id, "10.0", PERCENTAGE)
 
 
-async def async_test_temperature(hass, cluster, entity_id):
+async def async_test_temperature(hass: HomeAssistant, cluster: Cluster, entity_id: str):
     """Test temperature sensor."""
     await send_attributes_report(hass, cluster, {1: 1, 0: 2900, 2: 100})
-    assert_state(hass, entity_id, "29.0", TEMP_CELSIUS)
+    assert_state(hass, entity_id, "29.0", UnitOfTemperature.CELSIUS)
 
 
-async def async_test_pressure(hass, cluster, entity_id):
+async def async_test_pressure(hass: HomeAssistant, cluster: Cluster, entity_id: str):
     """Test pressure sensor."""
     await send_attributes_report(hass, cluster, {1: 1, 0: 1000, 2: 10000})
-    assert_state(hass, entity_id, "1000", PRESSURE_HPA)
+    assert_state(hass, entity_id, "1000", UnitOfPressure.HPA)
 
     await send_attributes_report(hass, cluster, {0: 1000, 20: -1, 16: 10000})
-    assert_state(hass, entity_id, "1000", PRESSURE_HPA)
+    assert_state(hass, entity_id, "1000", UnitOfPressure.HPA)
 
 
-async def async_test_illuminance(hass, cluster, entity_id):
+async def async_test_illuminance(hass: HomeAssistant, cluster: Cluster, entity_id: str):
     """Test illuminance sensor."""
     await send_attributes_report(hass, cluster, {1: 1, 0: 10, 2: 20})
-    assert_state(hass, entity_id, "1.0", LIGHT_LUX)
+    assert_state(hass, entity_id, "1", LIGHT_LUX)
+
+    await send_attributes_report(hass, cluster, {1: 0, 0: 0, 2: 20})
+    assert_state(hass, entity_id, "0", LIGHT_LUX)
+
+    await send_attributes_report(hass, cluster, {1: 0, 0: 0xFFFF, 2: 20})
+    assert_state(hass, entity_id, "unknown", LIGHT_LUX)
 
 
-async def async_test_metering(hass, cluster, entity_id):
+async def async_test_metering(hass: HomeAssistant, cluster: Cluster, entity_id: str):
     """Test Smart Energy metering sensor."""
     await send_attributes_report(hass, cluster, {1025: 1, 1024: 12345, 1026: 100})
     assert_state(hass, entity_id, "12345.0", None)
@@ -81,60 +94,187 @@ async def async_test_metering(hass, cluster, entity_id):
 
     await send_attributes_report(hass, cluster, {1024: 12346, "status": 64 + 8})
     assert_state(hass, entity_id, "12346.0", None)
-    assert (
-        hass.states.get(entity_id).attributes["status"]
-        == "SERVICE_DISCONNECT|POWER_FAILURE"
+
+    assert hass.states.get(entity_id).attributes["status"] in (
+        "SERVICE_DISCONNECT|POWER_FAILURE",
+        "POWER_FAILURE|SERVICE_DISCONNECT",
     )
 
     await send_attributes_report(
-        hass, cluster, {"status": 32, "metering_device_type": 1}
+        hass, cluster, {"metering_device_type": 1, "status": 64 + 8}
     )
-    # currently only statuses for electric meters are supported
-    assert hass.states.get(entity_id).attributes["status"] == "<bitmap8.32: 32>"
+    assert hass.states.get(entity_id).attributes["status"] in (
+        "SERVICE_DISCONNECT|NOT_DEFINED",
+        "NOT_DEFINED|SERVICE_DISCONNECT",
+    )
+
+    await send_attributes_report(
+        hass, cluster, {"metering_device_type": 2, "status": 64 + 8}
+    )
+    assert hass.states.get(entity_id).attributes["status"] in (
+        "SERVICE_DISCONNECT|PIPE_EMPTY",
+        "PIPE_EMPTY|SERVICE_DISCONNECT",
+    )
+
+    await send_attributes_report(
+        hass, cluster, {"metering_device_type": 5, "status": 64 + 8}
+    )
+    assert hass.states.get(entity_id).attributes["status"] in (
+        "SERVICE_DISCONNECT|TEMPERATURE_SENSOR",
+        "TEMPERATURE_SENSOR|SERVICE_DISCONNECT",
+    )
+
+    # Status for other meter types
+    await send_attributes_report(
+        hass, cluster, {"metering_device_type": 4, "status": 32}
+    )
+    assert hass.states.get(entity_id).attributes["status"] in ("<bitmap8.32: 32>", "32")
 
 
-async def async_test_smart_energy_summation(hass, cluster, entity_id):
-    """Test SmartEnergy Summation delivered sensro."""
+async def async_test_smart_energy_summation_delivered(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test SmartEnergy Summation delivered sensor."""
 
     await send_attributes_report(
         hass, cluster, {1025: 1, "current_summ_delivered": 12321, 1026: 100}
     )
-    assert_state(hass, entity_id, "12.32", VOLUME_CUBIC_METERS)
+    assert_state(hass, entity_id, "12.321", UnitOfEnergy.KILO_WATT_HOUR)
     assert hass.states.get(entity_id).attributes["status"] == "NO_ALARMS"
     assert hass.states.get(entity_id).attributes["device_type"] == "Electric Metering"
     assert (
-        hass.states.get(entity_id).attributes[ATTR_DEVICE_CLASS] == DEVICE_CLASS_ENERGY
+        hass.states.get(entity_id).attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.ENERGY
     )
 
 
-async def async_test_electrical_measurement(hass, cluster, entity_id):
+async def async_test_smart_energy_summation_received(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test SmartEnergy Summation received sensor."""
+
+    await send_attributes_report(
+        hass, cluster, {1025: 1, "current_summ_received": 12321, 1026: 100}
+    )
+    assert_state(hass, entity_id, "12.321", UnitOfEnergy.KILO_WATT_HOUR)
+    assert hass.states.get(entity_id).attributes["status"] == "NO_ALARMS"
+    assert hass.states.get(entity_id).attributes["device_type"] == "Electric Metering"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.ENERGY
+    )
+
+
+async def async_test_electrical_measurement(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
     """Test electrical measurement sensor."""
-    with mock.patch(
-        (
-            "homeassistant.components.zha.core.channels.homeautomation"
-            ".ElectricalMeasurementChannel.divisor"
-        ),
-        new_callable=mock.PropertyMock,
-    ) as divisor_mock:
-        divisor_mock.return_value = 1
-        await send_attributes_report(hass, cluster, {0: 1, 1291: 100, 10: 1000})
-        assert_state(hass, entity_id, "100", POWER_WATT)
+    # update divisor cached value
+    await send_attributes_report(hass, cluster, {"ac_power_divisor": 1})
+    await send_attributes_report(hass, cluster, {0: 1, 1291: 100, 10: 1000})
+    assert_state(hass, entity_id, "100.0", UnitOfPower.WATT)
 
-        await send_attributes_report(hass, cluster, {0: 1, 1291: 99, 10: 1000})
-        assert_state(hass, entity_id, "99", POWER_WATT)
+    await send_attributes_report(hass, cluster, {0: 1, 1291: 99, 10: 1000})
+    assert_state(hass, entity_id, "99.0", UnitOfPower.WATT)
 
-        divisor_mock.return_value = 10
-        await send_attributes_report(hass, cluster, {0: 1, 1291: 1000, 10: 5000})
-        assert_state(hass, entity_id, "100", POWER_WATT)
+    await send_attributes_report(hass, cluster, {"ac_power_divisor": 10})
+    await send_attributes_report(hass, cluster, {0: 1, 1291: 1000, 10: 5000})
+    assert_state(hass, entity_id, "100.0", UnitOfPower.WATT)
 
-        await send_attributes_report(hass, cluster, {0: 1, 1291: 99, 10: 5000})
-        assert_state(hass, entity_id, "9.9", POWER_WATT)
+    await send_attributes_report(hass, cluster, {0: 1, 1291: 99, 10: 5000})
+    assert_state(hass, entity_id, "9.9", UnitOfPower.WATT)
+
+    assert "active_power_max" not in hass.states.get(entity_id).attributes
+    await send_attributes_report(hass, cluster, {0: 1, 0x050D: 88, 10: 5000})
+    assert hass.states.get(entity_id).attributes["active_power_max"] == 8.8
 
 
-async def async_test_powerconfiguration(hass, cluster, entity_id):
+async def async_test_em_apparent_power(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test electrical measurement Apparent Power sensor."""
+    # update divisor cached value
+    await send_attributes_report(hass, cluster, {"ac_power_divisor": 1})
+    await send_attributes_report(hass, cluster, {0: 1, 0x050F: 100, 10: 1000})
+    assert_state(hass, entity_id, "100.0", UnitOfApparentPower.VOLT_AMPERE)
+
+    await send_attributes_report(hass, cluster, {0: 1, 0x050F: 99, 10: 1000})
+    assert_state(hass, entity_id, "99.0", UnitOfApparentPower.VOLT_AMPERE)
+
+    await send_attributes_report(hass, cluster, {"ac_power_divisor": 10})
+    await send_attributes_report(hass, cluster, {0: 1, 0x050F: 1000, 10: 5000})
+    assert_state(hass, entity_id, "100.0", UnitOfApparentPower.VOLT_AMPERE)
+
+    await send_attributes_report(hass, cluster, {0: 1, 0x050F: 99, 10: 5000})
+    assert_state(hass, entity_id, "9.9", UnitOfApparentPower.VOLT_AMPERE)
+
+
+async def async_test_em_power_factor(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test electrical measurement Power Factor sensor."""
+    # update divisor cached value
+    await send_attributes_report(hass, cluster, {"ac_power_divisor": 1})
+    await send_attributes_report(hass, cluster, {0: 1, 0x0510: 100, 10: 1000})
+    assert_state(hass, entity_id, "100", PERCENTAGE)
+
+    await send_attributes_report(hass, cluster, {0: 1, 0x0510: 99, 10: 1000})
+    assert_state(hass, entity_id, "99", PERCENTAGE)
+
+    await send_attributes_report(hass, cluster, {"ac_power_divisor": 10})
+    await send_attributes_report(hass, cluster, {0: 1, 0x0510: 100, 10: 5000})
+    assert_state(hass, entity_id, "100", PERCENTAGE)
+
+    await send_attributes_report(hass, cluster, {0: 1, 0x0510: 99, 10: 5000})
+    assert_state(hass, entity_id, "99", PERCENTAGE)
+
+
+async def async_test_em_rms_current(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test electrical measurement RMS Current sensor."""
+
+    await send_attributes_report(hass, cluster, {0: 1, 0x0508: 1234, 10: 1000})
+    assert_state(hass, entity_id, "1.234", UnitOfElectricCurrent.AMPERE)
+
+    await send_attributes_report(hass, cluster, {"ac_current_divisor": 10})
+    await send_attributes_report(hass, cluster, {0: 1, 0x0508: 236, 10: 1000})
+    assert_state(hass, entity_id, "23.6", UnitOfElectricCurrent.AMPERE)
+
+    await send_attributes_report(hass, cluster, {0: 1, 0x0508: 1236, 10: 1000})
+    assert_state(hass, entity_id, "123.6", UnitOfElectricCurrent.AMPERE)
+
+    assert "rms_current_max" not in hass.states.get(entity_id).attributes
+    await send_attributes_report(hass, cluster, {0: 1, 0x050A: 88, 10: 5000})
+    assert hass.states.get(entity_id).attributes["rms_current_max"] == 8.8
+
+
+async def async_test_em_rms_voltage(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test electrical measurement RMS Voltage sensor."""
+
+    await send_attributes_report(hass, cluster, {0: 1, 0x0505: 1234, 10: 1000})
+    assert_state(hass, entity_id, "123.4", UnitOfElectricPotential.VOLT)
+
+    await send_attributes_report(hass, cluster, {0: 1, 0x0505: 234, 10: 1000})
+    assert_state(hass, entity_id, "23.4", UnitOfElectricPotential.VOLT)
+
+    await send_attributes_report(hass, cluster, {"ac_voltage_divisor": 100})
+    await send_attributes_report(hass, cluster, {0: 1, 0x0505: 2236, 10: 1000})
+    assert_state(hass, entity_id, "22.36", UnitOfElectricPotential.VOLT)
+
+    assert "rms_voltage_max" not in hass.states.get(entity_id).attributes
+    await send_attributes_report(hass, cluster, {0: 1, 0x0507: 888, 10: 5000})
+    assert hass.states.get(entity_id).attributes["rms_voltage_max"] == 8.88
+
+
+async def async_test_powerconfiguration(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
     """Test powerconfiguration/battery sensor."""
     await send_attributes_report(hass, cluster, {33: 98})
-    assert_state(hass, entity_id, "49", "%")
+    assert_state(hass, entity_id, "49.0", "%")
     assert hass.states.get(entity_id).attributes["battery_voltage"] == 2.9
     assert hass.states.get(entity_id).attributes["battery_quantity"] == 3
     assert hass.states.get(entity_id).attributes["battery_size"] == "AAA"
@@ -142,46 +282,107 @@ async def async_test_powerconfiguration(hass, cluster, entity_id):
     assert hass.states.get(entity_id).attributes["battery_voltage"] == 2.0
 
 
+async def async_test_powerconfiguration2(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test powerconfiguration/battery sensor."""
+    await send_attributes_report(hass, cluster, {33: 255})
+    assert_state(hass, entity_id, STATE_UNKNOWN, "%")
+
+    await send_attributes_report(hass, cluster, {33: 98})
+    assert_state(hass, entity_id, "49.0", "%")
+
+
+async def async_test_device_temperature(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test temperature sensor."""
+    await send_attributes_report(hass, cluster, {0: 2900})
+    assert_state(hass, entity_id, "29.0", UnitOfTemperature.CELSIUS)
+
+
+async def async_test_setpoint_change_source(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test the translation of numerical state into enum text."""
+    await send_attributes_report(
+        hass, cluster, {Thermostat.AttributeDefs.setpoint_change_source.id: 0x01}
+    )
+    hass_state = hass.states.get(entity_id)
+    assert hass_state.state == "Schedule"
+    assert (
+        hass_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.ENUM
+    )
+    assert hass_state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Manual",
+        "Schedule",
+        "External",
+    ]
+
+
+async def async_test_pi_heating_demand(
+    hass: HomeAssistant, cluster: Cluster, entity_id: str
+):
+    """Test pi heating demand is correctly returned."""
+    await send_attributes_report(
+        hass, cluster, {Thermostat.AttributeDefs.pi_heating_demand.id: 1}
+    )
+    assert_state(hass, entity_id, "1", "%")
+
+
 @pytest.mark.parametrize(
-    "cluster_id, entity_suffix, test_func, report_count, read_plug, unsupported_attrs",
     (
+        "cluster_id",
+        "entity_suffix",
+        "test_func",
+        "report_count",
+        "read_plug",
+        "unsupported_attrs",
+        "initial_sensor_state",
+    ),
+    [
         (
             measurement.RelativeHumidity.cluster_id,
             "humidity",
             async_test_humidity,
             1,
+            {},
             None,
-            None,
+            STATE_UNKNOWN,
         ),
         (
             measurement.TemperatureMeasurement.cluster_id,
             "temperature",
             async_test_temperature,
             1,
+            {},
             None,
-            None,
+            STATE_UNKNOWN,
         ),
         (
             measurement.PressureMeasurement.cluster_id,
             "pressure",
             async_test_pressure,
             1,
+            {},
             None,
-            None,
+            STATE_UNKNOWN,
         ),
         (
             measurement.IlluminanceMeasurement.cluster_id,
             "illuminance",
             async_test_illuminance,
             1,
+            {},
             None,
-            None,
+            STATE_UNKNOWN,
         ),
         (
             smartenergy.Metering.cluster_id,
-            "smartenergy_metering",
+            "instantaneous_demand",
             async_test_metering,
-            1,
+            10,
             {
                 "demand_formatting": 0xF9,
                 "divisor": 1,
@@ -189,35 +390,92 @@ async def async_test_powerconfiguration(hass, cluster, entity_id):
                 "multiplier": 1,
                 "status": 0x00,
             },
-            {"current_summ_delivered"},
+            {"current_summ_delivered", "current_summ_received"},
+            STATE_UNKNOWN,
         ),
         (
             smartenergy.Metering.cluster_id,
-            "smartenergy_metering_summation_delivered",
-            async_test_smart_energy_summation,
-            1,
+            "summation_delivered",
+            async_test_smart_energy_summation_delivered,
+            10,
             {
                 "demand_formatting": 0xF9,
                 "divisor": 1000,
                 "metering_device_type": 0x00,
                 "multiplier": 1,
                 "status": 0x00,
-                "summa_formatting": 0b1_0111_010,
-                "unit_of_measure": 0x01,
+                "summation_formatting": 0b1_0111_010,
+                "unit_of_measure": 0x00,
             },
-            {"instaneneous_demand"},
+            {"instantaneous_demand", "current_summ_received"},
+            STATE_UNKNOWN,
+        ),
+        (
+            smartenergy.Metering.cluster_id,
+            "summation_received",
+            async_test_smart_energy_summation_received,
+            10,
+            {
+                "demand_formatting": 0xF9,
+                "divisor": 1000,
+                "metering_device_type": 0x00,
+                "multiplier": 1,
+                "status": 0x00,
+                "summation_formatting": 0b1_0111_010,
+                "unit_of_measure": 0x00,
+                "current_summ_received": 0,
+            },
+            {"instantaneous_demand", "current_summ_delivered"},
+            "0.0",
         ),
         (
             homeautomation.ElectricalMeasurement.cluster_id,
-            "electrical_measurement",
+            "power",
             async_test_electrical_measurement,
-            1,
-            None,
-            None,
+            7,
+            {"ac_power_divisor": 1000, "ac_power_multiplier": 1},
+            {"apparent_power", "rms_current", "rms_voltage"},
+            STATE_UNKNOWN,
+        ),
+        (
+            homeautomation.ElectricalMeasurement.cluster_id,
+            "apparent_power",
+            async_test_em_apparent_power,
+            7,
+            {"ac_power_divisor": 1000, "ac_power_multiplier": 1},
+            {"active_power", "rms_current", "rms_voltage"},
+            STATE_UNKNOWN,
+        ),
+        (
+            homeautomation.ElectricalMeasurement.cluster_id,
+            "power_factor",
+            async_test_em_power_factor,
+            7,
+            {"ac_power_divisor": 1000, "ac_power_multiplier": 1},
+            {"active_power", "apparent_power", "rms_current", "rms_voltage"},
+            STATE_UNKNOWN,
+        ),
+        (
+            homeautomation.ElectricalMeasurement.cluster_id,
+            "current",
+            async_test_em_rms_current,
+            7,
+            {"ac_current_divisor": 1000, "ac_current_multiplier": 1},
+            {"active_power", "apparent_power", "rms_voltage"},
+            STATE_UNKNOWN,
+        ),
+        (
+            homeautomation.ElectricalMeasurement.cluster_id,
+            "voltage",
+            async_test_em_rms_voltage,
+            7,
+            {"ac_voltage_divisor": 10, "ac_voltage_multiplier": 1},
+            {"active_power", "apparent_power", "rms_current"},
+            STATE_UNKNOWN,
         ),
         (
             general.PowerConfiguration.cluster_id,
-            "power",
+            "battery",
             async_test_powerconfiguration,
             2,
             {
@@ -226,61 +484,234 @@ async def async_test_powerconfiguration(hass, cluster, entity_id):
                 "battery_quantity": 3,
             },
             None,
+            STATE_UNKNOWN,
         ),
-    ),
+        (
+            general.PowerConfiguration.cluster_id,
+            "battery",
+            async_test_powerconfiguration2,
+            2,
+            {
+                "battery_size": 4,  # AAA
+                "battery_voltage": 29,
+                "battery_quantity": 3,
+            },
+            None,
+            STATE_UNKNOWN,
+        ),
+        (
+            general.DeviceTemperature.cluster_id,
+            "device_temperature",
+            async_test_device_temperature,
+            1,
+            {},
+            None,
+            STATE_UNKNOWN,
+        ),
+        (
+            hvac.Thermostat.cluster_id,
+            "setpoint_change_source",
+            async_test_setpoint_change_source,
+            10,
+            {},
+            None,
+            STATE_UNKNOWN,
+        ),
+        (
+            hvac.Thermostat.cluster_id,
+            "pi_heating_demand",
+            async_test_pi_heating_demand,
+            10,
+            {},
+            None,
+            STATE_UNKNOWN,
+        ),
+    ],
 )
 async def test_sensor(
-    hass,
-    zigpy_device_mock,
-    zha_device_joined_restored,
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
     cluster_id,
     entity_suffix,
     test_func,
     report_count,
     read_plug,
     unsupported_attrs,
-):
-    """Test zha sensor platform."""
+    initial_sensor_state,
+) -> None:
+    """Test ZHA sensor platform."""
+
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
 
     zigpy_device = zigpy_device_mock(
         {
             1: {
                 SIG_EP_INPUT: [cluster_id, general.Basic.cluster_id],
                 SIG_EP_OUTPUT: [],
-                SIG_EP_TYPE: zigpy.profiles.zha.DeviceType.ON_OFF_SWITCH,
+                SIG_EP_TYPE: zha.DeviceType.ON_OFF_SWITCH,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
             }
-        }
+        },
     )
     cluster = zigpy_device.endpoints[1].in_clusters[cluster_id]
     if unsupported_attrs:
         for attr in unsupported_attrs:
             cluster.add_unsupported_attribute(attr)
-    if cluster_id == smartenergy.Metering.cluster_id:
+    if cluster_id in (
+        smartenergy.Metering.cluster_id,
+        homeautomation.ElectricalMeasurement.cluster_id,
+    ):
         # this one is mains powered
         zigpy_device.node_desc.mac_capability_flags |= 0b_0000_0100
     cluster.PLUGGED_ATTR_READS = read_plug
-    zha_device = await zha_device_joined_restored(zigpy_device)
-    entity_id = ENTITY_ID_PREFIX.format(entity_suffix)
 
-    await async_enable_traffic(hass, [zha_device], enabled=False)
-    await hass.async_block_till_done()
-    # ensure the sensor entity was created
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
-    # allow traffic to flow through the gateway and devices
-    await async_enable_traffic(hass, [zha_device])
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [cluster_id, general.Basic.cluster_id],
+                SIG_EP_OUTPUT: [],
+                SIG_EP_TYPE: zha.DeviceType.ON_OFF_SWITCH,
+            }
+        }
+    )
 
-    # test that the sensor now have a state of unknown
-    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+    if hass.states.get(ENTITY_ID_NO_PREFIX):
+        entity_id = ENTITY_ID_NO_PREFIX
+    else:
+        entity_id = ENTITY_ID_PREFIX.format(entity_suffix)
+
+    assert hass.states.get(entity_id).state == initial_sensor_state
 
     # test sensor associated logic
     await test_func(hass, cluster, entity_id)
 
-    # test rejoin
-    await async_test_rejoin(hass, zigpy_device, [cluster], (report_count,))
+
+@pytest.mark.parametrize(
+    (
+        "translation_key",
+        "fallback_name",
+        "device_class",
+        "unit",
+        "entity_id_suffix",
+        "expected_friendly_name_suffix",
+    ),
+    [
+        (
+            "this_translation_key_is_not_translated",
+            "Software build",
+            None,
+            None,
+            "software_build",
+            "Software build",
+        ),
+        (
+            "device_status",
+            "I should not be used",
+            None,
+            None,
+            "device_status",
+            "Device status",
+        ),
+        (
+            "this_translation_key_is_not_translated",
+            "Product url",
+            SensorDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            "product_url",
+            "Product url",
+        ),
+        (
+            "device_temperature",
+            "I should not be used",
+            SensorDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            "device_temperature",
+            "Device temperature",
+        ),
+        (
+            None,
+            "I should not be used",
+            SensorDeviceClass.BATTERY,
+            PERCENTAGE,
+            "battery",
+            "Battery",
+        ),
+    ],
+)
+async def test_sensor_name(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    translation_key: str | None,
+    fallback_name: str,
+    device_class: SensorDeviceClass | None,
+    unit: str | None,
+    entity_id_suffix: str,
+    expected_friendly_name_suffix: str,
+) -> None:
+    """Test ZHA entity name generation.
+
+    This test sets up a v2 quirks sensor with various combinations of
+    translation key, fallback name, and device class to verify that the
+    entity's friendly name is generated correctly.
+
+    Built-in quirks have translations in HA, so those are used.
+    Custom quirks with new translation keys won't have translations.
+    For them, the fallback name should be used instead.
+    If a device class is set but no translation key,
+    the device class name is used.
+    """
+    (
+        QuirkBuilder("Test Manf", "Test Model")
+        .sensor(
+            attribute_name="product_label",  # doesn't matter for this test
+            cluster_id=general.Basic.cluster_id,
+            translation_key=translation_key,
+            fallback_name=fallback_name,
+            device_class=device_class,
+            unit=unit,
+        )
+        .add_to_registry()
+    )
+
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [general.Basic.cluster_id],
+                SIG_EP_OUTPUT: [],
+                SIG_EP_TYPE: zha.DeviceType.ON_OFF_SWITCH,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        },
+        manufacturer="Test Manf",
+        model="Test Model",
+    )
+
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = f"sensor.test_manf_test_model_{entity_id_suffix}"
+    hass_state = hass.states.get(entity_id)
+    assert hass_state is not None
+
+    # Check that the friendly name matches the expected name.
+    assert (
+        hass_state.attributes.get("friendly_name")
+        == f"Test Manf Test Model {expected_friendly_name_suffix}"
+    )
 
 
-def assert_state(hass, entity_id, state, unit_of_measurement):
+def assert_state(hass: HomeAssistant, entity_id, state, unit_of_measurement):
     """Check that the state is what is expected.
 
     This is used to ensure that the logic in each sensor class handled the
@@ -288,365 +719,7 @@ def assert_state(hass, entity_id, state, unit_of_measurement):
     """
     hass_state = hass.states.get(entity_id)
     assert hass_state.state == state
-    assert hass_state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit_of_measurement
-
-
-@pytest.fixture
-def hass_ms(hass):
-    """Hass instance with measurement system."""
-
-    async def _hass_ms(meas_sys):
-        await config_util.async_process_ha_core_config(
-            hass, {CONF_UNIT_SYSTEM: meas_sys}
-        )
-        await hass.async_block_till_done()
-        return hass
-
-    return _hass_ms
-
-
-@pytest.fixture
-def core_rs(hass_storage):
-    """Core.restore_state fixture."""
-
-    def _storage(entity_id, uom, state):
-        now = dt_util.utcnow().isoformat()
-
-        hass_storage[restore_state.STORAGE_KEY] = {
-            "version": restore_state.STORAGE_VERSION,
-            "key": restore_state.STORAGE_KEY,
-            "data": [
-                {
-                    "state": {
-                        "entity_id": entity_id,
-                        "state": str(state),
-                        "attributes": {ATTR_UNIT_OF_MEASUREMENT: uom},
-                        "last_changed": now,
-                        "last_updated": now,
-                        "context": {
-                            "id": "3c2243ff5f30447eb12e7348cfd5b8ff",
-                            "user_id": None,
-                        },
-                    },
-                    "last_seen": now,
-                }
-            ],
-        }
-        return
-
-    return _storage
-
-
-@pytest.mark.parametrize(
-    "uom, raw_temp, expected, restore",
-    [
-        (TEMP_CELSIUS, 2900, 29, False),
-        (TEMP_CELSIUS, 2900, 29, True),
-        (TEMP_FAHRENHEIT, 2900, 84, False),
-        (TEMP_FAHRENHEIT, 2900, 84, True),
-    ],
-)
-async def test_temp_uom(
-    uom,
-    raw_temp,
-    expected,
-    restore,
-    hass_ms,
-    core_rs,
-    zigpy_device_mock,
-    zha_device_restored,
-):
-    """Test zha temperature sensor unit of measurement."""
-
-    entity_id = "sensor.fake1026_fakemodel1026_004f3202_temperature"
-    if restore:
-        core_rs(entity_id, uom, state=(expected - 2))
-
-    hass = await hass_ms(
-        CONF_UNIT_SYSTEM_METRIC if uom == TEMP_CELSIUS else CONF_UNIT_SYSTEM_IMPERIAL
+    assert (
+        hass_state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == unit_of_measurement
     )
-
-    zigpy_device = zigpy_device_mock(
-        {
-            1: {
-                SIG_EP_INPUT: [
-                    measurement.TemperatureMeasurement.cluster_id,
-                    general.Basic.cluster_id,
-                ],
-                SIG_EP_OUTPUT: [],
-                SIG_EP_TYPE: zigpy.profiles.zha.DeviceType.ON_OFF_SWITCH,
-            }
-        }
-    )
-    cluster = zigpy_device.endpoints[1].temperature
-    zha_device = await zha_device_restored(zigpy_device)
-    entity_id = await find_entity_id(DOMAIN, zha_device, hass)
-
-    if not restore:
-        await async_enable_traffic(hass, [zha_device], enabled=False)
-        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-
-    # allow traffic to flow through the gateway and devices
-    await async_enable_traffic(hass, [zha_device])
-
-    # test that the sensors now have a state of unknown
-    if not restore:
-        assert hass.states.get(entity_id).state == STATE_UNKNOWN
-
-    await send_attribute_report(hass, cluster, 0, raw_temp)
-    await hass.async_block_till_done()
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert round(float(state.state)) == expected
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == uom
-
-
-async def test_electrical_measurement_init(
-    hass,
-    zigpy_device_mock,
-    zha_device_joined,
-):
-    """Test proper initialization of the electrical measurement cluster."""
-
-    cluster_id = homeautomation.ElectricalMeasurement.cluster_id
-    zigpy_device = zigpy_device_mock(
-        {
-            1: {
-                SIG_EP_INPUT: [cluster_id, general.Basic.cluster_id],
-                SIG_EP_OUTPUT: [],
-                SIG_EP_TYPE: zigpy.profiles.zha.DeviceType.ON_OFF_SWITCH,
-            }
-        }
-    )
-    cluster = zigpy_device.endpoints[1].in_clusters[cluster_id]
-    zha_device = await zha_device_joined(zigpy_device)
-    entity_id = await find_entity_id(DOMAIN, zha_device, hass)
-
-    # allow traffic to flow through the gateway and devices
-    await async_enable_traffic(hass, [zha_device])
-
-    # test that the sensor now have a state of unknown
-    assert hass.states.get(entity_id).state == STATE_UNKNOWN
-
-    await send_attributes_report(hass, cluster, {0: 1, 1291: 100, 10: 1000})
-    assert int(hass.states.get(entity_id).state) == 100
-
-    channel = zha_device.channels.pools[0].all_channels["1:0x0b04"]
-    assert channel.divisor == 1
-    assert channel.multiplier == 1
-
-    # update power divisor
-    await send_attributes_report(hass, cluster, {0: 1, 1291: 20, 0x0403: 5, 10: 1000})
-    assert channel.divisor == 5
-    assert channel.multiplier == 1
-    assert hass.states.get(entity_id).state == "4.0"
-
-    await send_attributes_report(hass, cluster, {0: 1, 1291: 30, 0x0605: 10, 10: 1000})
-    assert channel.divisor == 10
-    assert channel.multiplier == 1
-    assert hass.states.get(entity_id).state == "3.0"
-
-    # update power multiplier
-    await send_attributes_report(hass, cluster, {0: 1, 1291: 20, 0x0402: 6, 10: 1000})
-    assert channel.divisor == 10
-    assert channel.multiplier == 6
-    assert hass.states.get(entity_id).state == "12.0"
-
-    await send_attributes_report(hass, cluster, {0: 1, 1291: 30, 0x0604: 20, 10: 1000})
-    assert channel.divisor == 10
-    assert channel.multiplier == 20
-    assert hass.states.get(entity_id).state == "60.0"
-
-
-@pytest.mark.parametrize(
-    "cluster_id, unsupported_attributes, entity_ids, missing_entity_ids",
-    (
-        (
-            smartenergy.Metering.cluster_id,
-            {
-                "instantaneous_demand",
-            },
-            {
-                "smartenergy_metering_summation_delivered",
-            },
-            {
-                "smartenergy_metering",
-            },
-        ),
-        (
-            smartenergy.Metering.cluster_id,
-            {"instantaneous_demand", "current_summ_delivered"},
-            {},
-            {
-                "smartenergy_metering_summation_delivered",
-                "smartenergy_metering",
-            },
-        ),
-        (
-            smartenergy.Metering.cluster_id,
-            {},
-            {
-                "smartenergy_metering_summation_delivered",
-                "smartenergy_metering",
-            },
-            {},
-        ),
-    ),
-)
-async def test_unsupported_attributes_sensor(
-    hass,
-    zigpy_device_mock,
-    zha_device_joined_restored,
-    cluster_id,
-    unsupported_attributes,
-    entity_ids,
-    missing_entity_ids,
-):
-    """Test zha sensor platform."""
-
-    entity_ids = {ENTITY_ID_PREFIX.format(e) for e in entity_ids}
-    missing_entity_ids = {ENTITY_ID_PREFIX.format(e) for e in missing_entity_ids}
-
-    zigpy_device = zigpy_device_mock(
-        {
-            1: {
-                SIG_EP_INPUT: [cluster_id, general.Basic.cluster_id],
-                SIG_EP_OUTPUT: [],
-                SIG_EP_TYPE: zigpy.profiles.zha.DeviceType.ON_OFF_SWITCH,
-            }
-        }
-    )
-    cluster = zigpy_device.endpoints[1].in_clusters[cluster_id]
-    if cluster_id == smartenergy.Metering.cluster_id:
-        # this one is mains powered
-        zigpy_device.node_desc.mac_capability_flags |= 0b_0000_0100
-    for attr in unsupported_attributes:
-        cluster.add_unsupported_attribute(attr)
-    zha_device = await zha_device_joined_restored(zigpy_device)
-
-    await async_enable_traffic(hass, [zha_device], enabled=False)
-    await hass.async_block_till_done()
-    present_entity_ids = set(await find_entity_ids(DOMAIN, zha_device, hass))
-    assert present_entity_ids == entity_ids
-    assert missing_entity_ids not in present_entity_ids
-
-
-@pytest.mark.parametrize(
-    "raw_uom, raw_value, expected_state, expected_uom",
-    (
-        (
-            1,
-            12320,
-            "1.23",
-            VOLUME_CUBIC_METERS,
-        ),
-        (
-            1,
-            1232000,
-            "123.20",
-            VOLUME_CUBIC_METERS,
-        ),
-        (
-            3,
-            2340,
-            "0.23",
-            f"100 {VOLUME_CUBIC_FEET}",
-        ),
-        (
-            3,
-            2360,
-            "0.24",
-            f"100 {VOLUME_CUBIC_FEET}",
-        ),
-        (
-            8,
-            23660,
-            "2.37",
-            "kPa",
-        ),
-        (
-            0,
-            9366,
-            "0.937",
-            ENERGY_KILO_WATT_HOUR,
-        ),
-        (
-            0,
-            999,
-            "0.1",
-            ENERGY_KILO_WATT_HOUR,
-        ),
-        (
-            0,
-            10091,
-            "1.009",
-            ENERGY_KILO_WATT_HOUR,
-        ),
-        (
-            0,
-            10099,
-            "1.01",
-            ENERGY_KILO_WATT_HOUR,
-        ),
-        (
-            0,
-            100999,
-            "10.1",
-            ENERGY_KILO_WATT_HOUR,
-        ),
-        (
-            0,
-            100023,
-            "10.002",
-            ENERGY_KILO_WATT_HOUR,
-        ),
-        (
-            0,
-            102456,
-            "10.246",
-            ENERGY_KILO_WATT_HOUR,
-        ),
-    ),
-)
-async def test_se_summation_uom(
-    hass,
-    zigpy_device_mock,
-    zha_device_joined,
-    raw_uom,
-    raw_value,
-    expected_state,
-    expected_uom,
-):
-    """Test zha smart energy summation."""
-
-    entity_id = ENTITY_ID_PREFIX.format("smartenergy_metering_summation_delivered")
-    zigpy_device = zigpy_device_mock(
-        {
-            1: {
-                SIG_EP_INPUT: [
-                    smartenergy.Metering.cluster_id,
-                    general.Basic.cluster_id,
-                ],
-                SIG_EP_OUTPUT: [],
-                SIG_EP_TYPE: zigpy.profiles.zha.DeviceType.SIMPLE_SENSOR,
-            }
-        }
-    )
-    zigpy_device.node_desc.mac_capability_flags |= 0b_0000_0100
-
-    cluster = zigpy_device.endpoints[1].in_clusters[smartenergy.Metering.cluster_id]
-    for attr in ("instanteneous_demand",):
-        cluster.add_unsupported_attribute(attr)
-    cluster.PLUGGED_ATTR_READS = {
-        "current_summ_delivered": raw_value,
-        "demand_formatting": 0xF9,
-        "divisor": 10000,
-        "metering_device_type": 0x00,
-        "multiplier": 1,
-        "status": 0x00,
-        "summa_formatting": 0b1_0111_010,
-        "unit_of_measure": raw_uom,
-    }
-    await zha_device_joined(zigpy_device)
-
-    assert_state(hass, entity_id, expected_state, expected_uom)

@@ -1,177 +1,155 @@
 """Support for controlling projector via the PJLink protocol."""
-from pypjlink import MUTE_AUDIO, Projector
-from pypjlink.projector import ProjectorError
-import voluptuous as vol
 
-from homeassistant.components.media_player import PLATFORM_SCHEMA, MediaPlayerEntity
-from homeassistant.components.media_player.const import (
-    SUPPORT_SELECT_SOURCE,
-    SUPPORT_TURN_OFF,
-    SUPPORT_TURN_ON,
-    SUPPORT_VOLUME_MUTE,
+from collections.abc import Awaitable, Callable
+import logging
+from typing import override
+
+from aiopjlink2 import PJLink, PJLinkError, PJLinkNotReadyError, Power, Sources
+
+from homeassistant.components.media_player import (
+    MediaPlayerDeviceClass,
+    MediaPlayerEntity,
+    MediaPlayerEntityFeature,
+    MediaPlayerState,
 )
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_NAME,
-    CONF_PASSWORD,
-    CONF_PORT,
-    STATE_OFF,
-    STATE_ON,
-)
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-CONF_ENCODING = "encoding"
+from . import PJLinkConfigEntry
 
-DEFAULT_PORT = 4352
-DEFAULT_ENCODING = "utf-8"
-DEFAULT_TIMEOUT = 10
-
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Required(CONF_HOST): cv.string,
-        vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-        vol.Optional(CONF_NAME): cv.string,
-        vol.Optional(CONF_ENCODING, default=DEFAULT_ENCODING): cv.string,
-        vol.Optional(CONF_PASSWORD): cv.string,
-    }
-)
-
-SUPPORT_PJLINK = (
-    SUPPORT_VOLUME_MUTE | SUPPORT_TURN_ON | SUPPORT_TURN_OFF | SUPPORT_SELECT_SOURCE
-)
+_LOGGER = logging.getLogger(__name__)
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Set up the PJLink platform."""
-    host = config.get(CONF_HOST)
-    port = config.get(CONF_PORT)
-    name = config.get(CONF_NAME)
-    encoding = config.get(CONF_ENCODING)
-    password = config.get(CONF_PASSWORD)
-
-    if "pjlink" not in hass.data:
-        hass.data["pjlink"] = {}
-    hass_data = hass.data["pjlink"]
-
-    device_label = f"{host}:{port}"
-    if device_label in hass_data:
-        return
-
-    device = PjLinkDevice(host, port, name, encoding, password)
-    hass_data[device_label] = device
-    add_entities([device], True)
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: PJLinkConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up PJLink media player."""
+    async_add_entities([PjLinkDevice(entry)], update_before_add=True)
 
 
-def format_input_source(input_source_name, input_source_number):
+def _format_input_source(input_source: tuple[Sources.Mode, str]) -> str:
     """Format input source for display in UI."""
-    return f"{input_source_name} {input_source_number}"
+    return f"{input_source[0].name} {input_source[1]}"
 
 
 class PjLinkDevice(MediaPlayerEntity):
     """Representation of a PJLink device."""
 
-    def __init__(self, host, port, name, encoding, password):
-        """Iinitialize the PJLink device."""
-        self._host = host
-        self._port = port
-        self._name = name
-        self._password = password
-        self._encoding = encoding
-        self._muted = False
-        self._pwstate = STATE_OFF
-        self._current_source = None
-        with self.projector() as projector:
-            if not self._name:
-                self._name = projector.get_name()
-            inputs = projector.get_inputs()
-        self._source_name_mapping = {format_input_source(*x): x for x in inputs}
-        self._source_list = sorted(self._source_name_mapping.keys())
+    _attr_device_class = MediaPlayerDeviceClass.PROJECTOR
+    _attr_supported_features = (
+        MediaPlayerEntityFeature.VOLUME_MUTE
+        | MediaPlayerEntityFeature.TURN_ON
+        | MediaPlayerEntityFeature.TURN_OFF
+        | MediaPlayerEntityFeature.SELECT_SOURCE
+    )
 
-    def projector(self):
-        """Create PJLink Projector instance."""
+    def __init__(self, entry: PJLinkConfigEntry) -> None:
+        """Initialize the PJLink device."""
+        self._projector = entry.runtime_data
+        self._source_name_mapping: dict[str, tuple[Sources.Mode, str]] = {}
+        self._source_list_loaded = False
 
-        projector = Projector.from_address(
-            self._host, self._port, self._encoding, DEFAULT_TIMEOUT
-        )
-        projector.authenticate(self._password)
-        return projector
+        self._attr_name = entry.title
+        self._attr_is_volume_muted = False
+        self._attr_state = MediaPlayerState.OFF
+        self._attr_source = None
+        self._attr_source_list = []
+        self._attr_available = False
+        self._attr_unique_id = entry.entry_id
 
-    def update(self):
+    def _force_off(self):
+        self._attr_state = MediaPlayerState.OFF
+        self._attr_is_volume_muted = False
+        self._attr_source = None
+
+    async def _async_update_source_list(self) -> None:
+        """Fetch the source list after the projector is on."""
+        if self._source_list_loaded:
+            return
+
+        try:
+            inputs = await self._projector.sources.available()
+        except PJLinkError as err:
+            _LOGGER.debug("Unable to update projector sources: %r", err)
+            return
+
+        self._source_name_mapping = {_format_input_source(x): x for x in inputs}
+        self._attr_source_list = sorted(self._source_name_mapping)
+        self._source_list_loaded = True
+
+    async def async_update(self) -> None:
         """Get the latest state from the device."""
 
-        with self.projector() as projector:
-            try:
-                pwstate = projector.get_power()
-                if pwstate in ("on", "warm-up"):
-                    self._pwstate = STATE_ON
-                    self._muted = projector.get_mute()[1]
-                    self._current_source = format_input_source(*projector.get_input())
-                else:
-                    self._pwstate = STATE_OFF
-                    self._muted = False
-                    self._current_source = None
-            except KeyError as err:
-                if str(err) == "'OK'":
-                    self._pwstate = STATE_OFF
-                    self._muted = False
-                    self._current_source = None
-                else:
-                    raise
-            except ProjectorError as err:
-                if str(err) == "unavailable time":
-                    self._pwstate = STATE_OFF
-                    self._muted = False
-                    self._current_source = None
-                else:
-                    raise
+        try:
+            pwstate = await self._projector.power.get()
+        except PJLinkNotReadyError:
+            self._attr_available = True
+            self._force_off()
+            return
+        except PJLinkError as err:
+            _LOGGER.debug("Unable to update projector: %r", err)
+            self._attr_available = False
+            return
 
-    @property
-    def name(self):
-        """Return the name of the device."""
-        return self._name
+        self._attr_available = True
+        if pwstate not in (Power.State.ON, Power.State.WARMING):
+            self._force_off()
+            return
 
-    @property
-    def state(self):
-        """Return the state of the device."""
-        return self._pwstate
+        self._attr_state = MediaPlayerState.ON
+        if pwstate is Power.State.WARMING:
+            return
 
-    @property
-    def is_volume_muted(self):
-        """Return boolean indicating mute status."""
-        return self._muted
+        await self._async_update_source_list()
 
-    @property
-    def source(self):
-        """Return current input source."""
-        return self._current_source
+        try:
+            mute_status = await self._projector.mute.status()
+            self._attr_is_volume_muted = mute_status[1]
+            self._attr_source = _format_input_source(
+                await self._projector.sources.get()
+            )
+        except PJLinkNotReadyError:
+            return
+        except PJLinkError as err:
+            _LOGGER.debug("Unable to update projector: %r", err)
+            self._attr_available = False
 
-    @property
-    def source_list(self):
-        """Return all available input sources."""
-        return self._source_list
+    async def _async_run_command(
+        self, command: Callable[[PJLink], Awaitable[None]]
+    ) -> None:
+        """Run a projector command and surface failures as HomeAssistantError."""
+        try:
+            await command(self._projector)
+        except PJLinkError as err:
+            raise HomeAssistantError("PJLink command failed") from err
 
-    @property
-    def supported_features(self):
-        """Return projector supported features."""
-        return SUPPORT_PJLINK
-
-    def turn_off(self):
+    @override
+    async def async_turn_off(self) -> None:
         """Turn projector off."""
-        with self.projector() as projector:
-            projector.set_power("off")
+        await self._async_run_command(lambda projector: projector.power.turn_off())
 
-    def turn_on(self):
+    @override
+    async def async_turn_on(self) -> None:
         """Turn projector on."""
-        with self.projector() as projector:
-            projector.set_power("on")
+        await self._async_run_command(lambda projector: projector.power.turn_on())
 
-    def mute_volume(self, mute):
+    @override
+    async def async_mute_volume(self, mute: bool) -> None:
         """Mute (true) of unmute (false) media player."""
-        with self.projector() as projector:
-            projector.set_mute(MUTE_AUDIO, mute)
+        await self._async_run_command(lambda projector: projector.mute.audio(mute))
 
-    def select_source(self, source):
+    @override
+    async def async_select_source(self, source: str) -> None:
         """Set the input source."""
-        source = self._source_name_mapping[source]
-        with self.projector() as projector:
-            projector.set_input(*source)
+        if not self._source_list_loaded:
+            await self._async_update_source_list()
+        try:
+            mode, index = self._source_name_mapping[source]
+        except KeyError as err:
+            raise HomeAssistantError("PJLink source is not available") from err
+        await self._async_run_command(
+            lambda projector: projector.sources.set(mode, index)
+        )

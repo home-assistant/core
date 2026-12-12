@@ -1,4 +1,5 @@
 """Tests for the GogoGate2 component."""
+
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -14,13 +15,13 @@ from ismartgate.common import (
     TransitionDoorStatus,
     Wifi,
 )
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.cover import (
-    DEVICE_CLASS_GARAGE,
-    DEVICE_CLASS_GATE,
     DOMAIN as COVER_DOMAIN,
-    SUPPORT_CLOSE,
-    SUPPORT_OPEN,
+    CoverDeviceClass,
+    CoverEntityFeature,
+    CoverState,
 )
 from homeassistant.components.gogogate2.const import (
     DEVICE_TYPE_GOGOGATE2,
@@ -30,27 +31,22 @@ from homeassistant.components.gogogate2.const import (
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     CONF_DEVICE,
     CONF_IP_ADDRESS,
     CONF_PASSWORD,
     CONF_USERNAME,
-    STATE_CLOSED,
-    STATE_CLOSING,
-    STATE_OPEN,
-    STATE_OPENING,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util.dt import utcnow
 
 from . import (
     _mocked_gogogate_open_door_response,
     _mocked_ismartgate_closed_door_response,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed, mock_device_registry
 
 
 @patch("homeassistant.components.gogogate2.common.GogoGate2Api")
@@ -117,8 +113,9 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     expected_attributes = {
         "device_class": "garage",
         "door_id": 1,
-        "friendly_name": "Door1",
-        "supported_features": SUPPORT_CLOSE | SUPPORT_OPEN,
+        "friendly_name": "mycontroller Door1",
+        "is_closed": False,
+        "supported_features": CoverEntityFeature.CLOSE | CoverEntityFeature.OPEN,
     }
 
     api = MagicMock(GogoGate2Api)
@@ -133,6 +130,7 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         source=SOURCE_USER,
+        title="mycontroller",
         data={
             CONF_IP_ADDRESS: "127.0.0.1",
             CONF_USERNAME: "admin",
@@ -141,11 +139,14 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     )
     config_entry.add_to_hass(hass)
 
-    assert hass.states.get("cover.door1") is None
+    assert hass.states.get("cover.mycontroller_door1") is None
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_OPEN
-    assert dict(hass.states.get("cover.door1").attributes) == expected_attributes
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.OPEN
+    assert (
+        dict(hass.states.get("cover.mycontroller_door1").attributes)
+        == expected_attributes
+    )
 
     api.async_info.return_value = info_response(DoorStatus.CLOSED)
     api.async_get_door_statuses_from_info.return_value = {
@@ -155,7 +156,7 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     await hass.services.async_call(
         COVER_DOMAIN,
         "close_cover",
-        service_data={"entity_id": "cover.door1"},
+        service_data={"entity_id": "cover.mycontroller_door1"},
     )
     api.async_get_door_statuses_from_info.return_value = {
         1: TransitionDoorStatus.CLOSING,
@@ -163,12 +164,12 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     }
     async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_CLOSING
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.CLOSING
     api.async_close_door.assert_called_with(1)
 
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_CLOSING
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.CLOSING
 
     api.async_info.return_value = info_response(DoorStatus.CLOSED)
     api.async_get_door_statuses_from_info.return_value = {
@@ -177,7 +178,7 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     }
     async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_CLOSED
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.CLOSED
 
     api.async_info.return_value = info_response(DoorStatus.OPENED)
     api.async_get_door_statuses_from_info.return_value = {
@@ -187,7 +188,7 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     await hass.services.async_call(
         COVER_DOMAIN,
         "open_cover",
-        service_data={"entity_id": "cover.door1"},
+        service_data={"entity_id": "cover.mycontroller_door1"},
     )
     api.async_get_door_statuses_from_info.return_value = {
         1: TransitionDoorStatus.OPENING,
@@ -195,12 +196,12 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     }
     async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_OPENING
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.OPENING
     api.async_open_door.assert_called_with(1)
 
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_OPENING
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.OPENING
 
     api.async_info.return_value = info_response(DoorStatus.OPENED)
     api.async_get_door_statuses_from_info.return_value = {
@@ -209,7 +210,7 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     }
     async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_OPEN
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.OPEN
 
     api.async_info.return_value = info_response(DoorStatus.UNDEFINED)
     api.async_get_door_statuses_from_info.return_value = {
@@ -218,7 +219,7 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     }
     async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_UNKNOWN
+    assert hass.states.get("cover.mycontroller_door1").state == STATE_UNKNOWN
 
     api.async_info.return_value = info_response(DoorStatus.OPENED)
     api.async_get_door_statuses_from_info.return_value = {
@@ -228,12 +229,12 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     await hass.services.async_call(
         COVER_DOMAIN,
         "close_cover",
-        service_data={"entity_id": "cover.door1"},
+        service_data={"entity_id": "cover.mycontroller_door1"},
     )
     await hass.services.async_call(
         COVER_DOMAIN,
         "open_cover",
-        service_data={"entity_id": "cover.door1"},
+        service_data={"entity_id": "cover.mycontroller_door1"},
     )
     api.async_get_door_statuses_from_info.return_value = {
         1: TransitionDoorStatus.OPENING,
@@ -241,7 +242,7 @@ async def test_open_close_update(gogogate2api_mock, hass: HomeAssistant) -> None
     }
     async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_OPENING
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.OPENING
     api.async_open_door.assert_called_with(1)
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
@@ -256,8 +257,9 @@ async def test_availability(ismartgateapi_mock, hass: HomeAssistant) -> None:
     expected_attributes = {
         "device_class": "garage",
         "door_id": 1,
-        "friendly_name": "Door1",
-        "supported_features": SUPPORT_CLOSE | SUPPORT_OPEN,
+        "friendly_name": "mycontroller Door1",
+        "is_closed": True,
+        "supported_features": CoverEntityFeature.CLOSE | CoverEntityFeature.OPEN,
     }
 
     api = MagicMock(ISmartGateApi)
@@ -267,6 +269,7 @@ async def test_availability(ismartgateapi_mock, hass: HomeAssistant) -> None:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         source=SOURCE_USER,
+        title="mycontroller",
         data={
             CONF_DEVICE: DEVICE_TYPE_ISMARTGATE,
             CONF_IP_ADDRESS: "127.0.0.1",
@@ -276,24 +279,28 @@ async def test_availability(ismartgateapi_mock, hass: HomeAssistant) -> None:
     )
     config_entry.add_to_hass(hass)
 
-    assert hass.states.get("cover.door1") is None
+    assert hass.states.get("cover.mycontroller_door1") is None
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1")
+    assert hass.states.get("cover.mycontroller_door1")
     assert (
-        hass.states.get("cover.door1").attributes[ATTR_DEVICE_CLASS]
-        == DEVICE_CLASS_GARAGE
+        hass.states.get("cover.mycontroller_door1").attributes[
+            EntityStateAttribute.DEVICE_CLASS
+        ]
+        == CoverDeviceClass.GARAGE
     )
     assert (
-        hass.states.get("cover.door2").attributes[ATTR_DEVICE_CLASS]
-        == DEVICE_CLASS_GATE
+        hass.states.get("cover.mycontroller_door2").attributes[
+            EntityStateAttribute.DEVICE_CLASS
+        ]
+        == CoverDeviceClass.GATE
     )
 
     api.async_info.side_effect = Exception("Error")
 
     async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_UNAVAILABLE
+    assert hass.states.get("cover.mycontroller_door1").state == STATE_UNAVAILABLE
 
     api.async_info.side_effect = None
     api.async_info.return_value = closed_door_response
@@ -303,14 +310,18 @@ async def test_availability(ismartgateapi_mock, hass: HomeAssistant) -> None:
     }
     async_fire_time_changed(hass, utcnow() + timedelta(hours=2))
     await hass.async_block_till_done()
-    assert hass.states.get("cover.door1").state == STATE_CLOSED
-    assert dict(hass.states.get("cover.door1").attributes) == expected_attributes
+    assert hass.states.get("cover.mycontroller_door1").state == CoverState.CLOSED
+    assert (
+        dict(hass.states.get("cover.mycontroller_door1").attributes)
+        == expected_attributes
+    )
 
 
 @patch("homeassistant.components.gogogate2.common.ISmartGateApi")
-async def test_device_info_ismartgate(ismartgateapi_mock, hass: HomeAssistant) -> None:
+async def test_device_info_ismartgate(
+    ismartgateapi_mock, hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
     """Test device info."""
-    device_registry = mock_device_registry(hass)
 
     closed_door_response = _mocked_ismartgate_closed_door_response()
 
@@ -334,19 +345,22 @@ async def test_device_info_ismartgate(ismartgateapi_mock, hass: HomeAssistant) -
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    device = device_registry.async_get_device({(DOMAIN, "xyz")})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "xyz"), config_entry.entry_id
+    )
     assert device
     assert device.manufacturer == MANUFACTURER
     assert device.name == "mycontroller"
     assert device.model == "ismartgatePRO"
     assert device.sw_version == "555"
+    assert device.configuration_url == "https://abc321.blah.blah"
 
 
 @patch("homeassistant.components.gogogate2.common.GogoGate2Api")
-async def test_device_info_gogogate2(gogogate2api_mock, hass: HomeAssistant) -> None:
+async def test_device_info_gogogate2(
+    gogogate2api_mock, hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
     """Test device info."""
-    device_registry = mock_device_registry(hass)
-
     closed_door_response = _mocked_gogogate_open_door_response()
 
     api = MagicMock(GogoGate2Api)
@@ -369,9 +383,12 @@ async def test_device_info_gogogate2(gogogate2api_mock, hass: HomeAssistant) -> 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    device = device_registry.async_get_device({(DOMAIN, "xyz")})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "xyz"), config_entry.entry_id
+    )
     assert device
     assert device.manufacturer == MANUFACTURER
     assert device.name == "mycontroller"
     assert device.model == "gogogate2"
     assert device.sw_version == "222"
+    assert device.configuration_url == "http://127.0.0.1"

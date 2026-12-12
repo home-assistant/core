@@ -1,239 +1,362 @@
 """The sensor entity for the Youless integration."""
-from __future__ import annotations
 
-from youless_api.youless_sensor import YoulessSensor
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import override
+
+from youless_api import YoulessAPI
 
 from homeassistant.components.sensor import (
-    STATE_CLASS_MEASUREMENT,
-    STATE_CLASS_TOTAL_INCREASING,
+    SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant.components.youless import DOMAIN
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_DEVICE,
-    DEVICE_CLASS_ENERGY,
-    DEVICE_CLASS_GAS,
-    DEVICE_CLASS_POWER,
-    ENERGY_KILO_WATT_HOUR,
-    POWER_WATT,
-    VOLUME_CUBIC_METERS,
+    UnitOfElectricCurrent,
+    UnitOfElectricPotential,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.update_coordinator import (
-    CoordinatorEntity,
-    DataUpdateCoordinator,
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN
+from .coordinator import YouLessConfigEntry, YouLessCoordinator
+from .entity import YouLessEntity
+
+
+@dataclass(frozen=True, kw_only=True)
+class YouLessSensorEntityDescription(SensorEntityDescription):
+    """Describes a YouLess sensor entity."""
+
+    device_group: str
+    value_func: Callable[[YoulessAPI], datetime | float | str | None]
+
+
+SENSOR_TYPES: tuple[YouLessSensorEntityDescription, ...] = (
+    YouLessSensorEntityDescription(
+        key="water",
+        device_group="water",
+        translation_key="total_water",
+        device_class=SensorDeviceClass.WATER,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        value_func=(
+            lambda device: device.water_meter.value if device.water_meter else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="gas",
+        device_group="gas",
+        translation_key="total_gas_m3",
+        device_class=SensorDeviceClass.GAS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        value_func=lambda device: device.gas_meter.value if device.gas_meter else None,
+    ),
+    YouLessSensorEntityDescription(
+        key="usage",
+        device_group="power",
+        translation_key="active_power_w",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_func=(
+            lambda device: (
+                device.current_power_usage.value if device.current_power_usage else None
+            )
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="power_low",
+        device_group="power",
+        translation_key="total_energy_import_tariff_kwh",
+        translation_placeholders={"tariff": "1"},
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_func=(
+            lambda device: device.power_meter.low.value if device.power_meter else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="power_high",
+        device_group="power",
+        translation_key="total_energy_import_tariff_kwh",
+        translation_placeholders={"tariff": "2"},
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_func=(
+            lambda device: device.power_meter.high.value if device.power_meter else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="power_total",
+        device_group="power",
+        translation_key="total_energy_import_kwh",
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_func=(
+            lambda device: (
+                device.power_meter.total.value if device.power_meter else None
+            )
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_1_power",
+        device_group="power",
+        translation_key="active_power_phase_w",
+        translation_placeholders={"phase": "1"},
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_func=lambda device: device.phase1.power.value if device.phase1 else None,
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_1_voltage",
+        device_group="power",
+        translation_key="active_voltage_phase_v",
+        translation_placeholders={"phase": "1"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        value_func=(
+            lambda device: device.phase1.voltage.value if device.phase1 else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_1_current",
+        device_group="power",
+        translation_key="active_current_phase_a",
+        translation_placeholders={"phase": "1"},
+        device_class=SensorDeviceClass.CURRENT,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        value_func=(
+            lambda device: device.phase1.current.value if device.phase1 else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_2_power",
+        device_group="power",
+        translation_key="active_power_phase_w",
+        translation_placeholders={"phase": "2"},
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_func=lambda device: device.phase2.power.value if device.phase2 else None,
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_2_voltage",
+        device_group="power",
+        translation_key="active_voltage_phase_v",
+        translation_placeholders={"phase": "2"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        value_func=(
+            lambda device: device.phase2.voltage.value if device.phase2 else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_2_current",
+        device_group="power",
+        translation_key="active_current_phase_a",
+        translation_placeholders={"phase": "2"},
+        device_class=SensorDeviceClass.CURRENT,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        value_func=(
+            lambda device: device.phase2.current.value if device.phase1 else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_3_power",
+        device_group="power",
+        translation_key="active_power_phase_w",
+        translation_placeholders={"phase": "3"},
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_func=lambda device: device.phase3.power.value if device.phase3 else None,
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_3_voltage",
+        device_group="power",
+        translation_key="active_voltage_phase_v",
+        translation_placeholders={"phase": "3"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        value_func=(
+            lambda device: device.phase3.voltage.value if device.phase3 else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="phase_3_current",
+        device_group="power",
+        translation_key="active_current_phase_a",
+        translation_placeholders={"phase": "3"},
+        device_class=SensorDeviceClass.CURRENT,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        value_func=(
+            lambda device: device.phase3.current.value if device.phase1 else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="tariff",
+        device_group="power",
+        translation_key="active_tariff",
+        device_class=SensorDeviceClass.ENUM,
+        options=["1", "2"],
+        value_func=(
+            lambda device: str(device.current_tariff) if device.current_tariff else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="average_peak",
+        device_group="power",
+        translation_key="average_peak",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_func=(
+            lambda device: device.average_power.value if device.average_power else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="month_peak",
+        device_group="power",
+        translation_key="month_peak",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_func=(
+            lambda device: device.peak_power.value if device.peak_power else None
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="month_peak_time",
+        device_group="power",
+        translation_key="month_peak_time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_func=(
+            lambda device: (
+                device.peak_power_time.replace(tzinfo=dt_util.get_default_time_zone())
+                if device.peak_power_time
+                else None
+            )
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="delivery_low",
+        device_group="delivery",
+        translation_key="total_energy_export_tariff_kwh",
+        translation_placeholders={"tariff": "1"},
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_func=(
+            lambda device: (
+                device.delivery_meter.low.value if device.delivery_meter else None
+            )
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="delivery_high",
+        device_group="delivery",
+        translation_key="total_energy_export_tariff_kwh",
+        translation_placeholders={"tariff": "2"},
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_func=(
+            lambda device: (
+                device.delivery_meter.high.value if device.delivery_meter else None
+            )
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="extra_total",
+        device_group="extra",
+        translation_key="total_s0_kwh",
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_func=(
+            lambda device: (
+                device.extra_meter.total.value if device.extra_meter else None
+            )
+        ),
+    ),
+    YouLessSensorEntityDescription(
+        key="extra_usage",
+        device_group="extra",
+        translation_key="active_s0_w",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value_func=(
+            lambda device: (
+                device.extra_meter.usage.value if device.extra_meter else None
+            )
+        ),
+    ),
 )
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: YouLessConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Initialize the integration."""
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     device = entry.data[CONF_DEVICE]
     if device is None:
         device = entry.entry_id
 
     async_add_entities(
         [
-            GasSensor(coordinator, device),
-            PowerMeterSensor(coordinator, device, "low"),
-            PowerMeterSensor(coordinator, device, "high"),
-            PowerMeterSensor(coordinator, device, "total"),
-            CurrentPowerSensor(coordinator, device),
-            DeliveryMeterSensor(coordinator, device, "low"),
-            DeliveryMeterSensor(coordinator, device, "high"),
-            ExtraMeterSensor(coordinator, device, "total"),
-            ExtraMeterPowerSensor(coordinator, device, "usage"),
+            YouLessSensor(coordinator, description, device)
+            for description in SENSOR_TYPES
         ]
     )
 
 
-class YoulessBaseSensor(CoordinatorEntity, SensorEntity):
-    """The base sensor for Youless."""
+class YouLessSensor(YouLessEntity, SensorEntity):
+    """Representation of a Sensor."""
+
+    entity_description: YouLessSensorEntityDescription
+    _attr_has_entity_name = True
 
     def __init__(
         self,
-        coordinator: DataUpdateCoordinator,
+        coordinator: YouLessCoordinator,
+        description: YouLessSensorEntityDescription,
         device: str,
-        device_group: str,
-        friendly_name: str,
-        sensor_id: str,
     ) -> None:
-        """Create the sensor."""
-        super().__init__(coordinator)
-        self._device = device
-        self._device_group = device_group
-        self._sensor_id = sensor_id
-
-        self._attr_unique_id = f"{DOMAIN}_{device}_{sensor_id}"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, f"{device}_{device_group}")},
-            "name": friendly_name,
-            "manufacturer": "YouLess",
-            "model": self.coordinator.data.model,
-        }
-
-    @property
-    def get_sensor(self) -> YoulessSensor | None:
-        """Property to get the underlying sensor object."""
-        return None
-
-    @property
-    def native_value(self) -> StateType:
-        """Determine the state value, only if a sensor is initialized."""
-        if self.get_sensor is None:
-            return None
-
-        return self.get_sensor.value
-
-    @property
-    def available(self) -> bool:
-        """Return a flag to indicate the sensor not being available."""
-        return super().available and self.get_sensor is not None
-
-
-class GasSensor(YoulessBaseSensor):
-    """The Youless gas sensor."""
-
-    _attr_native_unit_of_measurement = VOLUME_CUBIC_METERS
-    _attr_device_class = DEVICE_CLASS_GAS
-    _attr_state_class = STATE_CLASS_TOTAL_INCREASING
-
-    def __init__(self, coordinator: DataUpdateCoordinator, device: str) -> None:
-        """Instantiate a gas sensor."""
-        super().__init__(coordinator, device, "gas", "Gas meter", "gas")
-        self._attr_name = "Gas usage"
-        self._attr_icon = "mdi:fire"
-
-    @property
-    def get_sensor(self) -> YoulessSensor | None:
-        """Get the sensor for providing the value."""
-        return self.coordinator.data.gas_meter
-
-
-class CurrentPowerSensor(YoulessBaseSensor):
-    """The current power usage sensor."""
-
-    _attr_native_unit_of_measurement = POWER_WATT
-    _attr_device_class = DEVICE_CLASS_POWER
-    _attr_state_class = STATE_CLASS_MEASUREMENT
-
-    def __init__(self, coordinator: DataUpdateCoordinator, device: str) -> None:
-        """Instantiate the usage meter."""
-        super().__init__(coordinator, device, "power", "Power usage", "usage")
-        self._device = device
-        self._attr_name = "Power Usage"
-
-    @property
-    def get_sensor(self) -> YoulessSensor | None:
-        """Get the sensor for providing the value."""
-        return self.coordinator.data.current_power_usage
-
-
-class DeliveryMeterSensor(YoulessBaseSensor):
-    """The Youless delivery meter value sensor."""
-
-    _attr_native_unit_of_measurement = ENERGY_KILO_WATT_HOUR
-    _attr_device_class = DEVICE_CLASS_ENERGY
-    _attr_state_class = STATE_CLASS_TOTAL_INCREASING
-
-    def __init__(
-        self, coordinator: DataUpdateCoordinator, device: str, dev_type: str
-    ) -> None:
-        """Instantiate a delivery meter sensor."""
+        """Initialize the sensor."""
         super().__init__(
-            coordinator, device, "delivery", "Power delivery", f"delivery_{dev_type}"
+            coordinator,
+            f"{device}_{description.device_group}",
+            description.device_group,
         )
-        self._type = dev_type
-        self._attr_name = f"Power delivery {dev_type}"
+        # Legacy format, kept as migrating existing unique IDs is not worth the risk
+        self._attr_unique_id = f"{DOMAIN}_{device}_{description.key}"  # pylint: disable=home-assistant-entity-unique-id-redundant-domain
+        self.entity_description = description
 
     @property
-    def get_sensor(self) -> YoulessSensor | None:
-        """Get the sensor for providing the value."""
-        if self.coordinator.data.delivery_meter is None:
-            return None
-
-        return getattr(self.coordinator.data.delivery_meter, f"_{self._type}", None)
-
-
-class PowerMeterSensor(YoulessBaseSensor):
-    """The Youless low meter value sensor."""
-
-    _attr_native_unit_of_measurement = ENERGY_KILO_WATT_HOUR
-    _attr_device_class = DEVICE_CLASS_ENERGY
-    _attr_state_class = STATE_CLASS_TOTAL_INCREASING
-
-    def __init__(
-        self, coordinator: DataUpdateCoordinator, device: str, dev_type: str
-    ) -> None:
-        """Instantiate a power meter sensor."""
-        super().__init__(
-            coordinator, device, "power", "Power usage", f"power_{dev_type}"
-        )
-        self._device = device
-        self._type = dev_type
-        self._attr_name = f"Power {dev_type}"
-
-    @property
-    def get_sensor(self) -> YoulessSensor | None:
-        """Get the sensor for providing the value."""
-        if self.coordinator.data.power_meter is None:
-            return None
-
-        return getattr(self.coordinator.data.power_meter, f"_{self._type}", None)
-
-
-class ExtraMeterSensor(YoulessBaseSensor):
-    """The Youless extra meter value sensor (s0)."""
-
-    _attr_native_unit_of_measurement = ENERGY_KILO_WATT_HOUR
-    _attr_device_class = DEVICE_CLASS_ENERGY
-    _attr_state_class = STATE_CLASS_TOTAL_INCREASING
-
-    def __init__(
-        self, coordinator: DataUpdateCoordinator, device: str, dev_type: str
-    ) -> None:
-        """Instantiate an extra meter sensor."""
-        super().__init__(
-            coordinator, device, "extra", "Extra meter", f"extra_{dev_type}"
-        )
-        self._type = dev_type
-        self._attr_name = f"Extra {dev_type}"
-
-    @property
-    def get_sensor(self) -> YoulessSensor | None:
-        """Get the sensor for providing the value."""
-        if self.coordinator.data.extra_meter is None:
-            return None
-
-        return getattr(self.coordinator.data.extra_meter, f"_{self._type}", None)
-
-
-class ExtraMeterPowerSensor(YoulessBaseSensor):
-    """The Youless extra meter power value sensor (s0)."""
-
-    _attr_native_unit_of_measurement = POWER_WATT
-    _attr_device_class = DEVICE_CLASS_POWER
-    _attr_state_class = STATE_CLASS_MEASUREMENT
-
-    def __init__(
-        self, coordinator: DataUpdateCoordinator, device: str, dev_type: str
-    ) -> None:
-        """Instantiate an extra meter power sensor."""
-        super().__init__(
-            coordinator, device, "extra", "Extra meter", f"extra_{dev_type}"
-        )
-        self._type = dev_type
-        self._attr_name = f"Extra {dev_type}"
-
-    @property
-    def get_sensor(self) -> YoulessSensor | None:
-        """Get the sensor for providing the value."""
-        if self.coordinator.data.extra_meter is None:
-            return None
-
-        return getattr(self.coordinator.data.extra_meter, f"_{self._type}", None)
+    @override
+    def native_value(self) -> StateType | datetime:
+        """Return the state of the sensor."""
+        return self.entity_description.value_func(self.device)

@@ -1,14 +1,13 @@
 {
   "config": {
     "abort": {
-      "already_setup": "You can only configure one Soma account.",
-      "authorize_url_timeout": "Timeout generating authorize URL.",
+      "already_setup": "[%key:common::config_flow::abort::single_instance_allowed%]",
+      "connection_error": "[%key:common::config_flow::error::cannot_connect%]",
       "missing_configuration": "The Soma component is not configured. Please follow the documentation.",
-      "result_error": "SOMA Connect responded with error status.",
-      "connection_error": "Failed to connect to SOMA Connect."
+      "result_error": "SOMA Connect responded with error status."
     },
     "create_entry": {
-      "default": "Successfully authenticated with Soma."
+      "default": "[%key:common::config_flow::create_entry::authenticated%]"
     },
     "step": {
       "user": {
@@ -16,9 +15,21 @@
           "host": "[%key:common::config_flow::data::host%]",
           "port": "[%key:common::config_flow::data::port%]"
         },
-        "description": "Please enter connection settings of your SOMA Connect.",
-        "title": "SOMA Connect"
+        "data_description": {
+          "host": "The hostname or IP address of your SOMA Connect."
+        },
+        "description": "Please enter connection settings of your SOMA Connect."
       }
+    }
+  },
+  "issues": {
+    "deprecated_yaml_import_issue_connection_error": {
+      "description": "Configuring {integration_title} using YAML is being removed, but SOMA Connect could not be reached while importing your YAML configuration. Make sure SOMA Connect is running and restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and set up the integration from the UI.",
+      "title": "The {integration_title} YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_result_error": {
+      "description": "Configuring {integration_title} using YAML is being removed, but SOMA Connect responded with an error status while importing your YAML configuration. Make sure SOMA Connect is working correctly and restart Home Assistant to try the import again, or remove the `{domain}` configuration from your `configuration.yaml` file and set up the integration from the UI.",
+      "title": "[%key:component::soma::issues::deprecated_yaml_import_issue_connection_error::title%]"
     }
   }
 }

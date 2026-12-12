@@ -1,11 +1,13 @@
 {
   "domain": "co2signal",
-  "name": "CO2 Signal",
+  "name": "Electricity Maps",
+  "categories": ["energy"],
+  "codeowners": ["@jpbede", "@VIKTORVAV99"],
+  "config_flow": true,
+  "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/co2signal",
-  "requirements": [
-    "co2signal==0.4.2"
-  ],
-  "codeowners": [],
+  "integration_type": "service",
   "iot_class": "cloud_polling",
-  "config_flow": true
+  "loggers": ["aioelectricitymaps"],
+  "requirements": ["aioelectricitymaps==1.2.1"]
 }

@@ -1,195 +1,106 @@
 """Component to interface with locks that can be controlled remotely."""
-from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import timedelta
-import functools as ft
+from functools import partial
 import logging
-from typing import Any, final
-
-import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_CODE,
-    ATTR_CODE_FORMAT,
-    SERVICE_LOCK,
-    SERVICE_OPEN,
-    SERVICE_UNLOCK,
-    STATE_JAMMED,
-    STATE_LOCKED,
-    STATE_LOCKING,
-    STATE_UNLOCKED,
-    STATE_UNLOCKING,
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
 )
-from homeassistant.core import HomeAssistant
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.config_validation import (  # noqa: F401
-    PLATFORM_SCHEMA,
-    PLATFORM_SCHEMA_BASE,
-    make_entity_service_schema,
-)
-from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.entity_component import EntityComponent
-from homeassistant.helpers.typing import ConfigType, StateType
+from homeassistant.helpers.typing import ConfigType
+
+from .const import (
+    _DEPRECATED_ATTR_CHANGED_BY as _DEPRECATED_ATTR_CHANGED_BY,
+    CONF_DEFAULT_CODE,
+    DATA_COMPONENT,
+    DOMAIN,
+    LockEntityFeature,
+    LockEntityStateAttribute,
+    LockService,
+    LockServiceArgument,
+    LockState,
+)
+from .entity import LockEntity, LockEntityDescription
+from .services import async_setup_services
+
+_DEPRECATED_ATTR_CODE = DeprecatedConstantEnum(LockServiceArgument.CODE, "2028.2.0")
+_DEPRECATED_ATTR_CODE_FORMAT = DeprecatedConstantEnum(
+    LockEntityStateAttribute.CODE_FORMAT, "2028.2.0"
+)
+_DEPRECATED_SERVICE_LOCK = DeprecatedConstantEnum(LockService.LOCK, "2028.2.0")
+_DEPRECATED_SERVICE_OPEN = DeprecatedConstantEnum(LockService.OPEN, "2028.2.0")
+_DEPRECATED_SERVICE_UNLOCK = DeprecatedConstantEnum(LockService.UNLOCK, "2028.2.0")
 
 _LOGGER = logging.getLogger(__name__)
 
-ATTR_CHANGED_BY = "changed_by"
-
-DOMAIN = "lock"
-SCAN_INTERVAL = timedelta(seconds=30)
-
 ENTITY_ID_FORMAT = DOMAIN + ".{}"
+PLATFORM_SCHEMA = cv.PLATFORM_SCHEMA
+PLATFORM_SCHEMA_BASE = cv.PLATFORM_SCHEMA_BASE
+SCAN_INTERVAL = timedelta(seconds=30)
 
 MIN_TIME_BETWEEN_SCANS = timedelta(seconds=10)
 
-LOCK_SERVICE_SCHEMA = make_entity_service_schema({vol.Optional(ATTR_CODE): cv.string})
 
-# Bitfield of features supported by the lock entity
-SUPPORT_OPEN = 1
+__all__ = [
+    "ATTR_CHANGED_BY",
+    "ATTR_CODE",
+    "ATTR_CODE_FORMAT",
+    "CONF_DEFAULT_CODE",
+    "DOMAIN",
+    "ENTITY_ID_FORMAT",
+    "PLATFORM_SCHEMA",
+    "PLATFORM_SCHEMA_BASE",
+    "SERVICE_LOCK",
+    "SERVICE_OPEN",
+    "SERVICE_UNLOCK",
+    "LockEntity",
+    "LockEntityDescription",
+    "LockEntityFeature",
+    "LockEntityStateAttribute",
+    "LockService",
+    "LockServiceArgument",
+    "LockState",
+]
 
-PROP_TO_ATTR = {"changed_by": ATTR_CHANGED_BY, "code_format": ATTR_CODE_FORMAT}
+# mypy: disallow-any-generics
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Track states and offer events for locks."""
-    component = hass.data[DOMAIN] = EntityComponent(
+    component = hass.data[DATA_COMPONENT] = EntityComponent[LockEntity](
         _LOGGER, DOMAIN, hass, SCAN_INTERVAL
     )
 
     await component.async_setup(config)
 
-    component.async_register_entity_service(
-        SERVICE_UNLOCK, LOCK_SERVICE_SCHEMA, "async_unlock"
-    )
-    component.async_register_entity_service(
-        SERVICE_LOCK, LOCK_SERVICE_SCHEMA, "async_lock"
-    )
-    component.async_register_entity_service(
-        SERVICE_OPEN, LOCK_SERVICE_SCHEMA, "async_open"
-    )
+    async_setup_services(hass)
 
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
-    component: EntityComponent = hass.data[DOMAIN]
-    return await component.async_setup_entry(entry)
-
-
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
-    component: EntityComponent = hass.data[DOMAIN]
-    return await component.async_unload_entry(entry)
-
-
-@dataclass
-class LockEntityDescription(EntityDescription):
-    """A class that describes lock entities."""
-
-
-class LockEntity(Entity):
-    """Base class for lock entities."""
-
-    entity_description: LockEntityDescription
-    _attr_changed_by: str | None = None
-    _attr_code_format: str | None = None
-    _attr_is_locked: bool | None = None
-    _attr_is_locking: bool | None = None
-    _attr_is_unlocking: bool | None = None
-    _attr_is_jammed: bool | None = None
-    _attr_state: None = None
-
-    @property
-    def changed_by(self) -> str | None:
-        """Last change triggered by."""
-        return self._attr_changed_by
-
-    @property
-    def code_format(self) -> str | None:
-        """Regex for code format or None if no code is required."""
-        return self._attr_code_format
-
-    @property
-    def is_locked(self) -> bool | None:
-        """Return true if the lock is locked."""
-        return self._attr_is_locked
-
-    @property
-    def is_locking(self) -> bool | None:
-        """Return true if the lock is locking."""
-        return self._attr_is_locking
-
-    @property
-    def is_unlocking(self) -> bool | None:
-        """Return true if the lock is unlocking."""
-        return self._attr_is_unlocking
-
-    @property
-    def is_jammed(self) -> bool | None:
-        """Return true if the lock is jammed (incomplete locking)."""
-        return self._attr_is_jammed
-
-    def lock(self, **kwargs: Any) -> None:
-        """Lock the lock."""
-        raise NotImplementedError()
-
-    async def async_lock(self, **kwargs: Any) -> None:
-        """Lock the lock."""
-        await self.hass.async_add_executor_job(ft.partial(self.lock, **kwargs))
-
-    def unlock(self, **kwargs: Any) -> None:
-        """Unlock the lock."""
-        raise NotImplementedError()
-
-    async def async_unlock(self, **kwargs: Any) -> None:
-        """Unlock the lock."""
-        await self.hass.async_add_executor_job(ft.partial(self.unlock, **kwargs))
-
-    def open(self, **kwargs: Any) -> None:
-        """Open the door latch."""
-        raise NotImplementedError()
-
-    async def async_open(self, **kwargs: Any) -> None:
-        """Open the door latch."""
-        await self.hass.async_add_executor_job(ft.partial(self.open, **kwargs))
-
-    @final
-    @property
-    def state_attributes(self) -> dict[str, StateType]:
-        """Return the state attributes."""
-        state_attr = {}
-        for prop, attr in PROP_TO_ATTR.items():
-            value = getattr(self, prop)
-            if value is not None:
-                state_attr[attr] = value
-        return state_attr
-
-    @final
-    @property
-    def state(self) -> str | None:
-        """Return the state."""
-        if self.is_jammed:
-            return STATE_JAMMED
-        if self.is_locking:
-            return STATE_LOCKING
-        if self.is_unlocking:
-            return STATE_UNLOCKING
-        locked = self.is_locked
-        if locked is None:
-            return None
-        return STATE_LOCKED if locked else STATE_UNLOCKED
-
-
-class LockDevice(LockEntity):
-    """Representation of a lock (for backwards compatibility)."""
-
-    def __init_subclass__(cls, **kwargs: Any):
-        """Print deprecation warning."""
-        super().__init_subclass__(**kwargs)  # type: ignore[call-arg]
-        _LOGGER.warning(
-            "LockDevice is deprecated, modify %s to extend LockEntity",
-            cls.__name__,
+    if not await hass.data[DATA_COMPONENT].async_setup_entry(entry):
+        raise ConfigEntryError(
+            translation_domain=HOMEASSISTANT_DOMAIN,
+            translation_key="platform_setup_failed",
+            translation_placeholders={"platform": entry.domain, "domain": DOMAIN},
         )
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Unload a config entry."""
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

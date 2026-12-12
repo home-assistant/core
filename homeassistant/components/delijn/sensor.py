@@ -1,14 +1,24 @@
 """Support for De Lijn (Flemish public transport) information."""
+
+from datetime import UTC, datetime
 import logging
+from typing import Any
 
-from pydelijn.api import Passages
-from pydelijn.common import HttpException
-import voluptuous as vol
+import probatio
+from pydelijn import DeLijnClient, DeLijnError, Passage
 
-from homeassistant.components.sensor import PLATFORM_SCHEMA, SensorEntity
-from homeassistant.const import ATTR_ATTRIBUTION, CONF_API_KEY, DEVICE_CLASS_TIMESTAMP
+from homeassistant.components.sensor import (
+    PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
+    SensorDeviceClass,
+    SensorEntity,
+)
+from homeassistant.const import CONF_API_KEY
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,108 +30,143 @@ CONF_NUMBER_OF_DEPARTURES = "number_of_departures"
 
 DEFAULT_NAME = "De Lijn"
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
+PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_API_KEY): cv.string,
-        vol.Required(CONF_NEXT_DEPARTURE): [
+        probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string,
+        probatio.Required(CONF_NEXT_DEPARTURE): [
             {
-                vol.Required(CONF_STOP_ID): cv.string,
-                vol.Optional(CONF_NUMBER_OF_DEPARTURES, default=5): cv.positive_int,
+                probatio.Required(CONF_STOP_ID): cv.string,
+                probatio.Optional(
+                    CONF_NUMBER_OF_DEPARTURES, default=5
+                ): cv.positive_int,
             }
         ],
     }
 )
 
+AUTO_ATTRIBUTES = (
+    "line_number_public",
+    "line_transport_type",
+    "final_destination",
+    "due_at_schedule",
+    "due_at_realtime",
+    "is_realtime",
+)
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
+
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
     """Create the sensor."""
-    api_key = config[CONF_API_KEY]
+    client = DeLijnClient(config[CONF_API_KEY], async_get_clientsession(hass))
 
-    session = async_get_clientsession(hass)
-
-    sensors = []
-    for nextpassage in config[CONF_NEXT_DEPARTURE]:
-        sensors.append(
+    async_add_entities(
+        (
             DeLijnPublicTransportSensor(
-                Passages(
-                    hass.loop,
-                    nextpassage[CONF_STOP_ID],
-                    nextpassage[CONF_NUMBER_OF_DEPARTURES],
-                    api_key,
-                    session,
-                    True,
-                )
+                client,
+                nextpassage[CONF_STOP_ID],
+                nextpassage[CONF_NUMBER_OF_DEPARTURES],
             )
-        )
+            for nextpassage in config[CONF_NEXT_DEPARTURE]
+        ),
+        True,
+    )
 
-    async_add_entities(sensors, True)
+
+def _utc_isoformat(value: datetime | None) -> str | None:
+    """Format a datetime as an ISO string in UTC."""
+    return value.astimezone(UTC).isoformat() if value is not None else None
+
+
+def _hex_without_hash(value: str | None) -> str | None:
+    """Strip the leading hash from a hex colour."""
+    return value.removeprefix("#") if value is not None else None
+
+
+def _passage_to_dict(index: int, passage: Passage, now: datetime) -> dict[str, Any]:
+    """Convert a passage to the attribute dict exposed by the sensor."""
+    line = passage.line
+    due_at = passage.due_at
+    return {
+        "passage": index,
+        "line_number": int(line.number) if line.number.isdigit() else line.number,
+        "direction": passage.direction,
+        "final_destination": passage.destination,
+        "due_at_schedule": _utc_isoformat(passage.due_at_schedule),
+        "due_at_realtime": _utc_isoformat(passage.due_at_realtime),
+        "due_in_min": int((due_at - now).total_seconds() / 60) if due_at else None,
+        "is_realtime": passage.is_realtime,
+        "cancelled": passage.cancelled,
+        "line_number_public": line.public_number,
+        "line_desc": line.description,
+        "line_transport_type": (
+            line.transport_type.upper() if line.transport_type is not None else None
+        ),
+        "line_number_colourFront": line.colour_front_code,
+        "line_number_colourFrontHex": _hex_without_hash(line.colour_front_hex),
+        "line_number_colourBack": line.colour_back_code,
+        "line_number_colourBackHex": _hex_without_hash(line.colour_back_hex),
+        "line_number_colourFrontBorder": line.colour_front_border_code,
+        "line_number_colourFrontBorderHex": _hex_without_hash(
+            line.colour_front_border_hex
+        ),
+        "line_number_colourBackBorder": line.colour_back_border_code,
+        "line_number_colourBackBorderHex": _hex_without_hash(
+            line.colour_back_border_hex
+        ),
+    }
 
 
 class DeLijnPublicTransportSensor(SensorEntity):
-    """Representation of a Ruter sensor."""
+    """Representation of a De Lijn stop sensor."""
 
-    _attr_device_class = DEVICE_CLASS_TIMESTAMP
+    _attr_attribution = ATTRIBUTION
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:bus"
 
-    def __init__(self, line):
+    def __init__(
+        self, client: DeLijnClient, stop_id: str, number_of_departures: int
+    ) -> None:
         """Initialize the sensor."""
-        self.line = line
-        self._attributes = {ATTR_ATTRIBUTION: ATTRIBUTION}
-        self._name = None
-        self._state = None
-        self._available = True
+        self._client = client
+        self._stop_id = stop_id
+        self._number_of_departures = number_of_departures
+        self._attr_name = None
+        self._attr_extra_state_attributes = {}
 
-    async def async_update(self):
+    async def async_update(self) -> None:
         """Get the latest data from the De Lijn API."""
         try:
-            await self.line.get_passages()
-            self._name = await self.line.get_stopname()
-        except HttpException:
-            self._available = False
-            _LOGGER.error("De Lijn http error")
+            passages = await self._client.get_passages(
+                self._stop_id, self._number_of_departures
+            )
+            if self._attr_name is None:
+                stop = await self._client.get_stop(self._stop_id)
+                self._attr_name = f"{stop.name}, {stop.municipality}"
+        except DeLijnError as err:
+            self._attr_available = False
+            _LOGGER.error("De Lijn error for stop %s: %s", self._stop_id, err)
             return
 
-        self._attributes["stopname"] = self._name
+        self._attr_extra_state_attributes["stopname"] = self._attr_name
 
-        try:
-            first = self.line.passages[0]
-            if first["due_at_realtime"] is not None:
-                first_passage = first["due_at_realtime"]
-            else:
-                first_passage = first["due_at_schedule"]
-            self._state = first_passage
-            self._attributes["line_number_public"] = first["line_number_public"]
-            self._attributes["line_transport_type"] = first["line_transport_type"]
-            self._attributes["final_destination"] = first["final_destination"]
-            self._attributes["due_at_schedule"] = first["due_at_schedule"]
-            self._attributes["due_at_realtime"] = first["due_at_realtime"]
-            self._attributes["is_realtime"] = first["is_realtime"]
-            self._attributes["next_passages"] = self.line.passages
-            self._available = True
-        except (KeyError, IndexError):
-            _LOGGER.error("Invalid data received from De Lijn")
-            self._available = False
+        if not passages:
+            self._attr_available = False
+            return
 
-    @property
-    def available(self):
-        """Return True if entity is available."""
-        return self._available
+        now = dt_util.utcnow()
+        next_passages = [
+            _passage_to_dict(index, passage, now)
+            for index, passage in enumerate(passages[: self._number_of_departures])
+        ]
+        first = next_passages[0]
+        self._attr_native_value = passages[0].due_at
 
-    @property
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
+        for key in AUTO_ATTRIBUTES:
+            self._attr_extra_state_attributes[key] = first[key]
+        self._attr_extra_state_attributes["next_passages"] = next_passages
 
-    @property
-    def native_value(self):
-        """Return the state of the sensor."""
-        return self._state
-
-    @property
-    def icon(self):
-        """Return the icon of the sensor."""
-        return "mdi:bus"
-
-    @property
-    def extra_state_attributes(self):
-        """Return attributes for the sensor."""
-        return self._attributes
+        self._attr_available = True

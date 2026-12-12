@@ -1,107 +1,144 @@
 """Support for Velbus light."""
-import logging
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_FLASH,
-    ATTR_TRANSITION,
-    FLASH_LONG,
-    FLASH_SHORT,
-    SUPPORT_BRIGHTNESS,
-    SUPPORT_FLASH,
-    SUPPORT_TRANSITION,
-    LightEntity,
+from typing import Any, override
+
+from velbusaio.channels import (
+    Button as VelbusButton,
+    Channel as VelbusChannel,
+    Dimmer as VelbusDimmer,
 )
 
-from . import VelbusEntity
-from .const import DOMAIN
+from homeassistant.components.light import (
+    FLASH_LONG,
+    FLASH_SHORT,
+    ColorMode,
+    LightEntity,
+    LightEntityFeature,
+    LightServiceArgument,
+)
+from homeassistant.const import EntityCategory, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.color import brightness_to_value, value_to_brightness
 
-_LOGGER = logging.getLogger(__name__)
+from . import VelbusConfigEntry
+from .entity import VelbusEntity, api_call
+from .entity_discovery import async_setup_platform_discovery, discover_light_entities
+
+BRIGHTNESS_SCALE = (1, 100)
+PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
-    """Set up Velbus switch based on config_entry."""
-    await hass.data[DOMAIN][entry.entry_id]["tsk"]
-    cntrl = hass.data[DOMAIN][entry.entry_id]["cntrl"]
-    entities = []
-    for channel in cntrl.get_all("light"):
-        entities.append(VelbusLight(channel, False))
-    for channel in cntrl.get_all("led"):
-        entities.append(VelbusLight(channel, True))
-    async_add_entities(entities)
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: VelbusConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Velbus light based on config_entry."""
+    await async_setup_platform_discovery(
+        hass, entry, async_add_entities, discover_light_entities, Platform.LIGHT
+    )
 
 
 class VelbusLight(VelbusEntity, LightEntity):
     """Representation of a Velbus light."""
 
-    def __init__(self, channel, led):
-        """Initialize a light Velbus entity."""
-        super().__init__(channel)
-        self._is_led = led
+    _channel: VelbusDimmer
+    _attr_color_mode = ColorMode.BRIGHTNESS
+    _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+    _attr_supported_features = LightEntityFeature.TRANSITION
 
     @property
-    def name(self):
-        """Return the display name of this entity."""
-        if self._is_led:
-            return f"LED {self._channel.get_name()}"
-        return self._channel.get_name()
-
-    @property
-    def supported_features(self):
-        """Flag supported features."""
-        if self._is_led:
-            return SUPPORT_FLASH
-        return SUPPORT_BRIGHTNESS | SUPPORT_TRANSITION
-
-    @property
-    def is_on(self):
+    @override
+    def is_on(self) -> bool:
         """Return true if the light is on."""
         return self._channel.is_on()
 
     @property
-    def brightness(self):
+    @override
+    def brightness(self) -> int:
         """Return the brightness of the light."""
-        return int((self._channel.get_dimmer_state() * 255) / 100)
+        return value_to_brightness(BRIGHTNESS_SCALE, self._channel.get_dimmer_state())
 
-    async def async_turn_on(self, **kwargs):
+    @api_call
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the Velbus light to turn on."""
-        if self._is_led:
-            if ATTR_FLASH in kwargs:
-                if kwargs[ATTR_FLASH] == FLASH_LONG:
-                    attr, *args = "set_led_state", "slow"
-                elif kwargs[ATTR_FLASH] == FLASH_SHORT:
-                    attr, *args = "set_led_state", "fast"
-                else:
-                    attr, *args = "set_led_state", "on"
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            # Make sure a low but non-zero value is not rounded down to zero
+            if kwargs[LightServiceArgument.BRIGHTNESS] == 0:
+                brightness = 0
             else:
-                attr, *args = "set_led_state", "on"
-        else:
-            if ATTR_BRIGHTNESS in kwargs:
-                # Make sure a low but non-zero value is not rounded down to zero
-                if kwargs[ATTR_BRIGHTNESS] == 0:
-                    brightness = 0
-                else:
-                    brightness = max(int((kwargs[ATTR_BRIGHTNESS] * 100) / 255), 1)
-                attr, *args = (
-                    "set_dimmer_state",
-                    brightness,
-                    kwargs.get(ATTR_TRANSITION, 0),
+                brightness = max(
+                    1,
+                    int(
+                        brightness_to_value(
+                            BRIGHTNESS_SCALE, kwargs[LightServiceArgument.BRIGHTNESS]
+                        )
+                    ),
                 )
-            else:
-                attr, *args = (
-                    "restore_dimmer_state",
-                    kwargs.get(ATTR_TRANSITION, 0),
-                )
-        await getattr(self._channel, attr)(*args)
-
-    async def async_turn_off(self, **kwargs):
-        """Instruct the velbus light to turn off."""
-        if self._is_led:
-            attr, *args = "set_led_state", "off"
-        else:
             attr, *args = (
                 "set_dimmer_state",
-                0,
-                kwargs.get(ATTR_TRANSITION, 0),
+                brightness,
+                kwargs.get(LightServiceArgument.TRANSITION, 0),
+            )
+        else:
+            attr, *args = (
+                "restore_dimmer_state",
+                kwargs.get(LightServiceArgument.TRANSITION, 0),
             )
         await getattr(self._channel, attr)(*args)
+
+    @api_call
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Instruct the velbus light to turn off."""
+        attr, *args = (
+            "set_dimmer_state",
+            0,
+            kwargs.get(LightServiceArgument.TRANSITION, 0),
+        )
+        await getattr(self._channel, attr)(*args)
+
+
+class VelbusButtonLight(VelbusEntity, LightEntity):
+    """Representation of a Velbus light."""
+
+    _channel: VelbusButton
+    _attr_entity_registry_enabled_default = False
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_color_mode = ColorMode.ONOFF
+    _attr_supported_color_modes = {ColorMode.ONOFF}
+    _attr_supported_features = LightEntityFeature.FLASH
+    _attr_translation_key = "button_light"
+
+    def __init__(self, channel: VelbusChannel) -> None:
+        """Initialize the button light (led)."""
+        super().__init__(channel)
+        del self._attr_name
+        self._attr_translation_placeholders = {"channel_name": channel.get_name()}
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return true if the light is on."""
+        return self._channel.is_on()
+
+    @api_call
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Instruct the Velbus light to turn on."""
+        if (flash := LightServiceArgument.FLASH in kwargs) and kwargs[
+            LightServiceArgument.FLASH
+        ] == FLASH_LONG:
+            await self._channel.set_led_state("slow")
+        elif flash and kwargs[LightServiceArgument.FLASH] == FLASH_SHORT:
+            await self._channel.set_led_state("fast")
+        else:
+            await self._channel.set_led_state("on")
+
+    @api_call
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Instruct the velbus light to turn off."""
+        await self._channel.set_led_state("off")

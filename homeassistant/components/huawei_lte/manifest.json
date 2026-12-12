@@ -1,19 +1,27 @@
 {
   "domain": "huawei_lte",
   "name": "Huawei LTE",
+  "categories": ["computers_network.routers_network"],
+  "codeowners": ["@fphammerle"],
   "config_flow": true,
+  "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/huawei_lte",
-  "requirements": [
-    "huawei-lte-api==1.4.18",
-    "stringcase==1.2.0",
-    "url-normalize==1.4.1"
-  ],
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "loggers": ["huawei_lte_api.Session"],
+  "requirements": ["huawei-lte-api==3.0.0", "url-normalize==3.1.0"],
   "ssdp": [
     {
       "deviceType": "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
       "manufacturer": "Huawei"
+    },
+    {
+      "deviceType": "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+      "manufacturer": "Huawei Technologies Co., Ltd."
+    },
+    {
+      "deviceType": "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+      "manufacturer": "SOYEA TECHNOLOGY CO., LTD."
     }
-  ],
-  "codeowners": ["@scop", "@fphammerle"],
-  "iot_class": "local_polling"
+  ]
 }

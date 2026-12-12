@@ -1,9 +1,12 @@
 {
   "domain": "sentry",
   "name": "Sentry",
-  "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/sentry",
-  "requirements": ["sentry-sdk==1.4.1"],
+  "categories": ["computers_network.cloud_developer_tools"],
   "codeowners": ["@dcramer", "@frenck"],
-  "iot_class": "cloud_polling"
+  "config_flow": true,
+  "connectivity": ["cloud"],
+  "documentation": "https://www.home-assistant.io/integrations/sentry",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "requirements": ["sentry-sdk==2.48.0"]
 }

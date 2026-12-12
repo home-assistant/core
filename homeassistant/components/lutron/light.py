@@ -1,29 +1,51 @@
 """Support for Lutron lights."""
+
+from collections.abc import Mapping
+from typing import Any, override
+
+from pylutron import Lutron, LutronEntity, Output
+
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    SUPPORT_BRIGHTNESS,
+    ColorMode,
     LightEntity,
+    LightEntityFeature,
+    LightServiceArgument,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import LUTRON_CONTROLLER, LUTRON_DEVICES, LutronDevice
-
-
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Set up the Lutron lights."""
-    devs = []
-    for (area_name, device) in hass.data[LUTRON_DEVICES]["light"]:
-        dev = LutronLight(area_name, device, hass.data[LUTRON_CONTROLLER])
-        devs.append(dev)
-
-    add_entities(devs, True)
+from . import LutronConfigEntry
+from .const import CONF_DEFAULT_DIMMER_LEVEL, DEFAULT_DIMMER_LEVEL
+from .entity import LutronDevice
 
 
-def to_lutron_level(level):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: LutronConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the Lutron light platform.
+
+    Adds dimmers from the Main Repeater associated with the config_entry as
+    light entities.
+    """
+    entry_data = config_entry.runtime_data
+
+    async_add_entities(
+        (
+            LutronLight(hass, area_name, device, entry_data.client, config_entry)
+            for area_name, device in entry_data.lights
+        ),
+        True,
+    )
+
+
+def to_lutron_level(level: int) -> float:
     """Convert the given Home Assistant light level (0-255) to Lutron (0.0-100.0)."""
     return float((level * 100) / 255)
 
 
-def to_hass_level(level):
+def to_hass_level(level: float) -> int:
     """Convert the given Lutron (0.0-100.0) light level to Home Assistant (0-255)."""
     return int((level * 255) / 100)
 
@@ -31,50 +53,89 @@ def to_hass_level(level):
 class LutronLight(LutronDevice, LightEntity):
     """Representation of a Lutron Light, including dimmable."""
 
-    def __init__(self, area_name, lutron_device, controller):
-        """Initialize the light."""
-        self._prev_brightness = None
-        super().__init__(area_name, lutron_device, controller)
+    _attr_color_mode = ColorMode.BRIGHTNESS
+    _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+    _attr_supported_features = LightEntityFeature.TRANSITION | LightEntityFeature.FLASH
+    _lutron_device: Output
+    _prev_brightness: int | None = None
+    _attr_name = None
 
-    @property
-    def supported_features(self):
-        """Flag supported features."""
-        return SUPPORT_BRIGHTNESS
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        area_name: str,
+        lutron_device: LutronEntity,
+        controller: Lutron,
+        config_entry: LutronConfigEntry,
+    ) -> None:
+        """Initialize the device."""
+        super().__init__(
+            hass, area_name, lutron_device, controller, config_entry.entry_id
+        )
+        self._config_entry = config_entry
 
-    @property
-    def brightness(self):
-        """Return the brightness of the light."""
-        new_brightness = to_hass_level(self._lutron_device.last_level())
-        if new_brightness != 0:
-            self._prev_brightness = new_brightness
-        return new_brightness
-
-    def turn_on(self, **kwargs):
+    @override
+    def turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if ATTR_BRIGHTNESS in kwargs and self._lutron_device.is_dimmable:
-            brightness = kwargs[ATTR_BRIGHTNESS]
-        elif self._prev_brightness == 0:
-            brightness = 255 / 2
+        if flash := kwargs.get(LightServiceArgument.FLASH):
+            self._lutron_device.flash(0.5 if flash == "short" else 1.5)
         else:
-            brightness = self._prev_brightness
-        self._prev_brightness = brightness
-        self._lutron_device.level = to_lutron_level(brightness)
+            if (
+                LightServiceArgument.BRIGHTNESS in kwargs
+                and self._lutron_device.is_dimmable
+            ):
+                brightness = kwargs[LightServiceArgument.BRIGHTNESS]
+            elif self._prev_brightness == 0:
+                brightness = self._config_entry.options.get(
+                    CONF_DEFAULT_DIMMER_LEVEL, DEFAULT_DIMMER_LEVEL
+                )
+            else:
+                brightness = self._prev_brightness
+            self._prev_brightness = brightness
+            args = {"new_level": to_lutron_level(brightness)}
+            if LightServiceArgument.TRANSITION in kwargs:
+                args["fade_time_seconds"] = kwargs[LightServiceArgument.TRANSITION]
+            self._lutron_device.set_level(**args)
+            # Publish now rather than waiting for the controller to report back.
+            self._publish_level()
 
-    def turn_off(self, **kwargs):
+    @override
+    def turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        self._lutron_device.level = 0
+        args = {"new_level": 0}
+        if LightServiceArgument.TRANSITION in kwargs:
+            args["fade_time_seconds"] = kwargs[LightServiceArgument.TRANSITION]
+        self._lutron_device.set_level(**args)
+        self._publish_level()
+
+    def _publish_level(self) -> None:
+        """Publish the device's current level without waiting for a report.
+
+        Reads `last_level()` like `_update_callback` does, so a report that
+        lands around the same time cannot be overwritten by a separately held
+        assumed value -- whichever reached the library last is what gets
+        published.
+        """
+        self._update_attrs()
+        self.schedule_update_ha_state()
 
     @property
-    def extra_state_attributes(self):
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any] | None:
         """Return the state attributes."""
         return {"lutron_integration_id": self._lutron_device.id}
 
-    @property
-    def is_on(self):
-        """Return true if device is on."""
-        return self._lutron_device.last_level() > 0
+    @override
+    def _request_state(self) -> None:
+        """Request the state from the device."""
+        _ = self._lutron_device.level
 
-    def update(self):
-        """Call when forcing a refresh of the device."""
-        if self._prev_brightness is None:
-            self._prev_brightness = to_hass_level(self._lutron_device.level)
+    @override
+    def _update_attrs(self) -> None:
+        """Update the state attributes."""
+        level = self._lutron_device.last_level()
+        self._attr_is_on = level > 0
+        hass_level = to_hass_level(level)
+        self._attr_brightness = hass_level
+        if self._prev_brightness is None or hass_level != 0:
+            self._prev_brightness = hass_level

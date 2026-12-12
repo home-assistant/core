@@ -1,5 +1,4 @@
 """Support for sending data to an Influx database."""
-from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
@@ -9,30 +8,43 @@ import math
 import queue
 import threading
 import time
-from typing import Any
+from typing import Any, override
 
-from influxdb import InfluxDBClient, exceptions
 from influxdb_client import InfluxDBClient as InfluxDBClientV2
-from influxdb_client.client.write_api import ASYNCHRONOUS, SYNCHRONOUS
+from influxdb_client.client.write_api import SYNCHRONOUS
 from influxdb_client.rest import ApiException
+import probatio
 import requests.exceptions
 import urllib3.exceptions
-import voluptuous as vol
 
+from homeassistant import config as conf_util
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
+    CONF_API_VERSION,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
+    CONF_EXCLUDE,
+    CONF_HOST,
+    CONF_INCLUDE,
+    CONF_PASSWORD,
+    CONF_PATH,
+    CONF_PORT,
+    CONF_SSL,
     CONF_TIMEOUT,
+    CONF_TOKEN,
     CONF_UNIT_OF_MEASUREMENT,
     CONF_URL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
     EVENT_HOMEASSISTANT_STOP,
     EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
-from homeassistant.core import callback
-from homeassistant.helpers import event as event_helper, state as state_helper
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import Event, HomeAssistant, State, callback
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv, state as state_helper
 from homeassistant.helpers.entity_values import EntityValues
 from homeassistant.helpers.entityfilter import (
     INCLUDE_EXCLUDE_BASE_FILTER_SCHEMA,
@@ -47,31 +59,21 @@ from .const import (
     CLIENT_ERROR_V1,
     CLIENT_ERROR_V2,
     CODE_INVALID_INPUTS,
-    COMPONENT_CONFIG_SCHEMA_CONNECTION,
-    CONF_API_VERSION,
     CONF_BUCKET,
     CONF_COMPONENT_CONFIG,
     CONF_COMPONENT_CONFIG_DOMAIN,
     CONF_COMPONENT_CONFIG_GLOB,
     CONF_DB_NAME,
     CONF_DEFAULT_MEASUREMENT,
-    CONF_HOST,
     CONF_IGNORE_ATTRIBUTES,
     CONF_MEASUREMENT_ATTR,
     CONF_ORG,
     CONF_OVERRIDE_MEASUREMENT,
-    CONF_PASSWORD,
-    CONF_PATH,
-    CONF_PORT,
     CONF_PRECISION,
     CONF_RETRY_COUNT,
-    CONF_SSL,
     CONF_SSL_CA_CERT,
     CONF_TAGS,
     CONF_TAGS_ATTRIBUTES,
-    CONF_TOKEN,
-    CONF_USERNAME,
-    CONF_VERIFY_SSL,
     CONNECTION_ERROR,
     DEFAULT_API_VERSION,
     DEFAULT_HOST_V2,
@@ -92,8 +94,6 @@ from .const import (
     RE_DIGIT_TAIL,
     RESUMED_MESSAGE,
     RETRY_DELAY,
-    RETRY_INTERVAL,
-    RETRY_MESSAGE,
     TEST_QUERY_V1,
     TEST_QUERY_V2,
     TIMEOUT,
@@ -102,6 +102,8 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+type InfluxDBConfigEntry = ConfigEntry[InfluxThread]
 
 
 def create_influx_url(conf: dict) -> dict:
@@ -131,79 +133,106 @@ def create_influx_url(conf: dict) -> dict:
 
 def validate_version_specific_config(conf: dict) -> dict:
     """Ensure correct config fields are provided based on API version used."""
-    if conf[CONF_API_VERSION] == API_VERSION_2:
+    if conf.get(CONF_API_VERSION, DEFAULT_API_VERSION) == API_VERSION_2:
         if CONF_TOKEN not in conf:
-            raise vol.Invalid(
-                f"{CONF_TOKEN} and {CONF_BUCKET} are required when {CONF_API_VERSION} is {API_VERSION_2}"
+            raise probatio.Invalid(
+                f"{CONF_TOKEN} and {CONF_BUCKET} are required when"
+                f" {CONF_API_VERSION} is {API_VERSION_2}"
             )
 
         if CONF_USERNAME in conf:
-            raise vol.Invalid(
-                f"{CONF_USERNAME} and {CONF_PASSWORD} are only allowed when {CONF_API_VERSION} is {DEFAULT_API_VERSION}"
+            raise probatio.Invalid(
+                f"{CONF_USERNAME} and {CONF_PASSWORD} are only allowed when"
+                f" {CONF_API_VERSION} is {DEFAULT_API_VERSION}"
             )
 
-    else:
-        if CONF_TOKEN in conf:
-            raise vol.Invalid(
-                f"{CONF_TOKEN} and {CONF_BUCKET} are only allowed when {CONF_API_VERSION} is {API_VERSION_2}"
-            )
+    elif CONF_TOKEN in conf:
+        raise probatio.Invalid(
+            f"{CONF_TOKEN} and {CONF_BUCKET} are only allowed when"
+            f" {CONF_API_VERSION} is {API_VERSION_2}"
+        )
 
     return conf
 
 
-_CUSTOMIZE_ENTITY_SCHEMA = vol.Schema(
+_CUSTOMIZE_ENTITY_SCHEMA = probatio.Schema(
     {
-        vol.Optional(CONF_OVERRIDE_MEASUREMENT): cv.string,
-        vol.Optional(CONF_IGNORE_ATTRIBUTES): vol.All(cv.ensure_list, [cv.string]),
+        probatio.Optional(CONF_OVERRIDE_MEASUREMENT): cv.string,
+        probatio.Optional(CONF_IGNORE_ATTRIBUTES): probatio.All(
+            probatio.EnsureList(), [cv.string]
+        ),
     }
 )
 
-_INFLUX_BASE_SCHEMA = INCLUDE_EXCLUDE_BASE_FILTER_SCHEMA.extend(
+INFLUX_SCHEMA = INCLUDE_EXCLUDE_BASE_FILTER_SCHEMA.extend(
     {
-        vol.Optional(CONF_RETRY_COUNT, default=0): cv.positive_int,
-        vol.Optional(CONF_DEFAULT_MEASUREMENT): cv.string,
-        vol.Optional(CONF_MEASUREMENT_ATTR, default=DEFAULT_MEASUREMENT_ATTR): vol.In(
-            ["unit_of_measurement", "domain__device_class", "entity_id"]
+        probatio.Optional(CONF_PRECISION): probatio.In(["ms", "s", "us", "ns"]),
+        probatio.Optional(CONF_RETRY_COUNT, default=0): cv.positive_int,
+        probatio.Optional(CONF_DEFAULT_MEASUREMENT): cv.string,
+        probatio.Optional(
+            CONF_MEASUREMENT_ATTR, default=DEFAULT_MEASUREMENT_ATTR
+        ): probatio.In(["unit_of_measurement", "domain__device_class", "entity_id"]),
+        probatio.Optional(CONF_OVERRIDE_MEASUREMENT): cv.string,
+        probatio.Optional(CONF_TAGS, default={}): probatio.Schema(
+            {cv.string: cv.string}
         ),
-        vol.Optional(CONF_OVERRIDE_MEASUREMENT): cv.string,
-        vol.Optional(CONF_TAGS, default={}): vol.Schema({cv.string: cv.string}),
-        vol.Optional(CONF_TAGS_ATTRIBUTES, default=[]): vol.All(
-            cv.ensure_list, [cv.string]
+        probatio.Optional(CONF_TAGS_ATTRIBUTES, default=[]): probatio.All(
+            probatio.EnsureList(), [cv.string]
         ),
-        vol.Optional(CONF_IGNORE_ATTRIBUTES, default=[]): vol.All(
-            cv.ensure_list, [cv.string]
+        probatio.Optional(CONF_IGNORE_ATTRIBUTES, default=[]): probatio.All(
+            probatio.EnsureList(), [cv.string]
         ),
-        vol.Optional(CONF_COMPONENT_CONFIG, default={}): vol.Schema(
+        probatio.Optional(CONF_COMPONENT_CONFIG, default={}): probatio.Schema(
             {cv.entity_id: _CUSTOMIZE_ENTITY_SCHEMA}
         ),
-        vol.Optional(CONF_COMPONENT_CONFIG_GLOB, default={}): vol.Schema(
+        probatio.Optional(CONF_COMPONENT_CONFIG_GLOB, default={}): probatio.Schema(
             {cv.string: _CUSTOMIZE_ENTITY_SCHEMA}
         ),
-        vol.Optional(CONF_COMPONENT_CONFIG_DOMAIN, default={}): vol.Schema(
+        probatio.Optional(CONF_COMPONENT_CONFIG_DOMAIN, default={}): probatio.Schema(
             {cv.string: _CUSTOMIZE_ENTITY_SCHEMA}
         ),
     }
 )
 
-INFLUX_SCHEMA = vol.All(
-    _INFLUX_BASE_SCHEMA.extend(COMPONENT_CONFIG_SCHEMA_CONNECTION),
-    validate_version_specific_config,
-    create_influx_url,
+CONFIG_SCHEMA = probatio.Schema(
+    {
+        DOMAIN: probatio.All(
+            cv.removed(CONF_API_VERSION, raise_if_present=False),
+            cv.removed(CONF_HOST, raise_if_present=False),
+            cv.removed(CONF_PORT, raise_if_present=False),
+            cv.removed(CONF_SSL, raise_if_present=False),
+            cv.removed(CONF_VERIFY_SSL, raise_if_present=False),
+            cv.removed(CONF_SSL_CA_CERT, raise_if_present=False),
+            cv.removed(CONF_USERNAME, raise_if_present=False),
+            cv.removed(CONF_PASSWORD, raise_if_present=False),
+            cv.removed(CONF_DB_NAME, raise_if_present=False),
+            cv.removed(CONF_TOKEN, raise_if_present=False),
+            cv.removed(CONF_ORG, raise_if_present=False),
+            cv.removed(CONF_BUCKET, raise_if_present=False),
+            cv.removed(CONF_PATH, raise_if_present=False),
+            INFLUX_SCHEMA,
+        )
+    },
+    extra=probatio.ALLOW_EXTRA,
 )
 
-CONFIG_SCHEMA = vol.Schema(
-    {DOMAIN: INFLUX_SCHEMA},
-    extra=vol.ALLOW_EXTRA,
-)
+
+def _single_line(value: str) -> str:
+    """Return the value with its line breaks replaced by spaces.
+
+    Line protocol has no escape for a line break, in a string field it ends
+    the point, and the escape the clients use for tags is not one either.
+    """
+    return " ".join(value.splitlines())
 
 
-def _generate_event_to_json(conf: dict) -> Callable[[dict], str]:
+def _generate_event_to_json(conf: dict) -> Callable[[Event], dict[str, Any] | None]:
     """Build event to json converter and add to config."""
     entity_filter = convert_include_exclude_filter(conf)
-    tags = conf.get(CONF_TAGS)
-    tags_attributes = conf.get(CONF_TAGS_ATTRIBUTES)
+    tags = {key: _single_line(value) for key, value in conf[CONF_TAGS].items()}
+    tags_attributes: list[str] = conf[CONF_TAGS_ATTRIBUTES]
     default_measurement = conf.get(CONF_DEFAULT_MEASUREMENT)
-    measurement_attr = conf.get(CONF_MEASUREMENT_ATTR)
+    measurement_attr: str = conf[CONF_MEASUREMENT_ATTR]
     override_measurement = conf.get(CONF_OVERRIDE_MEASUREMENT)
     global_ignore_attributes = set(conf[CONF_IGNORE_ATTRIBUTES])
     component_config = EntityValues(
@@ -212,15 +241,15 @@ def _generate_event_to_json(conf: dict) -> Callable[[dict], str]:
         conf[CONF_COMPONENT_CONFIG_GLOB],
     )
 
-    def event_to_json(event: dict) -> str:
+    def event_to_json(event: Event) -> dict[str, Any] | None:
         """Convert event into json in format Influx expects."""
-        state = event.data.get(EVENT_NEW_STATE)
+        state: State | None = event.data.get(EVENT_NEW_STATE)
         if (
             state is None
-            or state.state in (STATE_UNKNOWN, "", STATE_UNAVAILABLE)
+            or state.state in (STATE_UNKNOWN, "", STATE_UNAVAILABLE, None)
             or not entity_filter(state.entity_id)
         ):
-            return
+            return None
 
         try:
             _include_state = _include_value = False
@@ -245,7 +274,9 @@ def _generate_event_to_json(conf: dict) -> Callable[[dict], str]:
                 if measurement_attr == "entity_id":
                     measurement = state.entity_id
                 elif measurement_attr == "domain__device_class":
-                    device_class = state.attributes.get("device_class")
+                    device_class = state.attributes.get(
+                        EntityStateAttribute.DEVICE_CLASS
+                    )
                     if device_class is None:
                         # This entity doesn't have a device_class set, use only domain
                         measurement = state.domain
@@ -262,7 +293,10 @@ def _generate_event_to_json(conf: dict) -> Callable[[dict], str]:
                 else:
                     include_uom = measurement_attr != "unit_of_measurement"
 
-        json = {
+        if isinstance(measurement, str):
+            measurement = _single_line(measurement)
+
+        json: dict[str, Any] = {
             INFLUX_CONF_MEASUREMENT: measurement,
             INFLUX_CONF_TAGS: {
                 CONF_DOMAIN: state.domain,
@@ -272,7 +306,7 @@ def _generate_event_to_json(conf: dict) -> Callable[[dict], str]:
             INFLUX_CONF_FIELDS: {},
         }
         if _include_state:
-            json[INFLUX_CONF_FIELDS][INFLUX_CONF_STATE] = state.state
+            json[INFLUX_CONF_FIELDS][INFLUX_CONF_STATE] = _single_line(state.state)
         if _include_value:
             json[INFLUX_CONF_FIELDS][INFLUX_CONF_VALUE] = _state_as_value
 
@@ -280,7 +314,9 @@ def _generate_event_to_json(conf: dict) -> Callable[[dict], str]:
         ignore_attributes.update(global_ignore_attributes)
         for key, value in state.attributes.items():
             if key in tags_attributes:
-                json[INFLUX_CONF_TAGS][key] = value
+                json[INFLUX_CONF_TAGS][key] = (
+                    _single_line(value) if isinstance(value, str) else value
+                )
             elif (
                 (key != CONF_UNIT_OF_MEASUREMENT or include_uom)
                 and (key != "device_class" or include_dc)
@@ -291,13 +327,13 @@ def _generate_event_to_json(conf: dict) -> Callable[[dict], str]:
                     key = f"{key}_"
                 # Prevent column data errors in influxDB.
                 # For each value we try to cast it as float
-                # But if we can not do it we store the value
+                # But if we cannot do it we store the value
                 # as string add "_str" postfix to the field key
                 try:
                     json[INFLUX_CONF_FIELDS][key] = float(value)
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     new_key = f"{key}_str"
-                    new_value = str(value)
+                    new_value = _single_line(str(value))
                     json[INFLUX_CONF_FIELDS][new_key] = new_value
 
                     if RE_DIGIT_TAIL.match(new_value):
@@ -309,6 +345,14 @@ def _generate_event_to_json(conf: dict) -> Callable[[dict], str]:
                 with suppress(KeyError, TypeError):
                     if not math.isfinite(json[INFLUX_CONF_FIELDS][key]):
                         del json[INFLUX_CONF_FIELDS][key]
+
+        # InfluxDB reserves "time"; leave the valid "time_str" field unchanged.
+        fields = json[INFLUX_CONF_FIELDS]
+        if INFLUX_CONF_TIME in fields:
+            key = f"{INFLUX_CONF_TIME}_"
+            while key in fields:
+                key = f"{key}_"
+            fields[key] = fields.pop(INFLUX_CONF_TIME)
 
         json[INFLUX_CONF_TAGS].update(tags)
 
@@ -327,25 +371,28 @@ class InfluxClient:
     close: Callable[[], None]
 
 
-def get_influx_connection(conf, test_write=False, test_read=False):  # noqa: C901
+def get_influx_connection(  # noqa: C901
+    conf, test_write=False, test_read=False
+) -> InfluxClient:
     """Create the correct influx connection for the API version."""
-    kwargs = {
+    kwargs: dict[str, Any] = {
         CONF_TIMEOUT: TIMEOUT,
     }
     precision = conf.get(CONF_PRECISION)
 
     if conf[CONF_API_VERSION] == API_VERSION_2:
+        kwargs[CONF_TIMEOUT] = TIMEOUT * 1000
         kwargs[CONF_URL] = conf[CONF_URL]
         kwargs[CONF_TOKEN] = conf[CONF_TOKEN]
         kwargs[INFLUX_CONF_ORG] = conf[CONF_ORG]
         kwargs[CONF_VERIFY_SSL] = conf[CONF_VERIFY_SSL]
-        if CONF_SSL_CA_CERT in conf:
-            kwargs[CONF_SSL_CA_CERT] = conf[CONF_SSL_CA_CERT]
+        if (cert := conf.get(CONF_SSL_CA_CERT)) is not None:
+            kwargs[CONF_SSL_CA_CERT] = cert
         bucket = conf.get(CONF_BUCKET)
         influx = InfluxDBClientV2(**kwargs)
         query_api = influx.query_api()
-        initial_write_mode = SYNCHRONOUS if test_write else ASYNCHRONOUS
-        write_api = influx.write_api(write_options=initial_write_mode)
+        # Asynchronous writes hide errors from the retry logic of InfluxThread
+        write_api = influx.write_api(write_options=SYNCHRONOUS)
 
         def write_v2(json):
             """Write data to V2 influx."""
@@ -384,7 +431,6 @@ def get_influx_connection(conf, test_write=False, test_read=False):  # noqa: C90
             # Then invalid inputs is returned. Anything else is a broken config
             with suppress(ValueError):
                 write_v2(b"")
-            write_api = influx.write_api(write_options=ASYNCHRONOUS)
 
         if test_read:
             tables = query_v2(TEST_QUERY_V2)
@@ -395,32 +441,35 @@ def get_influx_connection(conf, test_write=False, test_read=False):  # noqa: C90
 
         return InfluxClient(buckets, write_v2, query_v2, close_v2)
 
-    # Else it's a V1 client
-    if CONF_SSL_CA_CERT in conf and conf[CONF_VERIFY_SSL]:
-        kwargs[CONF_VERIFY_SSL] = conf[CONF_SSL_CA_CERT]
+    # Else it's a V1 client. Imported here because the influxdb package loads
+    # pandas (~40 MB), which V2 setups would otherwise pay for.
+    from influxdb import InfluxDBClient, exceptions  # noqa: PLC0415
+
+    if (cert := conf.get(CONF_SSL_CA_CERT)) is not None and conf[CONF_VERIFY_SSL]:
+        kwargs[CONF_VERIFY_SSL] = cert
     else:
         kwargs[CONF_VERIFY_SSL] = conf[CONF_VERIFY_SSL]
 
-    if CONF_DB_NAME in conf:
-        kwargs[CONF_DB_NAME] = conf[CONF_DB_NAME]
+    if (db_name := conf.get(CONF_DB_NAME)) is not None:
+        kwargs[CONF_DB_NAME] = db_name
 
-    if CONF_USERNAME in conf:
-        kwargs[CONF_USERNAME] = conf[CONF_USERNAME]
+    if (user_name := conf.get(CONF_USERNAME)) is not None:
+        kwargs[CONF_USERNAME] = user_name
 
-    if CONF_PASSWORD in conf:
-        kwargs[CONF_PASSWORD] = conf[CONF_PASSWORD]
+    if (password := conf.get(CONF_PASSWORD)) is not None:
+        kwargs[CONF_PASSWORD] = password
 
     if CONF_HOST in conf:
         kwargs[CONF_HOST] = conf[CONF_HOST]
 
-    if CONF_PATH in conf:
-        kwargs[CONF_PATH] = conf[CONF_PATH]
+    if (path := conf.get(CONF_PATH)) is not None and path != "/":
+        kwargs[CONF_PATH] = path
 
-    if CONF_PORT in conf:
-        kwargs[CONF_PORT] = conf[CONF_PORT]
+    if (port := conf.get(CONF_PORT)) is not None:
+        kwargs[CONF_PORT] = port
 
-    if CONF_SSL in conf:
-        kwargs[CONF_SSL] = conf[CONF_SSL]
+    if (ssl := conf.get(CONF_SSL)) is not None:
+        kwargs[CONF_SSL] = ssl
 
     influx = InfluxDBClient(**kwargs)
 
@@ -468,45 +517,98 @@ def get_influx_connection(conf, test_write=False, test_read=False):  # noqa: C90
     return InfluxClient(databases, write_v1, query_v1, close_v1)
 
 
-def setup(hass, config):
-    """Set up the InfluxDB component."""
-    conf = config[DOMAIN]
+async def async_setup_entry(hass: HomeAssistant, entry: InfluxDBConfigEntry) -> None:
+    """Set up InfluxDB from a config entry."""
+    data = entry.data
+
+    hass_config = await conf_util.async_hass_config_yaml(hass)
+
+    influx_yaml = CONFIG_SCHEMA(hass_config).get(DOMAIN, {})
+    default_filter_settings: dict[str, Any] = {
+        "entity_globs": [],
+        "entities": [],
+        "domains": [],
+    }
+
+    options = {
+        CONF_RETRY_COUNT: influx_yaml.get(CONF_RETRY_COUNT, 0),
+        CONF_PRECISION: influx_yaml.get(CONF_PRECISION),
+        CONF_MEASUREMENT_ATTR: influx_yaml.get(
+            CONF_MEASUREMENT_ATTR, DEFAULT_MEASUREMENT_ATTR
+        ),
+        CONF_DEFAULT_MEASUREMENT: influx_yaml.get(CONF_DEFAULT_MEASUREMENT),
+        CONF_OVERRIDE_MEASUREMENT: influx_yaml.get(CONF_OVERRIDE_MEASUREMENT),
+        CONF_INCLUDE: influx_yaml.get(CONF_INCLUDE, default_filter_settings),
+        CONF_EXCLUDE: influx_yaml.get(CONF_EXCLUDE, default_filter_settings),
+        CONF_TAGS: influx_yaml.get(CONF_TAGS, {}),
+        CONF_TAGS_ATTRIBUTES: influx_yaml.get(CONF_TAGS_ATTRIBUTES, []),
+        CONF_IGNORE_ATTRIBUTES: influx_yaml.get(CONF_IGNORE_ATTRIBUTES, []),
+        CONF_COMPONENT_CONFIG: influx_yaml.get(CONF_COMPONENT_CONFIG, {}),
+        CONF_COMPONENT_CONFIG_DOMAIN: influx_yaml.get(CONF_COMPONENT_CONFIG_DOMAIN, {}),
+        CONF_COMPONENT_CONFIG_GLOB: influx_yaml.get(CONF_COMPONENT_CONFIG_GLOB, {}),
+    }
+
+    config = data | options
+
     try:
-        influx = get_influx_connection(conf, test_write=True)
-    except ConnectionError as exc:
-        _LOGGER.error(RETRY_MESSAGE, exc)
-        event_helper.call_later(hass, RETRY_INTERVAL, lambda _: setup(hass, config))
-        return True
+        influx = await hass.async_add_executor_job(get_influx_connection, config, True)
+    except ConnectionError as err:
+        raise ConfigEntryNotReady(err) from err
 
-    event_to_json = _generate_event_to_json(conf)
-    max_tries = conf.get(CONF_RETRY_COUNT)
-    instance = hass.data[DOMAIN] = InfluxThread(hass, influx, event_to_json, max_tries)
-    instance.start()
+    influx_thread = InfluxThread(
+        hass, entry, influx, _generate_event_to_json(config), config[CONF_RETRY_COUNT]
+    )
+    await hass.async_add_executor_job(influx_thread.start)
 
-    def shutdown(event):
-        """Shut down the thread."""
-        instance.queue.put(None)
-        instance.join()
-        influx.close()
+    entry.runtime_data = influx_thread
 
-    hass.bus.listen_once(EVENT_HOMEASSISTANT_STOP, shutdown)
+    # Config entries are not unloaded when Home Assistant stops
+    async def _async_shutdown(event: Event) -> None:
+        await hass.async_add_executor_job(influx_thread.shutdown)
 
-    return True
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown)
+    )
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: InfluxDBConfigEntry) -> None:
+    """Unload a config entry."""
+    influx_thread = entry.runtime_data
+
+    # Run shutdown in the executor so the event loop isn't blocked
+    await hass.async_add_executor_job(influx_thread.shutdown)
 
 
 class InfluxThread(threading.Thread):
     """A threaded event handler class."""
 
-    def __init__(self, hass, influx, event_to_json, max_tries):
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: InfluxDBConfigEntry,
+        influx: InfluxClient,
+        event_to_json: Callable[[Event], dict[str, Any] | None],
+        max_tries: int,
+    ) -> None:
         """Initialize the listener."""
         threading.Thread.__init__(self, name=DOMAIN)
-        self.queue = queue.Queue()
+        self.queue: queue.SimpleQueue[threading.Event | tuple[float, Event] | None] = (
+            queue.SimpleQueue()
+        )
         self.influx = influx
         self.event_to_json = event_to_json
         self.max_tries = max_tries
         self.write_errors = 0
-        self.shutdown = False
-        hass.bus.listen(EVENT_STATE_CHANGED, self._event_listener)
+        self._shutdown = False
+        entry.async_on_unload(
+            hass.bus.async_listen(EVENT_STATE_CHANGED, self._event_listener)
+        )
+
+    def shutdown(self) -> None:
+        """Shutdown the influx thread."""
+        self.queue.put(None)
+        self.join()
+        self.influx.close()
 
     @callback
     def _event_listener(self, event):
@@ -525,32 +627,34 @@ class InfluxThread(threading.Thread):
 
         count = 0
         json = []
+        done_events: list[threading.Event] = []
 
         dropped = 0
 
         with suppress(queue.Empty):
-            while len(json) < BATCH_BUFFER_SIZE and not self.shutdown:
+            while len(json) < BATCH_BUFFER_SIZE and not self._shutdown:
                 timeout = None if count == 0 else self.batch_timeout()
                 item = self.queue.get(timeout=timeout)
                 count += 1
 
                 if item is None:
-                    self.shutdown = True
-                else:
+                    self._shutdown = True
+                elif type(item) is tuple:
                     timestamp, event = item
                     age = time.monotonic() - timestamp
 
                     if age < queue_seconds:
-                        event_json = self.event_to_json(event)
-                        if event_json:
+                        if event_json := self.event_to_json(event):
                             json.append(event_json)
                     else:
                         dropped += 1
+                elif isinstance(item, threading.Event):
+                    done_events.append(item)
 
         if dropped:
             _LOGGER.warning(CATCHING_UP_MESSAGE, dropped)
 
-        return count, json
+        return count, json, done_events
 
     def write_to_influxdb(self, json):
         """Write preprocessed events to influxdb, with retry."""
@@ -575,15 +679,24 @@ class InfluxThread(threading.Thread):
                         _LOGGER.error(err)
                     self.write_errors += len(json)
 
+    @override
     def run(self):
         """Process incoming events."""
-        while not self.shutdown:
-            count, json = self.get_events_json()
-            if json:
-                self.write_to_influxdb(json)
-            for _ in range(count):
-                self.queue.task_done()
+        while not self._shutdown:
+            _, json, done_events = self.get_events_json()
+            try:
+                if json:
+                    self.write_to_influxdb(json)
+            finally:
+                # Set the events of block_till_done only after the batch is written
+                for done_event in done_events:
+                    done_event.set()
 
     def block_till_done(self):
-        """Block till all events processed."""
-        self.queue.join()
+        """Block till all events processed.
+
+        Currently only used for testing.
+        """
+        event = threading.Event()
+        self.queue.put(event)
+        event.wait()

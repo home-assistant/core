@@ -1,0 +1,20 @@
+{
+  "domain": "rehlko",
+  "name": "Rehlko",
+  "categories": ["energy.backup_power"],
+  "codeowners": ["@bdraco", "@peterager"],
+  "config_flow": true,
+  "connectivity": ["cloud"],
+  "dhcp": [
+    {
+      "hostname": "kohlergen*",
+      "macaddress": "00146F*"
+    }
+  ],
+  "documentation": "https://www.home-assistant.io/integrations/rehlko",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "loggers": ["aiokem"],
+  "quality_scale": "silver",
+  "requirements": ["aiokem==1.1.4"]
+}

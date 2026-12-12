@@ -1,10 +1,10 @@
 {
   "domain": "sense",
   "name": "Sense",
-  "documentation": "https://www.home-assistant.io/integrations/sense",
-  "requirements": ["sense_energy==0.9.2"],
+  "categories": ["energy.meters_monitoring"],
   "codeowners": ["@kbickar"],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "dhcp": [
     {
       "hostname": "sense-*",
@@ -13,7 +13,15 @@
     {
       "hostname": "sense-*",
       "macaddress": "DCEFCA*"
+    },
+    {
+      "hostname": "sense-*",
+      "macaddress": "A4D578*"
     }
   ],
-  "iot_class": "cloud_polling"
+  "documentation": "https://www.home-assistant.io/integrations/sense",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "loggers": ["sense_energy"],
+  "requirements": ["sense-energy==0.15.2"]
 }

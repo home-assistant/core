@@ -1,43 +1,39 @@
 """The SRP Energy integration."""
-import logging
 
 from srpenergy.client import SrpEnergyClient
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ID, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_ID, CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
 
-from .const import SRP_ENERGY_DOMAIN
+from .const import LOGGER
+from .coordinator import SRPEnergyConfigEntry, SRPEnergyDataUpdateCoordinator
 
-_LOGGER = logging.getLogger(__name__)
-
-
-PLATFORMS = ["sensor"]
+PLATFORMS = [Platform.SENSOR]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: SRPEnergyConfigEntry) -> None:
     """Set up the SRP Energy component from a config entry."""
-    # Store an SrpEnergyClient object for your srp_energy to access
-    try:
-        srp_energy_client = SrpEnergyClient(
-            entry.data.get(CONF_ID),
-            entry.data.get(CONF_USERNAME),
-            entry.data.get(CONF_PASSWORD),
-        )
-        hass.data[SRP_ENERGY_DOMAIN] = srp_energy_client
-    except (Exception) as ex:
-        _LOGGER.error("Unable to connect to Srp Energy: %s", str(ex))
-        raise ConfigEntryNotReady from ex
+    api_account_id: str = entry.data[CONF_ID]
+    api_username: str = entry.data[CONF_USERNAME]
+    api_password: str = entry.data[CONF_PASSWORD]
 
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
+    LOGGER.debug("Configuring client using account_id %s", api_account_id)
 
-    return True
+    api_instance = SrpEnergyClient(
+        api_account_id,
+        api_username,
+        api_password,
+    )
+
+    coordinator = SRPEnergyDataUpdateCoordinator(hass, entry, api_instance)
+
+    await coordinator.async_config_entry_first_refresh()
+
+    entry.runtime_data = coordinator
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
+async def async_unload_entry(hass: HomeAssistant, entry: SRPEnergyConfigEntry) -> None:
     """Unload a config entry."""
-    # unload srp client
-    hass.data[SRP_ENERGY_DOMAIN] = None
-    # Remove config entry
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

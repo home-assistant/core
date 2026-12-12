@@ -1,0 +1,115 @@
+{
+  "exceptions": {
+    "api_connection_failed": {
+      "message": "Unable to connect to the vendor's API"
+    },
+    "api_credentials_invalid": {
+      "message": "The vendor's API rejected the username or password"
+    },
+    "api_rate_limited": {
+      "message": "The vendor's API rate limit has been exceeded; try again later"
+    },
+    "api_request_failed": {
+      "message": "The request to the vendor's API failed"
+    },
+    "api_request_rejected": {
+      "message": "The vendor's API rejected the request"
+    },
+    "api_response_invalid": {
+      "message": "The vendor's API returned an invalid response"
+    },
+    "api_server_error": {
+      "message": "The vendor's API returned a server error; try again later"
+    },
+    "config_stale": {
+      "message": "The configuration of the location has changed (has it been deleted, or unshared?); restart Home Assistant"
+    },
+    "controller_only_service": {
+      "message": "Only Evohome controllers support the `{service}` action"
+    },
+    "mode_cant_be_temporary": {
+      "message": "The mode `{mode}` does not support 'Duration' or 'Period'"
+    },
+    "mode_cant_have_duration": {
+      "message": "The mode `{mode}` does not support 'Duration'; use 'Period' instead"
+    },
+    "mode_cant_have_period": {
+      "message": "The mode `{mode}` does not support 'Period'; use 'Duration' instead"
+    },
+    "mode_not_supported": {
+      "message": "The mode `{mode}` is not supported by this controller"
+    },
+    "mode_request_invalid": {
+      "message": "The mode `{mode}` can't be set as requested"
+    },
+    "mode_timespan_not_in_future": {
+      "message": "The 'Duration' or 'Period' of the mode `{mode}` must end in the future"
+    },
+    "mode_timespan_required": {
+      "message": "The mode `{mode}` requires a 'Duration' or 'Period'"
+    },
+    "mode_unknown": {
+      "message": "The mode `{mode}` is not a valid system mode"
+    },
+    "override_not_in_future": {
+      "message": "The override must end in the future (if the duration is 0, the next scheduled setpoint may have already passed)"
+    },
+    "override_request_invalid": {
+      "message": "The override can't be set as requested"
+    },
+    "request_invalid": {
+      "message": "The request is not valid"
+    },
+    "zone_only_service": {
+      "message": "Only zones support the `{service}` action"
+    }
+  },
+  "services": {
+    "set_dhw_override": {
+      "description": "Overrides a DHW's state, either indefinitely or for a specified duration, after which it will revert to following its schedule.",
+      "fields": {
+        "duration": {
+          "description": "The DHW will revert to its schedule after this time. If 0 the change is until the next scheduled setpoint.",
+          "name": "Duration"
+        },
+        "state": {
+          "description": "The DHW state: True (on: heat the water up to the setpoint) or False (off).",
+          "name": "State"
+        }
+      },
+      "name": "Set DHW override"
+    },
+    "set_system_mode": {
+      "description": "Sets a system's mode, either indefinitely or until a specified end time, after which it will revert to `Auto`. Not all systems support all modes.",
+      "fields": {
+        "duration": {
+          "description": "The duration in hours; used only with `AutoWithEco` mode (up to 24 hours).",
+          "name": "Duration"
+        },
+        "mode": {
+          "description": "Mode to set the system to.",
+          "name": "[%key:common::config_flow::data::mode%]"
+        },
+        "period": {
+          "description": "A period of time in days; used only with `Away`, `DayOff`, or `Custom` mode. The system will revert to `Auto` mode at midnight (up to 99 days, today is day 1).",
+          "name": "Period"
+        }
+      },
+      "name": "Set system mode"
+    },
+    "set_zone_override": {
+      "description": "Overrides a zone's setpoint, either indefinitely or for a specified duration, after which it will revert to following its schedule.",
+      "fields": {
+        "duration": {
+          "description": "The zone will revert to its schedule after this time. If 0 the change is until the next scheduled setpoint.",
+          "name": "Duration"
+        },
+        "setpoint": {
+          "description": "The temperature to be used instead of the scheduled setpoint.",
+          "name": "Setpoint"
+        }
+      },
+      "name": "Set zone override"
+    }
+  }
+}

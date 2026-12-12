@@ -1,42 +1,436 @@
 {
-  "options": {
-    "step": {
-      "init": {
-        "description": "Adjust Plugwise Options",
-        "data": {
-          "scan_interval": "Scan Interval (seconds)"
-        }
-      }
-    }
-  },
   "config": {
-    "step": {
-      "user": {
-        "title": "Plugwise type",
-        "description": "Product:",
-        "data": {
-          "flow_type": "Connection type"
-        }
-      },
-      "user_gateway": {
-        "title": "Connect to the Smile",
-        "description": "Please enter",
-        "data": {
-          "password": "Smile ID",
-          "host": "[%key:common::config_flow::data::ip%]",
-          "port": "[%key:common::config_flow::data::port%]",
-          "username" : "Smile Username"
-        }
-      }
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
+      "anna_with_adam": "Both Anna and Adam detected. Add your Adam instead of your Anna",
+      "not_the_same_smile": "The configured Smile ID does not match the Smile ID on the requested IP address."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "invalid_setup": "Add your Adam instead of your Anna, see the documentation",
+      "response_error": "Invalid XML data, or error indication received",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "unsupported": "Device with unsupported firmware"
     },
-    "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
+    "step": {
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::ip%]",
+          "port": "[%key:common::config_flow::data::port%]"
+        },
+        "data_description": {
+          "host": "[%key:component::plugwise::config::step::user::data_description::host%]",
+          "port": "[%key:component::plugwise::config::step::user::data_description::port%]"
+        },
+        "description": "Update configuration for {title}."
+      },
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::ip%]",
+          "password": "Smile ID",
+          "port": "[%key:common::config_flow::data::port%]",
+          "username": "Smile username"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your Smile. You can find it in your router or the Plugwise app.",
+          "password": "The Smile ID printed on the label on the back of your Adam, Smile-T, or P1.",
+          "port": "By default your Smile uses port 80, normally you should not have to change this.",
+          "username": "Default is `smile`, or `stretch` for the legacy Stretch."
+        },
+        "description": "Please enter",
+        "title": "Connect to the Smile"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "compressor_state": {
+        "name": "Compressor state"
+      },
+      "cooling_enabled": {
+        "name": "Cooling enabled"
+      },
+      "cooling_state": {
+        "name": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::cooling%]"
+      },
+      "dhw_state": {
+        "name": "DHW state"
+      },
+      "flame_state": {
+        "name": "Flame state"
+      },
+      "heating_state": {
+        "name": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::heating%]"
+      },
+      "plugwise_notification": {
+        "name": "Plugwise notification"
+      },
+      "secondary_boiler_state": {
+        "name": "Secondary boiler state"
+      }
     },
-    "flow_title": "{name}"
+    "button": {
+      "reboot": {
+        "name": "[%key:common::action::reboot%]"
+      }
+    },
+    "climate": {
+      "plugwise": {
+        "state_attributes": {
+          "available_schemas": {
+            "name": "Available schemas"
+          },
+          "preset_mode": {
+            "state": {
+              "asleep": "Night",
+              "away": "[%key:common::state::not_home%]",
+              "home": "[%key:common::state::home%]",
+              "no_frost": "Anti-frost",
+              "vacation": "Vacation"
+            }
+          },
+          "selected_schema": {
+            "name": "Selected schema"
+          }
+        }
+      }
+    },
+    "number": {
+      "asleep_preset_cooling_temperature": {
+        "name": "Night preset cooling temperature"
+      },
+      "asleep_preset_temperature": {
+        "name": "Night preset temperature"
+      },
+      "away_preset_cooling_temperature": {
+        "name": "Away preset cooling temperature"
+      },
+      "away_preset_temperature": {
+        "name": "Away preset temperature"
+      },
+      "home_preset_cooling_temperature": {
+        "name": "Home preset cooling temperature"
+      },
+      "home_preset_temperature": {
+        "name": "Home preset temperature"
+      },
+      "max_dhw_temperature": {
+        "name": "Domestic hot water setpoint"
+      },
+      "maximum_boiler_temperature": {
+        "name": "Maximum boiler temperature setpoint"
+      },
+      "no_frost_preset_cooling_temperature": {
+        "name": "Anti-frost preset cooling temperature"
+      },
+      "no_frost_preset_temperature": {
+        "name": "Anti-frost preset temperature"
+      },
+      "temperature_offset": {
+        "name": "Temperature offset"
+      },
+      "vacation_preset_cooling_temperature": {
+        "name": "Vacation preset cooling temperature"
+      },
+      "vacation_preset_temperature": {
+        "name": "Vacation preset temperature"
+      }
+    },
+    "select": {
+      "select_dhw_mode": {
+        "name": "DHW mode",
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "boost": "Boost",
+          "comfort": "Comfort",
+          "eco": "Eco",
+          "off": "[%key:common::state::off%]"
+        }
+      },
+      "select_gateway_mode": {
+        "name": "Gateway mode",
+        "state": {
+          "away": "Pause",
+          "full": "[%key:common::state::normal%]",
+          "vacation": "Vacation"
+        }
+      },
+      "select_regulation_mode": {
+        "name": "Regulation mode",
+        "state": {
+          "bleeding_cold": "Bleeding cold",
+          "bleeding_hot": "Bleeding hot",
+          "cooling": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::cooling%]",
+          "heating": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::heating%]",
+          "off": "[%key:common::state::off%]"
+        }
+      },
+      "select_schedule": {
+        "name": "Thermostat schedule",
+        "state": {
+          "off": "[%key:common::state::off%]"
+        }
+      },
+      "select_zone_profile": {
+        "name": "Zone profile",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "off": "[%key:common::state::off%]",
+          "passive": "Passive"
+        }
+      }
+    },
+    "sensor": {
+      "burner_operation_time": {
+        "name": "Burner operation time"
+      },
+      "burner_starts": {
+        "name": "Burner starts"
+      },
+      "cooling_setpoint": {
+        "name": "Cooling setpoint"
+      },
+      "dhw_burner_operation_time": {
+        "name": "DHW burner operation time"
+      },
+      "dhw_burner_starts": {
+        "name": "DHW burner starts"
+      },
+      "dhw_flow": {
+        "name": "DHW flow rate"
+      },
+      "dhw_pump_operation_time": {
+        "name": "DHW pump operation time"
+      },
+      "dhw_pump_starts": {
+        "name": "DHW pump starts"
+      },
+      "dhw_temperature": {
+        "name": "DHW temperature"
+      },
+      "domestic_hot_water_setpoint": {
+        "name": "DHW setpoint"
+      },
+      "electricity_consumed": {
+        "name": "Electricity consumed"
+      },
+      "electricity_consumed_interval": {
+        "name": "Electricity consumed interval"
+      },
+      "electricity_consumed_off_peak_cumulative": {
+        "name": "Electricity consumed off-peak cumulative"
+      },
+      "electricity_consumed_off_peak_interval": {
+        "name": "Electricity consumed off-peak interval"
+      },
+      "electricity_consumed_off_peak_point": {
+        "name": "Electricity consumed off-peak point"
+      },
+      "electricity_consumed_peak_cumulative": {
+        "name": "Electricity consumed peak cumulative"
+      },
+      "electricity_consumed_peak_interval": {
+        "name": "Electricity consumed peak interval"
+      },
+      "electricity_consumed_peak_point": {
+        "name": "Electricity consumed peak point"
+      },
+      "electricity_consumed_point": {
+        "name": "Electricity consumed point"
+      },
+      "electricity_phase_one_consumed": {
+        "name": "Electricity phase one consumed"
+      },
+      "electricity_phase_one_produced": {
+        "name": "Electricity phase one produced"
+      },
+      "electricity_phase_three_consumed": {
+        "name": "Electricity phase three consumed"
+      },
+      "electricity_phase_three_produced": {
+        "name": "Electricity phase three produced"
+      },
+      "electricity_phase_two_consumed": {
+        "name": "Electricity phase two consumed"
+      },
+      "electricity_phase_two_produced": {
+        "name": "Electricity phase two produced"
+      },
+      "electricity_produced": {
+        "name": "Electricity produced"
+      },
+      "electricity_produced_interval": {
+        "name": "Electricity produced interval"
+      },
+      "electricity_produced_off_peak_cumulative": {
+        "name": "Electricity produced off-peak cumulative"
+      },
+      "electricity_produced_off_peak_interval": {
+        "name": "Electricity produced off-peak interval"
+      },
+      "electricity_produced_off_peak_point": {
+        "name": "Electricity produced off-peak point"
+      },
+      "electricity_produced_peak_cumulative": {
+        "name": "Electricity produced peak cumulative"
+      },
+      "electricity_produced_peak_interval": {
+        "name": "Electricity produced peak interval"
+      },
+      "electricity_produced_peak_point": {
+        "name": "Electricity produced peak point"
+      },
+      "electricity_produced_point": {
+        "name": "Electricity produced point"
+      },
+      "failed_burner_flame_ignitions": {
+        "name": "Failed burner flame ignitions"
+      },
+      "failed_burner_starts": {
+        "name": "Failed burner starts"
+      },
+      "fault_flags": {
+        "name": "Application-specific fault code"
+      },
+      "gas_consumed_cumulative": {
+        "name": "Gas consumed cumulative"
+      },
+      "gas_consumed_interval": {
+        "name": "Gas consumed interval"
+      },
+      "heating_pump_operation_time": {
+        "name": "Heating pump operation time"
+      },
+      "heating_pump_starts": {
+        "name": "Heating pump starts"
+      },
+      "heating_setpoint": {
+        "name": "Heating setpoint"
+      },
+      "intended_boiler_temperature": {
+        "name": "Intended boiler temperature"
+      },
+      "maximum_boiler_temperature": {
+        "name": "Maximum boiler temperature"
+      },
+      "maximum_modulation_level": {
+        "name": "Maximum modulation level"
+      },
+      "modulation_level": {
+        "name": "Modulation level"
+      },
+      "net_electricity_cumulative": {
+        "name": "Net electricity cumulative"
+      },
+      "net_electricity_point": {
+        "name": "Net electricity point"
+      },
+      "oem_diagnostic_code": {
+        "name": "OEM diagnostic code"
+      },
+      "oem_fault_code": {
+        "name": "OEM fault code"
+      },
+      "outdoor_air_temperature": {
+        "name": "Outdoor air temperature"
+      },
+      "outdoor_temperature": {
+        "name": "Outdoor temperature"
+      },
+      "return_temperature": {
+        "name": "Return temperature"
+      },
+      "setpoint": {
+        "name": "Setpoint"
+      },
+      "temperature_difference": {
+        "name": "Temperature difference"
+      },
+      "valve_position": {
+        "name": "Valve position"
+      },
+      "voltage_phase_one": {
+        "name": "Voltage phase one"
+      },
+      "voltage_phase_three": {
+        "name": "Voltage phase three"
+      },
+      "voltage_phase_two": {
+        "name": "Voltage phase two"
+      },
+      "water_pressure": {
+        "name": "Water pressure"
+      },
+      "water_temperature": {
+        "name": "Water temperature"
+      }
+    },
+    "switch": {
+      "cooling_ena_switch": {
+        "name": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::cooling%]"
+      },
+      "dhw_cm_switch": {
+        "name": "DHW comfort mode"
+      },
+      "lock": {
+        "name": "[%key:component::lock::title%]"
+      },
+      "relay": {
+        "name": "Relay"
+      }
+    },
+    "water_heater": {
+      "dhw_temperature": {
+        "name": "Domestic hot water"
+      }
+    }
+  },
+  "exceptions": {
+    "authentication_failed": {
+      "message": "[%key:common::config_flow::error::invalid_auth%]"
+    },
+    "data_incomplete_or_missing": {
+      "message": "Data incomplete or missing."
+    },
+    "error_communicating_with_api": {
+      "message": "Error communicating with API: {error}."
+    },
+    "failed_to_connect": {
+      "message": "[%key:common::config_flow::error::cannot_connect%]"
+    },
+    "invalid_setup": {
+      "message": "Add your Adam instead of your Anna, see the documentation"
+    },
+    "response_error": {
+      "message": "[%key:component::plugwise::config::error::response_error%]"
+    },
+    "set_schedule_first": {
+      "message": "Failed setting HVACMode, set a schedule first."
+    },
+    "temperature_out_of_range": {
+      "message": "Temperature must be between {min_temp} and {max_temp} {temperature_unit}."
+    },
+    "unsupported_firmware": {
+      "message": "[%key:component::plugwise::config::error::unsupported%]"
+    }
+  },
+  "issues": {
+    "deprecated_dhw_cm_switch": {
+      "description": "The `{entity_id}` ({entity_name}) switch is deprecated and will be removed in Home Assistant 2027.5.0. It has been replaced by the **DHW mode** select, which provides the available modes for your heater.\n\nUpdate dashboards, templates, automations, and scripts to use the DHW mode select and choose the required mode. Then disable `{entity_id}` in Settings > Devices & services > Entities. Home Assistant will remove it after the next restart.",
+      "title": "The Plugwise DHW comfort switch is deprecated"
+    },
+    "deprecated_dhw_cm_switch_scripts": {
+      "description": "The `{entity_id}` ({entity_name}) switch is deprecated and will be removed in Home Assistant 2027.5.0. It has been replaced by the **DHW mode** select, which provides the available modes for your heater.\n\nIt is used in the following automations or scripts:\n{items}\n\nUpdate these automations or scripts to use the DHW mode select and choose the required mode, then disable `{entity_id}` in Settings > Devices & services > Entities. Home Assistant will remove it after the next restart.",
+      "title": "[%key:component::plugwise::issues::deprecated_dhw_cm_switch::title%]"
+    },
+    "deprecated_dhw_temperature": {
+      "description": "The `{entity_id}` ({entity_name}) number is deprecated and will be removed in Home Assistant 2027.5.0. Its setpoint is now provided by the **Domestic hot water** water heater entity.\n\nUpdate dashboards, templates, automations, and scripts to use the water heater entity and its set-temperature control. Then disable `{entity_id}` in Settings > Devices & services > Entities. Home Assistant will remove it after the next restart.",
+      "title": "The Plugwise DHW temperature number is deprecated"
+    },
+    "deprecated_dhw_temperature_scripts": {
+      "description": "The `{entity_id}` ({entity_name}) number is deprecated and will be removed in Home Assistant 2027.5.0. Its setpoint is now provided by the **Domestic hot water** water heater entity.\n\nIt is used in the following automations or scripts:\n{items}\n\nUpdate these automations or scripts to use the water heater entity and its set-temperature control, then disable `{entity_id}` in Settings > Devices & services > Entities. Home Assistant will remove it after the next restart.",
+      "title": "[%key:component::plugwise::issues::deprecated_dhw_temperature::title%]"
+    }
   }
 }

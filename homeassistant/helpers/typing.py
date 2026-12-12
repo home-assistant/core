@@ -1,34 +1,66 @@
 """Typing Helpers for Home Assistant."""
-from enum import Enum
-from typing import Any, Dict, Mapping, Optional, Tuple, Union
 
-import homeassistant.core
+from collections.abc import Mapping
+from functools import partial
+from typing import TYPE_CHECKING, Any, Never, override
 
-GPSType = Tuple[float, float]
-ConfigType = Dict[str, Any]
-ContextType = homeassistant.core.Context
-DiscoveryInfoType = Dict[str, Any]
-EventType = homeassistant.core.Event
-ServiceDataType = Dict[str, Any]
-StateType = Union[None, str, int, float]
-TemplateVarsType = Optional[Mapping[str, Any]]
+import probatio
+
+# 'typing_extensions.sentinel' is not supported by Pylance yet, requires >2026.4.1
+# Use temporary alias to make the switch easier later.
+from typing_extensions import Sentinel as sentinel
+
+from .deprecation import (
+    DeprecatedAlias,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
+
+type GPSType = tuple[float, float]
+type ConfigType = dict[str, Any]
+type DiscoveryInfoType = dict[str, Any]
+type ServiceDataType = dict[str, Any]
+type StateType = str | int | float | None
+type TemplateVarsType = Mapping[str, Any] | None
+type NoEventData = Mapping[str, Never]
+type VolSchemaType = probatio.Schema | probatio.All | probatio.Any | probatio.Union
+type VolDictType = dict[str | probatio.Marker, Any]
 
 # Custom type for recorder Queries
-QueryType = Any
+type QueryType = Any
+
+Undefined = sentinel("Undefined")
 
 
-class UndefinedType(Enum):
-    """Singleton type for use with not set sentinel values."""
+class _UndefinedTypeMeta(type):
+    """Metaclass which keeps isinstance checks against UndefinedType working."""
 
-    _singleton = 0
+    @override
+    def __instancecheck__(cls, instance: object) -> bool:
+        """Return if the instance is the Undefined sentinel."""
+        return instance is Undefined
 
 
-UNDEFINED = UndefinedType._singleton  # pylint: disable=protected-access
+class _UndefinedType(metaclass=_UndefinedTypeMeta):
+    """Deprecated type of the Undefined sentinel."""
 
-# The following types should not used and
-# are not present in the core code base.
-# They are kept in order not to break custom integrations
-# that may rely on them.
-# In due time they will be removed.
-HomeAssistantType = homeassistant.core.HomeAssistant
-ServiceCallType = homeassistant.core.ServiceCall
+
+_DEPRECATED_UNDEFINED = DeprecatedAlias(
+    Undefined, "homeassistant.helpers.typing.Undefined", "2027.12"
+)
+_DEPRECATED_UndefinedType = DeprecatedAlias(
+    _UndefinedType, "homeassistant.helpers.typing.Undefined", "2027.12"
+)
+
+if TYPE_CHECKING:
+    # Add typing aliases for backwards compatibility
+    UNDEFINED = Undefined
+    UndefinedType = Undefined
+
+# These can be removed if no deprecated constants are in this module anymore
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

@@ -1,204 +1,226 @@
 """Config flow for Waze Travel Time integration."""
-from __future__ import annotations
 
-import logging
-from typing import Any
+from typing import Any, override
 
-import voluptuous as vol
+import probatio
 
-from homeassistant import config_entries
-from homeassistant.const import CONF_NAME, CONF_REGION
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_NAME, CONF_REGION
 from homeassistant.core import HomeAssistant, callback
-import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    DurationSelector,
+    DurationSelectorConfig,
+    LocationSelector,
+    LocationSelectorConfig,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .const import (
     CONF_AVOID_FERRIES,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
+    CONF_BASE_COORDINATES,
     CONF_DESTINATION,
     CONF_EXCL_FILTER,
     CONF_INCL_FILTER,
     CONF_ORIGIN,
     CONF_REALTIME,
+    CONF_TIME_DELTA,
     CONF_UNITS,
     CONF_VEHICLE_TYPE,
-    DEFAULT_AVOID_FERRIES,
-    DEFAULT_AVOID_SUBSCRIPTION_ROADS,
-    DEFAULT_AVOID_TOLL_ROADS,
+    DEFAULT_FILTER,
     DEFAULT_NAME,
-    DEFAULT_REALTIME,
-    DEFAULT_VEHICLE_TYPE,
+    DEFAULT_OPTIONS,
+    DEFAULT_TIME_DELTA,
     DOMAIN,
+    IMPERIAL_UNITS,
     REGIONS,
     UNITS,
     VEHICLE_TYPES,
 )
+from .coordinator import WazeTravelTimeConfigEntry
 from .helpers import is_valid_config_entry
 
-_LOGGER = logging.getLogger(__name__)
-
-
-def is_dupe_import(
-    hass: HomeAssistant, entry: config_entries.ConfigEntry, user_input: dict[str, Any]
-) -> bool:
-    """Return whether imported config already exists."""
-    entry_data = {**entry.data, **entry.options}
-    defaults = {
-        CONF_REALTIME: DEFAULT_REALTIME,
-        CONF_VEHICLE_TYPE: DEFAULT_VEHICLE_TYPE,
-        CONF_UNITS: hass.config.units.name,
-        CONF_AVOID_FERRIES: DEFAULT_AVOID_FERRIES,
-        CONF_AVOID_SUBSCRIPTION_ROADS: DEFAULT_AVOID_SUBSCRIPTION_ROADS,
-        CONF_AVOID_TOLL_ROADS: DEFAULT_AVOID_TOLL_ROADS,
+OPTIONS_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(CONF_INCL_FILTER): TextSelector(
+            TextSelectorConfig(
+                type=TextSelectorType.TEXT,
+                multiple=True,
+            ),
+        ),
+        probatio.Optional(CONF_EXCL_FILTER): TextSelector(
+            TextSelectorConfig(
+                type=TextSelectorType.TEXT,
+                multiple=True,
+            ),
+        ),
+        probatio.Optional(CONF_REALTIME): BooleanSelector(),
+        probatio.Required(CONF_VEHICLE_TYPE): SelectSelector(
+            SelectSelectorConfig(
+                options=VEHICLE_TYPES,
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_VEHICLE_TYPE,
+                sort=True,
+            )
+        ),
+        probatio.Required(CONF_UNITS): SelectSelector(
+            SelectSelectorConfig(
+                options=UNITS,
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_UNITS,
+                sort=True,
+            )
+        ),
+        probatio.Optional(CONF_AVOID_TOLL_ROADS): BooleanSelector(),
+        probatio.Optional(CONF_AVOID_SUBSCRIPTION_ROADS): BooleanSelector(),
+        probatio.Optional(CONF_AVOID_FERRIES): BooleanSelector(),
+        probatio.Optional(CONF_TIME_DELTA): DurationSelector(
+            DurationSelectorConfig(
+                allow_negative=True,
+                enable_second=False,
+            )
+        ),
+        probatio.Optional(CONF_BASE_COORDINATES): LocationSelector(
+            LocationSelectorConfig(radius=False)
+        ),
     }
+)
 
-    for key in (
-        CONF_ORIGIN,
-        CONF_DESTINATION,
-        CONF_REGION,
-        CONF_INCL_FILTER,
-        CONF_EXCL_FILTER,
-        CONF_REALTIME,
-        CONF_VEHICLE_TYPE,
-        CONF_UNITS,
-        CONF_AVOID_FERRIES,
-        CONF_AVOID_SUBSCRIPTION_ROADS,
-        CONF_AVOID_TOLL_ROADS,
-    ):
-        # If the key is present the check is simple
-        if key in user_input and user_input[key] != entry_data[key]:
-            return False
-
-        # If the key is not present, then we have to check if the key has a default and
-        # if the default is in the options. If it doesn't have a default, we have to check
-        # if the key is in the options
-        if key not in user_input:
-            if key in defaults and defaults[key] != entry_data[key]:
-                return False
-
-            if key not in defaults and key in entry_data:
-                return False
-
-    return True
+CONFIG_SCHEMA = probatio.Schema(
+    {
+        # Name field is no longer allowed in config flow schemas
+        # pylint: disable-next=home-assistant-config-flow-name-field
+        probatio.Required(CONF_NAME, default=DEFAULT_NAME): TextSelector(),
+        probatio.Required(CONF_ORIGIN): TextSelector(),
+        probatio.Required(CONF_DESTINATION): TextSelector(),
+        probatio.Required(CONF_REGION): SelectSelector(
+            SelectSelectorConfig(
+                options=REGIONS,
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_REGION,
+                sort=True,
+            )
+        ),
+    }
+)
 
 
-class WazeOptionsFlow(config_entries.OptionsFlow):
+def default_options(
+    hass: HomeAssistant,
+) -> dict[str, str | bool | list[str] | dict[str, int] | dict[str, float]]:
+    """Get the default options."""
+    defaults = DEFAULT_OPTIONS.copy()
+    if hass.config.units is US_CUSTOMARY_SYSTEM:
+        defaults[CONF_UNITS] = IMPERIAL_UNITS
+    defaults[CONF_BASE_COORDINATES] = {
+        CONF_LATITUDE: hass.config.latitude,
+        CONF_LONGITUDE: hass.config.longitude,
+    }
+    return defaults
+
+
+class WazeOptionsFlow(OptionsFlow):
     """Handle an options flow for Waze Travel Time."""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        """Initialize waze options flow."""
-        self.config_entry = config_entry
-
-    async def async_step_init(self, user_input=None):
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Handle the initial step."""
         if user_input is not None:
+            if user_input.get(CONF_INCL_FILTER) is None:
+                user_input[CONF_INCL_FILTER] = DEFAULT_FILTER
+            if user_input.get(CONF_EXCL_FILTER) is None:
+                user_input[CONF_EXCL_FILTER] = DEFAULT_FILTER
+            if user_input.get(CONF_TIME_DELTA) is None:
+                user_input[CONF_TIME_DELTA] = DEFAULT_TIME_DELTA
             return self.async_create_entry(
                 title="",
-                data={k: v for k, v in user_input.items() if v not in (None, "")},
+                data=user_input,
             )
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_INCL_FILTER,
-                        default=self.config_entry.options.get(CONF_INCL_FILTER, ""),
-                    ): cv.string,
-                    vol.Optional(
-                        CONF_EXCL_FILTER,
-                        default=self.config_entry.options.get(CONF_EXCL_FILTER, ""),
-                    ): cv.string,
-                    vol.Optional(
-                        CONF_REALTIME,
-                        default=self.config_entry.options[CONF_REALTIME],
-                    ): cv.boolean,
-                    vol.Optional(
-                        CONF_VEHICLE_TYPE,
-                        default=self.config_entry.options[CONF_VEHICLE_TYPE],
-                    ): vol.In(VEHICLE_TYPES),
-                    vol.Optional(
-                        CONF_UNITS,
-                        default=self.config_entry.options[CONF_UNITS],
-                    ): vol.In(UNITS),
-                    vol.Optional(
-                        CONF_AVOID_TOLL_ROADS,
-                        default=self.config_entry.options[CONF_AVOID_TOLL_ROADS],
-                    ): cv.boolean,
-                    vol.Optional(
-                        CONF_AVOID_SUBSCRIPTION_ROADS,
-                        default=self.config_entry.options[
-                            CONF_AVOID_SUBSCRIPTION_ROADS
-                        ],
-                    ): cv.boolean,
-                    vol.Optional(
-                        CONF_AVOID_FERRIES,
-                        default=self.config_entry.options[CONF_AVOID_FERRIES],
-                    ): cv.boolean,
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                OPTIONS_SCHEMA, self.config_entry.options
             ),
         )
 
 
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class WazeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Waze Travel Time."""
 
-    VERSION = 1
+    VERSION = 2
+    MINOR_VERSION = 4
 
     @staticmethod
     @callback
+    @override
     def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
+        config_entry: WazeTravelTimeConfigEntry,
     ) -> WazeOptionsFlow:
         """Get the options flow for this handler."""
-        return WazeOptionsFlow(config_entry)
+        return WazeOptionsFlow()
 
-    async def async_step_user(self, user_input=None):
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Handle the initial step."""
         errors = {}
         user_input = user_input or {}
 
         if user_input:
-            # We need to prevent duplicate imports
-            if self.source == config_entries.SOURCE_IMPORT and any(
-                is_dupe_import(self.hass, entry, user_input)
-                for entry in self.hass.config_entries.async_entries(DOMAIN)
-                if entry.source == config_entries.SOURCE_IMPORT
+            user_input[CONF_REGION] = user_input[CONF_REGION].upper()
+            if await is_valid_config_entry(
+                self.hass,
+                user_input[CONF_ORIGIN],
+                user_input[CONF_DESTINATION],
+                user_input[CONF_REGION],
             ):
-                return self.async_abort(reason="already_configured")
-
-            if (
-                self.source == config_entries.SOURCE_IMPORT
-                or await self.hass.async_add_executor_job(
-                    is_valid_config_entry,
-                    self.hass,
-                    _LOGGER,
-                    user_input[CONF_ORIGIN],
-                    user_input[CONF_DESTINATION],
-                    user_input[CONF_REGION],
-                )
-            ):
+                if self.source == SOURCE_RECONFIGURE:
+                    return self.async_update_reload_and_abort(
+                        self._get_reconfigure_entry(),
+                        title=user_input[CONF_NAME],
+                        data=user_input,
+                    )
                 return self.async_create_entry(
                     title=user_input.get(CONF_NAME, DEFAULT_NAME),
                     data=user_input,
+                    options=default_options(self.hass),
                 )
 
             # If we get here, it's because we couldn't connect
             errors["base"] = "cannot_connect"
+            user_input[CONF_REGION] = user_input[CONF_REGION].lower()
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_NAME, default=user_input.get(CONF_NAME, DEFAULT_NAME)
-                    ): cv.string,
-                    vol.Required(CONF_ORIGIN): cv.string,
-                    vol.Required(CONF_DESTINATION): cv.string,
-                    vol.Required(CONF_REGION): vol.In(REGIONS),
-                }
-            ),
+            data_schema=self.add_suggested_values_to_schema(CONFIG_SCHEMA, user_input),
             errors=errors,
         )
 
-    async_step_import = async_step_user
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration."""
+        data = self._get_reconfigure_entry().data.copy()
+        data[CONF_REGION] = data[CONF_REGION].lower()
+
+        # pylint: disable-next=home-assistant-step_id-match-method
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(CONFIG_SCHEMA, data),
+        )

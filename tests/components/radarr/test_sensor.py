@@ -1,441 +1,231 @@
-"""The tests for the Radarr platform."""
+"""The tests for Radarr sensor platform."""
+
+from datetime import timedelta
 from unittest.mock import patch
 
+from aiopyarr.exceptions import ArrConnectionException
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.const import DATA_GIGABYTES
-from homeassistant.setup import async_setup_component
+from homeassistant.components.radarr.const import DOMAIN
+from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+
+from . import mock_calendar, mock_connection, setup_integration
 
 
-def mocked_exception(*args, **kwargs):
-    """Mock exception thrown by requests.get."""
-    raise OSError
+@pytest.mark.freeze_time("2021-12-03 00:00:00+00:00")
+@pytest.mark.parametrize(
+    ("windows", "single", "root_folder"),
+    [
+        (
+            False,
+            False,
+            "downloads",
+        ),
+        (
+            False,
+            True,
+            "downloads",
+        ),
+        (
+            True,
+            False,
+            "tv",
+        ),
+        (
+            True,
+            True,
+            "tv",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    windows: bool,
+    single: bool,
+    root_folder: str,
+) -> None:
+    """Test for successfully setting up the Radarr platform."""
+    await setup_integration(hass, aioclient_mock, windows=windows, single_return=single)
+
+    state = hass.states.get(f"sensor.mock_title_disk_space_{root_folder}")
+    assert state.state == "263.10"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "GB"
+    state = hass.states.get("sensor.mock_title_movies")
+    assert state.state == "2"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "movies"
+    state = hass.states.get("sensor.mock_title_start_time")
+    assert state.state == "2020-09-01T23:50:20+00:00"
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TIMESTAMP
+    )
+    state = hass.states.get("sensor.mock_title_queue")
+    assert state.state == "2"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "movies"
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.TOTAL
+    )
 
 
-def mocked_requests_get(*args, **kwargs):
-    """Mock requests.get invocations."""
+@pytest.mark.freeze_time("2021-12-03 00:00:00+00:00")
+async def test_windows(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test for successfully setting up the Radarr platform on Windows."""
+    await setup_integration(hass, aioclient_mock, windows=True)
 
-    class MockResponse:
-        """Class to represent a mocked response."""
+    state = hass.states.get("sensor.mock_title_disk_space_tv")
+    assert state.state == "263.10"
 
-        def __init__(self, json_data, status_code):
-            """Initialize the mock response class."""
-            self.json_data = json_data
-            self.status_code = status_code
 
-        def json(self):
-            """Return the json of the response."""
-            return self.json_data
+@pytest.mark.parametrize(
+    ("root_folder_fixture", "expected"),
+    [
+        pytest.param(
+            "rootfolder-duplicate-names",
+            {1: "263.10", 2: "93.13"},
+            id="linux_duplicate_names",
+        ),
+        pytest.param(
+            "rootfolder-duplicate-names-windows",
+            {1: "263.10", 2: "93.13"},
+            id="windows_duplicate_names",
+        ),
+        pytest.param(
+            "rootfolder-overlapping-names",
+            {1: "93.13", 2: "263.10"},
+            id="overlapping_names",
+        ),
+        pytest.param(
+            "rootfolder-similar-paths",
+            {1: "263.10", 2: "93.13", 3: "46.57"},
+            id="similar_paths",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_root_folder_names(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    root_folder_fixture: str,
+    expected: dict[int, str],
+) -> None:
+    """Test each root folder gets its own disk space sensor and free space."""
+    entry = await setup_integration(
+        hass, aioclient_mock, root_folder_fixture=root_folder_fixture
+    )
 
-    url = str(args[0])
-    if "api/calendar" in url:
-        return MockResponse(
-            [
-                {
-                    "title": "Resident Evil",
-                    "sortTitle": "resident evil final chapter",
-                    "sizeOnDisk": 0,
-                    "status": "announced",
-                    "overview": "Alice, Jill, Claire, Chris, Leon, Ada, and...",
-                    "inCinemas": "2017-01-25T00:00:00Z",
-                    "physicalRelease": "2017-01-27T00:00:00Z",
-                    "images": [
-                        {
-                            "coverType": "poster",
-                            "url": (
-                                "/radarr/MediaCover/12/poster.jpg"
-                                "?lastWrite=636208663600000000"
-                            ),
-                        },
-                        {
-                            "coverType": "banner",
-                            "url": (
-                                "/radarr/MediaCover/12/banner.jpg"
-                                "?lastWrite=636208663600000000"
-                            ),
-                        },
-                    ],
-                    "website": "",
-                    "downloaded": "false",
-                    "year": 2017,
-                    "hasFile": "false",
-                    "youTubeTrailerId": "B5yxr7lmxhg",
-                    "studio": "Impact Pictures",
-                    "path": "/path/to/Resident Evil The Final Chapter (2017)",
-                    "profileId": 3,
-                    "monitored": "false",
-                    "runtime": 106,
-                    "lastInfoSync": "2017-01-24T14:52:40.315434Z",
-                    "cleanTitle": "residentevilfinalchapter",
-                    "imdbId": "tt2592614",
-                    "tmdbId": 173897,
-                    "titleSlug": "resident-evil-the-final-chapter-2017",
-                    "genres": ["Action", "Horror", "Science Fiction"],
-                    "tags": [],
-                    "added": "2017-01-24T14:52:39.989964Z",
-                    "ratings": {"votes": 363, "value": 4.3},
-                    "alternativeTitles": ["Resident Evil: Rising"],
-                    "qualityProfileId": 3,
-                    "id": 12,
-                }
-            ],
-            200,
+    for folder_id, free_space in expected.items():
+        entity_id = entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN,
+            DOMAIN,
+            f"{entry.entry_id}_root_folder_{folder_id}_disk_space",
         )
-    if "api/command" in url:
-        return MockResponse(
-            [
-                {
-                    "name": "RescanMovie",
-                    "startedOn": "0001-01-01T00:00:00Z",
-                    "stateChangeTime": "2014-02-05T05:09:09.2366139Z",
-                    "sendUpdatesToClient": "true",
-                    "state": "pending",
-                    "id": 24,
-                }
-            ],
-            200,
-        )
-    if "api/movie" in url:
-        return MockResponse(
-            [
-                {
-                    "title": "Assassin's Creed",
-                    "sortTitle": "assassins creed",
-                    "sizeOnDisk": 0,
-                    "status": "released",
-                    "overview": "Lynch discovers he is a descendant of...",
-                    "inCinemas": "2016-12-21T00:00:00Z",
-                    "images": [
-                        {
-                            "coverType": "poster",
-                            "url": (
-                                "/radarr/MediaCover/1/poster.jpg"
-                                "?lastWrite=636200219330000000"
-                            ),
-                        },
-                        {
-                            "coverType": "banner",
-                            "url": (
-                                "/radarr/MediaCover/1/banner.jpg"
-                                "?lastWrite=636200219340000000"
-                            ),
-                        },
-                    ],
-                    "website": "https://www.ubisoft.com/en-US/",
-                    "downloaded": "false",
-                    "year": 2016,
-                    "hasFile": "false",
-                    "youTubeTrailerId": "pgALJgMjXN4",
-                    "studio": "20th Century Fox",
-                    "path": "/path/to/Assassin's Creed (2016)",
-                    "profileId": 6,
-                    "monitored": "true",
-                    "runtime": 115,
-                    "lastInfoSync": "2017-01-23T22:05:32.365337Z",
-                    "cleanTitle": "assassinscreed",
-                    "imdbId": "tt2094766",
-                    "tmdbId": 121856,
-                    "titleSlug": "assassins-creed-121856",
-                    "genres": ["Action", "Adventure", "Fantasy", "Science Fiction"],
-                    "tags": [],
-                    "added": "2017-01-14T20:18:52.938244Z",
-                    "ratings": {"votes": 711, "value": 5.2},
-                    "alternativeTitles": ["Assassin's Creed: The IMAX Experience"],
-                    "qualityProfileId": 6,
-                    "id": 1,
-                }
-            ],
-            200,
-        )
-    if "api/diskspace" in url:
-        return MockResponse(
-            [
-                {
-                    "path": "/data",
-                    "label": "",
-                    "freeSpace": 282500067328,
-                    "totalSpace": 499738734592,
-                }
-            ],
-            200,
-        )
-    if "api/system/status" in url:
-        return MockResponse(
-            {
-                "version": "0.2.0.210",
-                "buildTime": "2017-01-22T23:12:49Z",
-                "isDebug": "false",
-                "isProduction": "true",
-                "isAdmin": "false",
-                "isUserInteractive": "false",
-                "startupPath": "/path/to/radarr",
-                "appData": "/path/to/radarr/data",
-                "osVersion": "4.8.13.1",
-                "isMonoRuntime": "true",
-                "isMono": "true",
-                "isLinux": "true",
-                "isOsx": "false",
-                "isWindows": "false",
-                "branch": "develop",
-                "authentication": "forms",
-                "sqliteVersion": "3.16.2",
-                "urlBase": "",
-                "runtimeVersion": (
-                    "4.6.1 (Stable 4.6.1.3/abb06f1 Mon Oct  3 07:57:59 UTC 2016)"
-                ),
-            },
-            200,
-        )
-    return MockResponse({"error": "Unauthorized"}, 401)
+        assert hass.states.get(entity_id).state == free_space
+    assert "does not generate unique IDs" not in caplog.text
 
 
-async def test_diskspace_no_paths(hass):
-    """Test getting all disk space."""
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "2",
-            "unit": DATA_GIGABYTES,
-            "include_paths": [],
-            "monitored_conditions": ["diskspace"],
-        }
-    }
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_migrate_folder_name_unique_id(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a folder name unique ID migrates to the first root folder with that name."""
+    entry = await setup_integration(
+        hass,
+        aioclient_mock,
+        root_folder_fixture="rootfolder-duplicate-names",
+        skip_entry_setup=True,
+    )
+    entity = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        f"{entry.entry_id}_disk_space_Movies",
+        config_entry=entry,
+        suggested_object_id="mock_title_disk_space_movies",
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    migrated = entity_registry.async_get(entity.entity_id)
+    assert migrated.unique_id == f"{entry.entry_id}_root_folder_1_disk_space"
+    assert hass.states.get(entity.entity_id).state == "263.10"
+
+
+@pytest.mark.parametrize(
+    "root_folder_fixture",
+    [
+        pytest.param("rootfolder-added", id="folder_added"),
+        pytest.param("rootfolder-removed-first", id="folder_removed"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_root_folder_changes(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    root_folder_fixture: str,
+) -> None:
+    """Test adding or removing a root folder keeps the other sensors unchanged."""
+    entry = await setup_integration(
+        hass, aioclient_mock, root_folder_fixture="rootfolder-duplicate-names"
+    )
+    unique_id = f"{entry.entry_id}_root_folder_2_disk_space"
+    entity_id = entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, unique_id)
+    assert hass.states.get(entity_id).state == "93.13"
+
+    aioclient_mock.clear_requests()
+    mock_connection(aioclient_mock, root_folder_fixture=root_folder_fixture)
+    mock_calendar(aioclient_mock)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+    assert hass.states.get(entity_id).state == "93.13"
+
+
+async def test_update_failed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test coordinator updates handle failures."""
+    entry = await setup_integration(hass, aioclient_mock)
+    assert entry.state is ConfigEntryState.LOADED
+    entity = "sensor.mock_title_disk_space_downloads"
+    assert hass.states.get(entity).state == "263.10"
 
     with patch(
-        "requests.get",
-        side_effect=mocked_requests_get,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
+        "homeassistant.components.radarr.RadarrClient._async_request",
+        side_effect=ArrConnectionException,
+    ) as updater:
+        next_update = dt_util.utcnow() + timedelta(minutes=1)
+        async_fire_time_changed(hass, next_update)
         await hass.async_block_till_done()
+        assert updater.call_count == 2
+        assert hass.states.get(entity).state == STATE_UNAVAILABLE
 
-        entity = hass.states.get("sensor.radarr_disk_space")
-        assert entity is not None
-        assert entity.state == "263.10"
-        assert entity.attributes["icon"] == "mdi:harddisk"
-        assert entity.attributes["unit_of_measurement"] == DATA_GIGABYTES
-        assert entity.attributes["friendly_name"] == "Radarr Disk Space"
-        assert entity.attributes["/data"] == "263.10/465.42GB (56.53%)"
-
-
-async def test_diskspace_paths(hass):
-    """Test getting diskspace for included paths."""
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "2",
-            "unit": DATA_GIGABYTES,
-            "include_paths": ["/data"],
-            "monitored_conditions": ["diskspace"],
-        }
-    }
-
-    with patch(
-        "requests.get",
-        side_effect=mocked_requests_get,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
-        await hass.async_block_till_done()
-
-        entity = hass.states.get("sensor.radarr_disk_space")
-        assert entity is not None
-        assert entity.state == "263.10"
-        assert entity.attributes["icon"] == "mdi:harddisk"
-        assert entity.attributes["unit_of_measurement"] == DATA_GIGABYTES
-        assert entity.attributes["friendly_name"] == "Radarr Disk Space"
-        assert entity.attributes["/data"] == "263.10/465.42GB (56.53%)"
-
-
-async def test_commands(hass):
-    """Test getting running commands."""
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "2",
-            "unit": DATA_GIGABYTES,
-            "include_paths": ["/data"],
-            "monitored_conditions": ["commands"],
-        }
-    }
-
-    with patch(
-        "requests.get",
-        side_effect=mocked_requests_get,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
-        await hass.async_block_till_done()
-
-        entity = hass.states.get("sensor.radarr_commands")
-        assert entity is not None
-        assert int(entity.state) == 1
-        assert entity.attributes["icon"] == "mdi:code-braces"
-        assert entity.attributes["unit_of_measurement"] == "Commands"
-        assert entity.attributes["friendly_name"] == "Radarr Commands"
-        assert entity.attributes["RescanMovie"] == "pending"
-
-
-async def test_movies(hass):
-    """Test getting the number of movies."""
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "2",
-            "unit": DATA_GIGABYTES,
-            "include_paths": ["/data"],
-            "monitored_conditions": ["movies"],
-        }
-    }
-
-    with patch(
-        "requests.get",
-        side_effect=mocked_requests_get,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
-        await hass.async_block_till_done()
-
-        entity = hass.states.get("sensor.radarr_movies")
-        assert entity is not None
-        assert int(entity.state) == 1
-        assert entity.attributes["icon"] == "mdi:television"
-        assert entity.attributes["unit_of_measurement"] == "Movies"
-        assert entity.attributes["friendly_name"] == "Radarr Movies"
-        assert entity.attributes["Assassin's Creed (2016)"] == "false"
-
-
-async def test_upcoming_multiple_days(hass):
-    """Test the upcoming movies for multiple days."""
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "2",
-            "unit": DATA_GIGABYTES,
-            "include_paths": ["/data"],
-            "monitored_conditions": ["upcoming"],
-        }
-    }
-
-    with patch(
-        "requests.get",
-        side_effect=mocked_requests_get,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
-        await hass.async_block_till_done()
-
-        entity = hass.states.get("sensor.radarr_upcoming")
-        assert entity is not None
-        assert int(entity.state) == 1
-        assert entity.attributes["icon"] == "mdi:television"
-        assert entity.attributes["unit_of_measurement"] == "Movies"
-        assert entity.attributes["friendly_name"] == "Radarr Upcoming"
-        assert entity.attributes["Resident Evil (2017)"] == "2017-01-27T00:00:00Z"
-
-
-@pytest.mark.skip
-async def test_upcoming_today(hass):
-    """Test filtering for a single day.
-
-    Radarr needs to respond with at least 2 days.
-    """
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "1",
-            "unit": DATA_GIGABYTES,
-            "include_paths": ["/data"],
-            "monitored_conditions": ["upcoming"],
-        }
-    }
-    with patch(
-        "requests.get",
-        side_effect=mocked_requests_get,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
-        await hass.async_block_till_done()
-        entity = hass.states.get("sensor.radarr_upcoming")
-        assert int(entity.state) == 1
-        assert entity.attributes["icon"] == "mdi:television"
-        assert entity.attributes["unit_of_measurement"] == "Movies"
-        assert entity.attributes["friendly_name"] == "Radarr Upcoming"
-        assert entity.attributes["Resident Evil (2017)"] == "2017-01-27T00:00:00Z"
-
-
-async def test_system_status(hass):
-    """Test the getting of the system status."""
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "2",
-            "unit": DATA_GIGABYTES,
-            "include_paths": ["/data"],
-            "monitored_conditions": ["status"],
-        }
-    }
-    with patch(
-        "requests.get",
-        side_effect=mocked_requests_get,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
-        await hass.async_block_till_done()
-        entity = hass.states.get("sensor.radarr_status")
-        assert entity is not None
-        assert entity.state == "0.2.0.210"
-        assert entity.attributes["icon"] == "mdi:information"
-        assert entity.attributes["friendly_name"] == "Radarr Status"
-        assert entity.attributes["osVersion"] == "4.8.13.1"
-
-
-async def test_ssl(hass):
-    """Test SSL being enabled."""
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "1",
-            "unit": DATA_GIGABYTES,
-            "include_paths": ["/data"],
-            "monitored_conditions": ["upcoming"],
-            "ssl": "true",
-        }
-    }
-    with patch(
-        "requests.get",
-        side_effect=mocked_requests_get,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
-        await hass.async_block_till_done()
-        entity = hass.states.get("sensor.radarr_upcoming")
-        assert entity is not None
-        assert int(entity.state) == 1
-        assert entity.attributes["icon"] == "mdi:television"
-        assert entity.attributes["unit_of_measurement"] == "Movies"
-        assert entity.attributes["friendly_name"] == "Radarr Upcoming"
-        assert entity.attributes["Resident Evil (2017)"] == "2017-01-27T00:00:00Z"
-
-
-async def test_exception_handling(hass):
-    """Test exception being handled."""
-    config = {
-        "sensor": {
-            "platform": "radarr",
-            "api_key": "foo",
-            "days": "1",
-            "unit": DATA_GIGABYTES,
-            "include_paths": ["/data"],
-            "monitored_conditions": ["upcoming"],
-        }
-    }
-    with patch(
-        "requests.get",
-        side_effect=mocked_exception,
-    ):
-        assert await async_setup_component(hass, "sensor", config)
-        await hass.async_block_till_done()
-        entity = hass.states.get("sensor.radarr_upcoming")
-        assert entity is not None
-        assert entity.state == "unavailable"
+    next_update = dt_util.utcnow() + timedelta(minutes=1)
+    async_fire_time_changed(hass, next_update)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity).state == "263.10"

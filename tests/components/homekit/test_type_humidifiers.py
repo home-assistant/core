@@ -1,4 +1,6 @@
 """Test different accessory types: HumidifierDehumidifier."""
+
+from pyhap.accessory_driver import AccessoryDriver
 from pyhap.const import (
     CATEGORY_HUMIDIFIER,
     HAP_REPR_AID,
@@ -6,6 +8,8 @@ from pyhap.const import (
     HAP_REPR_IID,
     HAP_REPR_VALUE,
 )
+import pytest
+from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
@@ -16,45 +20,44 @@ from homeassistant.components.homekit.const import (
     PROP_VALID_VALUES,
 )
 from homeassistant.components.homekit.type_humidifiers import HumidifierDehumidifier
-from homeassistant.components.humidifier.const import (
-    ATTR_HUMIDITY,
-    ATTR_MAX_HUMIDITY,
-    ATTR_MIN_HUMIDITY,
+from homeassistant.components.humidifier import (
     DEFAULT_MAX_HUMIDITY,
     DEFAULT_MIN_HUMIDITY,
-    DEVICE_CLASS_DEHUMIDIFIER,
-    DEVICE_CLASS_HUMIDIFIER,
-    DOMAIN,
-    SERVICE_SET_HUMIDITY,
+    DOMAIN as HUMIDIFIER_DOMAIN,
+    HumidifierDeviceClass,
+    HumidifierEntityCapabilityAttribute,
+    HumidifierEntityStateAttribute,
+    HumidifierService,
+    HumidifierServiceArgument,
 )
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_UNIT_OF_MEASUREMENT,
-    DEVICE_CLASS_HUMIDITY,
     PERCENTAGE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
 )
+from homeassistant.core import Event, HomeAssistant
 
-from tests.common import async_mock_service
 
-
-async def test_humidifier(hass, hk_driver, events):
+async def test_humidifier(hass: HomeAssistant, hk_driver, events: list[Event]) -> None:
     """Test if humidifier accessory and HA are updated accordingly."""
     entity_id = "humidifier.test"
 
-    hass.states.async_set(entity_id, STATE_OFF)
+    hass.states.async_set(
+        entity_id,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: HumidifierDeviceClass.HUMIDIFIER},
+    )
     await hass.async_block_till_done()
     acc = HumidifierDehumidifier(
         hass, hk_driver, "HumidifierDehumidifier", entity_id, 1, None
     )
     hk_driver.add_accessory(acc)
 
-    await acc.run()
+    acc.run()
     await hass.async_block_till_done()
 
     assert acc.aid == 1
@@ -72,11 +75,18 @@ async def test_humidifier(hass, hk_driver, events):
     assert acc.char_target_humidifier_dehumidifier.properties[PROP_VALID_VALUES] == {
         "Humidifier": 1
     }
-
+    assert acc.char_current_humidifier_dehumidifier.properties[PROP_VALID_VALUES] == {
+        "Humidifying": 2,
+        "Idle": 1,
+        "Inactive": 0,
+    }
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_HUMIDITY: 47},
+        {
+            HumidifierEntityStateAttribute.HUMIDITY: 47,
+            EntityStateAttribute.DEVICE_CLASS: HumidifierDeviceClass.HUMIDIFIER,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_humidity.value == 47.0
@@ -87,7 +97,10 @@ async def test_humidifier(hass, hk_driver, events):
     hass.states.async_set(
         entity_id,
         STATE_OFF,
-        {ATTR_HUMIDITY: 42, ATTR_DEVICE_CLASS: DEVICE_CLASS_HUMIDIFIER},
+        {
+            HumidifierEntityStateAttribute.HUMIDITY: 42,
+            EntityStateAttribute.DEVICE_CLASS: HumidifierDeviceClass.HUMIDIFIER,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_humidity.value == 42.0
@@ -96,7 +109,9 @@ async def test_humidifier(hass, hk_driver, events):
     assert acc.char_active.value == 0
 
     # Set from HomeKit
-    call_set_humidity = async_mock_service(hass, DOMAIN, SERVICE_SET_HUMIDITY)
+    call_set_humidity = async_mock_service(
+        hass, HUMIDIFIER_DOMAIN, HumidifierService.SET_HUMIDITY
+    )
 
     char_target_humidity_iid = acc.char_target_humidity.to_HAP()[HAP_REPR_IID]
 
@@ -115,19 +130,23 @@ async def test_humidifier(hass, hk_driver, events):
 
     await hass.async_block_till_done()
     assert len(call_set_humidity) == 1
-    assert call_set_humidity[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_humidity[0].data[ATTR_HUMIDITY] == 39.0
+    assert call_set_humidity[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_humidity[0].data[HumidifierServiceArgument.HUMIDITY] == 39.0
     assert acc.char_target_humidity.value == 39.0
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "RelativeHumidityHumidifierThreshold to 39.0%"
 
 
-async def test_dehumidifier(hass, hk_driver, events):
+async def test_dehumidifier(
+    hass: HomeAssistant, hk_driver, events: list[Event]
+) -> None:
     """Test if dehumidifier accessory and HA are updated accordingly."""
     entity_id = "humidifier.test"
 
     hass.states.async_set(
-        entity_id, STATE_OFF, {ATTR_DEVICE_CLASS: DEVICE_CLASS_DEHUMIDIFIER}
+        entity_id,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: HumidifierDeviceClass.DEHUMIDIFIER},
     )
     await hass.async_block_till_done()
     acc = HumidifierDehumidifier(
@@ -135,7 +154,7 @@ async def test_dehumidifier(hass, hk_driver, events):
     )
     hk_driver.add_accessory(acc)
 
-    await acc.run()
+    acc.run()
     await hass.async_block_till_done()
 
     assert acc.aid == 1
@@ -153,11 +172,19 @@ async def test_dehumidifier(hass, hk_driver, events):
     assert acc.char_target_humidifier_dehumidifier.properties[PROP_VALID_VALUES] == {
         "Dehumidifier": 2
     }
+    assert acc.char_current_humidifier_dehumidifier.properties[PROP_VALID_VALUES] == {
+        "Dehumidifying": 3,
+        "Idle": 1,
+        "Inactive": 0,
+    }
 
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_HUMIDITY: 30},
+        {
+            HumidifierEntityStateAttribute.HUMIDITY: 30,
+            EntityStateAttribute.DEVICE_CLASS: HumidifierDeviceClass.DEHUMIDIFIER,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_humidity.value == 30.0
@@ -168,7 +195,10 @@ async def test_dehumidifier(hass, hk_driver, events):
     hass.states.async_set(
         entity_id,
         STATE_OFF,
-        {ATTR_HUMIDITY: 42},
+        {
+            HumidifierEntityStateAttribute.HUMIDITY: 42,
+            EntityStateAttribute.DEVICE_CLASS: HumidifierDeviceClass.DEHUMIDIFIER,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_target_humidity.value == 42.0
@@ -177,7 +207,9 @@ async def test_dehumidifier(hass, hk_driver, events):
     assert acc.char_active.value == 0
 
     # Set from HomeKit
-    call_set_humidity = async_mock_service(hass, DOMAIN, SERVICE_SET_HUMIDITY)
+    call_set_humidity = async_mock_service(
+        hass, HUMIDIFIER_DOMAIN, HumidifierService.SET_HUMIDITY
+    )
 
     char_target_humidity_iid = acc.char_target_humidity.to_HAP()[HAP_REPR_IID]
 
@@ -196,8 +228,8 @@ async def test_dehumidifier(hass, hk_driver, events):
 
     await hass.async_block_till_done()
     assert len(call_set_humidity) == 1
-    assert call_set_humidity[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_humidity[0].data[ATTR_HUMIDITY] == 39.0
+    assert call_set_humidity[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_humidity[0].data[HumidifierServiceArgument.HUMIDITY] == 39.0
     assert acc.char_target_humidity.value == 39.0
     assert len(events) == 1
     assert (
@@ -205,14 +237,16 @@ async def test_dehumidifier(hass, hk_driver, events):
     )
 
 
-async def test_hygrostat_power_state(hass, hk_driver, events):
+async def test_hygrostat_power_state(
+    hass: HomeAssistant, hk_driver, events: list[Event]
+) -> None:
     """Test if accessory and HA are updated accordingly."""
     entity_id = "humidifier.test"
 
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_HUMIDITY: 43},
+        {HumidifierEntityStateAttribute.HUMIDITY: 43},
     )
     await hass.async_block_till_done()
     acc = HumidifierDehumidifier(
@@ -220,7 +254,7 @@ async def test_hygrostat_power_state(hass, hk_driver, events):
     )
     hk_driver.add_accessory(acc)
 
-    await acc.run()
+    acc.run()
     await hass.async_block_till_done()
 
     assert acc.char_current_humidifier_dehumidifier.value == 2
@@ -230,7 +264,7 @@ async def test_hygrostat_power_state(hass, hk_driver, events):
     hass.states.async_set(
         entity_id,
         STATE_OFF,
-        {ATTR_HUMIDITY: 43},
+        {HumidifierEntityStateAttribute.HUMIDITY: 43},
     )
     await hass.async_block_till_done()
     assert acc.char_current_humidifier_dehumidifier.value == 0
@@ -238,7 +272,9 @@ async def test_hygrostat_power_state(hass, hk_driver, events):
     assert acc.char_active.value == 0
 
     # Set from HomeKit
-    call_turn_on = async_mock_service(hass, DOMAIN, SERVICE_TURN_ON)
+    call_turn_on = async_mock_service(
+        hass, HUMIDIFIER_DOMAIN, HumidifierService.TURN_ON
+    )
 
     char_active_iid = acc.char_active.to_HAP()[HAP_REPR_IID]
 
@@ -257,12 +293,14 @@ async def test_hygrostat_power_state(hass, hk_driver, events):
 
     await hass.async_block_till_done()
     assert len(call_turn_on) == 1
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_active.value == 1
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "Active to 1"
 
-    call_turn_off = async_mock_service(hass, DOMAIN, SERVICE_TURN_OFF)
+    call_turn_off = async_mock_service(
+        hass, HUMIDIFIER_DOMAIN, HumidifierService.TURN_OFF
+    )
 
     hk_driver.set_characteristics(
         {
@@ -279,18 +317,25 @@ async def test_hygrostat_power_state(hass, hk_driver, events):
 
     await hass.async_block_till_done()
     assert len(call_turn_off) == 1
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert acc.char_active.value == 0
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "Active to 0"
 
 
-async def test_hygrostat_get_humidity_range(hass, hk_driver):
+async def test_hygrostat_get_humidity_range(
+    hass: HomeAssistant, hk_driver, events: list[Event]
+) -> None:
     """Test if humidity range is evaluated correctly."""
     entity_id = "humidifier.test"
 
     hass.states.async_set(
-        entity_id, STATE_OFF, {ATTR_MIN_HUMIDITY: 40, ATTR_MAX_HUMIDITY: 45}
+        entity_id,
+        STATE_OFF,
+        {
+            HumidifierEntityCapabilityAttribute.MIN_HUMIDITY: 40,
+            HumidifierEntityCapabilityAttribute.MAX_HUMIDITY: 45,
+        },
     )
     await hass.async_block_till_done()
     acc = HumidifierDehumidifier(
@@ -298,14 +343,58 @@ async def test_hygrostat_get_humidity_range(hass, hk_driver):
     )
     hk_driver.add_accessory(acc)
 
-    await acc.run()
+    acc.run()
     await hass.async_block_till_done()
 
-    assert acc.char_target_humidity.properties[PROP_MAX_VALUE] == 45
-    assert acc.char_target_humidity.properties[PROP_MIN_VALUE] == 40
+    # Set from HomeKit
+    call_set_humidity = async_mock_service(
+        hass, HUMIDIFIER_DOMAIN, HumidifierService.SET_HUMIDITY
+    )
+
+    char_target_humidity_iid = acc.char_target_humidity.to_HAP()[HAP_REPR_IID]
+
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_target_humidity_iid,
+                    HAP_REPR_VALUE: 12.0,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+
+    await hass.async_block_till_done()
+    assert call_set_humidity[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_humidity[-1].data[HumidifierServiceArgument.HUMIDITY] == 40.0
+    assert acc.char_target_humidity.value == 40.0
+    assert events[-1].data[ATTR_VALUE] == "RelativeHumidityHumidifierThreshold to 12.0%"
+
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_target_humidity_iid,
+                    HAP_REPR_VALUE: 80.0,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+
+    await hass.async_block_till_done()
+    assert call_set_humidity[-1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_humidity[-1].data[HumidifierServiceArgument.HUMIDITY] == 45.0
+    assert acc.char_target_humidity.value == 45.0
+    assert events[-1].data[ATTR_VALUE] == "RelativeHumidityHumidifierThreshold to 80.0%"
 
 
-async def test_humidifier_with_linked_humidity_sensor(hass, hk_driver):
+async def test_humidifier_with_linked_humidity_sensor(
+    hass: HomeAssistant, hk_driver
+) -> None:
     """Test a humidifier with a linked humidity sensor can update."""
     humidity_sensor_entity_id = "sensor.bedroom_humidity"
 
@@ -313,8 +402,8 @@ async def test_humidifier_with_linked_humidity_sensor(hass, hk_driver):
         humidity_sensor_entity_id,
         "42.0",
         {
-            ATTR_DEVICE_CLASS: DEVICE_CLASS_HUMIDITY,
-            ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE,
         },
     )
     await hass.async_block_till_done()
@@ -332,7 +421,7 @@ async def test_humidifier_with_linked_humidity_sensor(hass, hk_driver):
     )
     hk_driver.add_accessory(acc)
 
-    await acc.run()
+    acc.run()
     await hass.async_block_till_done()
 
     assert acc.char_current_humidity.value == 42.0
@@ -341,8 +430,8 @@ async def test_humidifier_with_linked_humidity_sensor(hass, hk_driver):
         humidity_sensor_entity_id,
         "43.0",
         {
-            ATTR_DEVICE_CLASS: DEVICE_CLASS_HUMIDITY,
-            ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE,
         },
     )
     await hass.async_block_till_done()
@@ -353,8 +442,8 @@ async def test_humidifier_with_linked_humidity_sensor(hass, hk_driver):
         humidity_sensor_entity_id,
         STATE_UNAVAILABLE,
         {
-            ATTR_DEVICE_CLASS: DEVICE_CLASS_HUMIDITY,
-            ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE,
         },
     )
     await hass.async_block_till_done()
@@ -367,7 +456,9 @@ async def test_humidifier_with_linked_humidity_sensor(hass, hk_driver):
     assert acc.char_current_humidity.value == 43.0
 
 
-async def test_humidifier_with_a_missing_linked_humidity_sensor(hass, hk_driver):
+async def test_humidifier_with_a_missing_linked_humidity_sensor(
+    hass: HomeAssistant, hk_driver
+) -> None:
     """Test a humidifier with a configured linked motion sensor that is missing."""
     humidity_sensor_entity_id = "sensor.bedroom_humidity"
     entity_id = "humidifier.test"
@@ -384,24 +475,33 @@ async def test_humidifier_with_a_missing_linked_humidity_sensor(hass, hk_driver)
     )
     hk_driver.add_accessory(acc)
 
-    await acc.run()
+    acc.run()
     await hass.async_block_till_done()
 
     assert acc.char_current_humidity.value == 0
 
 
-async def test_humidifier_as_dehumidifier(hass, hk_driver, events, caplog):
+async def test_humidifier_as_dehumidifier(
+    hass: HomeAssistant,
+    hk_driver,
+    events: list[Event],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Test an invalid char_target_humidifier_dehumidifier from HomeKit."""
     entity_id = "humidifier.test"
 
-    hass.states.async_set(entity_id, STATE_OFF)
+    hass.states.async_set(
+        entity_id,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: HumidifierDeviceClass.HUMIDIFIER},
+    )
     await hass.async_block_till_done()
     acc = HumidifierDehumidifier(
         hass, hk_driver, "HumidifierDehumidifier", entity_id, 1, None
     )
     hk_driver.add_accessory(acc)
 
-    await acc.run()
+    acc.run()
     await hass.async_block_till_done()
 
     assert acc.char_target_humidifier_dehumidifier.value == 1
@@ -427,3 +527,82 @@ async def test_humidifier_as_dehumidifier(hass, hk_driver, events, caplog):
     await hass.async_block_till_done()
     assert "TargetHumidifierDehumidifierState is not supported" in caplog.text
     assert len(events) == 0
+
+
+async def test_dehumidifier_as_humidifier(
+    hass: HomeAssistant,
+    hk_driver,
+    events: list[Event],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an invalid char_target_humidifier_dehumidifier from HomeKit."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(
+        entity_id,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: HumidifierDeviceClass.DEHUMIDIFIER},
+    )
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass, hk_driver, "HumidifierDehumidifier", entity_id, 1, None
+    )
+    hk_driver.add_accessory(acc)
+
+    acc.run()
+    await hass.async_block_till_done()
+
+    assert acc.char_target_humidifier_dehumidifier.value == 2
+
+    # Set from HomeKit
+    char_target_humidifier_dehumidifier_iid = (
+        acc.char_target_humidifier_dehumidifier.to_HAP()[HAP_REPR_IID]
+    )
+
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_target_humidifier_dehumidifier_iid,
+                    HAP_REPR_VALUE: 1,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+
+    await hass.async_block_till_done()
+    assert "TargetHumidifierDehumidifierState is not supported" in caplog.text
+    assert len(events) == 0
+
+
+async def test_humidifier_that_reports_current_humidity(
+    hass: HomeAssistant, hk_driver: AccessoryDriver
+) -> None:
+    """Test a humidifier that provides current humidity can update."""
+    entity_id = "humidifier.test"
+    hass.states.async_set(
+        entity_id, STATE_OFF, {HumidifierEntityStateAttribute.CURRENT_HUMIDITY: 42}
+    )
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {},
+    )
+    hk_driver.add_accessory(acc)
+
+    acc.run()
+    await hass.async_block_till_done()
+
+    assert acc.char_current_humidity.value == 42.0
+    hass.states.async_set(
+        entity_id, STATE_OFF, {HumidifierEntityStateAttribute.CURRENT_HUMIDITY: 43}
+    )
+
+    await hass.async_block_till_done()
+    assert acc.char_current_humidity.value == 43.0

@@ -1,45 +1,63 @@
 """Test the Dexcom config flow."""
+
+from collections.abc import Generator
+from contextlib import contextmanager
 from unittest.mock import patch
 
-from pydexcom import AccountError, SessionError
+from pydexcom import Region
+from pydexcom.errors import AccountError, SessionError
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant import config_entries, data_entry_flow, setup
-from homeassistant.components.dexcom.const import DOMAIN, MG_DL, MMOL_L
-from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, CONF_USERNAME
+from homeassistant import config_entries
+from homeassistant.components.dexcom.const import DOMAIN
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
-from tests.common import MockConfigEntry
-from tests.components.dexcom import CONFIG
+from . import CONFIG
 
 
-async def test_form(hass):
+@contextmanager
+def _patch_success() -> Generator[None]:
+    """Patch the Dexcom client and entry setup."""
+    with (
+        patch("homeassistant.components.dexcom.config_flow.Dexcom"),
+        patch("homeassistant.components.dexcom.async_setup_entry", return_value=None),
+    ):
+        yield
+
+
+async def test_form(hass: HomeAssistant) -> None:
     """Test we get the form."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
+    assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {}
 
-    with patch(
-        "homeassistant.components.dexcom.config_flow.Dexcom.create_session",
-        return_value="test_session_id",
-    ), patch(
-        "homeassistant.components.dexcom.async_setup_entry",
-        return_value=True,
-    ) as mock_setup_entry:
+    with (
+        patch("homeassistant.components.dexcom.config_flow.Dexcom"),
+        patch(
+            "homeassistant.components.dexcom.async_setup_entry",
+            return_value=None,
+        ) as mock_setup_entry,
+    ):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             CONFIG,
         )
         await hass.async_block_till_done()
 
-    assert result2["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
     assert result2["title"] == CONFIG[CONF_USERNAME]
     assert result2["data"] == CONFIG
+    assert result2["result"].unique_id == CONFIG[CONF_USERNAME]
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-async def test_form_account_error(hass):
+async def test_form_account_error(hass: HomeAssistant) -> None:
     """Test we handle account error."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -54,11 +72,20 @@ async def test_form_account_error(hass):
             CONFIG,
         )
 
-    assert result2["type"] == data_entry_flow.RESULT_TYPE_FORM
+    assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {"base": "invalid_auth"}
 
+    with _patch_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            CONFIG,
+        )
+        await hass.async_block_till_done()
 
-async def test_form_session_error(hass):
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_session_error(hass: HomeAssistant) -> None:
     """Test we handle session error."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -73,11 +100,20 @@ async def test_form_session_error(hass):
             CONFIG,
         )
 
-    assert result2["type"] == data_entry_flow.RESULT_TYPE_FORM
+    assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {"base": "cannot_connect"}
 
+    with _patch_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            CONFIG,
+        )
+        await hass.async_block_till_done()
 
-async def test_form_unknown_error(hass):
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_unknown_error(hass: HomeAssistant) -> None:
     """Test we handle unknown error."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -92,53 +128,80 @@ async def test_form_unknown_error(hass):
             CONFIG,
         )
 
-    assert result2["type"] == data_entry_flow.RESULT_TYPE_FORM
+    assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {"base": "unknown"}
 
+    with _patch_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            CONFIG,
+        )
+        await hass.async_block_till_done()
 
-async def test_option_flow_default(hass):
-    """Test config flow options."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data=CONFIG,
-        options=None,
-    )
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_reauth(hass: HomeAssistant) -> None:
+    """Test reauth updates the password."""
+    entry = MockConfigEntry(domain=DOMAIN, data=CONFIG, unique_id=CONFIG[CONF_USERNAME])
     entry.add_to_hass(hass)
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
 
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "init"
+    with (
+        patch("homeassistant.components.dexcom.config_flow.Dexcom") as mock_dexcom,
+        patch("homeassistant.components.dexcom.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "new_password"}
+        )
+        await hass.async_block_till_done()
 
-    result2 = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={},
+    mock_dexcom.assert_called_once_with(
+        username="test_username", password="new_password", region=Region.US
     )
-    assert result2["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
-    assert result2["data"] == {
-        CONF_UNIT_OF_MEASUREMENT: MG_DL,
-    }
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == CONFIG | {CONF_PASSWORD: "new_password"}
 
 
-async def test_option_flow(hass):
-    """Test config flow options."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data=CONFIG,
-        options={CONF_UNIT_OF_MEASUREMENT: MG_DL},
-    )
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(AccountError, "invalid_auth", id="invalid_auth"),
+        pytest.param(SessionError, "cannot_connect", id="cannot_connect"),
+        pytest.param(Exception, "unknown", id="unknown"),
+    ],
+)
+async def test_reauth_errors(
+    hass: HomeAssistant, side_effect: type[Exception], error: str
+) -> None:
+    """Test reauth handles errors and can recover."""
+    entry = MockConfigEntry(domain=DOMAIN, data=CONFIG, unique_id=CONFIG[CONF_USERNAME])
     entry.add_to_hass(hass)
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await entry.start_reauth_flow(hass)
 
-    assert result["type"] == data_entry_flow.RESULT_TYPE_FORM
-    assert result["step_id"] == "init"
+    with patch(
+        "homeassistant.components.dexcom.config_flow.Dexcom",
+        side_effect=side_effect,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "wrong_password"}
+        )
 
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={CONF_UNIT_OF_MEASUREMENT: MMOL_L},
-    )
-    assert result["type"] == data_entry_flow.RESULT_TYPE_CREATE_ENTRY
-    assert result["data"] == {
-        CONF_UNIT_OF_MEASUREMENT: MMOL_L,
-    }
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": error}
+
+    with _patch_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "new_password"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "new_password"

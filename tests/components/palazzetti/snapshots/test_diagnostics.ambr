@@ -1,0 +1,15 @@
+# serializer version: 1
+# name: test_entry_diagnostics
+  dict({
+    'api_data': dict({
+      'connected': True,
+      'host': 'XXXXXXXXXX',
+      'state': dict({
+        'device_info': dict({
+        }),
+        'telemetry': dict({
+        }),
+      }),
+    }),
+  })
+# ---

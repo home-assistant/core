@@ -1,19 +1,19 @@
 """StarLine Account."""
-from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
+import time
 from typing import Any
 
 from starline import StarlineApi, StarlineDevice
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .const import (
-    _LOGGER,
     DATA_EXPIRES,
     DATA_SLID_TOKEN,
     DATA_SLNET_TOKEN,
@@ -21,16 +21,25 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SCAN_OBD_INTERVAL,
     DOMAIN,
+    LOGGER,
 )
+
+type StarlineConfigEntry = ConfigEntry[StarlineAccount]
+
+
+def _parse_datetime(dt_str: str | None) -> str | None:
+    if dt_str is None or (parsed := dt_util.parse_datetime(dt_str)) is None:
+        return None
+    return parsed.replace(tzinfo=dt_util.UTC).isoformat()
 
 
 class StarlineAccount:
     """StarLine Account class."""
 
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, config_entry: StarlineConfigEntry) -> None:
         """Initialize StarLine account."""
         self._hass: HomeAssistant = hass
-        self._config_entry: ConfigEntry = config_entry
+        self._config_entry: StarlineConfigEntry = config_entry
         self._update_interval: int = DEFAULT_SCAN_INTERVAL
         self._update_obd_interval: int = DEFAULT_SCAN_OBD_INTERVAL
         self._unsubscribe_auto_updater: Callable | None = None
@@ -41,7 +50,7 @@ class StarlineAccount:
 
     def _check_slnet_token(self, interval: int) -> None:
         """Check SLNet token expiration and update if needed."""
-        now = datetime.now().timestamp()
+        now = time.time()
         slnet_token_expires = self._config_entry.data[DATA_EXPIRES]
 
         if now + interval > slnet_token_expires:
@@ -57,17 +66,24 @@ class StarlineAccount:
             )
             self._api.set_slnet_token(slnet_token)
             self._api.set_user_id(user_id)
-            self._hass.config_entries.async_update_entry(
-                self._config_entry,
-                data={
+            self._hass.add_job(
+                self._save_slnet_token,
+                {
                     **self._config_entry.data,
                     DATA_SLNET_TOKEN: slnet_token,
                     DATA_EXPIRES: slnet_token_expires,
                     DATA_USER_ID: user_id,
                 },
             )
-        except Exception as err:  # pylint: disable=broad-except
-            _LOGGER.error("Error updating SLNet token: %s", err)
+        except Exception as err:  # noqa: BLE001
+            LOGGER.error("Error updating SLNet token: %s", err)
+
+    @callback
+    def _save_slnet_token(self, data) -> None:
+        self._hass.config_entries.async_update_entry(
+            self._config_entry,
+            data=data,
+        )
 
     def _update_data(self):
         """Update StarLine data."""
@@ -94,7 +110,7 @@ class StarlineAccount:
 
     def set_update_interval(self, interval: int) -> None:
         """Set StarLine API update interval."""
-        _LOGGER.debug("Setting update interval: %ds", interval)
+        LOGGER.debug("Setting update interval: %ds", interval)
         self._update_interval = interval
         if self._unsubscribe_auto_updater is not None:
             self._unsubscribe_auto_updater()
@@ -106,7 +122,7 @@ class StarlineAccount:
 
     def set_update_obd_interval(self, interval: int) -> None:
         """Set StarLine API OBD update interval."""
-        _LOGGER.debug("Setting OBD update interval: %ds", interval)
+        LOGGER.debug("Setting OBD update interval: %ds", interval)
         self._update_obd_interval = interval
         if self._unsubscribe_auto_obd_updater is not None:
             self._unsubscribe_auto_obd_updater()
@@ -118,7 +134,7 @@ class StarlineAccount:
 
     def unload(self):
         """Unload StarLine API."""
-        _LOGGER.debug("Unloading StarLine API")
+        LOGGER.debug("Unloading StarLine API")
         if self._unsubscribe_auto_updater is not None:
             self._unsubscribe_auto_updater()
             self._unsubscribe_auto_updater = None
@@ -129,19 +145,20 @@ class StarlineAccount:
     @staticmethod
     def device_info(device: StarlineDevice) -> DeviceInfo:
         """Device information for entities."""
-        return {
-            "identifiers": {(DOMAIN, device.device_id)},
-            "manufacturer": "StarLine",
-            "name": device.name,
-            "sw_version": device.fw_version,
-            "model": device.typename,
-        }
+        return DeviceInfo(
+            identifiers={(DOMAIN, device.device_id)},
+            manufacturer="StarLine",
+            model=device.typename,
+            name=device.name,
+            sw_version=device.fw_version,
+            configuration_url="https://starline-online.ru/",
+        )
 
     @staticmethod
     def gps_attrs(device: StarlineDevice) -> dict[str, Any]:
         """Attributes for device tracker."""
         return {
-            "updated": datetime.utcfromtimestamp(device.position["ts"]).isoformat(),
+            "updated": dt_util.utc_from_timestamp(device.position["ts"]).isoformat(),
             "online": device.online,
         }
 
@@ -151,7 +168,7 @@ class StarlineAccount:
         return {
             "operator": device.balance.get("operator"),
             "state": device.balance.get("state"),
-            "updated": device.balance.get("ts"),
+            "updated": _parse_datetime(device.balance.get("ts")),
         }
 
     @staticmethod
@@ -162,14 +179,6 @@ class StarlineAccount:
             "imei": device.imei,
             "phone": device.phone,
             "online": device.online,
-        }
-
-    @staticmethod
-    def engine_attrs(device: StarlineDevice) -> dict[str, Any]:
-        """Attributes for engine switch."""
-        return {
-            "autostart": device.car_state.get("r_start"),
-            "ignition": device.car_state.get("run"),
         }
 
     @staticmethod

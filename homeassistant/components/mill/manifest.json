@@ -1,9 +1,13 @@
 {
   "domain": "mill",
   "name": "Mill",
-  "documentation": "https://www.home-assistant.io/integrations/mill",
-  "requirements": ["millheater==0.5.2"],
+  "after_dependencies": ["recorder"],
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@danielhiversen"],
   "config_flow": true,
-  "iot_class": "cloud_polling"
+  "connectivity": ["cloud", "network"],
+  "documentation": "https://www.home-assistant.io/integrations/mill",
+  "iot_class": "local_polling",
+  "loggers": ["mill", "mill_local"],
+  "requirements": ["millheater==0.14.1", "mill-local==0.8.1"]
 }

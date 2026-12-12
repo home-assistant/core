@@ -1,13 +1,139 @@
 {
   "config": {
+    "abort": {
+      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]"
+    },
+    "error": {
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
+    },
     "step": {
       "confirm": {
         "description": "[%key:common::config_flow::description::confirm_setup%]"
+      },
+      "credentials": {
+        "data": {
+          "token": "[%key:common::config_flow::data::access_token%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "token": "The local control token received from Switcher.",
+          "username": "The email address used to sign in to the Switcher app."
+        },
+        "description": "Found a Switcher device that requires a token\nEnter your username and token\nFor more information see {prerequisites_url}"
+      },
+      "reauth_confirm": {
+        "data": {
+          "token": "[%key:common::config_flow::data::access_token%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "token": "[%key:component::switcher_kis::config::step::credentials::data_description::token%]",
+          "username": "[%key:component::switcher_kis::config::step::credentials::data_description::username%]"
+        },
+        "description": "[%key:component::switcher_kis::config::step::credentials::description%]"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "assume_off": {
+        "name": "Assume off"
+      },
+      "assume_on": {
+        "name": "Assume on"
+      },
+      "vertical_swing_off": {
+        "name": "Vertical swing off"
+      },
+      "vertical_swing_on": {
+        "name": "Vertical swing on"
       }
     },
-    "abort": {
-      "single_instance_allowed": "[%key:common::config_flow::abort::single_instance_allowed%]",
-      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]"
+    "cover": {
+      "cover": {
+        "name": "Cover {cover_id}"
+      }
+    },
+    "light": {
+      "light": {
+        "name": "Light {light_id}"
+      }
+    },
+    "sensor": {
+      "auto_off": {
+        "name": "Auto-off"
+      },
+      "auto_shutdown": {
+        "name": "Auto shutdown"
+      },
+      "remaining_time": {
+        "name": "Remaining time"
+      },
+      "shutdown_time": {
+        "name": "Shutdown time"
+      }
+    },
+    "switch": {
+      "child_lock": {
+        "name": "Child lock"
+      },
+      "multi_child_lock": {
+        "name": "Child lock {cover_id}"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Unable to connect to {entity}."
+    },
+    "command_failed": {
+      "message": "The command sent to {entity} was not successful."
+    },
+    "device_update_timeout": {
+      "message": "Device {device} did not send an update for {seconds} seconds"
+    },
+    "target_temperature_not_supported": {
+      "message": "The current mode does not support setting the target temperature."
+    }
+  },
+  "issues": {
+    "deprecated_auto_shutdown": {
+      "description": "The `{entity_id}` ({entity_name}) sensor is deprecated and has been replaced by the **Auto-off** sensor, which reports the configured auto-off as a duration.\n\nUpdate any dashboards, templates, automations or scripts to use the new sensor, then disable `{entity_id}` to have it removed.",
+      "title": "The Switcher auto shutdown sensor is deprecated"
+    },
+    "deprecated_auto_shutdown_scripts": {
+      "description": "The `{entity_id}` ({entity_name}) sensor is deprecated and has been replaced by the **Auto-off** sensor, which reports the configured auto-off as a duration.\n\nIt is still used in the following automations or scripts:\n{items}\n\nUpdate them to use the new sensor, then disable `{entity_id}` to have it removed.",
+      "title": "[%key:component::switcher_kis::issues::deprecated_auto_shutdown::title%]"
+    },
+    "deprecated_remaining_time": {
+      "description": "The `{entity_id}` ({entity_name}) sensor is deprecated and has been replaced by the **Shutdown time** sensor, which reports when the device will turn off.\n\nUpdate any dashboards, templates, automations or scripts to use the new sensor, then disable `{entity_id}` to have it removed.",
+      "title": "The Switcher remaining time sensor is deprecated"
+    },
+    "deprecated_remaining_time_scripts": {
+      "description": "The `{entity_id}` ({entity_name}) sensor is deprecated and has been replaced by the **Shutdown time** sensor, which reports when the device will turn off.\n\nIt is still used in the following automations or scripts:\n{items}\n\nUpdate them to use the new sensor, then disable `{entity_id}` to have it removed.",
+      "title": "[%key:component::switcher_kis::issues::deprecated_remaining_time::title%]"
+    }
+  },
+  "services": {
+    "set_auto_off": {
+      "description": "Updates Switcher device auto-off setting.",
+      "fields": {
+        "auto_off": {
+          "description": "Time period string containing hours and minutes.",
+          "name": "Auto-off"
+        }
+      },
+      "name": "Set auto-off"
+    },
+    "turn_on_with_timer": {
+      "description": "Turns on the Switcher device with timer.",
+      "fields": {
+        "timer_minutes": {
+          "description": "Duration to turn on the Switcher.",
+          "name": "Timer"
+        }
+      },
+      "name": "Turn on with timer"
     }
   }
 }

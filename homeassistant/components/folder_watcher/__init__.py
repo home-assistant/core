@@ -1,121 +1,176 @@
 """Component for monitoring activity on a folder."""
+
 import logging
 import os
+from pathlib import PurePosixPath, PureWindowsPath
+from typing import cast, override
 
-import voluptuous as vol
-from watchdog.events import PatternMatchingEventHandler
+from watchdog.events import (
+    DirAttribEvent,
+    DirCreatedEvent,
+    DirDeletedEvent,
+    DirModifiedEvent,
+    DirMovedEvent,
+    FileAttribEvent,
+    FileClosedEvent,
+    FileCreatedEvent,
+    FileDeletedEvent,
+    FileModifiedEvent,
+    FileMovedEvent,
+    FileSystemEvent,
+    FileSystemMovedEvent,
+    PatternMatchingEventHandler,
+)
 from watchdog.observers import Observer
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_START, EVENT_HOMEASSISTANT_STOP
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import Event, HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers.dispatcher import dispatcher_send
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
+
+from .const import CONF_FOLDER, CONF_PATTERNS, DOMAIN, PLATFORMS
 
 _LOGGER = logging.getLogger(__name__)
 
-CONF_FOLDER = "folder"
-CONF_PATTERNS = "patterns"
-DEFAULT_PATTERN = "*"
-DOMAIN = "folder_watcher"
 
-CONFIG_SCHEMA = vol.Schema(
-    {
-        DOMAIN: vol.All(
-            cv.ensure_list,
-            [
-                vol.Schema(
-                    {
-                        vol.Required(CONF_FOLDER): cv.isdir,
-                        vol.Optional(CONF_PATTERNS, default=[DEFAULT_PATTERN]): vol.All(
-                            cv.ensure_list, [cv.string]
-                        ),
-                    }
-                )
-            ],
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Set up Folder watcher from a config entry."""
+
+    path: str = entry.options[CONF_FOLDER]
+    patterns: list[str] = entry.options[CONF_PATTERNS]
+    if not hass.config.is_allowed_path(path):
+        async_create_issue(
+            hass,
+            DOMAIN,
+            f"setup_not_allowed_path_{path}",
+            is_fixable=False,
+            is_persistent=False,
+            severity=IssueSeverity.ERROR,
+            translation_key="setup_not_allowed_path",
+            translation_placeholders={
+                "path": path,
+                "config_variable": "allowlist_external_dirs",
+            },
+            learn_more_url="https://www.home-assistant.io/docs/configuration/basic/#allowlist_external_dirs",
+            config_entry_id=entry.entry_id,
         )
-    },
-    extra=vol.ALLOW_EXTRA,
-)
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="path_not_allowed",
+            translation_placeholders={"path": path},
+        )
+    await hass.async_add_executor_job(Watcher, path, patterns, hass, entry.entry_id)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
-def setup(hass, config):
-    """Set up the folder watcher."""
-    conf = config[DOMAIN]
-    for watcher in conf:
-        path = watcher[CONF_FOLDER]
-        patterns = watcher[CONF_PATTERNS]
-        if not hass.config.is_allowed_path(path):
-            _LOGGER.error("Folder %s is not valid or allowed", path)
-            return False
-        Watcher(path, patterns, hass)
-
-    return True
-
-
-def create_event_handler(patterns, hass):
+def create_event_handler(
+    patterns: list[str], hass: HomeAssistant, entry_id: str
+) -> EventHandler:
     """Return the Watchdog EventHandler object."""
+    return EventHandler(patterns, hass, entry_id)
 
-    class EventHandler(PatternMatchingEventHandler):
-        """Class for handling Watcher events."""
 
-        def __init__(self, patterns, hass):
-            """Initialise the EventHandler."""
-            super().__init__(patterns)
-            self.hass = hass
+class EventHandler(PatternMatchingEventHandler):
+    """Class for handling Watcher events."""
 
-        def process(self, event):
-            """On Watcher event, fire HA event."""
-            _LOGGER.debug("process(%s)", event)
-            if not event.is_directory:
-                folder, file_name = os.path.split(event.src_path)
-                self.hass.bus.fire(
-                    DOMAIN,
-                    {
-                        "event_type": event.event_type,
-                        "path": event.src_path,
-                        "file": file_name,
-                        "folder": folder,
-                    },
-                )
+    def __init__(self, patterns: list[str], hass: HomeAssistant, entry_id: str) -> None:
+        """Initialise the EventHandler."""
+        super().__init__(patterns=patterns)
+        self.hass = hass
+        self.entry_id = entry_id
 
-        def on_modified(self, event):
-            """File modified."""
-            self.process(event)
+    @override
+    def is_included(self, path: str, *, base_path: str | None = None) -> bool:
+        """Match relative patterns against path suffixes, preserving anchors."""
+        path_cls = PurePosixPath if self.case_sensitive else PureWindowsPath
+        patterns = ["*"] if self.patterns is None else self.patterns
+        return any(path_cls(path).match(pattern) for pattern in patterns)
 
-        def on_moved(self, event):
-            """File moved."""
-            self.process(event)
+    def process(self, event: FileSystemEvent, moved: bool = False) -> None:
+        """On Watcher event, fire HA event."""
+        _LOGGER.debug("process(%s)", event)
+        if not event.is_directory:
+            folder, file_name = os.path.split(event.src_path)
+            fireable = {
+                "event_type": event.event_type,
+                "path": event.src_path,
+                "file": file_name,
+                "folder": folder,
+            }
 
-        def on_created(self, event):
-            """File created."""
-            self.process(event)
+            _extra = {}
+            if moved:
+                event = cast(FileSystemMovedEvent, event)
+                dest_folder, dest_file_name = os.path.split(event.dest_path)
+                _extra = {
+                    "dest_path": event.dest_path,
+                    "dest_file": dest_file_name,
+                    "dest_folder": dest_folder,
+                }
+                fireable.update(_extra)
+            self.hass.bus.fire(
+                DOMAIN,
+                fireable,
+            )
+            signal = f"folder_watcher-{self.entry_id}"
+            dispatcher_send(self.hass, signal, event.event_type, fireable)
 
-        def on_deleted(self, event):
-            """File deleted."""
-            self.process(event)
+    @override
+    def on_modified(self, event: DirModifiedEvent | FileModifiedEvent) -> None:
+        """File modified."""
+        self.process(event)
 
-        def on_closed(self, event):
-            """File closed."""
-            self.process(event)
+    @override
+    def on_attrib(self, event: DirAttribEvent | FileAttribEvent) -> None:
+        """Report file attribute changes as modified events."""
+        if not event.is_directory:
+            self.process(FileModifiedEvent(event.src_path))
 
-    return EventHandler(patterns, hass)
+    @override
+    def on_moved(self, event: DirMovedEvent | FileMovedEvent) -> None:
+        """File moved."""
+        self.process(event, moved=True)
+
+    @override
+    def on_created(self, event: DirCreatedEvent | FileCreatedEvent) -> None:
+        """File created."""
+        self.process(event)
+
+    @override
+    def on_deleted(self, event: DirDeletedEvent | FileDeletedEvent) -> None:
+        """File deleted."""
+        self.process(event)
+
+    @override
+    def on_closed(self, event: FileClosedEvent) -> None:
+        """File closed."""
+        self.process(event)
 
 
 class Watcher:
     """Class for starting Watchdog."""
 
-    def __init__(self, path, patterns, hass):
+    def __init__(
+        self, path: str, patterns: list[str], hass: HomeAssistant, entry_id: str
+    ) -> None:
         """Initialise the watchdog observer."""
         self._observer = Observer()
         self._observer.schedule(
-            create_event_handler(patterns, hass), path, recursive=True
+            create_event_handler(patterns, hass, entry_id), path, recursive=True
         )
-        hass.bus.listen_once(EVENT_HOMEASSISTANT_START, self.startup)
+        if not hass.is_running:
+            hass.bus.listen_once(EVENT_HOMEASSISTANT_START, self.startup)
+        else:
+            self.startup(None)
         hass.bus.listen_once(EVENT_HOMEASSISTANT_STOP, self.shutdown)
 
-    def startup(self, event):
+    def startup(self, event: Event | None) -> None:
         """Start the watcher."""
         self._observer.start()
 
-    def shutdown(self, event):
+    def shutdown(self, event: Event | None) -> None:
         """Shutdown the watcher."""
         self._observer.stop()
         self._observer.join()

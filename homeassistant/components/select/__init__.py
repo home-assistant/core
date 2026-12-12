@@ -1,113 +1,103 @@
 """Component to allow selecting an option from a list as platforms."""
-from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 import logging
-from typing import Any, final
-
-import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.config_validation import (  # noqa: F401
-    PLATFORM_SCHEMA,
-    PLATFORM_SCHEMA_BASE,
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
 )
-from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
-from .const import ATTR_OPTION, ATTR_OPTIONS, DOMAIN, SERVICE_SELECT_OPTION
+from .const import (
+    _DEPRECATED_ATTR_CYCLE as _DEPRECATED_ATTR_CYCLE,
+    _DEPRECATED_ATTR_OPTIONS as _DEPRECATED_ATTR_OPTIONS,
+    _DEPRECATED_SERVICE_SELECT_FIRST as _DEPRECATED_SERVICE_SELECT_FIRST,
+    _DEPRECATED_SERVICE_SELECT_LAST as _DEPRECATED_SERVICE_SELECT_LAST,
+    _DEPRECATED_SERVICE_SELECT_NEXT as _DEPRECATED_SERVICE_SELECT_NEXT,
+    _DEPRECATED_SERVICE_SELECT_PREVIOUS as _DEPRECATED_SERVICE_SELECT_PREVIOUS,
+    DATA_COMPONENT,
+    DOMAIN,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
+)
+from .entity import SelectEntity, SelectEntityDescription
+from .services import async_setup_services
 
-SCAN_INTERVAL = timedelta(seconds=30)
+_DEPRECATED_ATTR_OPTION = DeprecatedConstantEnum(
+    SelectServiceArgument.OPTION, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SELECT_OPTION = DeprecatedConstantEnum(
+    SelectService.SELECT_OPTION, "2028.2.0"
+)
+
+_LOGGER = logging.getLogger(__name__)
 
 ENTITY_ID_FORMAT = DOMAIN + ".{}"
+PLATFORM_SCHEMA = cv.PLATFORM_SCHEMA
+PLATFORM_SCHEMA_BASE = cv.PLATFORM_SCHEMA_BASE
+SCAN_INTERVAL = timedelta(seconds=30)
 
 MIN_TIME_BETWEEN_SCANS = timedelta(seconds=10)
 
-_LOGGER = logging.getLogger(__name__)
+__all__ = [
+    "ATTR_CYCLE",
+    "ATTR_OPTION",
+    "ATTR_OPTIONS",
+    "DOMAIN",
+    "PLATFORM_SCHEMA",
+    "PLATFORM_SCHEMA_BASE",
+    "SERVICE_SELECT_FIRST",
+    "SERVICE_SELECT_LAST",
+    "SERVICE_SELECT_NEXT",
+    "SERVICE_SELECT_OPTION",
+    "SERVICE_SELECT_PREVIOUS",
+    "SelectEntity",
+    "SelectEntityCapabilityAttribute",
+    "SelectEntityDescription",
+    "SelectService",
+    "SelectServiceArgument",
+]
+
+# mypy: disallow-any-generics
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Select entities."""
-    component = hass.data[DOMAIN] = EntityComponent(
+    component = hass.data[DATA_COMPONENT] = EntityComponent[SelectEntity](
         _LOGGER, DOMAIN, hass, SCAN_INTERVAL
     )
     await component.async_setup(config)
 
-    component.async_register_entity_service(
-        SERVICE_SELECT_OPTION,
-        {vol.Required(ATTR_OPTION): cv.string},
-        async_select_option,
-    )
+    async_setup_services(hass)
 
     return True
 
 
-async def async_select_option(entity: SelectEntity, service_call: ServiceCall) -> None:
-    """Service call wrapper to set a new value."""
-    option = service_call.data[ATTR_OPTION]
-    if option not in entity.options:
-        raise ValueError(f"Option {option} not valid for {entity.name}")
-    await entity.async_select_option(option)
-
-
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
-    component: EntityComponent = hass.data[DOMAIN]
-    return await component.async_setup_entry(entry)
+    if not await hass.data[DATA_COMPONENT].async_setup_entry(entry):
+        raise ConfigEntryError(
+            translation_domain=HOMEASSISTANT_DOMAIN,
+            translation_key="platform_setup_failed",
+            translation_placeholders={"platform": entry.domain, "domain": DOMAIN},
+        )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    component: EntityComponent = hass.data[DOMAIN]
-    return await component.async_unload_entry(entry)
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)
 
 
-@dataclass
-class SelectEntityDescription(EntityDescription):
-    """A class that describes select entities."""
-
-
-class SelectEntity(Entity):
-    """Representation of a Select entity."""
-
-    entity_description: SelectEntityDescription
-    _attr_current_option: str | None
-    _attr_options: list[str]
-    _attr_state: None = None
-
-    @property
-    def capability_attributes(self) -> dict[str, Any]:
-        """Return capability attributes."""
-        return {
-            ATTR_OPTIONS: self.options,
-        }
-
-    @property
-    @final
-    def state(self) -> str | None:
-        """Return the entity state."""
-        if self.current_option is None or self.current_option not in self.options:
-            return None
-        return self.current_option
-
-    @property
-    def options(self) -> list[str]:
-        """Return a set of selectable options."""
-        return self._attr_options
-
-    @property
-    def current_option(self) -> str | None:
-        """Return the selected entity option to represent the entity state."""
-        return self._attr_current_option
-
-    def select_option(self, option: str) -> None:
-        """Change the selected option."""
-        raise NotImplementedError()
-
-    async def async_select_option(self, option: str) -> None:
-        """Change the selected option."""
-        await self.hass.async_add_executor_job(self.select_option, option)
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

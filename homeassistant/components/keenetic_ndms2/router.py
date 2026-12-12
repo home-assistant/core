@@ -1,5 +1,4 @@
 """The Keenetic Client class."""
-from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
@@ -9,18 +8,13 @@ from ndms2_client import Client, ConnectionException, Device, TelnetConnection
 from ndms2_client.client import RouterInfo
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_PASSWORD,
-    CONF_PORT,
-    CONF_SCAN_INTERVAL,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
-import homeassistant.util.dt as dt_util
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CONSIDER_HOME,
@@ -28,16 +22,19 @@ from .const import (
     CONF_INCLUDE_ASSOCIATED,
     CONF_INTERFACES,
     CONF_TRY_HOTSPOT,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
+type KeeneticConfigEntry = ConfigEntry[KeeneticRouter]
+
 
 class KeeneticRouter:
     """Keenetic client Object."""
 
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, config_entry: KeeneticConfigEntry) -> None:
         """Initialize the Client."""
         self.hass = hass
         self.config_entry = config_entry
@@ -61,20 +58,25 @@ class KeeneticRouter:
         return self._last_devices
 
     @property
+    def router_info(self) -> RouterInfo | None:
+        """Read-only accessor for the cached router information."""
+        return self._router_info
+
+    @property
     def host(self):
         """Return the host of this hub."""
         return self.config_entry.data[CONF_HOST]
 
     @property
-    def device_info(self):
+    def device_info(self) -> DeviceInfo:
         """Return the host of this hub."""
-        return {
-            "identifiers": {(DOMAIN, f"router-{self.config_entry.entry_id}")},
-            "manufacturer": self.manufacturer,
-            "model": self.model,
-            "name": self.name,
-            "sw_version": self.firmware,
-        }
+        return DeviceInfo(
+            identifiers={(DOMAIN, f"router-{self.config_entry.entry_id}")},
+            manufacturer=self.manufacturer,
+            model=self.model,
+            name=self.name,
+            sw_version=self.firmware,
+        )
 
     @property
     def name(self):
@@ -151,7 +153,7 @@ class KeeneticRouter:
             await self.request_update()
             self._cancel_periodic_update = async_call_later(
                 self.hass,
-                self.config_entry.options[CONF_SCAN_INTERVAL],
+                DEFAULT_SCAN_INTERVAL,
                 async_update_data,
             )
 

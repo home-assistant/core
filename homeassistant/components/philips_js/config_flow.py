@@ -1,41 +1,67 @@
 """Config flow for Philips TV integration."""
-from __future__ import annotations
 
+from collections.abc import Mapping
 import platform
-from typing import Any
+from typing import Any, override
 
-from haphilipsjs import ConnectionFailure, PairingFailure, PhilipsTV
-import voluptuous as vol
+from haphilipsjs import (
+    DEFAULT_API_VERSION,
+    ConnectionFailure,
+    GeneralFailure,
+    PairingFailure,
+    PhilipsTV,
+)
+import probatio
 
-from homeassistant import config_entries, core
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import (
     CONF_API_VERSION,
     CONF_HOST,
+    CONF_NAME,
     CONF_PASSWORD,
     CONF_PIN,
     CONF_USERNAME,
 )
+from homeassistant.core import callback
+from homeassistant.helpers import selector
+from homeassistant.helpers.schema_config_entry_flow import (
+    SchemaFlowFormStep,
+    SchemaOptionsFlowHandler,
+)
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from . import LOGGER
 from .const import CONF_ALLOW_NOTIFY, CONF_SYSTEM, CONST_APP_ID, CONST_APP_NAME, DOMAIN
+from .coordinator import PhilipsTVConfigEntry
+
+USER_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(
+            CONF_HOST,
+        ): str,
+        probatio.Required(
+            CONF_API_VERSION,
+            default="1",
+        ): probatio.In(["1", "5", "6"]),
+    }
+)
+
+OPTIONS_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(CONF_ALLOW_NOTIFY, default=False): selector.BooleanSelector(),
+    }
+)
+OPTIONS_FLOW = {
+    "init": SchemaFlowFormStep(OPTIONS_SCHEMA),
+}
 
 
-async def validate_input(
-    hass: core.HomeAssistant, host: str, api_version: int
-) -> tuple[dict, PhilipsTV]:
-    """Validate the user input allows us to connect."""
-    hub = PhilipsTV(host, api_version)
-
-    await hub.getSystem()
-    await hub.setTransport(hub.secured_transport)
-
-    if not hub.system:
-        raise ConnectionFailure("System data is empty")
-
-    return hub
-
-
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class PhilipsJSConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Philips TV."""
 
     VERSION = 1
@@ -43,22 +69,71 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize flow."""
         super().__init__()
-        self._current = {}
+        self._current: dict[str, Any] = {}
         self._hub: PhilipsTV | None = None
         self._pair_state: Any = None
 
-    async def async_step_import(self, conf: dict) -> dict:
-        """Import a configuration from config.yaml."""
-        self._async_abort_entries_match({CONF_HOST: conf[CONF_HOST]})
-
-        return await self.async_step_user(
-            {
-                CONF_HOST: conf[CONF_HOST],
-                CONF_API_VERSION: conf[CONF_API_VERSION],
-            }
+    async def _async_attempt_prepare(
+        self, host: str, api_version: int, secured_transport: bool
+    ) -> None:
+        hub = PhilipsTV(
+            host, api_version=api_version, secured_transport=secured_transport
         )
 
-    async def _async_create_current(self):
+        await hub.getSystem()
+        await hub.setTransport(hub.secured_transport, hub.api_version_detected)
+
+        if not hub.system or not hub.name:
+            raise ConnectionFailure("System data or name is empty")
+
+        self._hub = hub
+        self._current[CONF_HOST] = host
+        self._current[CONF_SYSTEM] = hub.system
+        self._current[CONF_API_VERSION] = hub.api_version
+        self.context.update({"title_placeholders": {"name": hub.name}})
+
+        if serialnumber := hub.system.get("serialnumber"):
+            await self.async_set_unique_id(serialnumber)
+            if self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE):
+                self._abort_if_unique_id_configured(
+                    updates=self._current, reload_on_update=True
+                )
+
+    async def _async_prepare_user_input(
+        self, user_input: dict[str, Any]
+    ) -> dict[str, str]:
+        """Connect to the TV from the user input and return any errors."""
+        self._current = user_input
+        try:
+            await self._async_attempt_prepare(
+                user_input[CONF_HOST], int(user_input[CONF_API_VERSION]), False
+            )
+        except GeneralFailure as exc:
+            LOGGER.error(exc)
+            return {"base": "cannot_connect"}
+        return {}
+
+    async def _async_attempt_add(self) -> ConfigFlowResult:
+        assert self._hub
+        if self._hub.pairing_type == "digest_auth_pairing":
+            return await self.async_step_pair()
+        return await self._async_create_current()
+
+    async def _async_create_current(self) -> ConfigFlowResult:
+        if self.source == SOURCE_RECONFIGURE:
+            reconfigure_entry = self._get_reconfigure_entry()
+            # A loaded entry is reloaded by its update listener
+            if reconfigure_entry.update_listeners:
+                return self.async_update_and_abort(
+                    reconfigure_entry, data_updates=self._current
+                )
+            return self.async_update_reload_and_abort(
+                reconfigure_entry, data_updates=self._current
+            )
+        if self.source == SOURCE_REAUTH:
+            return self.async_update_reload_and_abort(
+                self._get_reauth_entry(), data_updates=self._current
+            )
 
         system = self._current[CONF_SYSTEM]
         return self.async_create_entry(
@@ -66,14 +141,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data=self._current,
         )
 
-    async def async_step_pair(self, user_input: dict | None = None) -> dict:
+    async def async_step_pair(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Attempt to pair with device."""
         assert self._hub
 
-        errors = {}
-        schema = vol.Schema(
+        errors: dict[str, str] = {}
+        schema = probatio.Schema(
             {
-                vol.Required(CONF_PIN): str,
+                probatio.Required(probatio.Secret(CONF_PIN)): str,
             }
         )
 
@@ -117,69 +194,99 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._current[CONF_PASSWORD] = password
         return await self._async_create_current()
 
-    async def async_step_user(self, user_input: dict | None = None) -> dict:
-        """Handle the initial step."""
-        errors = {}
-        if user_input:
-            self._current = user_input
-            try:
-                hub = await validate_input(
-                    self.hass, user_input[CONF_HOST], user_input[CONF_API_VERSION]
-                )
-            except ConnectionFailure as exc:
-                LOGGER.error(exc)
-                errors["base"] = "cannot_connect"
-            except Exception:  # pylint: disable=broad-except
-                LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-            else:
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle configuration by re-auth."""
+        self._current[CONF_HOST] = entry_data[CONF_HOST]
+        self._current[CONF_API_VERSION] = entry_data[CONF_API_VERSION]
+        return await self.async_step_user()
 
-                await self.async_set_unique_id(hub.system["serialnumber"])
-                self._abort_if_unique_id_configured()
-
-                self._current[CONF_SYSTEM] = hub.system
-                self._current[CONF_API_VERSION] = hub.api_version
-                self._hub = hub
-
-                if hub.pairing_type == "digest_auth_pairing":
-                    return await self.async_step_pair()
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the host and API version."""
+        reconfigure_entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input and not (
+            errors := await self._async_prepare_user_input(user_input)
+        ):
+            self._abort_if_unique_id_mismatch()
+            if CONF_USERNAME in reconfigure_entry.data:
                 return await self._async_create_current()
+            return await self._async_attempt_add()
 
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_HOST, default=self._current.get(CONF_HOST)): str,
-                vol.Required(
-                    CONF_API_VERSION, default=self._current.get(CONF_API_VERSION, 1)
-                ): vol.In([1, 5, 6]),
-            }
+        schema = self.add_suggested_values_to_schema(
+            USER_SCHEMA,
+            user_input
+            or {
+                CONF_HOST: reconfigure_entry.data[CONF_HOST],
+                CONF_API_VERSION: str(reconfigure_entry.data[CONF_API_VERSION]),
+            },
         )
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=schema, errors=errors
+        )
+
+    @override
+    async def async_step_zeroconf(
+        self, discovery_info: ZeroconfServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle zeroconf discovery."""
+
+        LOGGER.debug(
+            "Checking discovered device: %s on %s",
+            discovery_info.name,
+            discovery_info.host,
+        )
+
+        secured_transport = discovery_info.type == "_philipstv_s_rpc._tcp.local."
+        api_version = 6 if secured_transport else DEFAULT_API_VERSION
+
+        try:
+            await self._async_attempt_prepare(
+                discovery_info.host, api_version, secured_transport
+            )
+        except GeneralFailure:
+            LOGGER.debug("Failed to get system info from discovery", exc_info=True)
+            return self.async_abort(reason="discovery_failure")
+
+        return await self.async_step_zeroconf_confirm()
+
+    async def async_step_zeroconf_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle a flow initiated by zeroconf."""
+        if user_input is not None:
+            return await self._async_attempt_add()
+
+        name = self.context.get("title_placeholders", {CONF_NAME: "Philips TV"})[
+            CONF_NAME
+        ]
+        return self.async_show_form(
+            step_id="zeroconf_confirm",
+            description_placeholders={"name": name},
+        )
+
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the initial step."""
+        errors: dict[str, str] = {}
+        if user_input and not (
+            errors := await self._async_prepare_user_input(user_input)
+        ):
+            return await self._async_attempt_add()
+
+        schema = self.add_suggested_values_to_schema(USER_SCHEMA, self._current)
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
     @staticmethod
-    @core.callback
-    def async_get_options_flow(config_entry):
+    @callback
+    @override
+    def async_get_options_flow(
+        config_entry: PhilipsTVConfigEntry,
+    ) -> SchemaOptionsFlowHandler:
         """Get the options flow for this handler."""
-        return OptionsFlowHandler(config_entry)
-
-
-class OptionsFlowHandler(config_entries.OptionsFlow):
-    """Handle a option flow for AEMET."""
-
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        """Initialize options flow."""
-        self.config_entry = config_entry
-
-    async def async_step_init(self, user_input=None):
-        """Handle options flow."""
-        if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_ALLOW_NOTIFY,
-                    default=self.config_entry.options.get(CONF_ALLOW_NOTIFY),
-                ): bool,
-            }
-        )
-        return self.async_show_form(step_id="init", data_schema=data_schema)
+        return SchemaOptionsFlowHandler(config_entry, OPTIONS_FLOW)

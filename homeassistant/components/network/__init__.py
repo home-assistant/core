@@ -1,41 +1,80 @@
 """The Network Configuration integration."""
-from __future__ import annotations
 
 from ipaddress import IPv4Address, IPv6Address, ip_interface
 import logging
+from pathlib import Path
 
-import voluptuous as vol
-
-from homeassistant.components import websocket_api
-from homeassistant.components.websocket_api.connection import ActiveConnection
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.typing import ConfigType
-from homeassistant.loader import bind_hass
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.typing import ConfigType, Undefined
+from homeassistant.util import package
 
 from . import util
 from .const import (
-    ATTR_ADAPTERS,
-    ATTR_CONFIGURED_ADAPTERS,
     DOMAIN,
     IPV4_BROADCAST_ADDR,
-    NETWORK_CONFIG_SCHEMA,
+    LOOPBACK_TARGET_IP,
+    MDNS_TARGET_IP,
+    PUBLIC_TARGET_IP,
 )
 from .models import Adapter
-from .network import Network
+from .network import Network, async_get_loaded_network, async_get_network
 
-ZEROCONF_DOMAIN = "zeroconf"  # cannot import from zeroconf due to circular dep
 _LOGGER = logging.getLogger(__name__)
 
+CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
-@bind_hass
+__all__ = [
+    "DOMAIN",
+    "MDNS_TARGET_IP",
+    "Adapter",
+    "async_get_adapters",
+    "async_get_announce_addresses",
+    "async_get_enabled_source_ips",
+    "async_get_enabled_source_ips_from_adapters",
+    "async_get_ipv4_broadcast_addresses",
+    "async_get_loaded_adapters",
+    "async_get_source_ip",
+    "async_only_default_interface_enabled",
+    "async_reload_adapters",
+]
+
+
+def _check_docker_without_host_networking() -> bool:
+    """Check if we are not using host networking in Docker."""
+    if not package.is_docker_env():
+        # We are not in Docker, so we don't need to check for host networking
+        return True
+
+    if Path("/proc/sys/net/ipv4/ip_forward").exists():
+        # If we can read this file, we likely have host networking
+        return True
+
+    return False
+
+
 async def async_get_adapters(hass: HomeAssistant) -> list[Adapter]:
     """Get the network adapter configuration."""
-    network: Network = hass.data[DOMAIN]
+    network: Network = await async_get_network(hass)
     return network.adapters
 
 
-@bind_hass
-async def async_get_source_ip(hass: HomeAssistant, target_ip: str) -> str:
+@callback
+def async_get_loaded_adapters(hass: HomeAssistant) -> list[Adapter]:
+    """Get the network adapter configuration."""
+    return async_get_loaded_network(hass).adapters
+
+
+async def async_reload_adapters(hass: HomeAssistant) -> None:
+    """Reload the network adapters."""
+    network = await async_get_network(hass)
+    await network.async_reload_adapters()
+
+
+async def async_get_source_ip(
+    hass: HomeAssistant, target_ip: str | Undefined = Undefined
+) -> str:
     """Get the source ip for a target ip."""
     adapters = await async_get_adapters(hass)
     all_ipv4s = []
@@ -43,27 +82,55 @@ async def async_get_source_ip(hass: HomeAssistant, target_ip: str) -> str:
         if adapter["enabled"] and (ipv4s := adapter["ipv4"]):
             all_ipv4s.extend([ipv4["address"] for ipv4 in ipv4s])
 
-    source_ip = util.async_get_source_ip(target_ip)
+    if target_ip is Undefined:
+        source_ip = (
+            util.async_get_source_ip(PUBLIC_TARGET_IP)
+            or util.async_get_source_ip(MDNS_TARGET_IP)
+            or util.async_get_source_ip(LOOPBACK_TARGET_IP)
+        )
+    else:
+        source_ip = util.async_get_source_ip(target_ip)
+
+    if not all_ipv4s:
+        _LOGGER.warning(
+            "Because the system does not have any enabled IPv4 addresses, source"
+            " address detection may be inaccurate"
+        )
+        if source_ip is None:
+            raise HomeAssistantError(
+                "Could not determine source ip because the system does not have any"
+                " enabled IPv4 addresses and creating a socket failed"
+            )
+        return source_ip
+
     return source_ip if source_ip in all_ipv4s else all_ipv4s[0]
 
 
-@bind_hass
 async def async_get_enabled_source_ips(
     hass: HomeAssistant,
 ) -> list[IPv4Address | IPv6Address]:
     """Build the list of enabled source ips."""
-    adapters = await async_get_adapters(hass)
+    return async_get_enabled_source_ips_from_adapters(await async_get_adapters(hass))
+
+
+@callback
+def async_get_enabled_source_ips_from_adapters(
+    adapters: list[Adapter],
+) -> list[IPv4Address | IPv6Address]:
+    """Build the list of enabled source ips."""
     sources: list[IPv4Address | IPv6Address] = []
     for adapter in adapters:
         if not adapter["enabled"]:
             continue
         if adapter["ipv4"]:
-            sources.extend(IPv4Address(ipv4["address"]) for ipv4 in adapter["ipv4"])
+            addrs_ipv4 = [IPv4Address(ipv4["address"]) for ipv4 in adapter["ipv4"]]
+            sources.extend(addrs_ipv4)
         if adapter["ipv6"]:
-            # With python 3.9 add scope_ids can be
-            # added by enumerating adapter["ipv6"]s
-            # IPv6Address(f"::%{ipv6['scope_id']}")
-            sources.extend(IPv6Address(ipv6["address"]) for ipv6 in adapter["ipv6"])
+            addrs_ipv6 = [
+                IPv6Address(f"{ipv6['address']}%{ipv6['scope_id']}")
+                for ipv6 in adapter["ipv6"]
+            ]
+            sources.extend(addrs_ipv6)
 
     return sources
 
@@ -76,7 +143,6 @@ def async_only_default_interface_enabled(adapters: list[Adapter]) -> bool:
     )
 
 
-@bind_hass
 async def async_get_ipv4_broadcast_addresses(hass: HomeAssistant) -> set[IPv4Address]:
     """Return a set of broadcast addresses."""
     broadcast_addresses: set[IPv4Address] = {IPv4Address(IPV4_BROADCAST_ADDR)}
@@ -96,61 +162,50 @@ async def async_get_ipv4_broadcast_addresses(hass: HomeAssistant) -> set[IPv4Add
     return broadcast_addresses
 
 
+async def async_get_announce_addresses(hass: HomeAssistant) -> list[str]:
+    """Return a list of IP addresses to announce/use via zeroconf/ssdp/etc.
+
+    The default ip address is always returned first if available.
+    """
+    adapters = await async_get_adapters(hass)
+    addresses: list[str] = []
+    default_ip: str | None = None
+    for adapter in adapters:
+        if not adapter["enabled"]:
+            continue
+        addresses.extend(str(IPv4Address(ips["address"])) for ips in adapter["ipv4"])
+        addresses.extend(str(IPv6Address(ips["address"])) for ips in adapter["ipv6"])
+
+    # Puts the default IPv4 address first in the list to preserve compatibility,
+    # because some mDNS implementations ignores anything but the first announced
+    # address.
+    if default_ip := await async_get_source_ip(hass, target_ip=MDNS_TARGET_IP):
+        if default_ip in addresses:
+            addresses.remove(default_ip)
+        return [default_ip, *addresses]
+    return list(addresses)
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up network for Home Assistant."""
+    # Avoid circular issue: http->network->websocket_api->http
+    from .websocket import async_register_websocket_commands  # noqa: PLC0415
 
-    hass.data[DOMAIN] = network = Network(hass)
-    await network.async_setup()
-    if ZEROCONF_DOMAIN in config:
-        await network.async_migrate_from_zeroconf(config[ZEROCONF_DOMAIN])
-    network.async_configure()
+    await async_get_network(hass)
 
-    _LOGGER.debug("Adapters: %s", network.adapters)
+    if not await hass.async_add_executor_job(_check_docker_without_host_networking):
+        docs_url = "https://docs.docker.com/network/network-tutorial-host/"
+        install_url = "https://www.home-assistant.io/installation/linux#install-home-assistant-container"
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "docker_host_network",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="docker_host_network",
+            learn_more_url=install_url,
+            translation_placeholders={"docs_url": docs_url, "install_url": install_url},
+        )
 
-    websocket_api.async_register_command(hass, websocket_network_adapters)
-    websocket_api.async_register_command(hass, websocket_network_adapters_configure)
-
+    async_register_websocket_commands(hass)
     return True
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): "network"})
-@websocket_api.async_response
-async def websocket_network_adapters(
-    hass: HomeAssistant,
-    connection: ActiveConnection,
-    msg: dict,
-) -> None:
-    """Return network preferences."""
-    network: Network = hass.data[DOMAIN]
-    connection.send_result(
-        msg["id"],
-        {
-            ATTR_ADAPTERS: network.adapters,
-            ATTR_CONFIGURED_ADAPTERS: network.configured_adapters,
-        },
-    )
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): "network/configure",
-        vol.Required("config", default={}): NETWORK_CONFIG_SCHEMA,
-    }
-)
-@websocket_api.async_response
-async def websocket_network_adapters_configure(
-    hass: HomeAssistant,
-    connection: ActiveConnection,
-    msg: dict,
-) -> None:
-    """Update network config."""
-    network: Network = hass.data[DOMAIN]
-
-    await network.async_reconfig(msg["config"])
-
-    connection.send_result(
-        msg["id"],
-        {ATTR_CONFIGURED_ADAPTERS: network.configured_adapters},
-    )

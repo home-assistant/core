@@ -1,97 +1,426 @@
-"""
-Test for the SmartThings switch platform.
+"""Test for the SmartThings switch platform."""
 
-The only mocking required is of the underlying SmartThings API object so
-real HTTP calls are not initiated during testing.
-"""
-from pysmartthings import Attribute, Capability
+from unittest.mock import AsyncMock
 
-from homeassistant.components.smartthings.const import DOMAIN, SIGNAL_SMARTTHINGS_UPDATE
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
-from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from pysmartthings import (
+    Attribute,
+    Capability,
+    Command,
+    SmartThingsForbiddenError,
+    SmartThingsQuotaExceededError,
+)
+from pysmartthings.models import HealthStatus
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
 
-from .conftest import setup_platform
+from homeassistant.components.smartthings.const import DOMAIN, MAIN, MANAGE_PLANS_URL
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    Platform,
+    TargetKey,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+
+from . import (
+    set_attribute_value,
+    setup_integration,
+    snapshot_smartthings_entities,
+    trigger_health_update,
+    trigger_update,
+)
 
 
-async def test_entity_and_device_attributes(hass, device_factory):
-    """Test the attributes of the entity are correct."""
-    # Arrange
-    device = device_factory("Switch_1", [Capability.switch], {Attribute.switch: "on"})
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-    # Act
-    await setup_platform(hass, SWITCH_DOMAIN, devices=[device])
-    # Assert
-    entry = entity_registry.async_get("switch.switch_1")
-    assert entry
-    assert entry.unique_id == device.device_id
+async def test_all_entities(
+    hass: HomeAssistant,
+    snapshot: SnapshotAssertion,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test all entities."""
+    await setup_integration(hass, mock_config_entry)
 
-    entry = device_registry.async_get_device({(DOMAIN, device.device_id)})
-    assert entry
-    assert entry.name == device.label
-    assert entry.model == device.device_type_name
-    assert entry.manufacturer == "Unavailable"
+    snapshot_smartthings_entities(hass, entity_registry, snapshot, Platform.SWITCH)
 
 
-async def test_turn_off(hass, device_factory):
-    """Test the switch turns of successfully."""
-    # Arrange
-    device = device_factory("Switch_1", [Capability.switch], {Attribute.switch: "on"})
-    await setup_platform(hass, SWITCH_DOMAIN, devices=[device])
-    # Act
+@pytest.mark.parametrize("device_fixture", ["c2c_arlo_pro_3_switch"])
+@pytest.mark.parametrize(
+    ("action", "command"),
+    [
+        (SwitchService.TURN_ON, Command.ON),
+        (SwitchService.TURN_OFF, Command.OFF),
+    ],
+)
+async def test_switch_turn_on_off(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    action: str,
+    command: Command,
+) -> None:
+    """Test switch turn on and off command."""
+    await setup_integration(hass, mock_config_entry)
+
     await hass.services.async_call(
-        "switch", "turn_off", {"entity_id": "switch.switch_1"}, blocking=True
+        SWITCH_DOMAIN,
+        action,
+        {TargetKey.ENTITY_ID: "switch.theater_2nd_floor_hallway"},
+        blocking=True,
     )
-    # Assert
-    state = hass.states.get("switch.switch_1")
-    assert state is not None
-    assert state.state == "off"
-
-
-async def test_turn_on(hass, device_factory):
-    """Test the switch turns of successfully."""
-    # Arrange
-    device = device_factory(
-        "Switch_1",
-        [Capability.switch, Capability.power_meter, Capability.energy_meter],
-        {Attribute.switch: "off", Attribute.power: 355, Attribute.energy: 11.422},
+    devices.execute_device_command.assert_called_once_with(
+        "10e06a70-ee7d-4832-85e9-a0a06a7a05bd", Capability.SWITCH, command, MAIN
     )
-    await setup_platform(hass, SWITCH_DOMAIN, devices=[device])
-    # Act
-    await hass.services.async_call(
-        "switch", "turn_on", {"entity_id": "switch.switch_1"}, blocking=True
-    )
-    # Assert
-    state = hass.states.get("switch.switch_1")
-    assert state is not None
-    assert state.state == "on"
 
 
-async def test_update_from_signal(hass, device_factory):
-    """Test the switch updates when receiving a signal."""
-    # Arrange
-    device = device_factory("Switch_1", [Capability.switch], {Attribute.switch: "off"})
-    await setup_platform(hass, SWITCH_DOMAIN, devices=[device])
-    await device.switch_on(True)
-    # Act
-    async_dispatcher_send(hass, SIGNAL_SMARTTHINGS_UPDATE, [device.device_id])
-    # Assert
+@pytest.mark.parametrize("device_fixture", ["c2c_arlo_pro_3_switch"])
+async def test_command_quota_exceeded(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a quota exceeded error is reported with a link to manage plans."""
+    await setup_integration(hass, mock_config_entry)
+    devices.execute_device_command.side_effect = SmartThingsQuotaExceededError
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.theater_2nd_floor_hallway"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "quota_exceeded"
+    assert exc_info.value.translation_placeholders == {
+        "manage_plans_url": MANAGE_PLANS_URL
+    }
+
+
+@pytest.mark.parametrize("device_fixture", ["c2c_arlo_pro_3_switch"])
+async def test_command_forbidden(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a forbidden command reports the entitlement error and starts reauth."""
+    await setup_integration(hass, mock_config_entry)
+    devices.execute_device_command.side_effect = SmartThingsForbiddenError
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.theater_2nd_floor_hallway"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "entitlement_required"
     await hass.async_block_till_done()
-    state = hass.states.get("switch.switch_1")
-    assert state is not None
-    assert state.state == "on"
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
 
 
-async def test_unload_config_entry(hass, device_factory):
-    """Test the switch is removed when the config entry is unloaded."""
-    # Arrange
-    device = device_factory("Switch 1", [Capability.switch], {Attribute.switch: "on"})
-    config_entry = await setup_platform(hass, SWITCH_DOMAIN, devices=[device])
-    config_entry.state = ConfigEntryState.LOADED
-    # Act
-    await hass.config_entries.async_forward_entry_unload(config_entry, "switch")
-    # Assert
-    assert hass.states.get("switch.switch_1").state == STATE_UNAVAILABLE
+@pytest.mark.parametrize("device_fixture", ["da_wm_wd_000001"])
+@pytest.mark.parametrize(
+    ("action", "argument"),
+    [
+        (SwitchService.TURN_ON, "on"),
+        (SwitchService.TURN_OFF, "off"),
+    ],
+)
+async def test_command_switch_turn_on_off(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    action: str,
+    argument: str,
+) -> None:
+    """Test switch turn on and off command."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        action,
+        {TargetKey.ENTITY_ID: "switch.theater_dryer_wrinkle_prevent"},
+        blocking=True,
+    )
+    devices.execute_device_command.assert_called_once_with(
+        "02f7256e-8353-5bdd-547f-bd5b1647e01b",
+        Capability.CUSTOM_DRYER_WRINKLE_PREVENT,
+        Command.SET_DRYER_WRINKLE_PREVENT,
+        MAIN,
+        argument,
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_wm_dw_01011"])
+@pytest.mark.parametrize(
+    ("action", "argument"),
+    [
+        (SwitchService.TURN_ON, True),
+        (SwitchService.TURN_OFF, False),
+    ],
+)
+async def test_dishwasher_washing_option_switch_turn_on_off(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    action: str,
+    argument: str,
+) -> None:
+    """Test switch turn on and off command."""
+    set_attribute_value(
+        devices,
+        Capability.REMOTE_CONTROL_STATUS,
+        Attribute.REMOTE_CONTROL_ENABLED,
+        "true",
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        action,
+        {TargetKey.ENTITY_ID: "switch.dishwasher_1_speed_booster"},
+        blocking=True,
+    )
+    devices.execute_device_command.assert_called_once_with(
+        "7ff318f3-3772-524d-3c9f-72fcd26413ed",
+        Capability.SAMSUNG_CE_DISHWASHER_WASHING_OPTIONS,
+        Command.SET_SPEED_BOOSTER,
+        MAIN,
+        argument,
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ref_normal_000001"])
+@pytest.mark.parametrize(
+    ("action", "command"),
+    [
+        (SwitchService.TURN_ON, Command.ACTIVATE),
+        (SwitchService.TURN_OFF, Command.DEACTIVATE),
+    ],
+)
+async def test_custom_commands(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    action: str,
+    command: Command,
+) -> None:
+    """Test switch turn on and off command."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        action,
+        {TargetKey.ENTITY_ID: "switch.theater_refrigerator_power_cool"},
+        blocking=True,
+    )
+    devices.execute_device_command.assert_called_once_with(
+        "7db87911-7dce-1cf2-7119-b953432a2f09",
+        Capability.SAMSUNG_CE_POWER_COOL,
+        command,
+        MAIN,
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+@pytest.mark.parametrize(
+    ("action", "argument"),
+    [
+        (SwitchService.TURN_ON, "on"),
+        (SwitchService.TURN_OFF, "off"),
+    ],
+)
+async def test_ac_purify_switch(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    action: str,
+    argument: str,
+) -> None:
+    """Test Samsung OCF AC purify switch."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        action,
+        {TargetKey.ENTITY_ID: "switch.theater_ac_office_granit_purify"},
+        blocking=True,
+    )
+    devices.execute_device_command.assert_called_once_with(
+        "96a5ef74-5832-a84b-f1f7-ca799957065d",
+        Capability.CUSTOM_SPI_MODE,
+        Command.SET_SPI_MODE,
+        MAIN,
+        argument,
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["c2c_arlo_pro_3_switch"])
+async def test_state_update(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test state update."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("switch.theater_2nd_floor_hallway").state == STATE_ON
+
+    await trigger_update(
+        hass,
+        devices,
+        "10e06a70-ee7d-4832-85e9-a0a06a7a05bd",
+        Capability.SWITCH,
+        Attribute.SWITCH,
+        "off",
+    )
+
+    assert hass.states.get("switch.theater_2nd_floor_hallway").state == STATE_OFF
+
+
+@pytest.mark.parametrize("device_fixture", ["c2c_arlo_pro_3_switch"])
+async def test_availability(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test availability."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("switch.theater_2nd_floor_hallway").state == STATE_ON
+
+    await trigger_health_update(
+        hass, devices, "10e06a70-ee7d-4832-85e9-a0a06a7a05bd", HealthStatus.OFFLINE
+    )
+
+    assert (
+        hass.states.get("switch.theater_2nd_floor_hallway").state == STATE_UNAVAILABLE
+    )
+
+    await trigger_health_update(
+        hass, devices, "10e06a70-ee7d-4832-85e9-a0a06a7a05bd", HealthStatus.ONLINE
+    )
+
+    assert hass.states.get("switch.theater_2nd_floor_hallway").state == STATE_ON
+
+
+@pytest.mark.parametrize("device_fixture", ["c2c_arlo_pro_3_switch"])
+async def test_availability_at_start(
+    hass: HomeAssistant,
+    unavailable_device: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test unavailable at boot."""
+    await setup_integration(hass, mock_config_entry)
+    assert (
+        hass.states.get("switch.theater_2nd_floor_hallway").state == STATE_UNAVAILABLE
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_wm_dw_01011"])
+async def test_turn_on_without_remote_control(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test state update."""
+    set_attribute_value(
+        devices,
+        Capability.REMOTE_CONTROL_STATUS,
+        Attribute.REMOTE_CONTROL_ENABLED,
+        "false",
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(
+        ServiceValidationError,
+        match="Can only be changed when remote control is enabled",
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.dishwasher_1_speed_booster"},
+            blocking=True,
+        )
+    devices.execute_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("device_fixture", ["da_wm_dw_01011"])
+async def test_turn_on_with_wrong_dishwasher_machine_state(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test state update."""
+    set_attribute_value(
+        devices,
+        Capability.REMOTE_CONTROL_STATUS,
+        Attribute.REMOTE_CONTROL_ENABLED,
+        "true",
+    )
+    set_attribute_value(
+        devices,
+        Capability.DISHWASHER_OPERATING_STATE,
+        Attribute.MACHINE_STATE,
+        "run",
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(
+        ServiceValidationError,
+        match="Can only be changed when the dishwasher machine state is stop",
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.dishwasher_1_speed_booster"},
+            blocking=True,
+        )
+    devices.execute_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("device_fixture", ["da_wm_dw_01011"])
+async def test_turn_on_with_wrong_dishwasher_cycle(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test state update."""
+    set_attribute_value(
+        devices,
+        Capability.REMOTE_CONTROL_STATUS,
+        Attribute.REMOTE_CONTROL_ENABLED,
+        "true",
+    )
+    set_attribute_value(
+        devices,
+        Capability.SAMSUNG_CE_DISHWASHER_WASHING_COURSE,
+        Attribute.WASHING_COURSE,
+        "preWash",
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(
+        ServiceValidationError,
+        match="Option is not supported by the selected cycle",
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.dishwasher_1_speed_booster"},
+            blocking=True,
+        )
+    devices.execute_device_command.assert_not_called()

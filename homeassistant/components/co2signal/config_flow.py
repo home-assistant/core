@@ -1,106 +1,81 @@
 """Config flow for Co2signal integration."""
-from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import Any, override
 
-import voluptuous as vol
+from aioelectricitymaps import (
+    ElectricityMaps,
+    ElectricityMapsInvalidTokenError,
+    ElectricityMapsNoDataError,
+)
+import probatio
 
-from homeassistant import config_entries
-from homeassistant.const import CONF_API_KEY, CONF_LATITUDE, CONF_LONGITUDE, CONF_TOKEN
-from homeassistant.data_entry_flow import FlowResult
-import homeassistant.helpers.config_validation as cv
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigFlow,
+    ConfigFlowResult,
+)
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_COUNTRY_CODE,
+    CONF_LATITUDE,
+    CONF_LOCATION,
+    CONF_LONGITUDE,
+)
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    LocationSelector,
+    LocationSelectorConfig,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
-from . import APIRatelimitExceeded, CO2Error, InvalidAuth, UnknownError, get_data
-from .const import CONF_COUNTRY_CODE, DOMAIN
+from .const import DOMAIN
+from .helpers import fetch_latest_carbon_intensity
 from .util import get_extra_name
+
+TYPE_USE_HOME = "use_home_location"
+TYPE_SPECIFY_COORDINATES = "specify_coordinates"
+TYPE_SPECIFY_COUNTRY = "specify_country_code"
 
 _LOGGER = logging.getLogger(__name__)
 
-TYPE_USE_HOME = "Use home location"
-TYPE_SPECIFY_COORDINATES = "Specify coordinates"
-TYPE_SPECIFY_COUNTRY = "Specify country code"
+DESCRIPTION_PLACEHOLDER = {
+    "register_link": "https://app.electricitymaps.com/home-assistant",
+}
+
+LOCATION_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        translation_key="location",
+        mode=SelectSelectorMode.LIST,
+        options=[
+            TYPE_USE_HOME,
+            TYPE_SPECIFY_COORDINATES,
+            TYPE_SPECIFY_COUNTRY,
+        ],
+    )
+)
 
 
-def _get_entry_type(config: dict) -> str:
-    """Get entry type from the configuration."""
-    if CONF_LATITUDE in config:
-        return TYPE_SPECIFY_COORDINATES
-
-    if CONF_COUNTRY_CODE in config:
-        return TYPE_SPECIFY_COUNTRY
-
-    return TYPE_USE_HOME
-
-
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class ElectricityMapsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Co2signal."""
 
     VERSION = 1
     _data: dict | None
 
-    async def async_step_import(self, import_info):
-        """Set the config entry up from yaml."""
-        data = {CONF_API_KEY: import_info[CONF_TOKEN]}
-
-        if CONF_COUNTRY_CODE in import_info:
-            data[CONF_COUNTRY_CODE] = import_info[CONF_COUNTRY_CODE]
-            new_entry_type = TYPE_SPECIFY_COUNTRY
-        elif (
-            CONF_LATITUDE in import_info
-            and import_info[CONF_LATITUDE] != self.hass.config.latitude
-            and import_info[CONF_LONGITUDE] != self.hass.config.longitude
-        ):
-            data[CONF_LATITUDE] = import_info[CONF_LATITUDE]
-            data[CONF_LONGITUDE] = import_info[CONF_LONGITUDE]
-            new_entry_type = TYPE_SPECIFY_COORDINATES
-        else:
-            new_entry_type = TYPE_USE_HOME
-
-        for entry in self._async_current_entries(include_ignore=False):
-
-            if (cur_entry_type := _get_entry_type(entry.data)) != new_entry_type:
-                continue
-
-            if cur_entry_type == TYPE_USE_HOME and new_entry_type == TYPE_USE_HOME:
-                return self.async_abort(reason="already_configured")
-
-            if (
-                cur_entry_type == TYPE_SPECIFY_COUNTRY
-                and data[CONF_COUNTRY_CODE] == entry.data[CONF_COUNTRY_CODE]
-            ):
-                return self.async_abort(reason="already_configured")
-
-            if (
-                cur_entry_type == TYPE_SPECIFY_COORDINATES
-                and data[CONF_LATITUDE] == entry.data[CONF_LATITUDE]
-                and data[CONF_LONGITUDE] == entry.data[CONF_LONGITUDE]
-            ):
-                return self.async_abort(reason="already_configured")
-
-        try:
-            await self.hass.async_add_executor_job(get_data, self.hass, data)
-        except CO2Error:
-            return self.async_abort(reason="unknown")
-
-        return self.async_create_entry(
-            title=get_extra_name(data) or "CO2 Signal", data=data
-        )
-
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Handle the initial step."""
-        data_schema = vol.Schema(
+        data_schema = probatio.Schema(
             {
-                vol.Required("location", default=TYPE_USE_HOME): vol.In(
-                    (
-                        TYPE_USE_HOME,
-                        TYPE_SPECIFY_COORDINATES,
-                        TYPE_SPECIFY_COUNTRY,
-                    )
-                ),
-                vol.Required(CONF_API_KEY): cv.string,
+                probatio.Required("location"): LOCATION_SELECTOR,
+                probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string,
             }
         )
 
@@ -108,33 +83,75 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="user",
                 data_schema=data_schema,
+                description_placeholders=DESCRIPTION_PLACEHOLDER,
             )
 
-        data = {CONF_API_KEY: user_input[CONF_API_KEY]}
+        return await self._async_handle_location(
+            "user", data_schema, user_input["location"], user_input[CONF_API_KEY]
+        )
 
-        if user_input["location"] == TYPE_SPECIFY_COORDINATES:
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the location."""
+        entry_data = self._get_reconfigure_entry().data
+        data_schema = probatio.Schema(
+            {probatio.Required("location"): LOCATION_SELECTOR}
+        )
+
+        if user_input is None:
+            location_type = TYPE_USE_HOME
+            if CONF_COUNTRY_CODE in entry_data:
+                location_type = TYPE_SPECIFY_COUNTRY
+            elif CONF_LATITUDE in entry_data:
+                location_type = TYPE_SPECIFY_COORDINATES
+            return self.async_show_form(
+                step_id="reconfigure",
+                data_schema=self.add_suggested_values_to_schema(
+                    data_schema, {"location": location_type}
+                ),
+            )
+
+        return await self._async_handle_location(
+            "reconfigure",
+            data_schema,
+            user_input["location"],
+            entry_data[CONF_API_KEY],
+        )
+
+    async def _async_handle_location(
+        self,
+        step_id: str,
+        data_schema: probatio.Schema,
+        location_type: str,
+        api_key: str,
+    ) -> ConfigFlowResult:
+        """Continue with the step for the selected location type."""
+        data = {CONF_API_KEY: api_key}
+
+        if location_type == TYPE_SPECIFY_COORDINATES:
             self._data = data
             return await self.async_step_coordinates()
 
-        if user_input["location"] == TYPE_SPECIFY_COUNTRY:
+        if location_type == TYPE_SPECIFY_COUNTRY:
             self._data = data
             return await self.async_step_country()
 
-        return await self._validate_and_create("user", data_schema, data)
+        return await self._validate_and_create(step_id, data_schema, data)
 
     async def async_step_coordinates(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Validate coordinates."""
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_LATITUDE,
-                ): cv.latitude,
-                vol.Required(
-                    CONF_LONGITUDE,
-                ): cv.longitude,
-            }
+        data_schema = self.add_suggested_values_to_schema(
+            probatio.Schema(
+                {
+                    probatio.Required(CONF_LOCATION): LocationSelector(
+                        LocationSelectorConfig(radius=False)
+                    ),
+                }
+            ),
+            user_input or {CONF_LOCATION: self._suggested_coordinates()},
         )
         if user_input is None:
             return self.async_show_form(step_id="coordinates", data_schema=data_schema)
@@ -142,18 +159,22 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         assert self._data is not None
 
         return await self._validate_and_create(
-            "coordinates", data_schema, {**self._data, **user_input}
+            "coordinates", data_schema, {**self._data, **user_input[CONF_LOCATION]}
         )
 
     async def async_step_country(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Validate country."""
-        data_schema = vol.Schema(
+        data_schema = probatio.Schema(
             {
-                vol.Required(CONF_COUNTRY_CODE): cv.string,
+                probatio.Required(CONF_COUNTRY_CODE): cv.string,
             }
         )
+        if self.source == SOURCE_RECONFIGURE:
+            data_schema = self.add_suggested_values_to_schema(
+                data_schema, user_input or self._get_reconfigure_entry().data
+            )
         if user_input is None:
             return self.async_show_form(step_id="country", data_schema=data_schema)
 
@@ -163,28 +184,79 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "country", data_schema, {**self._data, **user_input}
         )
 
+    def _suggested_coordinates(self) -> dict[str, float]:
+        """Return the coordinates to prefill the coordinates step with."""
+        if self.source == SOURCE_RECONFIGURE:
+            entry_data = self._get_reconfigure_entry().data
+            if CONF_LATITUDE in entry_data:
+                return {
+                    CONF_LATITUDE: entry_data[CONF_LATITUDE],
+                    CONF_LONGITUDE: entry_data[CONF_LONGITUDE],
+                }
+        return {
+            CONF_LATITUDE: self.hass.config.latitude,
+            CONF_LONGITUDE: self.hass.config.longitude,
+        }
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle the reauth step."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the reauth step."""
+        data_schema = probatio.Schema(
+            {
+                probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string,
+            }
+        )
+        data = None
+        if user_input is not None:
+            data = {**self._get_reauth_entry().data, **user_input}
+        return await self._validate_and_create("reauth_confirm", data_schema, data)
+
     async def _validate_and_create(
-        self, step_id: str, data_schema: vol.Schema, data: dict
-    ) -> FlowResult:
+        self, step_id: str, data_schema: probatio.Schema, data: Mapping[str, Any] | None
+    ) -> ConfigFlowResult:
         """Validate data and show form if it is invalid."""
         errors: dict[str, str] = {}
 
-        try:
-            await self.hass.async_add_executor_job(get_data, self.hass, data)
-        except InvalidAuth:
-            errors["base"] = "invalid_auth"
-        except APIRatelimitExceeded:
-            errors["base"] = "api_ratelimit"
-        except UnknownError:
-            errors["base"] = "unknown"
-        else:
-            return self.async_create_entry(
-                title=get_extra_name(data) or "CO2 Signal",
-                data=data,
-            )
+        if data:
+            session = async_get_clientsession(self.hass)
+            em = ElectricityMaps(token=data[CONF_API_KEY], session=session)
+
+            try:
+                await fetch_latest_carbon_intensity(self.hass, em, data)
+            except ElectricityMapsInvalidTokenError:
+                errors["base"] = "invalid_auth"
+            except ElectricityMapsNoDataError:
+                errors["base"] = "no_data"
+            except Exception:
+                _LOGGER.exception("Unexpected error occurred while checking API key")
+                errors["base"] = "unknown"
+            else:
+                if self.source == SOURCE_REAUTH:
+                    return self.async_update_reload_and_abort(
+                        self._get_reauth_entry(),
+                        data_updates={CONF_API_KEY: data[CONF_API_KEY]},
+                    )
+                if self.source == SOURCE_RECONFIGURE:
+                    # Replace the data so keys of the previous location type are dropped
+                    return self.async_update_reload_and_abort(
+                        self._get_reconfigure_entry(), data=data
+                    )
+
+                return self.async_create_entry(
+                    title=get_extra_name(data) or "Electricity Maps",
+                    data=data,
+                )
 
         return self.async_show_form(
             step_id=step_id,
             data_schema=data_schema,
             errors=errors,
+            description_placeholders=DESCRIPTION_PLACEHOLDER,
         )

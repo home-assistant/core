@@ -1,8 +1,20 @@
 {
   "domain": "fronius",
   "name": "Fronius",
+  "categories": ["energy.solar_batteries", "energy.meters_monitoring"],
+  "codeowners": ["@farmio"],
+  "config_flow": true,
+  "connectivity": ["modbus", "network"],
+  "dependencies": ["modbus"],
+  "dhcp": [
+    {
+      "macaddress": "0003AC*"
+    }
+  ],
   "documentation": "https://www.home-assistant.io/integrations/fronius",
-  "requirements": ["pyfronius==0.6.0"],
-  "codeowners": ["@nielstron"],
-  "iot_class": "local_polling"
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "loggers": ["fronius_modbus", "fronius_solarapi", "modbus_connection"],
+  "quality_scale": "platinum",
+  "requirements": ["fronius-modbus==0.4.0", "fronius-solarapi==0.1.1"]
 }

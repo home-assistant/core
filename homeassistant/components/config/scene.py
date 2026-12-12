@@ -1,28 +1,48 @@
 """Provide configuration end points for Scenes."""
+
+from typing import Any, override
 import uuid
 
-from homeassistant.components.scene import DOMAIN, PLATFORM_SCHEMA
+import probatio
+
+from homeassistant.components.scene import (
+    DOMAIN as SCENE_DOMAIN,
+    PLATFORM_SCHEMA as SCENE_PLATFORM_SCHEMA,
+    SceneService,
+)
 from homeassistant.config import SCENE_CONFIG_PATH
-from homeassistant.const import CONF_ID, SERVICE_RELOAD
-from homeassistant.core import DOMAIN as HA_DOMAIN
-from homeassistant.helpers import config_validation as cv, entity_registry
+from homeassistant.const import CONF_ID, CONF_PLATFORM
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 
-from . import ACTION_DELETE, EditIdBasedConfigView
+from .const import ACTION_DELETE
+from .view import EditIdBasedConfigView
+
+# The platform schema wraps anything without a platform key in a platform
+# config, so it also accepts a platform config and a list of scenes.
+SCENE_SCHEMA = probatio.All(
+    probatio.Schema(
+        {probatio.Forbidden(CONF_PLATFORM): object}, extra=probatio.ALLOW_EXTRA
+    ),
+    SCENE_PLATFORM_SCHEMA,
+)
 
 
-async def async_setup(hass):
+@callback
+def async_setup(hass: HomeAssistant) -> bool:
     """Set up the Scene config API."""
 
-    async def hook(action, config_key):
+    async def hook(action: str, config_key: str) -> None:
         """post_write_hook for Config View that reloads scenes."""
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD)
-
         if action != ACTION_DELETE:
+            await hass.services.async_call(SCENE_DOMAIN, SceneService.RELOAD)
             return
 
-        ent_reg = await entity_registry.async_get_registry(hass)
+        ent_reg = er.async_get(hass)
 
-        entity_id = ent_reg.async_get_entity_id(DOMAIN, HA_DOMAIN, config_key)
+        entity_id = ent_reg.async_get_entity_id(
+            SCENE_DOMAIN, HOMEASSISTANT_DOMAIN, config_key
+        )
 
         if entity_id is None:
             return
@@ -31,11 +51,11 @@ async def async_setup(hass):
 
     hass.http.register_view(
         EditSceneConfigView(
-            DOMAIN,
+            SCENE_DOMAIN,
             "config",
             SCENE_CONFIG_PATH,
             cv.string,
-            PLATFORM_SCHEMA,
+            data_schema=SCENE_SCHEMA,
             post_write_hook=hook,
         )
     )
@@ -45,10 +65,17 @@ async def async_setup(hass):
 class EditSceneConfigView(EditIdBasedConfigView):
     """Edit scene config."""
 
-    def _write_value(self, hass, data, config_key, new_value):
+    @override
+    def _write_value(
+        self,
+        hass: HomeAssistant,
+        data: list[dict[str, Any]],
+        config_key: str,
+        new_value: dict[str, Any],
+    ) -> None:
         """Set value."""
-        # Iterate through some keys that we want to have ordered in the output
         updated_value = {CONF_ID: config_key}
+        # Iterate through some keys that we want to have ordered in the output
         for key in ("name", "entities"):
             if key in new_value:
                 updated_value[key] = new_value[key]

@@ -8,21 +8,23 @@ echo '================================================='
 echo '=                FILES CHANGED                  ='
 echo '================================================='
 if [ -z "$files" ] ; then
-  echo "No python file changed. Rather use: tox -e lint\n"
+  echo "No python file changed.\n"
   exit
 fi
 printf "%s\n" $files
-echo "================"
-echo "LINT with flake8"
-echo "================"
-pre-commit run flake8 --files $files
+echo "=============="
+echo "LINT with ruff"
+echo "=============="
+status=0
+prek run ruff-check --files $files || status=1
 echo "================"
 echo "LINT with pylint"
 echo "================"
 pylint_files=$(echo "$files" | grep -v '^tests.*')
 if [ -z "$pylint_files" ] ; then
   echo "Only test files changed. Skipping\n"
-  exit
+  exit $status
 fi
-pylint $pylint_files
+pylint $pylint_files || status=1
 echo
+exit $status

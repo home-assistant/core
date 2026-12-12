@@ -1,33 +1,56 @@
 """Support notifications through TTS service."""
+
 import logging
+from typing import Any, override
 
-import voluptuous as vol
+import probatio
 
-from homeassistant.components.notify import PLATFORM_SCHEMA, BaseNotificationService
-from homeassistant.const import CONF_NAME
-from homeassistant.core import split_entity_id
-import homeassistant.helpers.config_validation as cv
+from homeassistant.components.notify import (
+    PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
+    BaseNotificationService,
+)
+from homeassistant.const import (
+    CONF_ENTITY_ID,
+    CONF_LANGUAGE,
+    CONF_NAME,
+    CommonServiceArgument,
+    TargetKey,
+)
+from homeassistant.core import HomeAssistant, split_entity_id
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import ATTR_ENTITY_ID, ATTR_LANGUAGE, ATTR_MESSAGE, DOMAIN
+from .const import DOMAIN, TextToSpeechService, TextToSpeechServiceArgument
 
 CONF_MEDIA_PLAYER = "media_player"
 CONF_TTS_SERVICE = "tts_service"
-
-# mypy: allow-untyped-calls, allow-untyped-defs, no-check-untyped-defs
+ENTITY_LEGACY_PROVIDER_GROUP = "entity_or_legacy_provider"
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Required(CONF_NAME): cv.string,
-        vol.Required(CONF_TTS_SERVICE): cv.entity_id,
-        vol.Required(CONF_MEDIA_PLAYER): cv.entity_id,
-        vol.Optional(ATTR_LANGUAGE): cv.string,
-    }
+PLATFORM_SCHEMA = probatio.All(
+    probatio.AtLeastOne(CONF_TTS_SERVICE, CONF_ENTITY_ID),
+    NOTIFY_PLATFORM_SCHEMA.extend(
+        {
+            probatio.Required(CONF_NAME): cv.string,
+            probatio.Exclusive(
+                CONF_TTS_SERVICE, ENTITY_LEGACY_PROVIDER_GROUP
+            ): cv.entity_id,
+            probatio.Exclusive(
+                CONF_ENTITY_ID, ENTITY_LEGACY_PROVIDER_GROUP
+            ): cv.entities_domain(DOMAIN),
+            probatio.Required(CONF_MEDIA_PLAYER): cv.entity_id,
+            probatio.Optional(CONF_LANGUAGE): cv.string,
+        }
+    ),
 )
 
 
-async def async_get_service(hass, config, discovery_info=None):
+async def async_get_service(
+    hass: HomeAssistant,
+    config: ConfigType,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> TTSNotificationService:
     """Return the notify service."""
 
     return TTSNotificationService(config)
@@ -36,25 +59,41 @@ async def async_get_service(hass, config, discovery_info=None):
 class TTSNotificationService(BaseNotificationService):
     """The TTS Notification Service."""
 
-    def __init__(self, config):
+    def __init__(self, config: ConfigType) -> None:
         """Initialize the service."""
-        _, self._tts_service = split_entity_id(config[CONF_TTS_SERVICE])
+        self._target: str | None = None
+        self._tts_service: str | None = None
+        if entity_id := config.get(CONF_ENTITY_ID):
+            self._target = entity_id
+        else:
+            _, self._tts_service = split_entity_id(config[CONF_TTS_SERVICE])
         self._media_player = config[CONF_MEDIA_PLAYER]
-        self._language = config.get(ATTR_LANGUAGE)
+        self._language = config.get(CONF_LANGUAGE)
 
-    async def async_send_message(self, message="", **kwargs):
+    @override
+    async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Call TTS service to speak the notification."""
         _LOGGER.debug("%s '%s' on %s", self._tts_service, message, self._media_player)
 
-        data = {
-            ATTR_MESSAGE: message,
-            ATTR_ENTITY_ID: self._media_player,
+        data: dict[str, Any] = {
+            TextToSpeechServiceArgument.MESSAGE: message,
         }
+        service_name = ""
+
+        if self._tts_service:
+            data[CommonServiceArgument.ENTITY_ID] = self._media_player
+            service_name = self._tts_service
+        elif self._target:
+            data[TargetKey.ENTITY_ID] = self._target
+            data[TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID] = (
+                self._media_player
+            )
+            service_name = TextToSpeechService.SPEAK
         if self._language:
-            data[ATTR_LANGUAGE] = self._language
+            data[TextToSpeechServiceArgument.LANGUAGE] = self._language
 
         await self.hass.services.async_call(
             DOMAIN,
-            self._tts_service,
+            service_name,
             data,
         )

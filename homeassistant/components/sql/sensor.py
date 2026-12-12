@@ -1,178 +1,319 @@
 """Sensor from an SQL Query."""
-import datetime
-import decimal
+
 import logging
-import re
+from typing import Any, override
 
-import sqlalchemy
-from sqlalchemy.orm import scoped_session, sessionmaker
-import voluptuous as vol
+from sqlalchemy.engine import Result
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import scoped_session
 
-from homeassistant.components.recorder import CONF_DB_URL, DEFAULT_DB_FILE, DEFAULT_URL
-from homeassistant.components.sensor import PLATFORM_SCHEMA, SensorEntity
-from homeassistant.const import CONF_NAME, CONF_UNIT_OF_MEASUREMENT, CONF_VALUE_TEMPLATE
-import homeassistant.helpers.config_validation as cv
+from homeassistant.components.recorder import CONF_DB_URL, get_instance
+from homeassistant.components.sensor import CONF_STATE_CLASS, DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    CONF_DEVICE_CLASS,
+    CONF_ICON,
+    CONF_NAME,
+    CONF_UNIQUE_ID,
+    CONF_UNIT_OF_MEASUREMENT,
+    CONF_VALUE_TEMPLATE,
+    MATCH_ALL,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import PlatformNotReady, TemplateError
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+    async_create_platform_config_not_supported_issue,
+)
+from homeassistant.helpers.template import Template
+from homeassistant.helpers.trigger_template_entity import (
+    CONF_AVAILABILITY,
+    CONF_PICTURE,
+    ManualTriggerSensorEntity,
+    ValueTemplate,
+)
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+
+from .const import CONF_ADDITIONAL_OPTIONS, CONF_COLUMN_NAME, CONF_QUERY, DOMAIN
+from .util import (
+    InvalidSqlQuery,
+    async_create_sessionmaker,
+    check_and_render_sql_query,
+    convert_value,
+    generate_lambda_stmt,
+    redact_credentials,
+    resolve_db_url,
+    validate_query,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-CONF_COLUMN_NAME = "column"
-CONF_QUERIES = "queries"
-CONF_QUERY = "query"
-
-DB_URL_RE = re.compile("//.*:.*@")
-
-
-def redact_credentials(data):
-    """Redact credentials from string data."""
-    return DB_URL_RE.sub("//****:****@", data)
-
-
-def validate_sql_select(value):
-    """Validate that value is a SQL SELECT query."""
-    if not value.lstrip().lower().startswith("select"):
-        raise vol.Invalid("Only SELECT queries allowed")
-    return value
-
-
-_QUERY_SCHEME = vol.Schema(
-    {
-        vol.Required(CONF_COLUMN_NAME): cv.string,
-        vol.Required(CONF_NAME): cv.string,
-        vol.Required(CONF_QUERY): vol.All(cv.string, validate_sql_select),
-        vol.Optional(CONF_UNIT_OF_MEASUREMENT): cv.string,
-        vol.Optional(CONF_VALUE_TEMPLATE): cv.template,
-    }
-)
-
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {vol.Required(CONF_QUERIES): [_QUERY_SCHEME], vol.Optional(CONF_DB_URL): cv.string}
+TRIGGER_ENTITY_OPTIONS = (
+    CONF_AVAILABILITY,
+    CONF_DEVICE_CLASS,
+    CONF_ICON,
+    CONF_PICTURE,
+    CONF_UNIQUE_ID,
+    CONF_STATE_CLASS,
+    CONF_UNIT_OF_MEASUREMENT,
 )
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Set up the SQL sensor platform."""
-    db_url = config.get(CONF_DB_URL)
-    if not db_url:
-        db_url = DEFAULT_URL.format(hass_config_path=hass.config.path(DEFAULT_DB_FILE))
-
-    sess = None
-    try:
-        engine = sqlalchemy.create_engine(db_url)
-        sessmaker = scoped_session(sessionmaker(bind=engine))
-
-        # Run a dummy query just to test the db_url
-        sess = sessmaker()
-        sess.execute("SELECT 1;")
-
-    except sqlalchemy.exc.SQLAlchemyError as err:
-        _LOGGER.error(
-            "Couldn't connect using %s DB_URL: %s",
-            redact_credentials(db_url),
-            redact_credentials(str(err)),
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
+    """Set up the SQL sensor from yaml."""
+    if (conf := discovery_info) is None:
+        async_create_platform_config_not_supported_issue(
+            hass,
+            DOMAIN,
+            SENSOR_DOMAIN,
+            yaml_config_under_integration_supported=True,
+            learn_more_url="https://www.home-assistant.io/integrations/sql/",
+            logger=_LOGGER,
         )
         return
-    finally:
-        if sess:
-            sess.close()
 
-    queries = []
+    name: Template = conf[CONF_NAME]
+    query_template: ValueTemplate = conf[CONF_QUERY]
+    value_template: ValueTemplate | None = conf.get(CONF_VALUE_TEMPLATE)
+    column_name: str = conf[CONF_COLUMN_NAME]
+    unique_id: str | None = conf.get(CONF_UNIQUE_ID)
+    db_url: str = resolve_db_url(hass, conf.get(CONF_DB_URL))
 
-    for query in config.get(CONF_QUERIES):
-        name = query.get(CONF_NAME)
-        query_str = query.get(CONF_QUERY)
-        unit = query.get(CONF_UNIT_OF_MEASUREMENT)
-        value_template = query.get(CONF_VALUE_TEMPLATE)
-        column_name = query.get(CONF_COLUMN_NAME)
+    trigger_entity_config = {CONF_NAME: name}
+    for key in TRIGGER_ENTITY_OPTIONS:
+        if key not in conf:
+            continue
+        trigger_entity_config[key] = conf[key]
 
-        if value_template is not None:
-            value_template.hass = hass
+    await async_setup_sensor(
+        hass,
+        trigger_entity_config,
+        query_template,
+        column_name,
+        value_template,
+        unique_id,
+        db_url,
+        True,
+        async_add_entities,
+        None,
+    )
 
-        # MSSQL uses TOP and not LIMIT
-        if not ("LIMIT" in query_str or "SELECT TOP" in query_str):
-            query_str = (
-                query_str.replace("SELECT", "SELECT TOP 1")
-                if "mssql" in db_url
-                else query_str.replace(";", " LIMIT 1;")
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the SQL sensor from config entry."""
+
+    db_url: str = resolve_db_url(hass, entry.data.get(CONF_DB_URL))
+    name: str = entry.title
+    query_str: str = entry.options[CONF_QUERY]
+    template: str | None = entry.options[CONF_ADDITIONAL_OPTIONS].get(
+        CONF_VALUE_TEMPLATE
+    )
+    column_name: str = entry.options[CONF_COLUMN_NAME]
+
+    query_template: ValueTemplate | None = None
+    try:
+        query_template = ValueTemplate(query_str, hass)
+        query_template.ensure_valid()
+    except TemplateError as err:
+        raise PlatformNotReady("Invalid SQL query template") from err
+
+    value_template: ValueTemplate | None = None
+    if template is not None:
+        try:
+            value_template = ValueTemplate(template, hass)
+            value_template.ensure_valid()
+        except TemplateError:
+            value_template = None
+
+    name_template = Template(name, hass)
+    trigger_entity_config = {CONF_NAME: name_template, CONF_UNIQUE_ID: entry.entry_id}
+    for key in TRIGGER_ENTITY_OPTIONS:
+        if key not in entry.options[CONF_ADDITIONAL_OPTIONS]:
+            continue
+        trigger_entity_config[key] = entry.options[CONF_ADDITIONAL_OPTIONS][key]
+
+    await async_setup_sensor(
+        hass,
+        trigger_entity_config,
+        query_template,
+        column_name,
+        value_template,
+        entry.entry_id,
+        db_url,
+        False,
+        async_add_entities,
+        entry.entry_id,
+    )
+
+
+async def async_setup_sensor(
+    hass: HomeAssistant,
+    trigger_entity_config: ConfigType,
+    query_template: ValueTemplate,
+    column_name: str,
+    value_template: ValueTemplate | None,
+    unique_id: str | None,
+    db_url: str,
+    yaml: bool,
+    async_add_entities: AddEntitiesCallback | AddConfigEntryEntitiesCallback,
+    config_entry_id: str | None,
+) -> None:
+    """Set up the SQL sensor."""
+    (
+        sessmaker,
+        uses_recorder_db,
+        use_database_executor,
+    ) = await async_create_sessionmaker(hass, db_url)
+    if sessmaker is None:
+        return
+    validate_query(hass, query_template, uses_recorder_db, unique_id, config_entry_id)
+
+    query_str = check_and_render_sql_query(hass, query_template)
+    upper_query = query_str.upper()
+    # MSSQL uses TOP and not LIMIT
+    mod_query_template = query_template
+    if not ("LIMIT" in upper_query or "SELECT TOP" in upper_query):
+        if "mssql" in db_url:
+            _query = query_template.template.replace("SELECT", "SELECT TOP 1")
+        else:
+            _query = query_template.template.replace(";", "") + " LIMIT 1;"
+        mod_query_template = ValueTemplate(_query, hass)
+
+    async_add_entities(
+        [
+            SQLSensor(
+                trigger_entity_config,
+                sessmaker,
+                mod_query_template,
+                column_name,
+                value_template,
+                yaml,
+                use_database_executor,
             )
-
-        sensor = SQLSensor(
-            name, sessmaker, query_str, column_name, unit, value_template
-        )
-        queries.append(sensor)
-
-    add_entities(queries, True)
+        ],
+    )
 
 
-class SQLSensor(SensorEntity):
+class SQLSensor(ManualTriggerSensorEntity):
     """Representation of an SQL sensor."""
 
-    def __init__(self, name, sessmaker, query, column, unit, value_template):
+    _unrecorded_attributes = frozenset({MATCH_ALL})
+
+    def __init__(
+        self,
+        trigger_entity_config: ConfigType,
+        sessmaker: scoped_session,
+        query: ValueTemplate,
+        column: str,
+        value_template: ValueTemplate | None,
+        yaml: bool,
+        use_database_executor: bool,
+    ) -> None:
         """Initialize the SQL sensor."""
-        self._name = name
+        super().__init__(self.hass, trigger_entity_config)
         self._query = query
-        self._unit_of_measurement = unit
         self._template = value_template
         self._column_name = column
         self.sessionmaker = sessmaker
-        self._state = None
-        self._attributes = None
+        self._attr_extra_state_attributes = {}
+        self._use_database_executor = use_database_executor
+        if not yaml and (unique_id := trigger_entity_config.get(CONF_UNIQUE_ID)):
+            self._attr_name = None
+            self._attr_has_entity_name = True
+            self._attr_device_info = DeviceInfo(
+                entry_type=DeviceEntryType.SERVICE,
+                identifiers={(DOMAIN, unique_id)},
+                manufacturer="SQL",
+                name=self._rendered.get(CONF_NAME),
+            )
 
     @property
-    def name(self):
-        """Return the name of the query."""
-        return self._name
+    @override
+    def name(self) -> str | None:
+        """Name of the entity."""
+        if self.has_entity_name:
+            return self._attr_name
+        return self._rendered.get(CONF_NAME)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Call when entity about to be added to hass."""
+        await super().async_added_to_hass()
+        await self.async_update()
 
     @property
-    def native_value(self):
-        """Return the query's current state."""
-        return self._state
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return extra attributes."""
+        return dict(self._attr_extra_state_attributes)
 
-    @property
-    def native_unit_of_measurement(self):
-        """Return the unit of measurement."""
-        return self._unit_of_measurement
+    async def async_update(self) -> None:
+        """Retrieve sensor data from the query using the right executor."""
+        if self._use_database_executor:
+            await get_instance(self.hass).async_add_executor_job(self._update)
+        else:
+            await self.hass.async_add_executor_job(self._update)
 
-    @property
-    def extra_state_attributes(self):
-        """Return the state attributes."""
-        return self._attributes
-
-    def update(self):
+    def _update(self) -> None:
         """Retrieve sensor data from the query."""
-
         data = None
+        self._attr_extra_state_attributes = {}
+        sess: scoped_session = self.sessionmaker()
         try:
-            sess = self.sessionmaker()
-            result = sess.execute(self._query)
-            self._attributes = {}
-
-            if not result.returns_rows or result.rowcount == 0:
-                _LOGGER.warning("%s returned no results", self._query)
-                self._state = None
-                return
-
-            for res in result.mappings():
-                _LOGGER.debug("result = %s", res.items())
-                data = res[self._column_name]
-                for key, value in res.items():
-                    if isinstance(value, decimal.Decimal):
-                        value = float(value)
-                    if isinstance(value, datetime.date):
-                        value = str(value)
-                    self._attributes[key] = value
-        except sqlalchemy.exc.SQLAlchemyError as err:
+            rendered_query = check_and_render_sql_query(self.hass, self._query)
+            _lambda_stmt = generate_lambda_stmt(rendered_query)
+            result: Result = sess.execute(_lambda_stmt)
+        except (TemplateError, InvalidSqlQuery) as err:
             _LOGGER.error(
-                "Error executing query %s: %s",
-                self._query,
+                "Error rendering query %s: %s",
+                redact_credentials(self._query.template),
                 redact_credentials(str(err)),
             )
-            return
-        finally:
+            sess.rollback()
             sess.close()
+            return
+        except SQLAlchemyError as err:
+            _LOGGER.error(
+                "Error executing query %s: %s",
+                rendered_query,
+                redact_credentials(str(err)),
+            )
+            sess.rollback()
+            sess.close()
+            return
+
+        for res in result.mappings():
+            _LOGGER.debug("Query %s result in %s", rendered_query, res.items())
+            data = res[self._column_name]
+            for key, value in res.items():
+                self._attr_extra_state_attributes[key] = convert_value(value)
+
+        if data is not None and isinstance(data, (bytes, bytearray)):
+            data = f"0x{data.hex()}"
 
         if data is not None and self._template is not None:
-            self._state = self._template.async_render_with_possible_json_value(
-                data, None
-            )
+            variables = self._template_variables_with_value(data)
+            if self._render_availability_template(variables):
+                _value = self._template.async_render_as_value_template(
+                    self.entity_id, variables, None
+                )
+                self._set_native_value_with_possible_timestamp(_value)
+                self._process_manual_data(variables)
         else:
-            self._state = data
+            self._attr_native_value = data
+
+        if data is None:
+            _LOGGER.warning("%s returned no results", rendered_query)
+
+        sess.close()

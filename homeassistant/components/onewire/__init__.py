@@ -1,75 +1,70 @@
 """The 1-Wire component."""
-import asyncio
+
 import logging
 
-from homeassistant.config_entries import ConfigEntry
+from aio_ownet.exceptions import OWServerError
+
+from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
 
-from .const import DOMAIN, PLATFORMS
-from .onewirehub import CannotConnect, OneWireHub
+from .const import DOMAIN
+from .onewirehub import OneWireConfigEntry, OneWireHub
 
 _LOGGER = logging.getLogger(__name__)
 
+_PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+
+async def async_setup_entry(hass: HomeAssistant, entry: OneWireConfigEntry) -> None:
     """Set up a 1-Wire proxy for a config entry."""
-    hass.data.setdefault(DOMAIN, {})
-
-    onewirehub = OneWireHub(hass)
+    onewire_hub = OneWireHub(hass, entry)
     try:
-        await onewirehub.initialize(entry)
-    except CannotConnect as exc:
-        raise ConfigEntryNotReady() from exc
+        await onewire_hub.initialize()
+    except OWServerError as exc:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={
+                "host": entry.data[CONF_HOST],
+                "port": str(entry.data[CONF_PORT]),
+            },
+        ) from exc
 
-    hass.data[DOMAIN][entry.entry_id] = onewirehub
+    entry.runtime_data = onewire_hub
 
-    async def cleanup_registry() -> None:
-        # Get registries
-        device_registry, entity_registry = await asyncio.gather(
-            hass.helpers.device_registry.async_get_registry(),
-            hass.helpers.entity_registry.async_get_registry(),
-        )
-        # Generate list of all device entries
-        registry_devices = [
-            entry.id
-            for entry in dr.async_entries_for_config_entry(
-                device_registry, entry.entry_id
-            )
-        ]
-        # Remove devices that don't belong to any entity
-        for device_id in registry_devices:
-            if not er.async_entries_for_device(
-                entity_registry, device_id, include_disabled_entities=True
-            ):
-                _LOGGER.debug(
-                    "Removing device `%s` because it does not have any entities",
-                    device_id,
-                )
-                device_registry.async_remove_device(device_id)
+    await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
-    async def start_platforms() -> None:
-        """Start platforms and cleanup devices."""
-        # wait until all required platforms are ready
-        await asyncio.gather(
-            *(
-                hass.config_entries.async_forward_entry_setup(entry, platform)
-                for platform in PLATFORMS
-            )
-        )
-        await cleanup_registry()
+    onewire_hub.schedule_scan_for_new_devices()
 
-    hass.async_create_task(start_platforms())
 
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: OneWireConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
+) -> bool:
+    """Remove a config entry from a device."""
+    onewire_hub = config_entry.runtime_data
+    device_ids = {
+        identifier[1]
+        for identifier in device_entry.identifiers
+        if identifier[0] == DOMAIN
+    }
+    if device_ids & onewire_hub.present_device_ids:
+        return False
+    for device_id in device_ids:
+        onewire_hub.forget_device(device_id)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+async def async_unload_entry(
+    hass: HomeAssistant, config_entry: OneWireConfigEntry
+) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(
-        config_entry, PLATFORMS
-    )
-    if unload_ok:
-        hass.data[DOMAIN].pop(config_entry.entry_id)
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(config_entry, _PLATFORMS)

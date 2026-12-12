@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "switch": {
+      "monitor_state": {
+        "default": "mdi:record-rec"
+      }
+    }
+  },
+  "services": {
+    "set_run_state": {
+      "service": "mdi:cog"
+    }
+  }
+}

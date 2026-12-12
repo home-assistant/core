@@ -1,104 +1,97 @@
 """Support for Meteoclimatic weather service."""
+
+from typing import TYPE_CHECKING, override
+
 from meteoclimatic import Condition
 
 from homeassistant.components.weather import WeatherEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import TEMP_CELSIUS
+from homeassistant.const import UnitOfPressure, UnitOfSpeed, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import (
-    CoordinatorEntity,
-    DataUpdateCoordinator,
-)
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import ATTRIBUTION, CONDITION_CLASSES, DOMAIN, MANUFACTURER, MODEL
+from .const import ATTRIBUTION, CONDITION_MAP, DOMAIN, MANUFACTURER, MODEL
+from .coordinator import MeteoclimaticConfigEntry, MeteoclimaticUpdateCoordinator
 
 
 def format_condition(condition):
-    """Return condition from dict CONDITION_CLASSES."""
-    for key, value in CONDITION_CLASSES.items():
-        if condition in value:
-            return key
+    """Return condition from dict CONDITION_MAP."""
+    if condition in CONDITION_MAP:
+        return CONDITION_MAP[condition]
     if isinstance(condition, Condition):
         return condition.value
     return condition
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: MeteoclimaticConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Meteoclimatic weather platform."""
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
 
     async_add_entities([MeteoclimaticWeather(coordinator)], False)
 
 
-class MeteoclimaticWeather(CoordinatorEntity, WeatherEntity):
+class MeteoclimaticWeather(
+    CoordinatorEntity[MeteoclimaticUpdateCoordinator], WeatherEntity
+):
     """Representation of a weather condition."""
 
-    def __init__(self, coordinator: DataUpdateCoordinator) -> None:
+    _attr_attribution = ATTRIBUTION
+    _attr_native_pressure_unit = UnitOfPressure.HPA
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_wind_speed_unit = UnitOfSpeed.KILOMETERS_PER_HOUR
+
+    def __init__(self, coordinator: MeteoclimaticUpdateCoordinator) -> None:
         """Initialise the weather platform."""
         super().__init__(coordinator)
-        self._unique_id = self.coordinator.data["station"].code
-        self._name = self.coordinator.data["station"].name
+        self._attr_unique_id = coordinator.data.station.code
+        self._attr_name = coordinator.data.station.name
+        if TYPE_CHECKING:
+            assert coordinator.config_entry.unique_id is not None
+        self._attr_device_info = DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            identifiers={(DOMAIN, coordinator.config_entry.unique_id)},
+            manufacturer=MANUFACTURER,
+            model=MODEL,
+            name=coordinator.name,
+        )
 
     @property
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
-
-    @property
-    def unique_id(self):
-        """Return the unique id of the sensor."""
-        return self._unique_id
-
-    @property
-    def device_info(self):
-        """Return the device info."""
-        return {
-            "identifiers": {(DOMAIN, self.platform.config_entry.unique_id)},
-            "name": self.coordinator.name,
-            "manufacturer": MANUFACTURER,
-            "model": MODEL,
-            "entry_type": "service",
-        }
-
-    @property
-    def condition(self):
+    @override
+    def condition(self) -> str | None:
         """Return the current condition."""
-        return format_condition(self.coordinator.data["weather"].condition)
+        return format_condition(self.coordinator.data.weather.condition)
 
     @property
-    def temperature(self):
+    @override
+    def native_temperature(self) -> float | None:
         """Return the temperature."""
-        return self.coordinator.data["weather"].temp_current
+        return self.coordinator.data.weather.temp_current
 
     @property
-    def temperature_unit(self):
-        """Return the unit of measurement."""
-        return TEMP_CELSIUS
-
-    @property
-    def humidity(self):
+    @override
+    def humidity(self) -> float | None:
         """Return the humidity."""
-        return self.coordinator.data["weather"].humidity_current
+        return self.coordinator.data.weather.humidity_current
 
     @property
-    def pressure(self):
+    @override
+    def native_pressure(self) -> float | None:
         """Return the pressure."""
-        return self.coordinator.data["weather"].pressure_current
+        return self.coordinator.data.weather.pressure_current
 
     @property
-    def wind_speed(self):
+    @override
+    def native_wind_speed(self) -> float | None:
         """Return the wind speed."""
-        return self.coordinator.data["weather"].wind_current
+        return self.coordinator.data.weather.wind_current
 
     @property
-    def wind_bearing(self):
+    @override
+    def wind_bearing(self) -> float | None:
         """Return the wind bearing."""
-        return self.coordinator.data["weather"].wind_bearing
-
-    @property
-    def attribution(self):
-        """Return the attribution."""
-        return ATTRIBUTION
+        return self.coordinator.data.weather.wind_bearing

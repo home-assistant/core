@@ -1,7 +1,9 @@
 """Test the sentry config flow."""
+
 import logging
 from unittest.mock import patch
 
+from pytest_homeassistant.common import MockConfigEntry
 from sentry_sdk.utils import BadDsn
 
 from homeassistant.components.sentry.const import (
@@ -17,36 +19,31 @@ from homeassistant.components.sentry.const import (
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import (
-    RESULT_TYPE_ABORT,
-    RESULT_TYPE_CREATE_ENTRY,
-    RESULT_TYPE_FORM,
-)
-from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
+from homeassistant.data_entry_flow import FlowResultType
 
 
 async def test_full_user_flow_implementation(hass: HomeAssistant) -> None:
     """Test we get the form."""
-    await async_setup_component(hass, "persistent_notification", {})
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    assert result.get("type") == RESULT_TYPE_FORM
+    assert result.get("type") is FlowResultType.FORM
     assert result.get("errors") == {}
-    assert "flow_id" in result
 
-    with patch("homeassistant.components.sentry.config_flow.Dsn"), patch(
-        "homeassistant.components.sentry.async_setup_entry",
-        return_value=True,
-    ) as mock_setup_entry:
+    with (
+        patch("homeassistant.components.sentry.config_flow.Dsn"),
+        patch(
+            "homeassistant.components.sentry.async_setup_entry",
+            return_value=None,
+        ) as mock_setup_entry,
+    ):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {"dsn": "http://public@sentry.local/1"},
         )
 
-    assert result2.get("type") == "create_entry"
+    assert result2.get("type") is FlowResultType.CREATE_ENTRY
     assert result2.get("title") == "Sentry"
     assert result2.get("data") == {
         "dsn": "http://public@sentry.local/1",
@@ -63,7 +60,7 @@ async def test_integration_already_exists(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    assert result.get("type") == RESULT_TYPE_ABORT
+    assert result.get("type") is FlowResultType.ABORT
     assert result.get("reason") == "single_instance_allowed"
 
 
@@ -72,7 +69,6 @@ async def test_user_flow_bad_dsn(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    assert "flow_id" in result
 
     with patch(
         "homeassistant.components.sentry.config_flow.Dsn",
@@ -83,8 +79,22 @@ async def test_user_flow_bad_dsn(hass: HomeAssistant) -> None:
             {"dsn": "foo"},
         )
 
-    assert result2.get("type") == RESULT_TYPE_FORM
+    assert result2.get("type") is FlowResultType.FORM
     assert result2.get("errors") == {"base": "bad_dsn"}
+
+    with (
+        patch("homeassistant.components.sentry.config_flow.Dsn"),
+        patch(
+            "homeassistant.components.sentry.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"dsn": "http://public@sentry.local/1"},
+        )
+
+    assert result3.get("type") is FlowResultType.CREATE_ENTRY
 
 
 async def test_user_flow_unknown_exception(hass: HomeAssistant) -> None:
@@ -92,7 +102,6 @@ async def test_user_flow_unknown_exception(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    assert "flow_id" in result
 
     with patch(
         "homeassistant.components.sentry.config_flow.Dsn",
@@ -103,8 +112,22 @@ async def test_user_flow_unknown_exception(hass: HomeAssistant) -> None:
             {"dsn": "foo"},
         )
 
-    assert result2.get("type") == RESULT_TYPE_FORM
+    assert result2.get("type") is FlowResultType.FORM
     assert result2.get("errors") == {"base": "unknown"}
+
+    with (
+        patch("homeassistant.components.sentry.config_flow.Dsn"),
+        patch(
+            "homeassistant.components.sentry.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"dsn": "http://public@sentry.local/1"},
+        )
+
+    assert result3.get("type") is FlowResultType.CREATE_ENTRY
 
 
 async def test_options_flow(hass: HomeAssistant) -> None:
@@ -115,15 +138,14 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     )
     entry.add_to_hass(hass)
 
-    with patch("homeassistant.components.sentry.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.sentry.async_setup_entry", return_value=None):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
 
-    assert result.get("type") == RESULT_TYPE_FORM
+    assert result.get("type") is FlowResultType.FORM
     assert result.get("step_id") == "init"
-    assert "flow_id" in result
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -139,7 +161,7 @@ async def test_options_flow(hass: HomeAssistant) -> None:
         },
     )
 
-    assert result.get("type") == RESULT_TYPE_CREATE_ENTRY
+    assert result.get("type") is FlowResultType.CREATE_ENTRY
     assert result.get("data") == {
         CONF_ENVIRONMENT: "Test",
         CONF_EVENT_CUSTOM_COMPONENTS: True,

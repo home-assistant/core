@@ -1,23 +1,29 @@
 """Minio component."""
-from __future__ import annotations
 
 import logging
 import os
 from queue import Queue
 import threading
+from typing import override
 
-import voluptuous as vol
+import probatio
 
-from homeassistant.const import EVENT_HOMEASSISTANT_START, EVENT_HOMEASSISTANT_STOP
-import homeassistant.helpers.config_validation as cv
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PORT,
+    EVENT_HOMEASSISTANT_START,
+    EVENT_HOMEASSISTANT_STOP,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
+from .const import ATTR_BUCKET, ATTR_KEY, DATA_MINIO, DOMAIN
 from .minio_helper import MinioEventThread, create_minio_client
+from .services import setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
-DOMAIN = "minio"
-CONF_HOST = "host"
-CONF_PORT = "port"
 CONF_ACCESS_KEY = "access_key"
 CONF_SECRET_KEY = "secret_key"
 CONF_SECURE = "secure"
@@ -27,36 +33,32 @@ CONF_LISTEN_PREFIX = "prefix"
 CONF_LISTEN_SUFFIX = "suffix"
 CONF_LISTEN_EVENTS = "events"
 
-ATTR_BUCKET = "bucket"
-ATTR_KEY = "key"
-ATTR_FILE_PATH = "file_path"
-
 DEFAULT_LISTEN_PREFIX = ""
 DEFAULT_LISTEN_SUFFIX = ".*"
 DEFAULT_LISTEN_EVENTS = "s3:ObjectCreated:*"
 
-CONFIG_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: vol.Schema(
+        DOMAIN: probatio.Schema(
             {
-                vol.Required(CONF_HOST): cv.string,
-                vol.Required(CONF_PORT): cv.port,
-                vol.Required(CONF_ACCESS_KEY): cv.string,
-                vol.Required(CONF_SECRET_KEY): cv.string,
-                vol.Required(CONF_SECURE): cv.boolean,
-                vol.Optional(CONF_LISTEN, default=[]): vol.All(
-                    cv.ensure_list,
+                probatio.Required(CONF_HOST): cv.string,
+                probatio.Required(CONF_PORT): probatio.Port(),
+                probatio.Required(CONF_ACCESS_KEY): cv.string,
+                probatio.Required(probatio.Secret(CONF_SECRET_KEY)): cv.string,
+                probatio.Required(CONF_SECURE): cv.boolean,
+                probatio.Optional(CONF_LISTEN, default=[]): probatio.All(
+                    probatio.EnsureList(),
                     [
-                        vol.Schema(
+                        probatio.Schema(
                             {
-                                vol.Required(CONF_LISTEN_BUCKET): cv.string,
-                                vol.Optional(
+                                probatio.Required(CONF_LISTEN_BUCKET): cv.string,
+                                probatio.Optional(
                                     CONF_LISTEN_PREFIX, default=DEFAULT_LISTEN_PREFIX
                                 ): cv.string,
-                                vol.Optional(
+                                probatio.Optional(
                                     CONF_LISTEN_SUFFIX, default=DEFAULT_LISTEN_SUFFIX
                                 ): cv.string,
-                                vol.Optional(
+                                probatio.Optional(
                                     CONF_LISTEN_EVENTS, default=DEFAULT_LISTEN_EVENTS
                                 ): cv.string,
                             }
@@ -66,19 +68,11 @@ CONFIG_SCHEMA = vol.Schema(
             }
         )
     },
-    extra=vol.ALLOW_EXTRA,
-)
-
-BUCKET_KEY_SCHEMA = vol.Schema(
-    {vol.Required(ATTR_BUCKET): cv.template, vol.Required(ATTR_KEY): cv.template}
-)
-
-BUCKET_KEY_FILE_SCHEMA = BUCKET_KEY_SCHEMA.extend(
-    {vol.Required(ATTR_FILE_PATH): cv.template}
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
-def setup(hass, config):
+def setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up MinioClient and event listeners."""
     conf = config[DOMAIN]
 
@@ -118,49 +112,11 @@ def setup(hass, config):
     for listen_conf in conf[CONF_LISTEN]:
         _setup_listener(listen_conf)
 
-    minio_client = create_minio_client(
+    hass.data[DATA_MINIO] = create_minio_client(
         get_minio_endpoint(host, port), access_key, secret_key, secure
     )
 
-    def _render_service_value(service, key):
-        value = service.data[key]
-        value.hass = hass
-        return value.async_render(parse_result=False)
-
-    def put_file(service):
-        """Upload file service."""
-        bucket = _render_service_value(service, ATTR_BUCKET)
-        key = _render_service_value(service, ATTR_KEY)
-        file_path = _render_service_value(service, ATTR_FILE_PATH)
-
-        if not hass.config.is_allowed_path(file_path):
-            _LOGGER.error("Invalid file_path %s", file_path)
-            return
-
-        minio_client.fput_object(bucket, key, file_path)
-
-    def get_file(service):
-        """Download file service."""
-        bucket = _render_service_value(service, ATTR_BUCKET)
-        key = _render_service_value(service, ATTR_KEY)
-        file_path = _render_service_value(service, ATTR_FILE_PATH)
-
-        if not hass.config.is_allowed_path(file_path):
-            _LOGGER.error("Invalid file_path %s", file_path)
-            return
-
-        minio_client.fget_object(bucket, key, file_path)
-
-    def remove_file(service):
-        """Delete file service."""
-        bucket = _render_service_value(service, ATTR_BUCKET)
-        key = _render_service_value(service, ATTR_KEY)
-
-        minio_client.remove_object(bucket, key)
-
-    hass.services.register(DOMAIN, "put", put_file, schema=BUCKET_KEY_FILE_SCHEMA)
-    hass.services.register(DOMAIN, "get", get_file, schema=BUCKET_KEY_FILE_SCHEMA)
-    hass.services.register(DOMAIN, "remove", remove_file, schema=BUCKET_KEY_SCHEMA)
+    setup_services(hass)
 
     return True
 
@@ -179,12 +135,12 @@ class QueueListener(threading.Thread):
         self._hass = hass
         self._queue = Queue()
 
+    @override
     def run(self):
         """Listen to queue events, and forward them to Home Assistant event bus."""
-        _LOGGER.info("Running QueueListener")
+        _LOGGER.debug("Running QueueListener")
         while True:
-            event = self._queue.get()
-            if event is None:
+            if (event := self._queue.get()) is None:
                 break
 
             _, file_name = os.path.split(event[ATTR_KEY])
@@ -204,10 +160,10 @@ class QueueListener(threading.Thread):
 
     def stop(self):
         """Stop run by putting None into queue and join the thread."""
-        _LOGGER.info("Stopping QueueListener")
+        _LOGGER.debug("Stopping QueueListener")
         self._queue.put(None)
         self.join()
-        _LOGGER.info("Stopped QueueListener")
+        _LOGGER.debug("Stopped QueueListener")
 
     def start_handler(self, _):
         """Start handler helper method."""

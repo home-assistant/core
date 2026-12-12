@@ -1,10 +1,24 @@
 """Const for Velbus."""
 
-DOMAIN = "velbus"
+from typing import Final
 
-CONF_INTERFACE = "interface"
-CONF_MEMO_TEXT = "memo_text"
+from homeassistant.components.climate import (
+    PRESET_AWAY,
+    PRESET_COMFORT,
+    PRESET_ECO,
+    PRESET_HOME,
+)
 
-SERVICE_SCAN = "scan"
-SERVICE_SYNC = "sync_clock"
-SERVICE_SET_MEMO_TEXT = "set_memo_text"
+DOMAIN: Final = "velbus"
+
+CONF_TLS: Final = "tls"
+CONF_VLP_FILE: Final = "vlp_file"
+
+MANAGER_DEFAULT_PORT: Final = 4201
+
+PRESET_MODES: Final = {
+    PRESET_ECO: "safe",
+    PRESET_AWAY: "night",
+    PRESET_HOME: "day",
+    PRESET_COMFORT: "comfort",
+}

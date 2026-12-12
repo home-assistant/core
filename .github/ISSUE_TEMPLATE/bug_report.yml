@@ -6,16 +6,20 @@ body:
       value: |
         This issue form is for reporting bugs only!
 
-        If you have a feature or enhancement request, please use the [feature request][fr] section of our [Community Forum][fr].
+        Please read our [issue reporting guide][reporting-issues] before submitting a report.
 
-        [fr]: https://community.home-assistant.io/c/feature-requests
+        If you have a feature or enhancement request, please [request them here instead][fr].
+
+        [fr]: https://github.com/orgs/home-assistant/discussions
+        [reporting-issues]: https://www.home-assistant.io/help/reporting_issues/
   - type: textarea
+    id: problem
     validations:
       required: true
     attributes:
       label: The problem
       description: >-
-        Describe the issue you are experiencing here to communicate to the
+        Describe the issue you are experiencing here, to communicate to the
         maintainers. Tell us what you were trying to do and what happened.
 
         Provide a clear and concise description of what the problem is.
@@ -28,23 +32,29 @@ body:
     validations:
       required: true
     attributes:
-      label: What is version of Home Assistant Core has the issue?
+      label: What version of Home Assistant Core has the issue?
       placeholder: core-
       description: >
-        Can be found in the Configuration panel -> Info.
+        Can be found in: [Settings ⇒ System ⇒ Repairs ⇒ Three Dots in Upper Right ⇒ System information](https://my.home-assistant.io/redirect/system_health/).
+
+        [![Open your Home Assistant instance and show the system information.](https://my.home-assistant.io/badges/system_health.svg)](https://my.home-assistant.io/redirect/system_health/)
   - type: input
+    id: last_working_version
     attributes:
       label: What was the last working version of Home Assistant Core?
       placeholder: core-
       description: >
         If known, otherwise leave blank.
   - type: dropdown
+    id: installation_type
     validations:
       required: true
     attributes:
       label: What type of installation are you running?
       description: >
-        If you don't know, you can find it in: Configuration panel -> Info.
+        Can be found in: [Settings ⇒ System ⇒ Repairs ⇒ Three Dots in Upper Right ⇒ System information](https://my.home-assistant.io/redirect/system_health/).
+
+        [![Open your Home Assistant instance and show the system information.](https://my.home-assistant.io/badges/system_health.svg)](https://my.home-assistant.io/redirect/system_health/)
       options:
         - Home Assistant OS
         - Home Assistant Container
@@ -55,15 +65,15 @@ body:
     attributes:
       label: Integration causing the issue
       description: >
-        The name of the integration, for example, Automation or Philips Hue.
+        The name of the integration, for example Automation or Philips Hue.
   - type: input
     id: integration_link
     attributes:
       label: Link to integration documentation on our website
       placeholder: "https://www.home-assistant.io/integrations/..."
       description: |
-        Providing a link [to the documentation][docs] help us categorizing the
-        issue, while providing a useful reference at the same time.
+        Providing a link [to the documentation][docs] helps us categorize the issue and might speed up the
+        investigation by automatically informing a contributor, while also providing a useful reference for others.
 
         [docs]: https://www.home-assistant.io/integrations
 
@@ -72,21 +82,34 @@ body:
       value: |
         # Details
   - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics information
+      placeholder: "drag-and-drop the diagnostics data file here (do not copy-and-paste the content)"
+      description: >-
+        Many integrations provide the ability to [download diagnostic data](https://www.home-assistant.io/docs/configuration/troubleshooting/#debug-logs-and-diagnostics).
+
+        **It would really help if you could download the diagnostics data for the device you are having issues with,
+        and <ins>drag-and-drop that file into the textbox below.</ins>**
+
+        It generally allows pinpointing defects and thus resolving issues faster.
+  - type: textarea
+    id: configuration
     attributes:
       label: Example YAML snippet
       description: |
-        If this issue has an example piece of YAML that can help reproducing this problem, please provide.
-        This can be an piece of YAML from, e.g., an automation, script, scene or configuration.
+        If applicable, please provide an example piece of YAML that can help reproduce this problem.
+        This can be from an automation, script, scene or configuration.
       render: yaml
   - type: textarea
+    id: logs
     attributes:
       label: Anything in the logs that might be useful for us?
       description: For example, error message, or stack traces.
       render: txt
   - type: textarea
+    id: additional_information
     attributes:
       label: Additional information
       description: >
         If you have any additional information for us, use the field below.
-        Please note, you can attach screenshots or screen recordings here, by
-        dragging and dropping files in the field below.

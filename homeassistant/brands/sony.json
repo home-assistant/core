@@ -1,0 +1,13 @@
+{
+  "domain": "sony",
+  "name": "Sony",
+  "integrations": [
+    "braviatv",
+    "ps4",
+    "sony_projector",
+    "songpal",
+    "playstation_network",
+    "sony_infrared",
+    "sony_tv_rs232"
+  ]
+}

@@ -1,222 +1,161 @@
 """Sensor for checking the status of London air."""
-from datetime import timedelta
-import logging
 
-import requests
-import voluptuous as vol
+from typing import Any, override
 
-from homeassistant.components.sensor import PLATFORM_SCHEMA, SensorEntity
-from homeassistant.const import HTTP_OK
-import homeassistant.helpers.config_validation as cv
-from homeassistant.util import Throttle
+import probatio
+from pylondonair import NO_SPECIES_DATA, Site
 
-_LOGGER = logging.getLogger(__name__)
-
-CONF_LOCATIONS = "locations"
-
-SCAN_INTERVAL = timedelta(minutes=30)
-
-AUTHORITIES = [
-    "Barking and Dagenham",
-    "Bexley",
-    "Brent",
-    "Camden",
-    "City of London",
-    "Croydon",
-    "Ealing",
-    "Enfield",
-    "Greenwich",
-    "Hackney",
-    "Haringey",
-    "Harrow",
-    "Havering",
-    "Hillingdon",
-    "Islington",
-    "Kensington and Chelsea",
-    "Kingston",
-    "Lambeth",
-    "Lewisham",
-    "Merton",
-    "Redbridge",
-    "Richmond",
-    "Southwark",
-    "Sutton",
-    "Tower Hamlets",
-    "Wandsworth",
-    "Westminster",
-]
-
-URL = (
-    "http://api.erg.kcl.ac.uk/AirQuality/Hourly/"
-    "MonitoringIndex/GroupName=London/Json"
+from homeassistant.components.sensor import (
+    PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
+    SensorEntity,
 )
+from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
+from .const import AUTHORITIES, CONF_LOCATIONS, DOMAIN, INTEGRATION_TITLE
+from .coordinator import LondonAirConfigEntry, LondonAirCoordinator
+
+BREAKS_IN_HA_VERSION = "2027.6.0"
+
+PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
-        vol.Optional(CONF_LOCATIONS, default=AUTHORITIES): vol.All(
-            cv.ensure_list, [vol.In(AUTHORITIES)]
+        probatio.Optional(CONF_LOCATIONS, default=AUTHORITIES): probatio.All(
+            probatio.EnsureList(), [probatio.In(AUTHORITIES)]
         )
     }
 )
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Set up the London Air sensor."""
-    data = APIData()
-    data.update()
-    sensors = []
-    for name in config.get(CONF_LOCATIONS):
-        sensors.append(AirSensor(name, data))
-
-    add_entities(sensors, True)
-
-
-class APIData:
-    """Get the latest data for all authorities."""
-
-    def __init__(self):
-        """Initialize the AirData object."""
-        self.data = None
-
-    # Update only once in scan interval.
-    @Throttle(SCAN_INTERVAL)
-    def update(self):
-        """Get the latest data from TFL."""
-        response = requests.get(URL, timeout=10)
-        if response.status_code != HTTP_OK:
-            _LOGGER.warning("Invalid response from API")
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
+    """Set up the London Air sensor platform from YAML."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=config
+    )
+    if result["type"] is FlowResultType.ABORT:
+        if (reason := result["reason"]) == "single_instance_allowed":
+            # Additional YAML blocks abort as single-instance; merge their locations.
+            entry = hass.config_entries.async_entries(DOMAIN)[0]
+            existing = entry.data[CONF_LOCATIONS]
+            additional = [loc for loc in config[CONF_LOCATIONS] if loc not in existing]
+            if additional:
+                hass.config_entries.async_update_entry(
+                    entry,
+                    data={**entry.data, CONF_LOCATIONS: existing + additional},
+                )
+                await hass.config_entries.async_reload(entry.entry_id)
         else:
-            self.data = parse_api_response(response.json())
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                f"deprecated_yaml_import_issue_{reason}",
+                breaks_in_ha_version=BREAKS_IN_HA_VERSION,
+                is_fixable=False,
+                issue_domain=DOMAIN,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="deprecated_yaml_import_issue",
+                translation_placeholders={
+                    "domain": DOMAIN,
+                    "integration_title": INTEGRATION_TITLE,
+                },
+            )
+            return
+
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version=BREAKS_IN_HA_VERSION,
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": INTEGRATION_TITLE,
+        },
+    )
 
 
-class AirSensor(SensorEntity):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: LondonAirConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up London Air sensors from a config entry."""
+    coordinator = entry.runtime_data
+    async_add_entities(
+        AirSensor(coordinator, name) for name in entry.data[CONF_LOCATIONS]
+    )
+
+
+class AirSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity):
     """Single authority air sensor."""
 
-    ICON = "mdi:cloud-outline"
+    _attr_icon = "mdi:cloud-outline"
 
-    def __init__(self, name, APIdata):
+    def __init__(self, coordinator: LondonAirCoordinator, name: str) -> None:
         """Initialize the sensor."""
-        self._name = name
-        self._api_data = APIdata
-        self._site_data = None
-        self._state = None
-        self._updated = None
+        super().__init__(coordinator)
+        self._attr_name = self._key = name
 
     @property
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
+    @override
+    def native_value(self) -> str | None:
+        """Return the current air quality status."""
+        authority = self.coordinator.data.authorities.get(self._key)
+        return authority.status if authority is not None else None
 
     @property
-    def native_value(self):
-        """Return the state of the sensor."""
-        return self._state
-
-    @property
-    def site_data(self):
-        """Return the dict of sites data."""
-        return self._site_data
-
-    @property
-    def icon(self):
-        """Icon to use in the frontend, if any."""
-        return self.ICON
-
-    @property
-    def extra_state_attributes(self):
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Return other details about the sensor state."""
-        attrs = {}
-        attrs["updated"] = self._updated
-        attrs["sites"] = len(self._site_data) if self._site_data is not None else 0
-        attrs["data"] = self._site_data
-        return attrs
-
-    def update(self):
-        """Update the sensor."""
-        sites_status = []
-        self._api_data.update()
-        if self._api_data.data:
-            self._site_data = self._api_data.data[self._name]
-            self._updated = self._site_data[0]["updated"]
-            for site in self._site_data:
-                if site["pollutants_status"] != "no_species_data":
-                    sites_status.append(site["pollutants_status"])
-
-        if sites_status:
-            self._state = max(set(sites_status), key=sites_status.count)
-        else:
-            self._state = None
+        authority = self.coordinator.data.authorities.get(self._key)
+        sites = authority.sites if authority is not None else ()
+        site_data = [_site_to_dict(site) for site in sites]
+        return {
+            "updated": (
+                sites[0].updated.strftime("%Y-%m-%d %H:%M:%S") if sites else None
+            ),
+            "sites": len(site_data),
+            "data": site_data,
+        }
 
 
-def parse_species(species_data):
-    """Iterate over list of species at each site."""
-    parsed_species_data = []
-    quality_list = []
-    for species in species_data:
-        if species["@AirQualityBand"] != "No data":
-            species_dict = {}
-            species_dict["description"] = species["@SpeciesDescription"]
-            species_dict["code"] = species["@SpeciesCode"]
-            species_dict["quality"] = species["@AirQualityBand"]
-            species_dict["index"] = species["@AirQualityIndex"]
-            species_dict[
-                "summary"
-            ] = f"{species_dict['code']} is {species_dict['quality']}"
-            parsed_species_data.append(species_dict)
-            quality_list.append(species_dict["quality"])
-    return parsed_species_data, quality_list
-
-
-def parse_site(entry_sites_data):
-    """Iterate over all sites at an authority."""
-    authority_data = []
-    for site in entry_sites_data:
-        site_data = {}
-        species_data = []
-
-        site_data["updated"] = site["@BulletinDate"]
-        site_data["latitude"] = site["@Latitude"]
-        site_data["longitude"] = site["@Longitude"]
-        site_data["site_code"] = site["@SiteCode"]
-        site_data["site_name"] = site["@SiteName"].split("-")[-1].lstrip()
-        site_data["site_type"] = site["@SiteType"]
-
-        if isinstance(site["Species"], dict):
-            species_data = [site["Species"]]
-        else:
-            species_data = site["Species"]
-
-        parsed_species_data, quality_list = parse_species(species_data)
-
-        if not parsed_species_data:
-            parsed_species_data.append("no_species_data")
-        site_data["pollutants"] = parsed_species_data
-
-        if quality_list:
-            site_data["pollutants_status"] = max(
-                set(quality_list), key=quality_list.count
-            )
-            site_data["number_of_pollutants"] = len(quality_list)
-        else:
-            site_data["pollutants_status"] = "no_species_data"
-            site_data["number_of_pollutants"] = 0
-
-        authority_data.append(site_data)
-    return authority_data
-
-
-def parse_api_response(response):
-    """Parse return dict or list of data from API."""
-    data = dict.fromkeys(AUTHORITIES)
-    for authority in AUTHORITIES:
-        for entry in response["HourlyAirQualityIndex"]["LocalAuthority"]:
-            if entry["@LocalAuthorityName"] == authority:
-
-                if isinstance(entry["Site"], dict):
-                    entry_sites_data = [entry["Site"]]
-                else:
-                    entry_sites_data = entry["Site"]
-
-                data[authority] = parse_site(entry_sites_data)
-
-    return data
+def _site_to_dict(site: Site) -> dict[str, Any]:
+    """Convert a library site into the attribute dict format."""
+    pollutants: list[dict[str, str] | str] = [
+        {
+            "description": pollutant.description,
+            "code": pollutant.code,
+            "quality": pollutant.quality,
+            "index": pollutant.index,
+            "summary": pollutant.summary,
+        }
+        for pollutant in site.pollutants
+    ]
+    if not pollutants:
+        pollutants = [NO_SPECIES_DATA]
+    return {
+        "updated": site.updated.strftime("%Y-%m-%d %H:%M:%S"),
+        "latitude": site.latitude,
+        "longitude": site.longitude,
+        "site_code": site.site_code,
+        "site_name": site.site_name,
+        "site_type": site.site_type,
+        "pollutants": pollutants,
+        "pollutants_status": site.status,
+        "number_of_pollutants": site.number_of_pollutants,
+    }

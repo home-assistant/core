@@ -1,9 +1,22 @@
 {
   "domain": "knx",
   "name": "KNX",
-  "documentation": "https://www.home-assistant.io/integrations/knx",
-  "requirements": ["xknx==0.18.9"],
+  "after_dependencies": ["panel_custom"],
+  "categories": ["hubs_protocols.building_automation"],
   "codeowners": ["@Julius2342", "@farmio", "@marvin-w"],
-  "quality_scale": "silver",
-  "iot_class": "local_push"
+  "config_flow": true,
+  "connectivity": ["knx"],
+  "dependencies": ["file_upload", "http", "websocket_api"],
+  "documentation": "https://www.home-assistant.io/integrations/knx",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "loggers": ["xknx", "xknxproject"],
+  "quality_scale": "platinum",
+  "requirements": [
+    "xknx==4.1.1",
+    "xknxproject==3.12.0",
+    "knx-frontend==2026.12.3.95500",
+    "knx-telegram-store[sqlite,postgres]==0.16.0"
+  ],
+  "single_config_entry": true
 }

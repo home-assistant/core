@@ -1,159 +1,197 @@
 """The tests for the REST binary sensor platform."""
 
-import asyncio
-from os import path
-from unittest.mock import MagicMock, patch
+from http import HTTPStatus
+import ssl
+from unittest.mock import patch
 
-import httpx
-import respx
+import aiohttp
+import pytest
+from pytest_homeassistant.common import get_fixture_path
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant import config as hass_config
-import homeassistant.components.binary_sensor as binary_sensor
+from homeassistant.components.binary_sensor import (
+    DOMAIN as BINARY_SENSOR_DOMAIN,
+    BinarySensorDeviceClass,
+)
+from homeassistant.components.rest import DOMAIN
+from homeassistant.components.rest.services import RestService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONTENT_TYPE_JSON,
-    SERVICE_RELOAD,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 
-async def test_setup_missing_basic_config(hass):
+async def test_setup_missing_basic_config(hass: HomeAssistant) -> None:
     """Test setup with configuration missing required entries."""
     assert await async_setup_component(
-        hass, binary_sensor.DOMAIN, {"binary_sensor": {"platform": "rest"}}
+        hass, BINARY_SENSOR_DOMAIN, {BINARY_SENSOR_DOMAIN: {"platform": DOMAIN}}
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 0
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 0
 
 
-async def test_setup_missing_config(hass):
+async def test_setup_missing_config(hass: HomeAssistant) -> None:
     """Test setup with configuration missing required entries."""
     assert await async_setup_component(
         hass,
-        binary_sensor.DOMAIN,
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "localhost",
                 "method": "GET",
             }
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 0
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 0
 
 
-@respx.mock
-async def test_setup_failed_connect(hass, caplog):
+async def test_setup_failed_connect(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Test setup when connection error occurs."""
 
-    respx.get("http://localhost").mock(
-        side_effect=httpx.RequestError("server offline", request=MagicMock())
-    )
+    aioclient_mock.get("http://localhost", exc=Exception("server offline"))
     assert await async_setup_component(
         hass,
-        binary_sensor.DOMAIN,
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "GET",
             }
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 0
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 0
     assert "server offline" in caplog.text
 
 
-@respx.mock
-async def test_setup_timeout(hass):
-    """Test setup when connection timeout occurs."""
-    respx.get("http://localhost").mock(side_effect=asyncio.TimeoutError())
+async def test_setup_fail_on_ssl_erros(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test setup when connection error occurs."""
+    aioclient_mock.get("https://localhost", exc=ssl.SSLError("ssl error"))
     assert await async_setup_component(
         hass,
-        binary_sensor.DOMAIN,
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
+                "resource": "https://localhost",
+                "method": "GET",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 0
+    assert "ssl error" in caplog.text
+
+
+async def test_setup_timeout(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test setup when connection timeout occurs."""
+    aioclient_mock.get("http://localhost", exc=TimeoutError())
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "localhost",
                 "method": "GET",
             }
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 0
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 0
 
 
-@respx.mock
-async def test_setup_minimum(hass):
+async def test_setup_minimum(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with minimum configuration."""
-    respx.get("http://localhost") % 200
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK)
     assert await async_setup_component(
         hass,
-        binary_sensor.DOMAIN,
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "GET",
             }
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
 
-@respx.mock
-async def test_setup_minimum_resource_template(hass):
+async def test_setup_minimum_resource_template(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with minimum configuration (resource_template)."""
-    respx.get("http://localhost") % 200
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK)
     assert await async_setup_component(
         hass,
-        binary_sensor.DOMAIN,
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource_template": "{% set url = 'http://localhost' %}{{ url }}",
             }
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
 
-@respx.mock
-async def test_setup_duplicate_resource_template(hass):
+async def test_setup_duplicate_resource_template(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with duplicate resources."""
-    respx.get("http://localhost") % 200
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK)
     assert await async_setup_component(
         hass,
-        binary_sensor.DOMAIN,
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "resource_template": "http://localhost",
             }
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 0
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 0
 
 
-@respx.mock
-async def test_setup_get(hass):
+async def test_setup_get(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with valid configuration."""
-    respx.get("http://localhost").respond(status_code=200, json={})
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK, json={})
     assert await async_setup_component(
         hass,
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "GET",
                 "value_template": "{{ value_json.key }}",
@@ -164,24 +202,71 @@ async def test_setup_get(hass):
                 "username": "my username",
                 "password": "my password",
                 "headers": {"Accept": CONTENT_TYPE_JSON},
+                "device_class": BinarySensorDeviceClass.PLUG,
             }
         },
     )
 
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
+
+    state = hass.states.get("binary_sensor.foo")
+    assert state.state == STATE_OFF
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.PLUG
+    )
 
 
-@respx.mock
-async def test_setup_get_digest_auth(hass):
+async def test_setup_get_template_headers_params(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with valid configuration."""
-    respx.get("http://localhost").respond(status_code=200, json={})
+    aioclient_mock.get("http://localhost", status=200, json={})
     assert await async_setup_component(
         hass,
-        "binary_sensor",
+        "sensor",
         {
-            "binary_sensor": {
-                "platform": "rest",
+            "sensor": {
+                "platform": DOMAIN,
+                "resource": "http://localhost",
+                "method": "GET",
+                "value_template": "{{ value_json.key }}",
+                "name": "foo",
+                "verify_ssl": "true",
+                "timeout": 30,
+                "headers": {
+                    "Accept": CONTENT_TYPE_JSON,
+                    "User-Agent": "Mozilla/{{ 3 + 2 }}.0",
+                },
+                "params": {
+                    "start": 0,
+                    "end": "{{ 3 + 2 }}",
+                },
+            }
+        },
+    )
+    await async_setup_component(hass, "homeassistant", {})
+    await hass.async_block_till_done()
+
+    # Verify headers and params were sent correctly by checking the mock was called
+    assert aioclient_mock.call_count == 1
+    last_request_headers = aioclient_mock.mock_calls[0][3]
+    assert last_request_headers["Accept"] == CONTENT_TYPE_JSON
+    assert last_request_headers["User-Agent"] == "Mozilla/5.0"
+
+
+async def test_setup_get_digest_auth(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test setup with valid configuration."""
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK, json={})
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "GET",
                 "value_template": "{{ value_json.key }}",
@@ -197,19 +282,20 @@ async def test_setup_get_digest_auth(hass):
     )
 
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
 
-@respx.mock
-async def test_setup_post(hass):
+async def test_setup_post(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with valid configuration."""
-    respx.post("http://localhost").respond(status_code=200, json={})
+    aioclient_mock.post("http://localhost", status=HTTPStatus.OK, json={})
     assert await async_setup_component(
         hass,
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "POST",
                 "value_template": "{{ value_json.key }}",
@@ -225,23 +311,25 @@ async def test_setup_post(hass):
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
 
-@respx.mock
-async def test_setup_get_off(hass):
+async def test_setup_get_off(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with valid off configuration."""
-    respx.get("http://localhost").respond(
-        status_code=200,
+    aioclient_mock.get(
+        "http://localhost",
+        status=HTTPStatus.OK,
         headers={"content-type": "text/json"},
         json={"dog": False},
     )
     assert await async_setup_component(
         hass,
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "GET",
                 "value_template": "{{ value_json.dog }}",
@@ -252,26 +340,28 @@ async def test_setup_get_off(hass):
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
     state = hass.states.get("binary_sensor.foo")
     assert state.state == STATE_OFF
 
 
-@respx.mock
-async def test_setup_get_on(hass):
+async def test_setup_get_on(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with valid on configuration."""
-    respx.get("http://localhost").respond(
-        status_code=200,
+    aioclient_mock.get(
+        "http://localhost",
+        status=HTTPStatus.OK,
         headers={"content-type": "text/json"},
         json={"dog": True},
     )
     assert await async_setup_component(
         hass,
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "GET",
                 "value_template": "{{ value_json.dog }}",
@@ -282,22 +372,28 @@ async def test_setup_get_on(hass):
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
     state = hass.states.get("binary_sensor.foo")
     assert state.state == STATE_ON
 
 
-@respx.mock
-async def test_setup_with_exception(hass):
-    """Test setup with exception."""
-    respx.get("http://localhost").respond(status_code=200, json={})
+async def test_setup_get_xml(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test setup with valid xml configuration."""
+    aioclient_mock.get(
+        "http://localhost",
+        status=HTTPStatus.OK,
+        headers={"content-type": "text/xml"},
+        text="<dog>1</dog>",
+    )
     assert await async_setup_component(
         hass,
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "GET",
                 "value_template": "{{ value_json.dog }}",
@@ -308,7 +404,78 @@ async def test_setup_with_exception(hass):
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
+
+    state = hass.states.get("binary_sensor.foo")
+    assert state.state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("content"),
+    [
+        (""),
+        ("<open></close>"),
+    ],
+)
+async def test_setup_get_bad_xml(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    content: str,
+) -> None:
+    """Test attributes get extracted from a XML result with bad xml."""
+
+    aioclient_mock.get(
+        "http://localhost",
+        status=HTTPStatus.OK,
+        headers={"content-type": "text/xml"},
+        text=content,
+    )
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
+                "resource": "http://localhost",
+                "method": "GET",
+                "value_template": "{{ value_json.toplevel.master_value }}",
+                "name": "foo",
+                "verify_ssl": "true",
+                "timeout": 30,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
+    state = hass.states.get("binary_sensor.foo")
+
+    assert state.state == STATE_OFF
+    assert "REST xml result could not be parsed" in caplog.text
+
+
+async def test_setup_with_exception(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test setup with exception."""
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK, json={})
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
+                "resource": "http://localhost",
+                "method": "GET",
+                "value_template": "{{ value_json.dog }}",
+                "name": "foo",
+                "verify_ssl": "true",
+                "timeout": 30,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
     state = hass.states.get("binary_sensor.foo")
     assert state.state == STATE_OFF
@@ -316,8 +483,8 @@ async def test_setup_with_exception(hass):
     await async_setup_component(hass, "homeassistant", {})
     await hass.async_block_till_done()
 
-    respx.clear()
-    respx.get("http://localhost").mock(side_effect=httpx.RequestError)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get("http://localhost", exc=aiohttp.ClientError("Request failed"))
     await hass.services.async_call(
         "homeassistant",
         "update_entity",
@@ -330,18 +497,17 @@ async def test_setup_with_exception(hass):
     assert state.state == STATE_UNAVAILABLE
 
 
-@respx.mock
-async def test_reload(hass):
+async def test_reload(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
     """Verify we can reload reset sensors."""
 
-    respx.get("http://localhost") % 200
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK)
 
     await async_setup_component(
         hass,
-        "binary_sensor",
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "method": "GET",
                 "name": "mockrest",
                 "resource": "http://localhost",
@@ -352,19 +518,15 @@ async def test_reload(hass):
     await hass.async_start()
     await hass.async_block_till_done()
 
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
     assert hass.states.get("binary_sensor.mockrest")
 
-    yaml_path = path.join(
-        _get_fixtures_base_path(),
-        "fixtures",
-        "rest/configuration.yaml",
-    )
+    yaml_path = get_fixture_path("configuration.yaml", DOMAIN)
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
-            "rest",
-            SERVICE_RELOAD,
+            DOMAIN,
+            RestService.RELOAD,
             {},
             blocking=True,
         )
@@ -374,16 +536,17 @@ async def test_reload(hass):
     assert hass.states.get("binary_sensor.rollout")
 
 
-@respx.mock
-async def test_setup_query_params(hass):
+async def test_setup_query_params(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
     """Test setup with query params."""
-    respx.get("http://localhost", params={"search": "something"}) % 200
+    aioclient_mock.get("http://localhost?search=something", status=HTTPStatus.OK)
     assert await async_setup_component(
         hass,
-        binary_sensor.DOMAIN,
+        BINARY_SENSOR_DOMAIN,
         {
-            "binary_sensor": {
-                "platform": "rest",
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
                 "resource": "http://localhost",
                 "method": "GET",
                 "params": {"search": "something"},
@@ -391,8 +554,151 @@ async def test_setup_query_params(hass):
         },
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
 
 
-def _get_fixtures_base_path():
-    return path.dirname(path.dirname(path.dirname(__file__)))
+async def test_entity_config(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test entity configuration."""
+
+    config = {
+        BINARY_SENSOR_DOMAIN: {
+            # REST configuration
+            "platform": DOMAIN,
+            "method": "GET",
+            "resource": "http://localhost",
+            # Entity configuration
+            "icon": "{{'mdi:one_two_three'}}",
+            "picture": "{{'blabla.png'}}",
+            "name": "{{'REST' + ' ' + 'Binary Sensor'}}",
+            "unique_id": "very_unique",
+        },
+    }
+
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK)
+    assert await async_setup_component(hass, BINARY_SENSOR_DOMAIN, config)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get("binary_sensor.rest_binary_sensor").unique_id
+        == "very_unique"
+    )
+
+    state = hass.states.get("binary_sensor.rest_binary_sensor")
+    assert state.state == "off"
+    assert state.attributes == {
+        "entity_picture": "blabla.png",
+        "friendly_name": "REST Binary Sensor",
+        "icon": "mdi:one_two_three",
+    }
+
+
+async def test_availability_in_config(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test entity configuration."""
+
+    config = {
+        BINARY_SENSOR_DOMAIN: {
+            # REST configuration
+            "platform": DOMAIN,
+            "method": "GET",
+            "resource": "http://localhost",
+            # Entity configuration
+            "availability": "{{value==1}}",
+            "name": "{{'REST' + ' ' + 'Binary Sensor'}}",
+        },
+    }
+
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK)
+    assert await async_setup_component(hass, BINARY_SENSOR_DOMAIN, config)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("binary_sensor.rest_binary_sensor")
+    assert state.state == STATE_UNAVAILABLE
+
+
+async def test_availability_blocks_value_template(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test availability blocks value_template from rendering."""
+    error = "Error parsing value for binary_sensor.block_template: 'x' is undefined"
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK, text="51")
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: [
+                {
+                    "resource": "http://localhost",
+                    "binary_sensor": [
+                        {
+                            "unique_id": "block_template",
+                            "name": "block_template",
+                            "value_template": "{{ x - 1 }}",
+                            "availability": "{{ value == '50' }}",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    await async_setup_component(hass, "homeassistant", {})
+    await hass.async_block_till_done()
+
+    assert error not in caplog.text
+
+    state = hass.states.get("binary_sensor.block_template")
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK, text="50")
+    await hass.services.async_call(
+        "homeassistant",
+        "update_entity",
+        {ATTR_ENTITY_ID: ["binary_sensor.block_template"]},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert error in caplog.text
+
+
+async def test_setup_get_basic_auth_utf8(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test setup with basic auth using UTF-8 characters."""
+    # Use a password with the Unicode character \u2018 (left single quotation mark)
+    aioclient_mock.get("http://localhost", status=HTTPStatus.OK, json={"key": "on"})
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {
+            BINARY_SENSOR_DOMAIN: {
+                "platform": DOMAIN,
+                "resource": "http://localhost",
+                "method": "GET",
+                "value_template": "{{ value_json.key }}",
+                "name": "foo",
+                "verify_ssl": "true",
+                "timeout": 30,
+                "authentication": "basic",
+                "username": "test_user",
+                "password": "test\u2018password",  # Password with Unicode char
+                "headers": {"Accept": CONTENT_TYPE_JSON},
+            }
+        },
+    )
+
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all(BINARY_SENSOR_DOMAIN)) == 1
+
+    state = hass.states.get("binary_sensor.foo")
+    assert state.state == STATE_ON

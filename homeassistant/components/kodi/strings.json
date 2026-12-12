@@ -1,50 +1,174 @@
 {
   "config": {
-    "flow_title": "{name}",
-    "step": {
-      "user": {
-        "description": "Kodi connection information. Please make sure to enable \"Allow control of Kodi via HTTP\" in System/Settings/Network/Services.",
-        "data": {
-          "host": "[%key:common::config_flow::data::host%]",
-          "port": "[%key:common::config_flow::data::port%]",
-          "ssl": "[%key:common::config_flow::data::ssl%]"
-        }
-      },
-      "discovery_confirm": {
-        "description": "Do you want to add Kodi (`{name}`) to Home Assistant?",
-        "title": "Discovered Kodi"
-      },
-      "ws_port": {
-        "description": "The WebSocket port (sometimes called TCP port in Kodi). In order to connect over WebSocket, you need to enable \"Allow programs ... to control Kodi\" in System/Settings/Network/Services. If WebSocket is not enabled, remove the port and leave empty.",
-        "data": {
-          "ws_port": "[%key:common::config_flow::data::port%]"
-        }
-      },
-      "credentials": {
-        "description": "Please enter your Kodi user name and password. These can be found in System/Settings/Network/Services.",
-        "data": {
-          "username": "[%key:common::config_flow::data::username%]",
-          "password": "[%key:common::config_flow::data::password%]"
-        }
-      }
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "no_uuid": "Kodi instance does not have a unique ID. This is most likely due to an old Kodi version (17.x or below). You can configure the integration manually or upgrade to a more recent Kodi version.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
-    "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]",
-      "no_uuid": "Kodi instance does not have a unique id. This is most likely due to an old Kodi version (17.x or below). You can configure the integration manually or upgrade to a more recent Kodi version."
+    "flow_title": "{name}",
+    "step": {
+      "credentials": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "description": "Please enter your Kodi user name and password. These can be found in System/Settings/Network/Services."
+      },
+      "discovery_confirm": {
+        "description": "Do you want to add Kodi (`{name}`) to Home Assistant?",
+        "title": "Discovered Kodi"
+      },
+      "reauth_confirm": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "description": "The credentials for Kodi at {host} are no longer valid. Please enter your Kodi user name and password. These can be found in System/Settings/Network/Services.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:common::config_flow::data::ssl%]",
+          "username": "[%key:common::config_flow::data::username%]",
+          "ws_port": "WebSocket port"
+        },
+        "data_description": {
+          "host": "[%key:component::kodi::config::step::user::data_description::host%]",
+          "password": "Leave empty to keep the current password.",
+          "ws_port": "The WebSocket port (sometimes called TCP port in Kodi). Leave empty if WebSocket is not enabled."
+        }
+      },
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:common::config_flow::data::ssl%]"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of the system hosting your Kodi server."
+        },
+        "description": "Kodi connection information. Please make sure to enable \"Allow control of Kodi via HTTP\" in System/Settings/Network/Services."
+      },
+      "ws_port": {
+        "data": {
+          "ws_port": "[%key:common::config_flow::data::port%]"
+        },
+        "description": "The WebSocket port (sometimes called TCP port in Kodi). In order to connect over WebSocket, you need to enable \"Allow programs ... to control Kodi\" in System/Settings/Network/Services. If WebSocket is not enabled, remove the port and leave empty."
+      }
     }
   },
   "device_automation": {
     "trigger_type": {
-      "turn_on": "{entity_name} was requested to turn on",
-      "turn_off": "{entity_name} was requested to turn off"
+      "turn_off": "[%key:common::device_automation::trigger_type::turned_off%]",
+      "turn_on": "[%key:common::device_automation::trigger_type::turned_on%]"
+    }
+  },
+  "entity": {
+    "media_player": {
+      "media_player": {
+        "state_attributes": {
+          "dynamic_range": {
+            "name": "Dynamic range"
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "login_failed": {
+      "message": "Login to {host} failed"
+    },
+    "notify_failed": {
+      "message": "Unable to send the notification to Kodi. Is Kodi online?"
+    }
+  },
+  "issues": {
+    "deprecated_yaml_notify_entity": {
+      "description": "The `{action}` action, set up with the Kodi notify platform in your `configuration.yaml` file, is no longer supported and will be removed in a future release.\n\nA replacement notify entity, `{entity_id}`, was created for your Kodi device {title}. Update your automations and scripts to use the `notify.send_message` or `kodi.send_message` action with this entity.\n\nOnce the new notify entity and actions are in use, remove the Kodi notify configuration (`platform: kodi`) from your `configuration.yaml` file and restart Home Assistant.",
+      "title": "The Kodi notify action {action} is deprecated"
+    },
+    "deprecated_yaml_notify_entry_disabled": {
+      "description": "The `{action}` action, set up with the Kodi notify platform in your `configuration.yaml` file, is no longer supported and will be removed in a future release.\n\nYour Kodi device {title} matches this configuration, but it is disabled, so its replacement notify entity is not set up. Enable the Kodi device to get its notify entity, which you can use with the `notify.send_message` or `kodi.send_message` action.\n\nOnce your automations and scripts use the new notify entity, remove the Kodi notify configuration (`platform: kodi`) from your `configuration.yaml` file and restart Home Assistant.",
+      "title": "[%key:component::kodi::issues::deprecated_yaml_notify_entity::title%]"
+    },
+    "deprecated_yaml_notify_no_entry": {
+      "description": "The `{action}` action, set up with the Kodi notify platform in your `configuration.yaml` file, is no longer supported and will be removed in a future release.\n\nNo Kodi device in Home Assistant matches the host, port, and credentials of this configuration, so no replacement notify entity was created. Follow the [Kodi instructions]({url}) to add your Kodi device. It comes with a notify entity that you can use with the `notify.send_message` or `kodi.send_message` action.\n\nOnce your automations and scripts use the new notify entity, remove the Kodi notify configuration (`platform: kodi`) from your `configuration.yaml` file and restart Home Assistant.",
+      "title": "[%key:component::kodi::issues::deprecated_yaml_notify_entity::title%]"
+    }
+  },
+  "selector": {
+    "icon": {
+      "options": {
+        "error": "Error",
+        "info": "Info",
+        "warning": "Warning"
+      }
+    }
+  },
+  "services": {
+    "add_to_playlist": {
+      "description": "Adds music to the default playlist (i.e. playlistid=0).",
+      "fields": {
+        "artist_name": {
+          "description": "Optional artist name for filtering media.",
+          "name": "Artist name"
+        },
+        "media_id": {
+          "description": "Unique ID of the media entry to add (`songid` or albumid`). If not defined, Media name and Artist name are needed to search the Kodi music library.",
+          "name": "Media ID"
+        },
+        "media_name": {
+          "description": "Optional media name for filtering media. Can be 'ALL' when Media type is 'ALBUM' and Artist name is specified, to add all songs from one artist.",
+          "name": "Media name"
+        },
+        "media_type": {
+          "description": "Media type identifier. It must be one of 'SONG' or 'ALBUM'.",
+          "name": "Media type"
+        }
+      },
+      "name": "Add to playlist"
+    },
+    "call_method": {
+      "description": "Calls a Kodi JSONRPC API method with optional parameters. Results of the Kodi API call will be redirected in a Home Assistant event: `kodi_call_method_result`.",
+      "fields": {
+        "method": {
+          "description": "Name of the Kodi JSONRPC API method to be called.",
+          "name": "Method"
+        }
+      },
+      "name": "Call method"
+    },
+    "send_message": {
+      "description": "Shows a notification on a Kodi device.",
+      "fields": {
+        "displaytime": {
+          "description": "How long the notification is shown, in milliseconds.",
+          "name": "Display time"
+        },
+        "icon": {
+          "description": "Icon of the notification: info, warning, error, or an image that the Kodi device can open, as a URL or as a path on the Kodi device.",
+          "name": "Icon"
+        },
+        "message": {
+          "description": "The message body of the notification.",
+          "name": "Message"
+        },
+        "title": {
+          "description": "Title of the notification.",
+          "name": "Title"
+        }
+      },
+      "name": "Send message"
     }
   }
 }

@@ -1,45 +1,45 @@
 """Test the sensor significant change platform."""
+
 import pytest
 
-from homeassistant.components.sensor.significant_change import (
-    DEVICE_CLASS_AQI,
-    DEVICE_CLASS_BATTERY,
-    DEVICE_CLASS_HUMIDITY,
-    DEVICE_CLASS_TEMPERATURE,
-    async_check_significant_change,
-)
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    TEMP_CELSIUS,
-    TEMP_FAHRENHEIT,
-)
+from homeassistant.components.sensor import SensorDeviceClass, significant_change
+from homeassistant.const import EntityStateAttribute, UnitOfTemperature
 
 AQI_ATTRS = {
-    ATTR_DEVICE_CLASS: DEVICE_CLASS_AQI,
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.AQI,
 }
 
 BATTERY_ATTRS = {
-    ATTR_DEVICE_CLASS: DEVICE_CLASS_BATTERY,
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.BATTERY,
 }
 
 HUMIDITY_ATTRS = {
-    ATTR_DEVICE_CLASS: DEVICE_CLASS_HUMIDITY,
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
 }
 
 TEMP_CELSIUS_ATTRS = {
-    ATTR_DEVICE_CLASS: DEVICE_CLASS_TEMPERATURE,
-    ATTR_UNIT_OF_MEASUREMENT: TEMP_CELSIUS,
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
 }
 
 TEMP_FREEDOM_ATTRS = {
-    ATTR_DEVICE_CLASS: DEVICE_CLASS_TEMPERATURE,
-    ATTR_UNIT_OF_MEASUREMENT: TEMP_FAHRENHEIT,
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+}
+
+TEMP_DELTA_CELSIUS_ATTRS = {
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE_DELTA,
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+}
+
+TEMP_DELTA_FAHRENHEIT_ATTRS = {
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE_DELTA,
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
 }
 
 
 @pytest.mark.parametrize(
-    "old_state,new_state,attrs,result",
+    ("old_state", "new_state", "attrs", "result"),
     [
         ("0", "1", AQI_ATTRS, True),
         ("1", "0", AQI_ATTRS, True),
@@ -58,11 +58,22 @@ TEMP_FREEDOM_ATTRS = {
         ("12.1", "12.2", TEMP_CELSIUS_ATTRS, False),
         ("70", "71", TEMP_FREEDOM_ATTRS, True),
         ("70", "70.5", TEMP_FREEDOM_ATTRS, False),
+        ("fail", "70", TEMP_FREEDOM_ATTRS, True),
+        ("70", "fail", TEMP_FREEDOM_ATTRS, False),
+        ("12", "12", TEMP_DELTA_CELSIUS_ATTRS, False),
+        ("12", "13", TEMP_DELTA_CELSIUS_ATTRS, True),
+        ("12.1", "12.2", TEMP_DELTA_CELSIUS_ATTRS, False),
+        ("7", "8", TEMP_DELTA_FAHRENHEIT_ATTRS, True),
+        ("7", "7.5", TEMP_DELTA_FAHRENHEIT_ATTRS, False),
     ],
 )
-async def test_significant_change_temperature(old_state, new_state, attrs, result):
+async def test_significant_change_temperature(
+    old_state, new_state, attrs, result
+) -> None:
     """Detect temperature significant changes."""
     assert (
-        async_check_significant_change(None, old_state, attrs, new_state, attrs)
+        significant_change.async_check_significant_change(
+            None, old_state, attrs, new_state, attrs
+        )
         is result
     )

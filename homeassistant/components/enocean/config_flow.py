@@ -1,91 +1,204 @@
-"""Config flows for the ENOcean integration."""
+"""Config flows for the EnOcean integration."""
 
-import voluptuous as vol
+import asyncio
+import glob
+from typing import Any, override
 
-from homeassistant import config_entries
+from enocean_async import SerialProtocol, detect_serial_protocol
+import probatio
+
+from homeassistant.components import usb
+from homeassistant.components.usb import (
+    human_readable_device_name,
+    usb_unique_id_from_service_info,
+)
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
+from homeassistant.helpers.service_info.usb import UsbServiceInfo
 
-from . import dongle
-from .const import DOMAIN, ERROR_INVALID_DONGLE_PATH, LOGGER
+from .const import (
+    CONF_PROTOCOL,
+    DOMAIN,
+    ERROR_INVALID_DONGLE_PATH,
+    LOGGER,
+    MANUFACTURER,
+)
+
+MANUAL_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_DEVICE): cv.string,
+    }
+)
 
 
-class EnOceanFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
+ENOCEAN_DONGLE_GLOBS = ["/dev/tty*FTOA2PV*", "/dev/serial/by-id/*EnOcean*"]
+# Matches any USB serial adapter, so these ports are listed without probing them
+GENERIC_SERIAL_GLOBS = ["/dev/tty.usbserial-*"]
+
+
+def _detect_usb_dongle(globs_to_test: list[str]) -> list[str]:
+    """Return a list of candidate paths for USB EnOcean dongles.
+
+    This method is currently a bit simplistic, it may need to be
+    improved to support more configurations and OS.
+    """
+    found_paths = []
+    for current_glob in globs_to_test:
+        found_paths.extend(glob.glob(current_glob))
+
+    return found_paths
+
+
+class EnOceanFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle the enOcean config flows."""
 
     VERSION = 1
-    MANUAL_PATH_VALUE = "Custom path"
+    MANUAL_PATH_VALUE = "manual"
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the EnOcean config flow."""
-        self.dongle_path = None
-        self.discovery_info = None
+        self.data: dict[str, Any] = {}
 
-    async def async_step_import(self, data=None):
+    @override
+    async def async_step_usb(self, discovery_info: UsbServiceInfo) -> ConfigFlowResult:
+        """Handle usb discovery."""
+        discovery_info.device = await self.hass.async_add_executor_job(
+            usb.get_serial_by_id, discovery_info.device
+        )
+
+        # A dongle can show up as several serial ports with the same USB identity: a
+        # FAM-USB has two, of which one is connected to the radio module. Only the
+        # port on which a dongle answers may claim that identity.
+        if await detect_serial_protocol(discovery_info.device) is None:
+            return self.async_abort(reason="invalid_dongle_path")
+
+        unique_id = usb_unique_id_from_service_info(discovery_info)
+
+        await self.async_set_unique_id(unique_id)
+        self._abort_if_unique_id_configured(
+            updates={CONF_DEVICE: discovery_info.device}
+        )
+
+        self.data[CONF_DEVICE] = discovery_info.device
+        self.context["title_placeholders"] = {
+            "name": human_readable_device_name(
+                discovery_info.device,
+                discovery_info.serial_number,
+                discovery_info.manufacturer,
+                discovery_info.description,
+                discovery_info.vid,
+                discovery_info.pid,
+            )
+        }
+        return await self.async_step_usb_confirm()
+
+    async def async_step_usb_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle USB Discovery confirmation."""
+        if user_input is not None:
+            return await self.async_step_manual({CONF_DEVICE: self.data[CONF_DEVICE]})
+        return self.async_show_form(
+            step_id="usb_confirm",
+            description_placeholders={
+                "manufacturer": MANUFACTURER,
+                "device": self.data.get(CONF_DEVICE, ""),
+            },
+        )
+
+    async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a yaml configuration."""
 
-        if not await self.validate_enocean_conf(data):
+        protocol = await detect_serial_protocol(import_data[CONF_DEVICE])
+        if protocol is None:
             LOGGER.warning(
                 "Cannot import yaml configuration: %s is not a valid dongle path",
-                data[CONF_DEVICE],
+                import_data[CONF_DEVICE],
             )
             return self.async_abort(reason="invalid_dongle_path")
 
-        return self.create_enocean_entry(data)
+        return self.create_enocean_entry(import_data, protocol)
 
-    async def async_step_user(self, user_input=None):
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Handle an EnOcean config flow start."""
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
-
         return await self.async_step_detect()
 
-    async def async_step_detect(self, user_input=None):
+    async def async_step_detect(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Propose a list of detected dongles."""
-        errors = {}
         if user_input is not None:
             if user_input[CONF_DEVICE] == self.MANUAL_PATH_VALUE:
-                return await self.async_step_manual(None)
-            if await self.validate_enocean_conf(user_input):
-                return self.create_enocean_entry(user_input)
-            errors = {CONF_DEVICE: ERROR_INVALID_DONGLE_PATH}
-
-        bridges = await self.hass.async_add_executor_job(dongle.detect)
-        if len(bridges) == 0:
+                return await self.async_step_manual()
             return await self.async_step_manual(user_input)
 
-        bridges.append(self.MANUAL_PATH_VALUE)
+        candidates = await self.hass.async_add_executor_job(
+            _detect_usb_dongle, ENOCEAN_DONGLE_GLOBS
+        )
+        # Only a port with a dongle is listed: a FAM-USB, for example, shows up as
+        # two serial ports, of which one is connected to the radio module.
+        protocols = await asyncio.gather(
+            *(detect_serial_protocol(path) for path in candidates)
+        )
+        devices = [
+            path
+            for path, protocol in zip(candidates, protocols, strict=True)
+            if protocol is not None
+        ]
+        devices.extend(
+            await self.hass.async_add_executor_job(
+                _detect_usb_dongle, GENERIC_SERIAL_GLOBS
+            )
+        )
+        if len(devices) == 0:
+            return await self.async_step_manual()
+        devices.append(self.MANUAL_PATH_VALUE)
+
         return self.async_show_form(
             step_id="detect",
-            data_schema=vol.Schema({vol.Required(CONF_DEVICE): vol.In(bridges)}),
-            errors=errors,
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_DEVICE): SelectSelector(
+                        SelectSelectorConfig(
+                            options=devices,
+                            translation_key="devices",
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
         )
 
-    async def async_step_manual(self, user_input=None):
+    async def async_step_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Request manual USB dongle path."""
-        default_value = None
         errors = {}
         if user_input is not None:
-            if await self.validate_enocean_conf(user_input):
-                return self.create_enocean_entry(user_input)
-            default_value = user_input[CONF_DEVICE]
+            protocol = await detect_serial_protocol(user_input[CONF_DEVICE])
+            if protocol is not None:
+                return self.create_enocean_entry(user_input, protocol)
             errors = {CONF_DEVICE: ERROR_INVALID_DONGLE_PATH}
 
         return self.async_show_form(
             step_id="manual",
-            data_schema=vol.Schema(
-                {vol.Required(CONF_DEVICE, default=default_value): str}
-            ),
+            data_schema=self.add_suggested_values_to_schema(MANUAL_SCHEMA, user_input),
             errors=errors,
         )
 
-    async def validate_enocean_conf(self, user_input) -> bool:
-        """Return True if the user_input contains a valid dongle path."""
-        dongle_path = user_input[CONF_DEVICE]
-        path_is_valid = await self.hass.async_add_executor_job(
-            dongle.validate_path, dongle_path
-        )
-        return path_is_valid
-
-    def create_enocean_entry(self, user_input):
+    def create_enocean_entry(
+        self, user_input: dict[str, Any], protocol: SerialProtocol
+    ) -> ConfigFlowResult:
         """Create an entry for the provided configuration."""
-        return self.async_create_entry(title="EnOcean", data=user_input)
+        return self.async_create_entry(
+            title=MANUFACTURER, data={**user_input, CONF_PROTOCOL: protocol.value}
+        )

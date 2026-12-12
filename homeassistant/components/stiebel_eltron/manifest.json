@@ -1,9 +1,23 @@
 {
   "domain": "stiebel_eltron",
   "name": "STIEBEL ELTRON",
-  "documentation": "https://www.home-assistant.io/integrations/stiebel_eltron",
-  "requirements": ["pystiebeleltron==0.0.1.dev2"],
+  "categories": [
+    "climate.heat_pumps_air_conditioning",
+    "climate.fans_ventilation"
+  ],
+  "codeowners": ["@fucm", "@ThyMYthOS"],
+  "config_flow": true,
+  "connectivity": ["modbus"],
   "dependencies": ["modbus"],
-  "codeowners": ["@fucm"],
-  "iot_class": "local_polling"
+  "dhcp": [
+    {
+      "hostname": "servicewelt*"
+    }
+  ],
+  "documentation": "https://www.home-assistant.io/integrations/stiebel_eltron",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "loggers": ["pystiebeleltron"],
+  "quality_scale": "silver",
+  "requirements": ["pystiebeleltron==0.11.0"]
 }

@@ -1,21 +1,22 @@
 """Test the zerproc lights."""
+
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 import pyzerproc
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant import setup
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_XY_COLOR,
-    COLOR_MODE_HS,
     SCAN_INTERVAL,
-    SUPPORT_BRIGHTNESS,
-    SUPPORT_COLOR,
+    ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.components.zerproc.const import (
     DATA_ADDRESSES,
@@ -23,29 +24,26 @@ from homeassistant.components.zerproc.const import (
     DOMAIN,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
 )
-import homeassistant.util.dt as dt_util
-
-from tests.common import MockConfigEntry, async_fire_time_changed
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 
 @pytest.fixture
-async def mock_entry(hass):
+async def mock_entry() -> MockConfigEntry:
     """Create a mock light entity."""
     return MockConfigEntry(domain=DOMAIN)
 
 
 @pytest.fixture
-async def mock_light(hass, mock_entry):
+async def mock_light(hass: HomeAssistant, mock_entry: MockConfigEntry) -> MagicMock:
     """Create a mock light entity."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
 
     mock_entry.add_to_hass(hass)
 
@@ -56,11 +54,13 @@ async def mock_light(hass, mock_entry):
 
     mock_state = pyzerproc.LightState(False, (0, 0, 0))
 
-    with patch(
-        "homeassistant.components.zerproc.light.pyzerproc.discover",
-        return_value=[light],
-    ), patch.object(light, "connect"), patch.object(
-        light, "get_state", return_value=mock_state
+    with (
+        patch(
+            "homeassistant.components.zerproc.light.pyzerproc.discover",
+            return_value=[light],
+        ),
+        patch.object(light, "connect"),
+        patch.object(light, "get_state", return_value=mock_state),
     ):
         await hass.config_entries.async_setup(mock_entry.entry_id)
         await hass.async_block_till_done()
@@ -70,9 +70,13 @@ async def mock_light(hass, mock_entry):
     return light
 
 
-async def test_init(hass, mock_entry):
+async def test_init(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_entry: MockConfigEntry,
+) -> None:
     """Test platform setup."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
 
     mock_entry.add_to_hass(hass)
 
@@ -99,28 +103,7 @@ async def test_init(hass, mock_entry):
         await hass.config_entries.async_setup(mock_entry.entry_id)
         await hass.async_block_till_done()
 
-    state = hass.states.get("light.ledblue_ccddeeff")
-    assert state.state == STATE_OFF
-    assert state.attributes == {
-        ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-        ATTR_SUPPORTED_COLOR_MODES: [COLOR_MODE_HS],
-        ATTR_SUPPORTED_FEATURES: SUPPORT_BRIGHTNESS | SUPPORT_COLOR,
-        ATTR_ICON: "mdi:string-lights",
-    }
-
-    state = hass.states.get("light.ledblue_33445566")
-    assert state.state == STATE_ON
-    assert state.attributes == {
-        ATTR_FRIENDLY_NAME: "LEDBlue-33445566",
-        ATTR_SUPPORTED_COLOR_MODES: [COLOR_MODE_HS],
-        ATTR_SUPPORTED_FEATURES: SUPPORT_BRIGHTNESS | SUPPORT_COLOR,
-        ATTR_ICON: "mdi:string-lights",
-        ATTR_COLOR_MODE: COLOR_MODE_HS,
-        ATTR_BRIGHTNESS: 255,
-        ATTR_HS_COLOR: (221.176, 100.0),
-        ATTR_RGB_COLOR: (0, 80, 255),
-        ATTR_XY_COLOR: (0.138, 0.08),
-    }
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
     with patch.object(hass.loop, "stop"):
         await hass.async_stop()
@@ -131,9 +114,8 @@ async def test_init(hass, mock_entry):
     assert hass.data[DOMAIN]["addresses"] == {"AA:BB:CC:DD:EE:FF", "11:22:33:44:55:66"}
 
 
-async def test_discovery_exception(hass, mock_entry):
+async def test_discovery_exception(hass: HomeAssistant, mock_entry) -> None:
     """Test platform setup."""
-    await setup.async_setup_component(hass, "persistent_notification", {})
 
     mock_entry.add_to_hass(hass)
 
@@ -148,7 +130,7 @@ async def test_discovery_exception(hass, mock_entry):
     assert len(hass.data[DOMAIN]["addresses"]) == 0
 
 
-async def test_remove_entry(hass, mock_light, mock_entry):
+async def test_remove_entry(hass: HomeAssistant, mock_light, mock_entry) -> None:
     """Test platform setup."""
     assert hass.data[DOMAIN][DATA_ADDRESSES] == {"AA:BB:CC:DD:EE:FF"}
     assert DATA_DISCOVERY_SUBSCRIPTION in hass.data[DOMAIN]
@@ -160,7 +142,9 @@ async def test_remove_entry(hass, mock_light, mock_entry):
     assert DOMAIN not in hass.data
 
 
-async def test_remove_entry_exceptions_caught(hass, mock_light, mock_entry):
+async def test_remove_entry_exceptions_caught(
+    hass: HomeAssistant, mock_light, mock_entry
+) -> None:
     """Assert that disconnect exceptions are caught."""
     with patch.object(
         mock_light, "disconnect", side_effect=pyzerproc.ZerprocException("Mock error")
@@ -170,14 +154,14 @@ async def test_remove_entry_exceptions_caught(hass, mock_light, mock_entry):
     assert mock_disconnect.called
 
 
-async def test_light_turn_on(hass, mock_light):
+async def test_light_turn_on(hass: HomeAssistant, mock_light) -> None:
     """Test ZerprocLight turn_on."""
     utcnow = dt_util.utcnow()
     with patch.object(mock_light, "turn_on") as mock_turn_on:
         await hass.services.async_call(
             "light",
             "turn_on",
-            {ATTR_ENTITY_ID: "light.ledblue_ccddeeff"},
+            {TargetKey.ENTITY_ID: "light.ledblue_ccddeeff"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -187,7 +171,10 @@ async def test_light_turn_on(hass, mock_light):
         await hass.services.async_call(
             "light",
             "turn_on",
-            {ATTR_ENTITY_ID: "light.ledblue_ccddeeff", ATTR_BRIGHTNESS: 25},
+            {
+                TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                LightServiceArgument.BRIGHTNESS: 25,
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -208,23 +195,29 @@ async def test_light_turn_on(hass, mock_light):
             await hass.services.async_call(
                 "light",
                 "turn_on",
-                {ATTR_ENTITY_ID: "light.ledblue_ccddeeff", ATTR_BRIGHTNESS: 25},
+                {
+                    TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                    LightServiceArgument.BRIGHTNESS: 25,
+                },
                 blocking=True,
             )
             await hass.async_block_till_done()
 
-        mock_set_color.assert_called_with(19, 17, 25)
+        mock_set_color.assert_called_with(20, 17, 25)
 
         with patch.object(mock_light, "set_color") as mock_set_color:
             await hass.services.async_call(
                 "light",
                 "turn_on",
-                {ATTR_ENTITY_ID: "light.ledblue_ccddeeff", ATTR_HS_COLOR: (50, 50)},
+                {
+                    TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                    LightServiceArgument.HS_COLOR: (50, 50),
+                },
                 blocking=True,
             )
             await hass.async_block_till_done()
 
-        mock_set_color.assert_called_with(220, 201, 110)
+        mock_set_color.assert_called_with(220, 202, 110)
 
         with patch.object(
             mock_light,
@@ -239,53 +232,60 @@ async def test_light_turn_on(hass, mock_light):
             await hass.services.async_call(
                 "light",
                 "turn_on",
-                {ATTR_ENTITY_ID: "light.ledblue_ccddeeff", ATTR_HS_COLOR: (50, 50)},
+                {
+                    TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                    LightServiceArgument.HS_COLOR: (50, 50),
+                },
                 blocking=True,
             )
             await hass.async_block_till_done()
 
-        mock_set_color.assert_called_with(75, 68, 37)
+        mock_set_color.assert_called_with(75, 69, 38)
 
         with patch.object(mock_light, "set_color") as mock_set_color:
             await hass.services.async_call(
                 "light",
                 "turn_on",
                 {
-                    ATTR_ENTITY_ID: "light.ledblue_ccddeeff",
-                    ATTR_BRIGHTNESS: 200,
-                    ATTR_HS_COLOR: (75, 75),
+                    TargetKey.ENTITY_ID: "light.ledblue_ccddeeff",
+                    LightServiceArgument.BRIGHTNESS: 200,
+                    LightServiceArgument.HS_COLOR: (75, 75),
                 },
                 blocking=True,
             )
             await hass.async_block_till_done()
 
-        mock_set_color.assert_called_with(162, 200, 50)
+        mock_set_color.assert_called_with(163, 200, 50)
 
 
-async def test_light_turn_off(hass, mock_light):
+async def test_light_turn_off(hass: HomeAssistant, mock_light) -> None:
     """Test ZerprocLight turn_on."""
     with patch.object(mock_light, "turn_off") as mock_turn_off:
         await hass.services.async_call(
             "light",
             "turn_off",
-            {ATTR_ENTITY_ID: "light.ledblue_ccddeeff"},
+            {TargetKey.ENTITY_ID: "light.ledblue_ccddeeff"},
             blocking=True,
         )
         await hass.async_block_till_done()
     mock_turn_off.assert_called()
 
 
-async def test_light_update(hass, mock_light):
+async def test_light_update(hass: HomeAssistant, mock_light) -> None:
     """Test ZerprocLight update."""
     utcnow = dt_util.utcnow()
 
     state = hass.states.get("light.ledblue_ccddeeff")
     assert state.state == STATE_OFF
     assert state.attributes == {
-        ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-        ATTR_SUPPORTED_COLOR_MODES: [COLOR_MODE_HS],
-        ATTR_SUPPORTED_FEATURES: SUPPORT_BRIGHTNESS | SUPPORT_COLOR,
-        ATTR_ICON: "mdi:string-lights",
+        EntityStateAttribute.FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+        EntityStateAttribute.SUPPORTED_FEATURES: 0,
+        LightEntityStateAttribute.COLOR_MODE: None,
+        LightEntityStateAttribute.BRIGHTNESS: None,
+        LightEntityStateAttribute.HS_COLOR: None,
+        LightEntityStateAttribute.RGB_COLOR: None,
+        LightEntityStateAttribute.XY_COLOR: None,
     }
 
     # Make sure no discovery calls are made while we emulate time passing
@@ -301,10 +301,9 @@ async def test_light_update(hass, mock_light):
         state = hass.states.get("light.ledblue_ccddeeff")
         assert state.state == STATE_UNAVAILABLE
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-            ATTR_SUPPORTED_COLOR_MODES: [COLOR_MODE_HS],
-            ATTR_SUPPORTED_FEATURES: SUPPORT_BRIGHTNESS | SUPPORT_COLOR,
-            ATTR_ICON: "mdi:string-lights",
+            EntityStateAttribute.FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            EntityStateAttribute.SUPPORTED_FEATURES: 0,
         }
 
         with patch.object(
@@ -319,10 +318,14 @@ async def test_light_update(hass, mock_light):
         state = hass.states.get("light.ledblue_ccddeeff")
         assert state.state == STATE_OFF
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-            ATTR_SUPPORTED_COLOR_MODES: [COLOR_MODE_HS],
-            ATTR_SUPPORTED_FEATURES: SUPPORT_BRIGHTNESS | SUPPORT_COLOR,
-            ATTR_ICON: "mdi:string-lights",
+            EntityStateAttribute.FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            EntityStateAttribute.SUPPORTED_FEATURES: 0,
+            LightEntityStateAttribute.COLOR_MODE: None,
+            LightEntityStateAttribute.BRIGHTNESS: None,
+            LightEntityStateAttribute.HS_COLOR: None,
+            LightEntityStateAttribute.RGB_COLOR: None,
+            LightEntityStateAttribute.XY_COLOR: None,
         }
 
         with patch.object(
@@ -337,13 +340,12 @@ async def test_light_update(hass, mock_light):
         state = hass.states.get("light.ledblue_ccddeeff")
         assert state.state == STATE_ON
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-            ATTR_SUPPORTED_COLOR_MODES: [COLOR_MODE_HS],
-            ATTR_SUPPORTED_FEATURES: SUPPORT_BRIGHTNESS | SUPPORT_COLOR,
-            ATTR_ICON: "mdi:string-lights",
-            ATTR_COLOR_MODE: COLOR_MODE_HS,
-            ATTR_BRIGHTNESS: 220,
-            ATTR_HS_COLOR: (261.429, 31.818),
-            ATTR_RGB_COLOR: (202, 173, 255),
-            ATTR_XY_COLOR: (0.291, 0.232),
+            EntityStateAttribute.FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            EntityStateAttribute.SUPPORTED_FEATURES: 0,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.HS,
+            LightEntityStateAttribute.BRIGHTNESS: 220,
+            LightEntityStateAttribute.HS_COLOR: (261.429, 31.818),
+            LightEntityStateAttribute.RGB_COLOR: (203, 174, 255),
+            LightEntityStateAttribute.XY_COLOR: (0.292, 0.234),
         }

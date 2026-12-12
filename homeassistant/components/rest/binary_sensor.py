@@ -1,118 +1,142 @@
 """Support for RESTful binary sensors."""
-import voluptuous as vol
+
+import logging
+from typing import override
+from xml.parsers.expat import ExpatError
+
+import probatio
 
 from homeassistant.components.binary_sensor import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
-    PLATFORM_SCHEMA,
+    PLATFORM_SCHEMA as BINARY_SENSOR_PLATFORM_SCHEMA,
     BinarySensorEntity,
 )
 from homeassistant.const import (
-    CONF_DEVICE_CLASS,
     CONF_FORCE_UPDATE,
-    CONF_NAME,
     CONF_RESOURCE,
     CONF_RESOURCE_TEMPLATE,
     CONF_VALUE_TEMPLATE,
 )
-from homeassistant.exceptions import PlatformNotReady
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.trigger_template_entity import (
+    ManualTriggerEntity,
+    ValueTemplate,
+)
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import async_get_config_and_coordinator, create_rest_data_from_config
-from .entity import RestEntity
+from .const import DEFAULT_BINARY_SENSOR_NAME
+from .coordinator import RestCoordinator
+from .data import RestData
+from .entity import (
+    RestEntity,
+    async_get_config_rest_data_and_coordinator,
+    async_get_trigger_entity_config,
+)
 from .schema import BINARY_SENSOR_SCHEMA, RESOURCE_SCHEMA
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({**RESOURCE_SCHEMA, **BINARY_SENSOR_SCHEMA})
+_LOGGER = logging.getLogger(__name__)
 
-PLATFORM_SCHEMA = vol.All(
-    cv.has_at_least_one_key(CONF_RESOURCE, CONF_RESOURCE_TEMPLATE), PLATFORM_SCHEMA
+PLATFORM_SCHEMA = probatio.All(
+    BINARY_SENSOR_PLATFORM_SCHEMA.extend({**RESOURCE_SCHEMA, **BINARY_SENSOR_SCHEMA}),
+    probatio.AtLeastOne(CONF_RESOURCE, CONF_RESOURCE_TEMPLATE),
 )
 
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
     """Set up the REST binary sensor."""
-    # Must update the sensor now (including fetching the rest resource) to
-    # ensure it's updating its state.
-    if discovery_info is not None:
-        conf, coordinator, rest = await async_get_config_and_coordinator(
-            hass, BINARY_SENSOR_DOMAIN, discovery_info
-        )
-    else:
-        conf = config
-        coordinator = None
-        rest = create_rest_data_from_config(hass, conf)
-        await rest.async_update(log_errors=False)
 
-    if rest.data is None:
-        if rest.last_exception:
-            raise PlatformNotReady from rest.last_exception
-        raise PlatformNotReady
-
-    name = conf.get(CONF_NAME)
-    device_class = conf.get(CONF_DEVICE_CLASS)
-    value_template = conf.get(CONF_VALUE_TEMPLATE)
-    force_update = conf.get(CONF_FORCE_UPDATE)
-    resource_template = conf.get(CONF_RESOURCE_TEMPLATE)
-
-    if value_template is not None:
-        value_template.hass = hass
+    conf, rest, coordinator = await async_get_config_rest_data_and_coordinator(
+        hass, config, BINARY_SENSOR_DOMAIN, discovery_info
+    )
+    trigger_entity_config = async_get_trigger_entity_config(
+        hass, conf, DEFAULT_BINARY_SENSOR_NAME
+    )
 
     async_add_entities(
         [
             RestBinarySensor(
+                hass,
                 coordinator,
                 rest,
-                name,
-                device_class,
-                value_template,
-                force_update,
-                resource_template,
+                conf,
+                trigger_entity_config,
             )
         ],
     )
 
 
-class RestBinarySensor(RestEntity, BinarySensorEntity):
+class RestBinarySensor(ManualTriggerEntity, RestEntity, BinarySensorEntity):
     """Representation of a REST binary sensor."""
 
     def __init__(
         self,
-        coordinator,
-        rest,
-        name,
-        device_class,
-        value_template,
-        force_update,
-        resource_template,
-    ):
+        hass: HomeAssistant,
+        coordinator: RestCoordinator | None,
+        rest: RestData,
+        config: ConfigType,
+        trigger_entity_config: ConfigType,
+    ) -> None:
         """Initialize a REST binary sensor."""
-        super().__init__(
-            coordinator, rest, name, device_class, resource_template, force_update
+        ManualTriggerEntity.__init__(self, hass, trigger_entity_config)
+        RestEntity.__init__(
+            self,
+            coordinator,
+            rest,
+            config.get(CONF_RESOURCE_TEMPLATE),
+            config[CONF_FORCE_UPDATE],
         )
-        self._state = False
         self._previous_data = None
-        self._value_template = value_template
-        self._is_on = None
+        self._value_template: ValueTemplate | None = config.get(CONF_VALUE_TEMPLATE)
 
     @property
-    def is_on(self):
-        """Return true if the binary sensor is on."""
-        return self._is_on
+    @override
+    def available(self) -> bool:
+        """Return if entity is available."""
+        available1 = RestEntity.available.fget(self)  # type: ignore[attr-defined]
+        available2 = ManualTriggerEntity.available.fget(self)  # type: ignore[attr-defined]
+        return bool(available1 and available2)
 
-    def _update_from_rest_data(self):
+    @override
+    def _update_from_rest_data(self) -> None:
         """Update state from the rest data."""
         if self.rest.data is None:
-            self._is_on = False
+            self._attr_is_on = False
+            return
 
-        response = self.rest.data
+        try:
+            response = self.rest.data_without_xml()
+        except ExpatError as err:
+            self._attr_is_on = False
+            _LOGGER.warning(
+                "REST xml result could not be parsed and converted to JSON: %s", err
+            )
+            return
 
-        if self._value_template is not None:
-            response = self._value_template.async_render_with_possible_json_value(
-                self.rest.data, False
+        variables = self._template_variables_with_value(response)
+        if not self._render_availability_template(variables):
+            self.async_write_ha_state()
+            return
+
+        if response is not None and self._value_template is not None:
+            response = self._value_template.async_render_as_value_template(
+                self.entity_id, variables, False
             )
 
         try:
-            self._is_on = bool(int(response))
+            self._attr_is_on = bool(int(str(response)))
         except ValueError:
-            self._is_on = {"true": True, "on": True, "open": True, "yes": True}.get(
-                response.lower(), False
-            )
+            self._attr_is_on = {
+                "true": True,
+                "on": True,
+                "open": True,
+                "yes": True,
+            }.get(str(response).lower(), False)
+
+        self._process_manual_data(variables)
+        self.async_write_ha_state()

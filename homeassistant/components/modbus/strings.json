@@ -1,0 +1,105 @@
+{
+  "common": {
+    "baud_rate": "Baud rate",
+    "baud_rate_description": "Match the baud rate configured on the device.",
+    "modbus_tcp": "Modbus TCP",
+    "serial_port": "Serial port",
+    "serial_port_description": "Select a local serial port or a port shared over the network by a serial proxy.",
+    "serial_rtu": "Serial port (Modbus RTU)",
+    "tcp_host_description": "The hostname or IP address of the device or its Modbus TCP gateway.",
+    "tcp_port_description": "The Modbus TCP port to connect to."
+  },
+  "exceptions": {
+    "device_in_use": {
+      "message": "Modbus device {endpoint} is already in use with different link settings: {existing_params} against {params}."
+    },
+    "not_loaded": {
+      "message": "Modbus is not loaded, so this action cannot be performed."
+    },
+    "unknown_hub": {
+      "message": "Modbus hub {hub} is not configured."
+    }
+  },
+  "issues": {
+    "duplicate_entity_entry": {
+      "description": "An address can only be associated with one entity. Please correct the entry in your configuration.yaml file and restart Home Assistant to fix this issue.",
+      "title": "Modbus {sub_1} address {sub_2} is duplicate, second entry not loaded."
+    },
+    "duplicate_entity_name": {
+      "description": "An entity name must be unique. Please correct the entry in your configuration.yaml file and restart Home Assistant to fix this issue.",
+      "title": "Modbus {sub_1} is duplicate, second entry not loaded."
+    },
+    "duplicate_modbus_entry": {
+      "description": "Please update {sub_2} and/or {sub_1} for the entry in your configuration.yaml file and restart Home Assistant to fix this issue.",
+      "title": "Modbus {sub_2} host/port {sub_1} is duplicate, second entry not loaded."
+    },
+    "missing_modbus_name": {
+      "description": "Please add `{sub_1}` key to the {integration} entry with host `{sub_2}` in your configuration.yaml file and restart Home Assistant to fix this issue\n\n. `{sub_1}: {sub_3}` have been added.",
+      "title": "Modbus entry with host {sub_2} missing name"
+    },
+    "no_entities": {
+      "description": "Please add at least one entity to Modbus {sub_1} in your configuration.yaml file and restart Home Assistant to fix this issue.",
+      "title": "Modbus {sub_1} contain no entities, entry not loaded."
+    }
+  },
+  "services": {
+    "reload": {
+      "description": "Reloads all Modbus entities.",
+      "name": "[%key:common::action::reload%]"
+    },
+    "stop": {
+      "description": "Stops a Modbus hub.",
+      "fields": {
+        "hub": {
+          "description": "[%key:component::modbus::services::write_coil::fields::hub::description%]",
+          "name": "[%key:component::modbus::services::write_coil::fields::hub::name%]"
+        }
+      },
+      "name": "[%key:common::action::stop%]"
+    },
+    "write_coil": {
+      "description": "Writes to a Modbus coil.",
+      "fields": {
+        "address": {
+          "description": "Address of the register to write to.",
+          "name": "Address"
+        },
+        "hub": {
+          "description": "Modbus hub name.",
+          "name": "Hub"
+        },
+        "slave": {
+          "description": "Address of the Modbus unit/server.",
+          "name": "Server"
+        },
+        "state": {
+          "description": "State to write.",
+          "name": "State"
+        }
+      },
+      "name": "Write coil"
+    },
+    "write_register": {
+      "description": "Writes to a Modbus holding register.",
+      "fields": {
+        "address": {
+          "description": "Address of the holding register to write to.",
+          "name": "[%key:component::modbus::services::write_coil::fields::address::name%]"
+        },
+        "hub": {
+          "description": "[%key:component::modbus::services::write_coil::fields::hub::description%]",
+          "name": "[%key:component::modbus::services::write_coil::fields::hub::name%]"
+        },
+        "slave": {
+          "description": "[%key:component::modbus::services::write_coil::fields::slave::description%]",
+          "name": "[%key:component::modbus::services::write_coil::fields::slave::name%]"
+        },
+        "value": {
+          "description": "Value (single value or array) to write.",
+          "name": "Value"
+        }
+      },
+      "name": "Write register"
+    }
+  }
+}

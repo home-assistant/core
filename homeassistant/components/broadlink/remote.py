@@ -1,51 +1,51 @@
 """Support for Broadlink remotes."""
+
 import asyncio
 from base64 import b64encode
 from collections import defaultdict
+from collections.abc import Iterable
+from contextlib import suppress
 from datetime import timedelta
 from itertools import product
 import logging
+from typing import Any, override
 
-from broadlink.exceptions import (
+from broadlink_async.exceptions import (
     AuthorizationError,
     BroadlinkException,
     NetworkTimeoutError,
     ReadError,
     StorageError,
 )
-import voluptuous as vol
+import probatio
 
+from homeassistant.components import persistent_notification
 from homeassistant.components.remote import (
-    ATTR_ALTERNATIVE,
-    ATTR_COMMAND,
-    ATTR_COMMAND_TYPE,
-    ATTR_DELAY_SECS,
-    ATTR_DEVICE,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     DOMAIN as RM_DOMAIN,
-    PLATFORM_SCHEMA,
-    SERVICE_DELETE_COMMAND,
-    SERVICE_LEARN_COMMAND,
-    SERVICE_SEND_COMMAND,
-    SUPPORT_DELETE_COMMAND,
-    SUPPORT_LEARN_COMMAND,
     RemoteEntity,
+    RemoteEntityFeature,
+    RemoteService,
+    RemoteServiceArgument,
 )
-from homeassistant.const import CONF_HOST, STATE_OFF
-from homeassistant.core import callback
-import homeassistant.helpers.config_validation as cv
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_OFF
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
-from homeassistant.util.dt import utcnow
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import BROADLINK_DATA, DOMAIN
 from .entity import BroadlinkEntity
-from .helpers import data_packet, import_device
+from .helpers import data_packet
 
 _LOGGER = logging.getLogger(__name__)
 
 LEARNING_TIMEOUT = timedelta(seconds=30)
+LEARNING_POLL_INTERVAL = 1
 
 COMMAND_TYPE_IR = "ir"
 COMMAND_TYPE_RF = "rf"
@@ -57,54 +57,56 @@ FLAG_STORAGE_VERSION = 1
 CODE_SAVE_DELAY = 15
 FLAG_SAVE_DELAY = 15
 
-COMMAND_SCHEMA = vol.Schema(
+COMMAND_SCHEMA = probatio.Schema(
     {
-        vol.Required(ATTR_COMMAND): vol.All(
-            cv.ensure_list, [vol.All(cv.string, vol.Length(min=1))], vol.Length(min=1)
+        probatio.Required(RemoteServiceArgument.COMMAND): probatio.All(
+            probatio.EnsureList(),
+            [probatio.All(cv.string, probatio.NonEmpty())],
+            probatio.NonEmpty(),
         ),
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 SERVICE_SEND_SCHEMA = COMMAND_SCHEMA.extend(
     {
-        vol.Optional(ATTR_DEVICE): vol.All(cv.string, vol.Length(min=1)),
-        vol.Optional(ATTR_DELAY_SECS, default=DEFAULT_DELAY_SECS): vol.Coerce(float),
+        probatio.Optional(RemoteServiceArgument.DEVICE): probatio.All(
+            cv.string, probatio.NonEmpty()
+        ),
+        probatio.Optional(
+            RemoteServiceArgument.DELAY_SECS, default=DEFAULT_DELAY_SECS
+        ): probatio.Coerce(float),
     }
 )
 
 SERVICE_LEARN_SCHEMA = COMMAND_SCHEMA.extend(
     {
-        vol.Required(ATTR_DEVICE): vol.All(cv.string, vol.Length(min=1)),
-        vol.Optional(ATTR_COMMAND_TYPE, default=COMMAND_TYPE_IR): vol.In(COMMAND_TYPES),
-        vol.Optional(ATTR_ALTERNATIVE, default=False): cv.boolean,
+        probatio.Required(RemoteServiceArgument.DEVICE): probatio.All(
+            cv.string, probatio.NonEmpty()
+        ),
+        probatio.Optional(
+            RemoteServiceArgument.COMMAND_TYPE, default=COMMAND_TYPE_IR
+        ): probatio.In(COMMAND_TYPES),
+        probatio.Optional(RemoteServiceArgument.ALTERNATIVE, default=False): cv.boolean,
     }
 )
 
 SERVICE_DELETE_SCHEMA = COMMAND_SCHEMA.extend(
-    {vol.Required(ATTR_DEVICE): vol.All(cv.string, vol.Length(min=1))}
+    {
+        probatio.Required(RemoteServiceArgument.DEVICE): probatio.All(
+            cv.string, probatio.NonEmpty()
+        )
+    }
 )
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {vol.Required(CONF_HOST): cv.string}, extra=vol.ALLOW_EXTRA
-)
 
-
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Import the device and discontinue platform.
-
-    This is for backward compatibility.
-    Do not use this method.
-    """
-    import_device(hass, config[CONF_HOST])
-    _LOGGER.warning(
-        "The remote platform is deprecated, please remove it from your configuration"
-    )
-
-
-async def async_setup_entry(hass, config_entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up a Broadlink remote."""
-    device = hass.data[DOMAIN].devices[config_entry.entry_id]
+    device = hass.data[BROADLINK_DATA].devices[config_entry.entry_id]
     remote = BroadlinkRemote(
         device,
         Store(hass, CODE_STORAGE_VERSION, f"broadlink_remote_{device.unique_id}_codes"),
@@ -116,6 +118,9 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
     """Representation of a Broadlink remote."""
 
+    _attr_has_entity_name = True
+    _attr_name = None
+
     def __init__(self, device, codes, flags):
         """Initialize the remote."""
         super().__init__(device)
@@ -126,9 +131,10 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         self._flags = defaultdict(int)
         self._lock = asyncio.Lock()
 
-        self._attr_name = f"{device.name} Remote"
         self._attr_is_on = True
-        self._attr_supported_features = SUPPORT_LEARN_COMMAND | SUPPORT_DELETE_COMMAND
+        self._attr_supported_features = (
+            RemoteEntityFeature.LEARN_COMMAND | RemoteEntityFeature.DELETE_COMMAND
+        )
         self._attr_unique_id = device.unique_id
 
     def _extract_codes(self, commands, device=None):
@@ -154,7 +160,7 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
                 try:
                     codes = self._codes[device][cmd]
                 except KeyError as err:
-                    raise ValueError(f"Command not found: {repr(cmd)}") from err
+                    raise ValueError(f"Command not found: {cmd!r}") from err
 
                 if isinstance(codes, list):
                     codes = codes[:]
@@ -165,7 +171,7 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
                 try:
                     codes[idx] = data_packet(code)
                 except ValueError as err:
-                    raise ValueError(f"Invalid code: {repr(code)}") from err
+                    raise ValueError(f"Invalid code: {code!r}") from err
 
             code_list.append(codes)
         return code_list
@@ -184,18 +190,21 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         """
         return self._flags
 
-    async def async_added_to_hass(self):
+    @override
+    async def async_added_to_hass(self) -> None:
         """Call when the remote is added to hass."""
         state = await self.async_get_last_state()
         self._attr_is_on = state is None or state.state != STATE_OFF
         await super().async_added_to_hass()
 
-    async def async_turn_on(self, **kwargs):
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the remote."""
         self._attr_is_on = True
         self.async_write_ha_state()
 
-    async def async_turn_off(self, **kwargs):
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the remote."""
         self._attr_is_on = False
         self.async_write_ha_state()
@@ -208,15 +217,17 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         self._flags.update(await self._flag_storage.async_load() or {})
         self._storage_loaded = True
 
-    async def async_send_command(self, command, **kwargs):
+    @override
+    async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a list of commands to a device."""
-        kwargs[ATTR_COMMAND] = command
+        kwargs[RemoteServiceArgument.COMMAND] = command
         kwargs = SERVICE_SEND_SCHEMA(kwargs)
-        commands = kwargs[ATTR_COMMAND]
-        device = kwargs.get(ATTR_DEVICE)
-        repeat = kwargs[ATTR_NUM_REPEATS]
-        delay = kwargs[ATTR_DELAY_SECS]
-        service = f"{RM_DOMAIN}.{SERVICE_SEND_COMMAND}"
+        commands = kwargs[RemoteServiceArgument.COMMAND]
+        subdevice = kwargs.get(RemoteServiceArgument.DEVICE)
+        repeat = kwargs[RemoteServiceArgument.NUM_REPEATS]
+        delay = kwargs[RemoteServiceArgument.DELAY_SECS]
+        service = f"{RM_DOMAIN}.{RemoteService.SEND_COMMAND}"
+        device = self._device
 
         if not self._attr_is_on:
             _LOGGER.warning(
@@ -228,50 +239,64 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
             await self._async_load_storage()
 
         try:
-            code_list = self._extract_codes(commands, device)
+            code_list = self._extract_codes(commands, subdevice)
         except ValueError as err:
-            _LOGGER.error("Failed to call %s: %s", service, err)
-            raise
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_command",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
-        rf_flags = {0xB2, 0xD7}
-        if not hasattr(self._device.api, "sweep_frequency") and any(
-            c[0] in rf_flags for codes in code_list for c in codes
+        # 0xB1 is what an RM4 Pro returns for a learned 433 MHz code.
+        rf_flags = {0xB1, 0xB2, 0xB4, 0xD7}
+        if not hasattr(device.api, "sweep_frequency") and any(
+            c and c[0] in rf_flags for codes in code_list for c in codes
         ):
-            err_msg = f"{self.entity_id} doesn't support sending RF commands"
-            _LOGGER.error("Failed to call %s: %s", service, err_msg)
-            raise ValueError(err_msg)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="rf_not_supported",
+                translation_placeholders={"entity_id": self.entity_id},
+            )
 
         at_least_one_sent = False
-        for _, codes in product(range(repeat), code_list):
+        try:
+            for _, codes in product(range(repeat), code_list):
+                if at_least_one_sent:
+                    await asyncio.sleep(delay)
+
+                if len(codes) > 1:
+                    code = codes[self._flags[subdevice]]
+                else:
+                    code = codes[0]
+
+                try:
+                    await device.async_request(device.api.send_data, code)
+                except (BroadlinkException, OSError) as err:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="send_command_failed",
+                        translation_placeholders={"error": str(err)},
+                    ) from err
+
+                if len(codes) > 1:
+                    self._flags[subdevice] ^= 1
+                at_least_one_sent = True
+
+        finally:
+            # Toggle flags that were used before the failure must be kept in sync.
             if at_least_one_sent:
-                await asyncio.sleep(delay)
+                self._flag_storage.async_delay_save(self._get_flags, FLAG_SAVE_DELAY)
 
-            if len(codes) > 1:
-                code = codes[self._flags[device]]
-            else:
-                code = codes[0]
-
-            try:
-                await self._device.async_request(self._device.api.send_data, code)
-            except (BroadlinkException, OSError) as err:
-                _LOGGER.error("Error during %s: %s", service, err)
-                break
-
-            if len(codes) > 1:
-                self._flags[device] ^= 1
-            at_least_one_sent = True
-
-        if at_least_one_sent:
-            self._flag_storage.async_delay_save(self._get_flags, FLAG_SAVE_DELAY)
-
-    async def async_learn_command(self, **kwargs):
+    @override
+    async def async_learn_command(self, **kwargs: Any) -> None:
         """Learn a list of commands from a remote."""
         kwargs = SERVICE_LEARN_SCHEMA(kwargs)
-        commands = kwargs[ATTR_COMMAND]
-        command_type = kwargs[ATTR_COMMAND_TYPE]
-        device = kwargs[ATTR_DEVICE]
-        toggle = kwargs[ATTR_ALTERNATIVE]
-        service = f"{RM_DOMAIN}.{SERVICE_LEARN_COMMAND}"
+        commands = kwargs[RemoteServiceArgument.COMMAND]
+        command_type = kwargs[RemoteServiceArgument.COMMAND_TYPE]
+        subdevice = kwargs[RemoteServiceArgument.DEVICE]
+        toggle = kwargs[RemoteServiceArgument.ALTERNATIVE]
+        service = f"{RM_DOMAIN}.{RemoteService.LEARN_COMMAND}"
+        device = self._device
 
         if not self._attr_is_on:
             _LOGGER.warning(
@@ -286,58 +311,98 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
             if command_type == COMMAND_TYPE_IR:
                 learn_command = self._async_learn_ir_command
 
-            elif hasattr(self._device.api, "sweep_frequency"):
+            elif hasattr(device.api, "sweep_frequency"):
                 learn_command = self._async_learn_rf_command
 
             else:
-                err_msg = f"{self.entity_id} doesn't support learning RF commands"
-                _LOGGER.error("Failed to call %s: %s", service, err_msg)
-                raise ValueError(err_msg)
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="rf_not_supported",
+                    translation_placeholders={"entity_id": self.entity_id},
+                )
 
             should_store = False
+            failed_commands: list[str] = []
+            first_error: BroadlinkException | None = None
 
-            for command in commands:
-                try:
-                    code = await learn_command(command)
-                    if toggle:
-                        code = [code, await learn_command(command)]
+            try:
+                for command in commands:
+                    try:
+                        code = await learn_command(command)
+                        if toggle:
+                            code = [code, await learn_command(command)]
 
-                except (AuthorizationError, NetworkTimeoutError, OSError) as err:
-                    _LOGGER.error("Failed to learn '%s': %s", command, err)
-                    break
+                    except (AuthorizationError, NetworkTimeoutError, OSError) as err:
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="learn_command_failed",
+                            translation_placeholders={
+                                "command": repr(command),
+                                "error": str(err),
+                            },
+                        ) from err
 
-                except BroadlinkException as err:
-                    _LOGGER.error("Failed to learn '%s': %s", command, err)
-                    continue
+                    except BroadlinkException as err:
+                        # The device could not read this one command, the
+                        # remaining commands are still worth trying.
+                        if first_error is None:
+                            first_error = err
+                        failed_commands.append(command)
+                        continue
 
-                self._codes.setdefault(device, {}).update({command: code})
-                should_store = True
+                    self._codes.setdefault(subdevice, {}).update({command: code})
+                    should_store = True
 
-            if should_store:
-                await self._code_storage.async_save(self._codes)
+            finally:
+                # Commands learned before the failure must still be stored.
+                if should_store:
+                    await self._code_storage.async_save(self._codes)
+
+            if failed_commands:
+                if len(failed_commands) == 1:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="learn_command_failed",
+                        translation_placeholders={
+                            "command": repr(failed_commands[0]),
+                            "error": str(first_error),
+                        },
+                    )
+
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="learn_commands_failed",
+                    translation_placeholders={
+                        "commands": ", ".join(map(repr, failed_commands)),
+                        "error": str(first_error),
+                    },
+                )
 
     async def _async_learn_ir_command(self, command):
         """Learn an infrared command."""
+        device = self._device
+
         try:
-            await self._device.async_request(self._device.api.enter_learning)
+            await device.async_request(device.api.enter_learning)
 
         except (BroadlinkException, OSError) as err:
             _LOGGER.debug("Failed to enter learning mode: %s", err)
             raise
 
-        self.hass.components.persistent_notification.async_create(
+        persistent_notification.async_create(
+            self.hass,
             f"Press the '{command}' button.",
             title="Learn command",
             notification_id="learn_command",
         )
 
         try:
-            start_time = utcnow()
-            while (utcnow() - start_time) < LEARNING_TIMEOUT:
-                await asyncio.sleep(1)
+            start_time = dt_util.utcnow()
+            while (dt_util.utcnow() - start_time) < LEARNING_TIMEOUT:
+                await asyncio.sleep(LEARNING_POLL_INTERVAL)
                 try:
-                    code = await self._device.async_request(self._device.api.check_data)
-                except (ReadError, StorageError):
+                    code = await device.async_request(device.api.check_data)
+                except ReadError, StorageError:
                     continue
                 return b64encode(code).decode("utf8")
 
@@ -347,70 +412,79 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
             )
 
         finally:
-            self.hass.components.persistent_notification.async_dismiss(
-                notification_id="learn_command"
+            persistent_notification.async_dismiss(
+                self.hass, notification_id="learn_command"
             )
 
     async def _async_learn_rf_command(self, command):
         """Learn a radiofrequency command."""
+        device = self._device
+
         try:
-            await self._device.async_request(self._device.api.sweep_frequency)
+            await device.async_request(device.api.sweep_frequency)
 
         except (BroadlinkException, OSError) as err:
             _LOGGER.debug("Failed to sweep frequency: %s", err)
             raise
 
-        self.hass.components.persistent_notification.async_create(
+        persistent_notification.async_create(
+            self.hass,
             f"Press and hold the '{command}' button.",
             title="Sweep frequency",
             notification_id="sweep_frequency",
         )
 
         try:
-            start_time = utcnow()
-            while (utcnow() - start_time) < LEARNING_TIMEOUT:
-                await asyncio.sleep(1)
-                found = await self._device.async_request(
-                    self._device.api.check_frequency
+            start_time = dt_util.utcnow()
+            while (dt_util.utcnow() - start_time) < LEARNING_TIMEOUT:
+                await asyncio.sleep(LEARNING_POLL_INTERVAL)
+                is_found, frequency = await device.async_request(
+                    device.api.check_frequency
                 )
-                if found:
+                if is_found:
+                    _LOGGER.debug("Radiofrequency detected: %s MHz", frequency)
                     break
             else:
-                await self._device.async_request(
-                    self._device.api.cancel_sweep_frequency
-                )
                 raise TimeoutError(
                     "No radiofrequency found within "
                     f"{LEARNING_TIMEOUT.total_seconds()} seconds"
                 )
 
+        except BroadlinkException, OSError, asyncio.CancelledError:
+            # Leave the device out of sweep mode so later learning still works,
+            # also when the action is cancelled while polling.
+            with suppress(BroadlinkException, OSError):
+                await device.async_request(device.api.cancel_sweep_frequency)
+            raise
+
         finally:
-            self.hass.components.persistent_notification.async_dismiss(
-                notification_id="sweep_frequency"
+            persistent_notification.async_dismiss(
+                self.hass, notification_id="sweep_frequency"
             )
 
         await asyncio.sleep(1)
 
         try:
-            await self._device.async_request(self._device.api.find_rf_packet)
+            await device.async_request(device.api.find_rf_packet, frequency)
 
         except (BroadlinkException, OSError) as err:
             _LOGGER.debug("Failed to enter learning mode: %s", err)
             raise
 
-        self.hass.components.persistent_notification.async_create(
+        persistent_notification.async_create(
+            self.hass,
             f"Press the '{command}' button again.",
             title="Learn command",
             notification_id="learn_command",
         )
 
         try:
-            start_time = utcnow()
-            while (utcnow() - start_time) < LEARNING_TIMEOUT:
-                await asyncio.sleep(1)
+            start_time = dt_util.utcnow()
+            while (dt_util.utcnow() - start_time) < LEARNING_TIMEOUT:
+                await asyncio.sleep(LEARNING_POLL_INTERVAL)
                 try:
-                    code = await self._device.async_request(self._device.api.check_data)
-                except (ReadError, StorageError):
+                    code = await device.async_request(device.api.check_data)
+                except ReadError, StorageError:
                     continue
                 return b64encode(code).decode("utf8")
 
@@ -420,16 +494,17 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
             )
 
         finally:
-            self.hass.components.persistent_notification.async_dismiss(
-                notification_id="learn_command"
+            persistent_notification.async_dismiss(
+                self.hass, notification_id="learn_command"
             )
 
-    async def async_delete_command(self, **kwargs):
+    @override
+    async def async_delete_command(self, **kwargs: Any) -> None:
         """Delete a list of commands from a remote."""
         kwargs = SERVICE_DELETE_SCHEMA(kwargs)
-        commands = kwargs[ATTR_COMMAND]
-        device = kwargs[ATTR_DEVICE]
-        service = f"{RM_DOMAIN}.{SERVICE_DELETE_COMMAND}"
+        commands = kwargs[RemoteServiceArgument.COMMAND]
+        subdevice = kwargs[RemoteServiceArgument.DEVICE]
+        service = f"{RM_DOMAIN}.{RemoteService.DELETE_COMMAND}"
 
         if not self._attr_is_on:
             _LOGGER.warning(
@@ -443,11 +518,13 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
             await self._async_load_storage()
 
         try:
-            codes = self._codes[device]
+            codes = self._codes[subdevice]
         except KeyError as err:
-            err_msg = f"Device not found: {repr(device)}"
-            _LOGGER.error("Failed to call %s. %s", service, err_msg)
-            raise ValueError(err_msg) from err
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="device_not_found",
+                translation_placeholders={"device": repr(subdevice)},
+            ) from err
 
         cmds_not_found = []
         for command in commands:
@@ -456,22 +533,26 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
             except KeyError:
                 cmds_not_found.append(command)
 
-        if cmds_not_found:
-            if len(cmds_not_found) == 1:
-                err_msg = f"Command not found: {repr(cmds_not_found[0])}"
-            else:
-                err_msg = f"Commands not found: {repr(cmds_not_found)}"
-
-            if len(cmds_not_found) == len(commands):
-                _LOGGER.error("Failed to call %s. %s", service, err_msg)
-                raise ValueError(err_msg)
-
-            _LOGGER.error("Error during %s. %s", service, err_msg)
-
         # Clean up
         if not codes:
-            del self._codes[device]
-            if self._flags.pop(device, None) is not None:
+            del self._codes[subdevice]
+            if self._flags.pop(subdevice, None) is not None:
                 self._flag_storage.async_delay_save(self._get_flags, FLAG_SAVE_DELAY)
 
         self._code_storage.async_delay_save(self._get_codes, CODE_SAVE_DELAY)
+
+        if cmds_not_found:
+            if len(cmds_not_found) == 1:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="command_not_found",
+                    translation_placeholders={"command": repr(cmds_not_found[0])},
+                )
+
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="commands_not_found",
+                translation_placeholders={
+                    "commands": ", ".join(map(repr, cmds_not_found))
+                },
+            )

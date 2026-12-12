@@ -1,0 +1,31 @@
+{
+  "entity": {
+    "button": {
+      "clear_dhw_override": {
+        "default": "mdi:water-boiler-auto"
+      },
+      "clear_zone_override": {
+        "default": "mdi:thermostat-auto"
+      },
+      "reset_system_mode": {
+        "default": "mdi:thermostat-box-auto"
+      }
+    },
+    "climate": {
+      "controller": {
+        "default": "mdi:thermostat-box"
+      }
+    }
+  },
+  "services": {
+    "set_dhw_override": {
+      "service": "mdi:water-boiler"
+    },
+    "set_system_mode": {
+      "service": "mdi:pencil"
+    },
+    "set_zone_override": {
+      "service": "mdi:motion-sensor"
+    }
+  }
+}

@@ -1,78 +1,52 @@
 """The WattTime integration."""
-from __future__ import annotations
-
-from datetime import timedelta
 
 from aiowatttime import Client
-from aiowatttime.emissions import RealTimeEmissionsResponseType
-from aiowatttime.errors import WattTimeError
+from aiowatttime.errors import InvalidCredentialsError, WattTimeError
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_LATITUDE,
-    CONF_LONGITUDE,
-    CONF_PASSWORD,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import aiohttp_client
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DATA_COORDINATOR, DOMAIN, LOGGER
+from .const import DOMAIN
+from .coordinator import WattTimeConfigEntry, WattTimeCoordinator
 
-DEFAULT_UPDATE_INTERVAL = timedelta(minutes=5)
-
-PLATFORMS: list[str] = ["sensor"]
+PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: WattTimeConfigEntry) -> None:
     """Set up WattTime from a config entry."""
-    hass.data.setdefault(DOMAIN, {DATA_COORDINATOR: {}})
-
     session = aiohttp_client.async_get_clientsession(hass)
 
     try:
         client = await Client.async_login(
-            entry.data[CONF_USERNAME],
-            entry.data[CONF_PASSWORD],
-            session=session,
-            logger=LOGGER,
+            entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD], session=session
         )
+    except InvalidCredentialsError as err:
+        raise ConfigEntryAuthFailed("Invalid username/password") from err
     except WattTimeError as err:
-        LOGGER.error("Error while authenticating with WattTime: %s", err)
-        return False
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="authentication_error",
+        ) from err
 
-    async def async_update_data() -> RealTimeEmissionsResponseType:
-        """Get the latest realtime emissions data."""
-        try:
-            return await client.emissions.async_get_realtime_emissions(
-                entry.data[CONF_LATITUDE], entry.data[CONF_LONGITUDE]
-            )
-        except WattTimeError as err:
-            raise UpdateFailed(
-                f"Error while requesting data from WattTime: {err}"
-            ) from err
-
-    coordinator = DataUpdateCoordinator(
-        hass,
-        LOGGER,
-        name=entry.title,
-        update_interval=DEFAULT_UPDATE_INTERVAL,
-        update_method=async_update_data,
-    )
+    coordinator = WattTimeCoordinator(hass, entry, client)
 
     await coordinator.async_config_entry_first_refresh()
-    hass.data[DOMAIN][DATA_COORDINATOR][entry.entry_id] = coordinator
+    entry.runtime_data = coordinator
 
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
+    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: WattTimeConfigEntry) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if unload_ok:
-        hass.data[DOMAIN][DATA_COORDINATOR].pop(entry.entry_id)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
-    return unload_ok
+
+async def async_reload_entry(
+    hass: HomeAssistant, config_entry: WattTimeConfigEntry
+) -> None:
+    """Handle an options update."""
+    await hass.config_entries.async_reload(config_entry.entry_id)

@@ -1,28 +1,37 @@
 """Support for EnOcean devices."""
 
-import voluptuous as vol
+from enocean_async import Gateway, SerialProtocol
+import probatio
 
-from homeassistant import config_entries, core
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_DEVICE
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
+from homeassistant.helpers.typing import ConfigType
 
-from .const import DATA_ENOCEAN, DOMAIN, ENOCEAN_DONGLE
-from .dongle import EnOceanDongle
+from .const import CONF_PROTOCOL, DOMAIN, SIGNAL_RECEIVE_MESSAGE, SIGNAL_SEND_MESSAGE
 
-CONFIG_SCHEMA = vol.Schema(
-    {DOMAIN: vol.Schema({vol.Required(CONF_DEVICE): cv.string})}, extra=vol.ALLOW_EXTRA
+type EnOceanConfigEntry = ConfigEntry[Gateway]
+
+CONFIG_SCHEMA = probatio.Schema(
+    {DOMAIN: probatio.Schema({probatio.Required(CONF_DEVICE): cv.string})},
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
-async def async_setup(hass, config):
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the EnOcean component."""
     # support for text-based configuration (legacy)
     if DOMAIN not in config:
         return True
 
     if hass.config_entries.async_entries(DOMAIN):
-        # We can only have one dongle. If there is already one in the config,
+        # We can only have one gateway. If there is already one in the config,
         # there is no need to import the yaml based config.
         return True
 
@@ -36,22 +45,36 @@ async def async_setup(hass, config):
 
 
 async def async_setup_entry(
-    hass: core.HomeAssistant, config_entry: config_entries.ConfigEntry
-):
-    """Set up an EnOcean dongle for the given entry."""
-    enocean_data = hass.data.setdefault(DATA_ENOCEAN, {})
-    usb_dongle = EnOceanDongle(hass, config_entry.data[CONF_DEVICE])
-    await usb_dongle.async_setup()
-    enocean_data[ENOCEAN_DONGLE] = usb_dongle
+    hass: HomeAssistant, config_entry: EnOceanConfigEntry
+) -> None:
+    """Set up an EnOcean gateway for the given entry."""
+    gateway = Gateway(
+        port=config_entry.data[CONF_DEVICE],
+        protocol=SerialProtocol(
+            config_entry.data.get(CONF_PROTOCOL, SerialProtocol.ESP3)
+        ),
+    )
 
-    return True
+    gateway.add_erp1_received_callback(
+        lambda packet: async_dispatcher_send(hass, SIGNAL_RECEIVE_MESSAGE, packet)
+    )
+
+    try:
+        await gateway.start()
+    except ConnectionError as err:
+        await gateway.stop()
+        raise ConfigEntryNotReady(f"Failed to start EnOcean gateway: {err}") from err
+
+    config_entry.runtime_data = gateway
+
+    config_entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_SEND_MESSAGE, gateway.send_esp3_packet)
+    )
 
 
-async def async_unload_entry(hass, config_entry):
-    """Unload ENOcean config entry."""
+async def async_unload_entry(
+    hass: HomeAssistant, config_entry: EnOceanConfigEntry
+) -> None:
+    """Unload EnOcean config entry: stop the gateway."""
 
-    enocean_dongle = hass.data[DATA_ENOCEAN][ENOCEAN_DONGLE]
-    enocean_dongle.unload()
-    hass.data.pop(DATA_ENOCEAN)
-
-    return True
+    await config_entry.runtime_data.stop()

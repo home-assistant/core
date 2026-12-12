@@ -1,64 +1,336 @@
 {
   "config": {
-    "flow_title": "{name} ({host})",
-    "step": {
-      "user": {
-        "title": "Synology DSM",
-        "data": {
-          "host": "[%key:common::config_flow::data::host%]",
-          "port": "[%key:common::config_flow::data::port%]",
-          "ssl": "[%key:common::config_flow::data::ssl%]",
-          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]",
-          "username": "[%key:common::config_flow::data::username%]",
-          "password": "[%key:common::config_flow::data::password%]"
-        }
-      },
-      "2sa": {
-        "title": "Synology DSM: two-step authentication",
-        "data": {
-          "otp_code": "Code"
-        }
-      },
-      "link": {
-        "title": "Synology DSM",
-        "description": "Do you want to setup {name} ({host})?",
-        "data": {
-          "ssl": "[%key:common::config_flow::data::ssl%]",
-          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]",
-          "username": "[%key:common::config_flow::data::username%]",
-          "password": "[%key:common::config_flow::data::password%]",
-          "port": "[%key:common::config_flow::data::port%]"
-        }
-      },
-      "reauth_confirm": {
-        "title": "Synology DSM [%key:common::config_flow::title::reauth%]",
-        "data": {
-          "username": "[%key:common::config_flow::data::username%]",
-          "password": "[%key:common::config_flow::data::password%]"
-        }
-      }
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "no_mac_address": "The MAC address is missing from the Zeroconf record",
+      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
+      "unique_id_mismatch": "The provided connection settings belong to a different Synology NAS.",
+      "wrong_nas": "The NAS at this address is not the one this entry was set up for (different serial number)."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "insufficient_privilege": "The user has insufficient privileges. Make sure the user is a member of the administrators group.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "missing_data": "Missing data: please retry later or an other configuration",
-      "otp_failed": "Two-step authentication failed, retry with a new pass code",
+      "missing_data": "Missing data: please retry later or try a different configuration",
+      "otp_enforced": "Two-step authentication is enforced for this user but not yet set up. Log in to DSM with this user once to set it up.",
+      "otp_failed": "Two-step authentication failed, retry with a new passcode",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
-    "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]",
-      "reconfigure_successful": "Re-configuration was successful"
+    "flow_title": "{name} ({host})",
+    "step": {
+      "2sa": {
+        "data": {
+          "otp_code": "Code"
+        },
+        "data_description": {
+          "otp_code": "The current code from your two-step authentication app."
+        },
+        "title": "Synology DSM: two-step authentication"
+      },
+      "backup_share": {
+        "data": {
+          "backup_path": "[%key:common::config_flow::data::path%]",
+          "backup_share": "Shared folder"
+        },
+        "data_description": {
+          "backup_path": "Define the path on the selected shared folder (will automatically be created, if not exist).",
+          "backup_share": "Select the shared folder where the automatic Home Assistant backup should be stored."
+        },
+        "title": "Synology DSM: Backup location"
+      },
+      "link": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:common::config_flow::data::ssl%]",
+          "username": "[%key:common::config_flow::data::username%]",
+          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        },
+        "data_description": {
+          "password": "[%key:component::synology_dsm::config::step::user::data_description::password%]",
+          "port": "[%key:component::synology_dsm::config::step::user::data_description::port%]",
+          "ssl": "[%key:component::synology_dsm::config::step::user::data_description::ssl%]",
+          "username": "[%key:component::synology_dsm::config::step::user::data_description::username%]",
+          "verify_ssl": "[%key:component::synology_dsm::config::step::user::data_description::verify_ssl%]"
+        },
+        "description": "Do you want to set up {name} ({host})?"
+      },
+      "reauth_confirm": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "password": "[%key:component::synology_dsm::config::step::user::data_description::password%]",
+          "username": "[%key:component::synology_dsm::config::step::user::data_description::username%]"
+        },
+        "title": "Reauthenticate Synology DSM"
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:common::config_flow::data::ssl%]",
+          "username": "[%key:common::config_flow::data::username%]",
+          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        },
+        "data_description": {
+          "host": "[%key:component::synology_dsm::config::step::user::data_description::host%]",
+          "password": "[%key:component::synology_dsm::config::step::user::data_description::password%]",
+          "port": "[%key:component::synology_dsm::config::step::user::data_description::port%]",
+          "ssl": "[%key:component::synology_dsm::config::step::user::data_description::ssl%]",
+          "username": "[%key:component::synology_dsm::config::step::user::data_description::username%]",
+          "verify_ssl": "[%key:component::synology_dsm::config::step::user::data_description::verify_ssl%]"
+        }
+      },
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:common::config_flow::data::ssl%]",
+          "username": "[%key:common::config_flow::data::username%]",
+          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your Synology NAS.",
+          "password": "The password of the DSM user.",
+          "port": "The port of the DSM web interface. Leave empty to use the default port (5000, or 5001 when using SSL).",
+          "ssl": "Connect to DSM over HTTPS.",
+          "username": "The DSM user Home Assistant uses to connect. The user must be a member of the administrators group.",
+          "verify_ssl": "Verify the SSL certificate of the NAS. Disable this when the NAS uses a self-signed certificate."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "disk_below_remain_life_thr": {
+        "name": "Below min remaining life"
+      },
+      "disk_exceed_bad_sector_thr": {
+        "name": "Exceeded max bad sectors"
+      },
+      "status": {
+        "name": "Security status"
+      }
+    },
+    "button": {
+      "shutdown": {
+        "name": "Shut down"
+      }
+    },
+    "select": {
+      "fan_speed_mode": {
+        "name": "Fan speed mode",
+        "state": {
+          "cool": "Cool mode",
+          "full_speed": "Full-speed mode",
+          "low_power": "Low-Power mode",
+          "quiet": "Quiet mode"
+        }
+      }
+    },
+    "sensor": {
+      "cpu_15min_load": {
+        "name": "CPU load average (15 min)"
+      },
+      "cpu_1min_load": {
+        "name": "CPU load average (1 min)"
+      },
+      "cpu_5min_load": {
+        "name": "CPU load average (5 min)"
+      },
+      "cpu_other_load": {
+        "name": "CPU utilization (other)"
+      },
+      "cpu_system_load": {
+        "name": "CPU utilization (system)"
+      },
+      "cpu_total_load": {
+        "name": "CPU utilization (total)"
+      },
+      "cpu_user_load": {
+        "name": "CPU utilization (user)"
+      },
+      "device_size_total": {
+        "name": "Device size"
+      },
+      "device_status": {
+        "name": "Status"
+      },
+      "disk_smart_status": {
+        "name": "Status (smart)"
+      },
+      "disk_status": {
+        "name": "Status"
+      },
+      "memory_available_real": {
+        "name": "Memory available (real)"
+      },
+      "memory_available_swap": {
+        "name": "Memory available (swap)"
+      },
+      "memory_cached": {
+        "name": "Memory cached"
+      },
+      "memory_real_usage": {
+        "name": "Memory usage (real)"
+      },
+      "memory_size": {
+        "name": "Memory size"
+      },
+      "memory_total_real": {
+        "name": "Memory total (real)"
+      },
+      "memory_total_swap": {
+        "name": "Memory total (swap)"
+      },
+      "network_down": {
+        "name": "Download throughput"
+      },
+      "network_up": {
+        "name": "Upload throughput"
+      },
+      "partition_percentage_used": {
+        "name": "Partition used"
+      },
+      "partition_size_total": {
+        "name": "Partition size"
+      },
+      "partition_size_used": {
+        "name": "Partition used space"
+      },
+      "volume_disk_temp_avg": {
+        "name": "Average disk temp"
+      },
+      "volume_disk_temp_max": {
+        "name": "Maximum disk temp"
+      },
+      "volume_percentage_used": {
+        "name": "Volume used"
+      },
+      "volume_size_total": {
+        "name": "Total size"
+      },
+      "volume_size_used": {
+        "name": "Used space"
+      },
+      "volume_status": {
+        "name": "Status"
+      }
+    },
+    "switch": {
+      "home_mode": {
+        "name": "Home mode"
+      }
+    },
+    "update": {
+      "package_update": {
+        "name": "{package_name} update"
+      },
+      "update": {
+        "name": "DSM update"
+      }
+    }
+  },
+  "exceptions": {
+    "entry_not_loaded": {
+      "message": "DSM with serial {serial} is not loaded."
+    },
+    "execution_error": {
+      "message": "Execute {action} on DSM with serial {serial} not possible, because of {error}."
+    },
+    "missing_serial": {
+      "message": "More than one DSM configured, must specify one of serials: {serials}."
+    },
+    "reboot_failed": {
+      "message": "Reboot failed with {error}"
+    },
+    "serial_not_found": {
+      "message": "DSM with specified serial {serial} not found."
+    },
+    "shutdown_failed": {
+      "message": "Shutdown failed with {error}"
+    }
+  },
+  "issues": {
+    "deprecated_action": {
+      "description": "The `{action}` action is deprecated and will be removed in Home Assistant 2027.6. Use the **Restart** or **Shut down** button entity of your NAS with the `button.press` action instead, and update any automations or scripts that use `{action}`.",
+      "title": "The `{action}` action is being removed"
+    },
+    "missing_backup_setup": {
+      "fix_flow": {
+        "abort": {
+          "ignored": "The backup location has not been configured.\nYou can still set it up later via the integration options.",
+          "no_shares": "There are no shared folders available for the user.\nPlease check the documentation."
+        },
+        "step": {
+          "confirm": {
+            "data": {
+              "backup_path": "[%key:common::config_flow::data::path%]",
+              "backup_share": "[%key:component::synology_dsm::config::step::backup_share::data::backup_share%]"
+            },
+            "data_description": {
+              "backup_path": "[%key:component::synology_dsm::config::step::backup_share::data_description::backup_path%]",
+              "backup_share": "[%key:component::synology_dsm::config::step::backup_share::data_description::backup_share%]"
+            },
+            "title": "[%key:component::synology_dsm::config::step::backup_share::title%]"
+          },
+          "init": {
+            "description": "The backup location for {title} is not configured. Do you want to set it up now? Details can be found in the integration documentation under [Backup Location]({docs_url})",
+            "menu_options": {
+              "confirm": "Set up the backup location now",
+              "ignore": "Don't set it up now"
+            }
+          }
+        }
+      },
+      "title": "Backup location not configured for {title}"
     }
   },
   "options": {
+    "abort": {
+      "entry_not_loaded": "The integration is not loaded, so the shares to back up to cannot be listed."
+    },
     "step": {
       "init": {
         "data": {
-          "scan_interval": "Minutes between scans",
-          "timeout": "Timeout (seconds)"
+          "backup_path": "[%key:common::config_flow::data::path%]",
+          "backup_share": "[%key:component::synology_dsm::config::step::backup_share::data::backup_share%]",
+          "monitor_external_usb": "Monitor external USB drives",
+          "snap_profile_type": "Quality level of camera snapshots (0:high 1:medium 2:low)"
+        },
+        "data_description": {
+          "backup_path": "[%key:component::synology_dsm::config::step::backup_share::data_description::backup_path%]",
+          "backup_share": "[%key:component::synology_dsm::config::step::backup_share::data_description::backup_share%]",
+          "monitor_external_usb": "Create sensors for external USB drives connected to the NAS. Turn this off to let external USB drives hibernate, as querying them wakes them up.",
+          "snap_profile_type": "The quality of the snapshots taken from Surveillance Station cameras."
         }
       }
+    }
+  },
+  "services": {
+    "reboot": {
+      "description": "Reboots the NAS. This action is deprecated and will be removed in future release. Please use the corresponding button entity.",
+      "fields": {
+        "serial": {
+          "description": "Serial of the NAS to reboot; required when multiple NAS are configured.",
+          "name": "Serial"
+        }
+      },
+      "name": "[%key:common::action::reboot%]"
+    },
+    "shutdown": {
+      "description": "Shuts down the NAS. This action is deprecated and will be removed in a future release. Please use the corresponding button entity.",
+      "fields": {
+        "serial": {
+          "description": "Serial of the NAS to shut down; required when multiple NAS are configured.",
+          "name": "[%key:component::synology_dsm::services::reboot::fields::serial::name%]"
+        }
+      },
+      "name": "Shut down"
     }
   }
 }

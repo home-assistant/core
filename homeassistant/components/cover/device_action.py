@@ -1,73 +1,74 @@
 """Provides device automations for Cover."""
-from __future__ import annotations
 
-import voluptuous as vol
+from typing import Any
 
+import probatio
+
+from homeassistant.components.device_automation import async_validate_entity_schema
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_TYPE,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.helpers import entity_registry
-import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.entity import get_supported_features
-from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
-from . import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
-    DOMAIN,
-    SUPPORT_CLOSE,
-    SUPPORT_CLOSE_TILT,
-    SUPPORT_OPEN,
-    SUPPORT_OPEN_TILT,
-    SUPPORT_SET_POSITION,
-    SUPPORT_SET_TILT_POSITION,
-    SUPPORT_STOP,
-)
+from .const import DOMAIN, CoverEntityFeature, CoverService, CoverServiceArgument
 
 CMD_ACTION_TYPES = {"open", "close", "stop", "open_tilt", "close_tilt"}
 POSITION_ACTION_TYPES = {"set_position", "set_tilt_position"}
 
 CMD_ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
-        vol.Required(CONF_TYPE): vol.In(CMD_ACTION_TYPES),
-        vol.Required(CONF_ENTITY_ID): cv.entity_domain(DOMAIN),
+        probatio.Required(CONF_TYPE): probatio.In(CMD_ACTION_TYPES),
+        probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
     }
 )
 
 POSITION_ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
-        vol.Required(CONF_TYPE): vol.In(POSITION_ACTION_TYPES),
-        vol.Required(CONF_ENTITY_ID): cv.entity_domain(DOMAIN),
-        vol.Optional("position", default=0): vol.All(
-            vol.Coerce(int), vol.Range(min=0, max=100)
+        probatio.Required(CONF_TYPE): probatio.In(POSITION_ACTION_TYPES),
+        probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
+        probatio.Optional("position", default=0): probatio.All(
+            probatio.Coerce(int), probatio.Percentage()
         ),
     }
 )
 
-ACTION_SCHEMA = vol.Any(CMD_ACTION_SCHEMA, POSITION_ACTION_SCHEMA)
+_ACTION_SCHEMA = probatio.TaggedUnion(
+    CONF_TYPE,
+    {
+        "open": CMD_ACTION_SCHEMA,
+        "close": CMD_ACTION_SCHEMA,
+        "stop": CMD_ACTION_SCHEMA,
+        "open_tilt": CMD_ACTION_SCHEMA,
+        "close_tilt": CMD_ACTION_SCHEMA,
+        "set_position": POSITION_ACTION_SCHEMA,
+        "set_tilt_position": POSITION_ACTION_SCHEMA,
+    },
+)
+
+
+async def async_validate_action_config(
+    hass: HomeAssistant, config: ConfigType
+) -> ConfigType:
+    """Validate config."""
+    return async_validate_entity_schema(hass, config, _ACTION_SCHEMA)
 
 
 async def async_get_actions(
     hass: HomeAssistant, device_id: str
 ) -> list[dict[str, str]]:
     """List device actions for Cover devices."""
-    registry = await entity_registry.async_get_registry(hass)
+    registry = er.async_get(hass)
     actions = []
 
     # Get all the integrations entities for this device
-    for entry in entity_registry.async_entries_for_device(registry, device_id):
+    for entry in er.async_entries_for_device(registry, device_id):
         if entry.domain != DOMAIN:
             continue
 
@@ -77,42 +78,40 @@ async def async_get_actions(
         base_action = {
             CONF_DEVICE_ID: device_id,
             CONF_DOMAIN: DOMAIN,
-            CONF_ENTITY_ID: entry.entity_id,
+            CONF_ENTITY_ID: entry.id,
         }
 
-        if supported_features & SUPPORT_SET_POSITION:
+        if supported_features & CoverEntityFeature.SET_POSITION:
             actions.append({**base_action, CONF_TYPE: "set_position"})
-        else:
-            if supported_features & SUPPORT_OPEN:
-                actions.append({**base_action, CONF_TYPE: "open"})
-            if supported_features & SUPPORT_CLOSE:
-                actions.append({**base_action, CONF_TYPE: "close"})
-            if supported_features & SUPPORT_STOP:
-                actions.append({**base_action, CONF_TYPE: "stop"})
+        if supported_features & CoverEntityFeature.OPEN:
+            actions.append({**base_action, CONF_TYPE: "open"})
+        if supported_features & CoverEntityFeature.CLOSE:
+            actions.append({**base_action, CONF_TYPE: "close"})
+        if supported_features & CoverEntityFeature.STOP:
+            actions.append({**base_action, CONF_TYPE: "stop"})
 
-        if supported_features & SUPPORT_SET_TILT_POSITION:
+        if supported_features & CoverEntityFeature.SET_TILT_POSITION:
             actions.append({**base_action, CONF_TYPE: "set_tilt_position"})
-        else:
-            if supported_features & SUPPORT_OPEN_TILT:
-                actions.append({**base_action, CONF_TYPE: "open_tilt"})
-            if supported_features & SUPPORT_CLOSE_TILT:
-                actions.append({**base_action, CONF_TYPE: "close_tilt"})
+        if supported_features & CoverEntityFeature.OPEN_TILT:
+            actions.append({**base_action, CONF_TYPE: "open_tilt"})
+        if supported_features & CoverEntityFeature.CLOSE_TILT:
+            actions.append({**base_action, CONF_TYPE: "close_tilt"})
 
     return actions
 
 
 async def async_get_action_capabilities(
     hass: HomeAssistant, config: ConfigType
-) -> dict[str, vol.Schema]:
+) -> dict[str, probatio.Schema]:
     """List action capabilities."""
     if config[CONF_TYPE] not in POSITION_ACTION_TYPES:
         return {}
 
     return {
-        "extra_fields": vol.Schema(
+        "extra_fields": probatio.Schema(
             {
-                vol.Optional(ATTR_POSITION, default=0): vol.All(
-                    vol.Coerce(int), vol.Range(min=0, max=100)
+                probatio.Optional("position", default=0): probatio.All(
+                    probatio.Coerce(int), probatio.Percentage()
                 )
             }
         )
@@ -120,27 +119,30 @@ async def async_get_action_capabilities(
 
 
 async def async_call_action_from_config(
-    hass: HomeAssistant, config: dict, variables: dict, context: Context | None
+    hass: HomeAssistant,
+    config: ConfigType,
+    variables: TemplateVarsType,
+    context: Context | None,
 ) -> None:
     """Execute a device action."""
-    service_data = {ATTR_ENTITY_ID: config[CONF_ENTITY_ID]}
+    service_data: dict[str, Any] = {TargetKey.ENTITY_ID: config[CONF_ENTITY_ID]}
 
     if config[CONF_TYPE] == "open":
-        service = SERVICE_OPEN_COVER
+        service = CoverService.OPEN
     elif config[CONF_TYPE] == "close":
-        service = SERVICE_CLOSE_COVER
+        service = CoverService.CLOSE
     elif config[CONF_TYPE] == "stop":
-        service = SERVICE_STOP_COVER
+        service = CoverService.STOP
     elif config[CONF_TYPE] == "open_tilt":
-        service = SERVICE_OPEN_COVER_TILT
+        service = CoverService.OPEN_TILT
     elif config[CONF_TYPE] == "close_tilt":
-        service = SERVICE_CLOSE_COVER_TILT
+        service = CoverService.CLOSE_TILT
     elif config[CONF_TYPE] == "set_position":
-        service = SERVICE_SET_COVER_POSITION
-        service_data[ATTR_POSITION] = config["position"]
+        service = CoverService.SET_POSITION
+        service_data[CoverServiceArgument.POSITION] = config["position"]
     elif config[CONF_TYPE] == "set_tilt_position":
-        service = SERVICE_SET_COVER_TILT_POSITION
-        service_data[ATTR_TILT_POSITION] = config["position"]
+        service = CoverService.SET_TILT_POSITION
+        service_data[CoverServiceArgument.TILT_POSITION] = config["position"]
 
     await hass.services.async_call(
         DOMAIN, service, service_data, blocking=True, context=context

@@ -1,15 +1,20 @@
 {
   "domain": "solaredge",
   "name": "SolarEdge",
-  "documentation": "https://www.home-assistant.io/integrations/solaredge",
-  "requirements": ["solaredge==0.0.2", "stringcase==1.2.0"],
+  "categories": ["energy.solar_batteries"],
+  "codeowners": ["@bdraco", "@tronikos"],
   "config_flow": true,
-  "codeowners": ["@frenck"],
+  "connectivity": ["cloud"],
+  "dependencies": ["recorder"],
   "dhcp": [
     {
       "hostname": "target",
       "macaddress": "002702*"
     }
   ],
-  "iot_class": "cloud_polling"
+  "documentation": "https://www.home-assistant.io/integrations/solaredge",
+  "integration_type": "device",
+  "iot_class": "cloud_polling",
+  "loggers": ["aiosolaredge", "solaredge_web"],
+  "requirements": ["aiosolaredge==1.1.0", "solaredge-web==0.5.1"]
 }

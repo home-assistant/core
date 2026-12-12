@@ -1,23 +1,33 @@
 """Support for Matrix notifications."""
-import voluptuous as vol
+
+from typing import Any, override
+
+import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_MESSAGE,
-    ATTR_TARGET,
-    PLATFORM_SCHEMA,
+    PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import DOMAIN, SERVICE_SEND_MESSAGE
+from . import RoomID
+from .const import DOMAIN, MatrixService, MatrixServiceArgument
 
 CONF_DEFAULT_ROOM = "default_room"
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({vol.Required(CONF_DEFAULT_ROOM): cv.string})
+PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
+    {probatio.Required(CONF_DEFAULT_ROOM): cv.string}
+)
 
 
-def get_service(hass, config, discovery_info=None):
+def get_service(
+    hass: HomeAssistant,
+    config: ConfigType,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> MatrixNotificationService:
     """Get the Matrix notification service."""
     return MatrixNotificationService(config[CONF_DEFAULT_ROOM])
 
@@ -25,17 +35,22 @@ def get_service(hass, config, discovery_info=None):
 class MatrixNotificationService(BaseNotificationService):
     """Send notifications to a Matrix room."""
 
-    def __init__(self, default_room):
+    def __init__(self, default_room: RoomID) -> None:
         """Set up the Matrix notification service."""
         self._default_room = default_room
 
-    def send_message(self, message="", **kwargs):
+    @override
+    def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send the message to the Matrix server."""
-        target_rooms = kwargs.get(ATTR_TARGET) or [self._default_room]
-        service_data = {ATTR_TARGET: target_rooms, ATTR_MESSAGE: message}
-        data = kwargs.get(ATTR_DATA)
-        if data is not None:
-            service_data[ATTR_DATA] = data
-        return self.hass.services.call(
-            DOMAIN, SERVICE_SEND_MESSAGE, service_data=service_data
+        target_rooms: list[RoomID] = kwargs.get(NotifyServiceArgument.TARGET) or [
+            self._default_room
+        ]
+        service_data: dict[str, Any] = {
+            MatrixServiceArgument.TARGET: target_rooms,
+            MatrixServiceArgument.MESSAGE: message,
+        }
+        if (data := kwargs.get(NotifyServiceArgument.DATA)) is not None:
+            service_data[MatrixServiceArgument.DATA] = data
+        self.hass.services.call(
+            DOMAIN, MatrixService.SEND_MESSAGE, service_data=service_data
         )

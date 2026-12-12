@@ -1,102 +1,213 @@
 """Support for monitoring if a sensor value is below/above a threshold."""
-import logging
 
-import voluptuous as vol
+from collections.abc import Callable, Mapping
+import logging
+from typing import Any, Final, override
+
+import probatio
 
 from homeassistant.components.binary_sensor import (
     DEVICE_CLASSES_SCHEMA,
-    PLATFORM_SCHEMA,
+    PLATFORM_SCHEMA as BINARY_SENSOR_PLATFORM_SCHEMA,
+    BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_CLASS,
     CONF_ENTITY_ID,
     CONF_NAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import callback
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.device import async_entity_id_to_device
+from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+
+from .const import (
+    CONF_HYSTERESIS,
+    CONF_LOWER,
+    CONF_UPPER,
+    DEFAULT_HYSTERESIS,
+    POSITION_ABOVE,
+    POSITION_BELOW,
+    POSITION_IN_RANGE,
+    POSITION_UNKNOWN,
+    TYPE_LOWER,
+    TYPE_RANGE,
+    TYPE_UPPER,
+    ThresholdEntityStateAttribute,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-ATTR_HYSTERESIS = "hysteresis"
-ATTR_LOWER = "lower"
-ATTR_POSITION = "position"
-ATTR_SENSOR_VALUE = "sensor_value"
-ATTR_TYPE = "type"
-ATTR_UPPER = "upper"
+DEFAULT_NAME: Final = "Threshold"
 
-CONF_HYSTERESIS = "hysteresis"
-CONF_LOWER = "lower"
-CONF_UPPER = "upper"
 
-DEFAULT_NAME = "Threshold"
-DEFAULT_HYSTERESIS = 0.0
+def no_missing_threshold(value: dict) -> dict:
+    """Validate data point list is greater than polynomial degrees."""
+    if value.get(CONF_LOWER) is None and value.get(CONF_UPPER) is None:
+        raise probatio.Invalid("Lower or Upper thresholds are not provided")
 
-POSITION_ABOVE = "above"
-POSITION_BELOW = "below"
-POSITION_IN_RANGE = "in_range"
-POSITION_UNKNOWN = "unknown"
+    return value
 
-TYPE_LOWER = "lower"
-TYPE_RANGE = "range"
-TYPE_UPPER = "upper"
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Required(CONF_ENTITY_ID): cv.entity_id,
-        vol.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
-        vol.Optional(CONF_HYSTERESIS, default=DEFAULT_HYSTERESIS): vol.Coerce(float),
-        vol.Optional(CONF_LOWER): vol.Coerce(float),
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_UPPER): vol.Coerce(float),
-    }
+PLATFORM_SCHEMA = probatio.All(
+    BINARY_SENSOR_PLATFORM_SCHEMA.extend(
+        {
+            probatio.Required(CONF_ENTITY_ID): cv.entity_id,
+            probatio.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
+            probatio.Optional(
+                CONF_HYSTERESIS, default=DEFAULT_HYSTERESIS
+            ): probatio.Coerce(float),
+            probatio.Optional(CONF_LOWER): probatio.Coerce(float),
+            probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+            probatio.Optional(CONF_UPPER): probatio.Coerce(float),
+        }
+    ),
+    no_missing_threshold,
 )
 
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Set up the Threshold sensor."""
-    entity_id = config.get(CONF_ENTITY_ID)
-    name = config.get(CONF_NAME)
-    lower = config.get(CONF_LOWER)
-    upper = config.get(CONF_UPPER)
-    hysteresis = config.get(CONF_HYSTERESIS)
-    device_class = config.get(CONF_DEVICE_CLASS)
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Initialize threshold config entry."""
+    registry = er.async_get(hass)
+    device_class = None
+    entity_id = er.async_validate_entity_id(
+        registry, config_entry.options[CONF_ENTITY_ID]
+    )
+
+    hysteresis = config_entry.options[CONF_HYSTERESIS]
+    lower = config_entry.options[CONF_LOWER]
+    name = config_entry.title
+    unique_id = config_entry.entry_id
+    upper = config_entry.options[CONF_UPPER]
 
     async_add_entities(
         [
             ThresholdSensor(
-                hass, entity_id, name, lower, upper, hysteresis, device_class
+                entity_id=entity_id,
+                name=name,
+                lower=lower,
+                upper=upper,
+                hysteresis=hysteresis,
+                device_class=device_class,
+                unique_id=unique_id,
+                device=async_entity_id_to_device(hass, entity_id),
+            )
+        ]
+    )
+
+
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
+    """Set up the Threshold sensor."""
+    entity_id: str = config[CONF_ENTITY_ID]
+    name: str = config[CONF_NAME]
+    lower: float | None = config.get(CONF_LOWER)
+    upper: float | None = config.get(CONF_UPPER)
+    hysteresis: float = config[CONF_HYSTERESIS]
+    device_class: BinarySensorDeviceClass | None = config.get(CONF_DEVICE_CLASS)
+
+    async_add_entities(
+        [
+            ThresholdSensor(
+                entity_id=entity_id,
+                name=name,
+                lower=lower,
+                upper=upper,
+                hysteresis=hysteresis,
+                device_class=device_class,
+                unique_id=None,
             )
         ],
     )
 
 
+def _threshold_type(lower: float | None, upper: float | None) -> str:
+    """Return the type of threshold this sensor represents."""
+    if lower is not None and upper is not None:
+        return TYPE_RANGE
+    if lower is not None:
+        return TYPE_LOWER
+    return TYPE_UPPER
+
+
 class ThresholdSensor(BinarySensorEntity):
     """Representation of a Threshold sensor."""
 
-    def __init__(self, hass, entity_id, name, lower, upper, hysteresis, device_class):
+    _attr_should_poll = False
+    _unrecorded_attributes = frozenset(
+        {
+            ThresholdEntityStateAttribute.ENTITY_ID,
+            ThresholdEntityStateAttribute.HYSTERESIS,
+            ThresholdEntityStateAttribute.LOWER,
+            ThresholdEntityStateAttribute.TYPE,
+            ThresholdEntityStateAttribute.UPPER,
+        }
+    )
+
+    def __init__(
+        self,
+        *,
+        entity_id: str,
+        name: str,
+        lower: float | None,
+        upper: float | None,
+        hysteresis: float,
+        device_class: BinarySensorDeviceClass | None,
+        unique_id: str | None,
+        device: AnyDeviceEntry | None = None,
+    ) -> None:
         """Initialize the Threshold sensor."""
-        self._hass = hass
+        self._preview_callback: Callable[[str, Mapping[str, Any]], None] | None = None
+        self._attr_unique_id = unique_id
+        self.device_entry = device
         self._entity_id = entity_id
-        self._name = name
-        self._threshold_lower = lower
-        self._threshold_upper = upper
-        self._hysteresis = hysteresis
-        self._device_class = device_class
-
+        self._attr_name = name
+        if lower is not None:
+            self._threshold_lower = lower
+        if upper is not None:
+            self._threshold_upper = upper
+        self.threshold_type = _threshold_type(lower, upper)
+        self._hysteresis: float = hysteresis
+        self._attr_device_class = device_class
         self._state_position = POSITION_UNKNOWN
-        self._state = None
-        self.sensor_value = None
+        self.sensor_value: float | None = None
 
-        @callback
-        def async_threshold_sensor_state_listener(event):
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Run when entity about to be added to hass."""
+        self._async_setup_sensor()
+
+    @callback
+    def _async_setup_sensor(self) -> None:
+        """Set up the sensor and start tracking state changes."""
+
+        def _update_sensor_state() -> None:
             """Handle sensor state changes."""
-            new_state = event.data.get("new_state")
-            if new_state is None:
+            if (new_state := self.hass.states.get(self._entity_id)) is None:
                 return
 
             try:
@@ -105,99 +216,136 @@ class ThresholdSensor(BinarySensorEntity):
                     if new_state.state in [STATE_UNKNOWN, STATE_UNAVAILABLE]
                     else float(new_state.state)
                 )
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 self.sensor_value = None
                 _LOGGER.warning("State is not numerical")
 
             self._update_state()
-            self.async_write_ha_state()
 
-        async_track_state_change_event(
-            hass, [entity_id], async_threshold_sensor_state_listener
+            if self._preview_callback:
+                calculated_state = self._async_calculate_state()
+                self._preview_callback(
+                    calculated_state.state, calculated_state.attributes
+                )
+
+        @callback
+        def async_threshold_sensor_state_listener(
+            event: Event[EventStateChangedData],
+        ) -> None:
+            """Handle sensor state changes."""
+            _update_sensor_state()
+
+            # only write state to the state machine if we are not in preview mode
+            if not self._preview_callback:
+                self.async_write_ha_state()
+
+        self.async_on_remove(
+            async_track_state_change_event(
+                self.hass, [self._entity_id], async_threshold_sensor_state_listener
+            )
         )
+        _update_sensor_state()
 
     @property
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
-
-    @property
-    def is_on(self):
-        """Return true if sensor is on."""
-        return self._state
-
-    @property
-    def should_poll(self):
-        """No polling needed."""
-        return False
-
-    @property
-    def device_class(self):
-        """Return the sensor class of the sensor."""
-        return self._device_class
-
-    @property
-    def threshold_type(self):
-        """Return the type of threshold this sensor represents."""
-        if self._threshold_lower is not None and self._threshold_upper is not None:
-            return TYPE_RANGE
-        if self._threshold_lower is not None:
-            return TYPE_LOWER
-        if self._threshold_upper is not None:
-            return TYPE_UPPER
-
-    @property
-    def extra_state_attributes(self):
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the sensor."""
         return {
-            ATTR_ENTITY_ID: self._entity_id,
-            ATTR_HYSTERESIS: self._hysteresis,
-            ATTR_LOWER: self._threshold_lower,
-            ATTR_POSITION: self._state_position,
-            ATTR_SENSOR_VALUE: self.sensor_value,
-            ATTR_TYPE: self.threshold_type,
-            ATTR_UPPER: self._threshold_upper,
+            ThresholdEntityStateAttribute.ENTITY_ID: self._entity_id,
+            ThresholdEntityStateAttribute.HYSTERESIS: self._hysteresis,
+            ThresholdEntityStateAttribute.LOWER: getattr(
+                self, "_threshold_lower", None
+            ),
+            ThresholdEntityStateAttribute.POSITION: self._state_position,
+            ThresholdEntityStateAttribute.SENSOR_VALUE: self.sensor_value,
+            ThresholdEntityStateAttribute.TYPE: self.threshold_type,
+            ThresholdEntityStateAttribute.UPPER: getattr(
+                self, "_threshold_upper", None
+            ),
         }
 
     @callback
-    def _update_state(self):
+    def _update_state(self) -> None:
         """Update the state."""
 
-        def below(threshold):
+        def below(sensor_value: float, threshold: float) -> bool:
             """Determine if the sensor value is below a threshold."""
-            return self.sensor_value < (threshold - self._hysteresis)
+            return sensor_value < (threshold - self._hysteresis)
 
-        def above(threshold):
+        def above(sensor_value: float, threshold: float) -> bool:
             """Determine if the sensor value is above a threshold."""
-            return self.sensor_value > (threshold + self._hysteresis)
+            return sensor_value > (threshold + self._hysteresis)
 
         if self.sensor_value is None:
             self._state_position = POSITION_UNKNOWN
-            self._state = False
+            self._attr_is_on = None
+            return
 
-        elif self.threshold_type == TYPE_LOWER:
-            if below(self._threshold_lower):
-                self._state_position = POSITION_BELOW
-                self._state = True
-            elif above(self._threshold_lower):
+        if self.threshold_type == TYPE_LOWER:
+            if self._attr_is_on is None:
+                self._attr_is_on = False
                 self._state_position = POSITION_ABOVE
-                self._state = False
 
-        elif self.threshold_type == TYPE_UPPER:
-            if above(self._threshold_upper):
-                self._state_position = POSITION_ABOVE
-                self._state = True
-            elif below(self._threshold_upper):
+            if below(self.sensor_value, self._threshold_lower):
                 self._state_position = POSITION_BELOW
-                self._state = False
+                self._attr_is_on = True
+            elif above(self.sensor_value, self._threshold_lower):
+                self._state_position = POSITION_ABOVE
+                self._attr_is_on = False
+            return
 
-        elif self.threshold_type == TYPE_RANGE:
-            if below(self._threshold_lower):
+        if self.threshold_type == TYPE_UPPER:
+            assert self._threshold_upper is not None
+
+            if self._attr_is_on is None:
+                self._attr_is_on = False
                 self._state_position = POSITION_BELOW
-                self._state = False
-            if above(self._threshold_upper):
+
+            if above(self.sensor_value, self._threshold_upper):
                 self._state_position = POSITION_ABOVE
-                self._state = False
-            elif above(self._threshold_lower) and below(self._threshold_upper):
+                self._attr_is_on = True
+            elif below(self.sensor_value, self._threshold_upper):
+                self._state_position = POSITION_BELOW
+                self._attr_is_on = False
+            return
+
+        if self.threshold_type == TYPE_RANGE:
+            if self._attr_is_on is None:
+                self._attr_is_on = True
                 self._state_position = POSITION_IN_RANGE
-                self._state = True
+
+            if below(self.sensor_value, self._threshold_lower):
+                self._state_position = POSITION_BELOW
+                self._attr_is_on = False
+            if above(self.sensor_value, self._threshold_upper):
+                self._state_position = POSITION_ABOVE
+                self._attr_is_on = False
+            elif above(self.sensor_value, self._threshold_lower) and below(
+                self.sensor_value, self._threshold_upper
+            ):
+                self._state_position = POSITION_IN_RANGE
+                self._attr_is_on = True
+            return
+
+    @callback
+    def async_start_preview(
+        self,
+        preview_callback: Callable[[str, Mapping[str, Any]], None],
+    ) -> CALLBACK_TYPE:
+        """Render a preview."""
+        # abort early if there is no entity_id
+        # as without we can't track changes
+        # or if neither lower nor upper thresholds are set
+        if not self._entity_id or (
+            not hasattr(self, "_threshold_lower")
+            and not hasattr(self, "_threshold_upper")
+        ):
+            self._attr_available = False
+            calculated_state = self._async_calculate_state()
+            preview_callback(calculated_state.state, calculated_state.attributes)
+            return self._call_on_remove_callbacks
+
+        self._preview_callback = preview_callback
+
+        self._async_setup_sensor()
+        return self._call_on_remove_callbacks

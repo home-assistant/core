@@ -1,0 +1,66 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "tracker_power_saving": {
+        "default": "mdi:leaf",
+        "state": {
+          "off": "mdi:leaf-off"
+        }
+      }
+    },
+    "device_tracker": {
+      "tracker": {
+        "default": "mdi:paw"
+      }
+    },
+    "sensor": {
+      "activity_time": {
+        "default": "mdi:clock-time-eight-outline"
+      },
+      "daily_goal": {
+        "default": "mdi:flag-checkered"
+      },
+      "minutes_day_sleep": {
+        "default": "mdi:sleep"
+      },
+      "minutes_night_sleep": {
+        "default": "mdi:sleep"
+      },
+      "rest_time": {
+        "default": "mdi:clock-time-eight-outline"
+      },
+      "resting_heart_rate_status": {
+        "default": "mdi:heart-pulse"
+      },
+      "resting_respiratory_rate_status": {
+        "default": "mdi:lungs"
+      },
+      "scratch_status": {
+        "default": "mdi:paw"
+      },
+      "tracker_state": {
+        "default": "mdi:radar"
+      }
+    },
+    "switch": {
+      "live_tracking": {
+        "default": "mdi:map-marker-path",
+        "state": {
+          "off": "mdi:map-marker-off"
+        }
+      },
+      "tracker_buzzer": {
+        "default": "mdi:volume-high",
+        "state": {
+          "off": "mdi:volume-off"
+        }
+      },
+      "tracker_led": {
+        "default": "mdi:led-on",
+        "state": {
+          "off": "mdi:led-off"
+        }
+      }
+    }
+  }
+}

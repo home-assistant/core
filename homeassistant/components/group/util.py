@@ -1,8 +1,8 @@
 """Utility functions to combine state attributes from multiple entities."""
-from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from itertools import groupby
+from math import atan2, cos, degrees, radians, sin
 from typing import Any
 
 from homeassistant.core import State
@@ -11,9 +11,14 @@ from homeassistant.core import State
 def find_state_attributes(states: list[State], key: str) -> Iterator[Any]:
     """Find attributes with matching key from states."""
     for state in states:
-        value = state.attributes.get(key)
-        if value is not None:
+        if (value := state.attributes.get(key)) is not None:
             yield value
+
+
+def find_state(states: list[State]) -> Iterator[Any]:
+    """Find state from states."""
+    for state in states:
+        yield state.state
 
 
 def mean_int(*args: Any) -> int:
@@ -21,9 +26,33 @@ def mean_int(*args: Any) -> int:
     return int(sum(args) / len(args))
 
 
+def mean_position(*args: Any) -> int:
+    """Return the truncated mean, which is 0 only if every position is 0."""
+    if (mean := mean_int(*args)) == 0 and max(args) > 0:
+        return 1
+    return mean
+
+
 def mean_tuple(*args: Any) -> tuple[float | Any, ...]:
     """Return the mean values along the columns of the supplied values."""
-    return tuple(sum(x) / len(x) for x in zip(*args))
+    return tuple(sum(x) / len(x) for x in zip(*args, strict=False))
+
+
+def mean_circle(*args: Any) -> tuple[float | Any, ...]:
+    """Return circular mean of hue and arithmetic mean of saturation from HS tuples."""
+    if not args:
+        return ()
+
+    hues, saturations = zip(*args, strict=False)
+
+    sum_x = sum(cos(radians(h)) for h in hues)
+    sum_y = sum(sin(radians(h)) for h in hues)
+
+    mean_angle = degrees(atan2(sum_y, sum_x)) % 360
+
+    saturation = sum(saturations) / len(saturations)
+
+    return (mean_angle, saturation)
 
 
 def attribute_equal(states: list[State], key: str) -> bool:
@@ -31,8 +60,30 @@ def attribute_equal(states: list[State], key: str) -> bool:
 
     Note: Returns True if no matching attribute is found.
     """
-    attrs = find_state_attributes(states, key)
-    grp = groupby(attrs)
+    return _values_equal(find_state_attributes(states, key))
+
+
+def most_frequent_attribute(states: list[State], key: str) -> Any | None:
+    """Find attributes with matching key from states."""
+    if attrs := list(find_state_attributes(states, key)):
+        return max(set(attrs), key=attrs.count)
+    return None
+
+
+def states_equal(states: list[State]) -> bool:
+    """Return True if all states are equal.
+
+    Note: Returns True if no matching attribute is found.
+    """
+    return _values_equal(find_state(states))
+
+
+def _values_equal(values: Iterator[Any]) -> bool:
+    """Return True if all values are equal.
+
+    Note: Returns True if no matching attribute is found.
+    """
+    grp = groupby(values)
     return bool(next(grp, True) and not next(grp, False))
 
 

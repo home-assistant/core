@@ -1,0 +1,52 @@
+{
+  "domain": "lamarzocco",
+  "name": "La Marzocco",
+  "bluetooth": [
+    {
+      "local_name": "MICRA_*"
+    },
+    {
+      "local_name": "MINI_*"
+    },
+    {
+      "local_name": "LINEA_*"
+    },
+    {
+      "local_name": "LINEAR_*"
+    },
+    {
+      "local_name": "GS3_*"
+    },
+    {
+      "local_name": "GS3AV_*"
+    },
+    {
+      "local_name": "GS3MP_*"
+    }
+  ],
+  "categories": ["appliances_cleaning.cooking"],
+  "codeowners": ["@zweckj"],
+  "config_flow": true,
+  "connectivity": ["bluetooth", "cloud"],
+  "dependencies": ["bluetooth_adapters"],
+  "dhcp": [
+    {
+      "registered_devices": true
+    },
+    {
+      "hostname": "gs[0-9][0-9][0-9][0-9][0-9][0-9]"
+    },
+    {
+      "hostname": "lm[0-9][0-9][0-9][0-9][0-9][0-9]"
+    },
+    {
+      "hostname": "mr[0-9][0-9][0-9][0-9][0-9][0-9]"
+    }
+  ],
+  "documentation": "https://www.home-assistant.io/integrations/lamarzocco",
+  "integration_type": "device",
+  "iot_class": "cloud_push",
+  "loggers": ["pylamarzocco"],
+  "quality_scale": "platinum",
+  "requirements": ["pylamarzocco==2.6.0"]
+}

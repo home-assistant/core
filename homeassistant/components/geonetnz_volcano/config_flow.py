@@ -1,68 +1,82 @@
 """Config flow to configure the GeoNet NZ Volcano integration."""
-import voluptuous as vol
 
-from homeassistant import config_entries
+from typing import Any, override
+
+import probatio
+
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_LATITUDE,
+    CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_RADIUS,
-    CONF_SCAN_INTERVAL,
     CONF_UNIT_SYSTEM,
-    CONF_UNIT_SYSTEM_IMPERIAL,
-    CONF_UNIT_SYSTEM_METRIC,
 )
-from homeassistant.core import callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.selector import LocationSelector, LocationSelectorConfig
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
-from .const import DEFAULT_RADIUS, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import DEFAULT_RADIUS, DOMAIN, IMPERIAL_UNITS, METRIC_UNITS
 
-
-@callback
-def configured_instances(hass):
-    """Return a set of configured GeoNet NZ Volcano instances."""
-    return {
-        f"{entry.data[CONF_LATITUDE]}, {entry.data[CONF_LONGITUDE]}"
-        for entry in hass.config_entries.async_entries(DOMAIN)
+STEP_USER_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_LOCATION): LocationSelector(
+            LocationSelectorConfig(radius=True)
+        ),
     }
+)
 
 
-class GeonetnzVolcanoFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
+class GeonetnzVolcanoFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle a GeoNet NZ Volcano config flow."""
 
-    async def _show_form(self, errors=None):
-        """Show the form to the user."""
-        data_schema = vol.Schema(
-            {vol.Optional(CONF_RADIUS, default=DEFAULT_RADIUS): cv.positive_int}
-        )
+    VERSION = 2
 
-        return self.async_show_form(
-            step_id="user", data_schema=data_schema, errors=errors or {}
-        )
-
-    async def async_step_import(self, import_config):
+    async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a config entry from configuration.yaml."""
-        return await self.async_step_user(import_config)
+        return await self.async_step_user(import_data)
 
-    async def async_step_user(self, user_input=None):
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Handle the start of the config flow."""
+        errors: dict[str, str] = {}
+
         if not user_input:
-            return await self._show_form()
+            return self.async_show_form(
+                step_id="user",
+                data_schema=self.add_suggested_values_to_schema(
+                    STEP_USER_DATA_SCHEMA,
+                    user_input
+                    or {
+                        CONF_LOCATION: {
+                            CONF_LATITUDE: self.hass.config.latitude,
+                            CONF_LONGITUDE: self.hass.config.longitude,
+                            CONF_RADIUS: DEFAULT_RADIUS,
+                        }
+                    },
+                ),
+                errors=errors,
+            )
+        user_input[CONF_LOCATION].setdefault(CONF_RADIUS, DEFAULT_RADIUS)
 
-        latitude = user_input.get(CONF_LATITUDE, self.hass.config.latitude)
-        user_input[CONF_LATITUDE] = latitude
-        longitude = user_input.get(CONF_LONGITUDE, self.hass.config.longitude)
-        user_input[CONF_LONGITUDE] = longitude
+        identifier = (
+            f"{user_input[CONF_LOCATION][CONF_LATITUDE]}, "
+            f"{user_input[CONF_LOCATION][CONF_LONGITUDE]}"
+        )
 
-        identifier = f"{user_input[CONF_LATITUDE]}, {user_input[CONF_LONGITUDE]}"
-        if identifier in configured_instances(self.hass):
-            return await self._show_form({"base": "already_configured"})
+        self._async_abort_entries_match(
+            {
+                CONF_LATITUDE: user_input[CONF_LOCATION][CONF_LATITUDE],
+                CONF_LONGITUDE: user_input[CONF_LOCATION][CONF_LONGITUDE],
+            }
+        )
+        await self.async_set_unique_id(identifier)
+        self._abort_if_unique_id_configured()
 
-        if self.hass.config.units.name == CONF_UNIT_SYSTEM_IMPERIAL:
-            user_input[CONF_UNIT_SYSTEM] = CONF_UNIT_SYSTEM_IMPERIAL
+        if self.hass.config.units is US_CUSTOMARY_SYSTEM:
+            user_input[CONF_UNIT_SYSTEM] = IMPERIAL_UNITS
         else:
-            user_input[CONF_UNIT_SYSTEM] = CONF_UNIT_SYSTEM_METRIC
-
-        scan_interval = user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        user_input[CONF_SCAN_INTERVAL] = scan_interval.total_seconds()
+            user_input[CONF_UNIT_SYSTEM] = METRIC_UNITS
 
         return self.async_create_entry(title=identifier, data=user_input)

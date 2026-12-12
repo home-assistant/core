@@ -1,79 +1,166 @@
 """The tests for the Ring switch platform."""
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+
+from typing import Any
+
+import pytest
+from pytest_homeassistant.common import snapshot_platform
+from ring_doorbell import RingCapability
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.components.ring.const import DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from .common import setup_platform
-
-from tests.common import load_fixture
+from .common import MockConfigEntry, setup_platform
 
 
-async def test_entity_registry(hass, requests_mock):
-    """Tests that the devices are registered in the entity registry."""
-    await setup_platform(hass, SWITCH_DOMAIN)
-    entity_registry = er.async_get(hass)
+class BadChimeDoorbell:
+    """Doorbell whose chime type is unknown to ring_doorbell."""
 
-    entry = entity_registry.async_get("switch.front_siren")
-    assert entry.unique_id == "765432-siren"
+    family = "doorbots"
+    id = 987654321
+    device_api_id = 987654321
+    device_id = "aa:bb:cc:dd:ee:ff"
+    name = "Bad Chime Doorbell"
 
-    entry = entity_registry.async_get("switch.internal_siren")
-    assert entry.unique_id == "345678-siren"
+    @property
+    def existing_doorbell_type(self) -> str:
+        """Mimic ring_doorbell raising for an unknown chime type."""
+        raise KeyError(3)
 
-
-async def test_siren_off_reports_correctly(hass, requests_mock):
-    """Tests that the initial state of a device that should be off is correct."""
-    await setup_platform(hass, SWITCH_DOMAIN)
-
-    state = hass.states.get("switch.front_siren")
-    assert state.state == "off"
-    assert state.attributes.get("friendly_name") == "Front siren"
+    def has_capability(self, capability: RingCapability) -> bool:
+        """Return False for all capabilities."""
+        return False
 
 
-async def test_siren_on_reports_correctly(hass, requests_mock):
-    """Tests that the initial state of a device that should be on is correct."""
-    await setup_platform(hass, SWITCH_DOMAIN)
+class ChimeCapabilityLostDoorbell:
+    """Doorbell whose chime enabled-state read raises after setup."""
 
-    state = hass.states.get("switch.internal_siren")
-    assert state.state == "on"
-    assert state.attributes.get("friendly_name") == "Internal siren"
-    assert state.attributes.get("icon") == "mdi:alarm-bell"
+    family = "doorbots"
+    id = 987654322
+    device_api_id = 987654322
+    device_id = "aa:bb:cc:dd:ee:00"
+    name = "Chime Capability Lost Doorbell"
+    model = "doorbots"
+    existing_doorbell_type = "Mechanical"
+
+    @property
+    def existing_doorbell_type_enabled(self) -> bool:
+        """Mimic ring_doorbell raising when the chime type becomes unknown."""
+        raise KeyError(3)
+
+    async def async_set_existing_doorbell_type_enabled(self, value: bool) -> None:
+        """Mimic ring_doorbell raising when the chime type becomes unknown."""
+        raise KeyError(3)
+
+    def has_capability(self, capability: RingCapability) -> bool:
+        """Return False for all capabilities."""
+        return False
 
 
-async def test_siren_can_be_turned_on(hass, requests_mock):
-    """Tests the siren turns on correctly."""
-    await setup_platform(hass, SWITCH_DOMAIN)
+@pytest.mark.usefixtures("mock_ring_client")
+async def test_states(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test states."""
 
-    # Mocks the response for turning a siren on
-    requests_mock.put(
-        "https://api.ring.com/clients_api/doorbots/765432/siren_on",
-        text=load_fixture("ring_doorbot_siren_on_response.json"),
-    )
+    mock_config_entry.add_to_hass(hass)
+    await setup_platform(hass, Platform.SWITCH)
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
-    state = hass.states.get("switch.front_siren")
-    assert state.state == "off"
+
+@pytest.mark.parametrize(
+    ("entity_id"),
+    [
+        ("switch.front_door_in_home_chime"),
+        ("switch.front_motion_detection"),
+    ],
+)
+@pytest.mark.usefixtures("mock_ring_client")
+async def test_switch_can_be_turned_on_and_off(hass: HomeAssistant, entity_id) -> None:
+    """Tests the switch turns on and off correctly."""
+    await setup_platform(hass, Platform.SWITCH)
+
+    assert hass.states.get(entity_id)
 
     await hass.services.async_call(
-        "switch", "turn_on", {"entity_id": "switch.front_siren"}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
 
     await hass.async_block_till_done()
-    state = hass.states.get("switch.front_siren")
-    assert state.state == "on"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_ON
 
-
-async def test_updates_work(hass, requests_mock):
-    """Tests the update service works correctly."""
-    await setup_platform(hass, SWITCH_DOMAIN)
-    state = hass.states.get("switch.front_siren")
-    assert state.state == "off"
-    # Changes the return to indicate that the siren is now on.
-    requests_mock.get(
-        "https://api.ring.com/clients_api/ring_devices",
-        text=load_fixture("ring_devices_updated.json"),
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
 
-    await hass.services.async_call("ring", "update", {}, blocking=True)
-
     await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_OFF
 
-    state = hass.states.get("switch.front_siren")
-    assert state.state == "on"
+
+@pytest.mark.usefixtures("mock_ring_client")
+async def test_switch_setup_succeeds_with_unknown_chime_type(
+    hass: HomeAssistant, mock_ring_devices: Any
+) -> None:
+    """Test that an unknown doorbell chime type does not abort switch setup."""
+    mock_ring_devices.all_devices.append(BadChimeDoorbell())
+
+    await setup_platform(hass, Platform.SWITCH)
+
+    assert hass.states.get("switch.front_motion_detection")
+    assert not hass.states.get("switch.bad_chime_doorbell_in_home_chime")
+
+
+@pytest.mark.usefixtures("mock_ring_client")
+async def test_in_home_chime_unknown_when_type_becomes_unreadable(
+    hass: HomeAssistant, mock_ring_devices: Any
+) -> None:
+    """Test that an in-home chime switch reads as unknown when its type becomes unreadable."""
+    mock_ring_devices.all_devices.append(ChimeCapabilityLostDoorbell())
+
+    await setup_platform(hass, Platform.SWITCH)
+
+    state = hass.states.get("switch.chime_capability_lost_doorbell_in_home_chime")
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("mock_ring_client")
+async def test_in_home_chime_toggle_errors_when_type_unreadable(
+    hass: HomeAssistant, mock_ring_devices: Any
+) -> None:
+    """Test that toggling raises a translated error when the chime type becomes unreadable."""
+    mock_ring_devices.all_devices.append(ChimeCapabilityLostDoorbell())
+
+    await setup_platform(hass, Platform.SWITCH)
+
+    state = hass.states.get("switch.chime_capability_lost_doorbell_in_home_chime")
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {"entity_id": state.entity_id},
+            blocking=True,
+        )
+    assert err.value.translation_key == "chime_type_unknown"
+    assert err.value.translation_domain == DOMAIN
+    await hass.async_block_till_done()

@@ -1,0 +1,54 @@
+{
+  "config": {
+    "error": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_location%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "unsupported_location": "Apple WeatherKit does not provide data for this location."
+    },
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "key_id": "[%key:component::weatherkit::config::step::user::data::key_id%]",
+          "key_pem": "[%key:component::weatherkit::config::step::user::data::key_pem%]"
+        },
+        "data_description": {
+          "key_id": "The ID of the new WeatherKit key.",
+          "key_pem": "The contents of the new private key file (.p8)."
+        },
+        "description": "Your WeatherKit key is no longer valid. Enter a new key ID and private key.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
+      "user": {
+        "data": {
+          "key_id": "Key ID",
+          "key_pem": "Private key (.p8)",
+          "location": "[%key:common::config_flow::data::location%]",
+          "name": "[%key:common::config_flow::data::name%]",
+          "service_id": "Service ID",
+          "team_id": "Apple team ID"
+        },
+        "description": "Enter your location details and WeatherKit authentication credentials below.",
+        "title": "WeatherKit setup"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "pressure_trend": {
+        "name": "Pressure trend",
+        "state": {
+          "falling": "Falling",
+          "rising": "Rising",
+          "steady": "Steady"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "authentication_error": {
+      "message": "Authentication error initializing the WeatherKit integration"
+    }
+  }
+}

@@ -1,43 +1,46 @@
 """Support for Fibaro locks."""
-from homeassistant.components.lock import DOMAIN, LockEntity
 
-from . import FIBARO_DEVICES, FibaroDevice
+from typing import Any, override
+
+from homeassistant.components.lock import LockEntity
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from . import FibaroConfigEntry
+from .entity import FibaroEntity
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: FibaroConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     """Set up the Fibaro locks."""
-    if discovery_info is None:
-        return
-
-    add_entities(
-        [FibaroLock(device) for device in hass.data[FIBARO_DEVICES]["lock"]], True
+    controller = entry.runtime_data
+    async_add_entities(
+        [
+            FibaroLock(device, controller)
+            for device in controller.fibaro_devices[Platform.LOCK]
+        ]
     )
 
 
-class FibaroLock(FibaroDevice, LockEntity):
+class FibaroLock(FibaroEntity, LockEntity):
     """Representation of a Fibaro Lock."""
 
-    def __init__(self, fibaro_device):
-        """Initialize the Fibaro device."""
-        self._state = False
-        super().__init__(fibaro_device)
-        self.entity_id = f"{DOMAIN}.{self.ha_id}"
-
-    def lock(self, **kwargs):
+    @override
+    def lock(self, **kwargs: Any) -> None:
         """Lock the device."""
         self.action("secure")
-        self._state = True
 
-    def unlock(self, **kwargs):
+    @override
+    def unlock(self, **kwargs: Any) -> None:
         """Unlock the device."""
-        self.action("unsecure")
-        self._state = False
+        self.action("unsecure")  # codespell:ignore unsecure
 
-    @property
-    def is_locked(self):
-        """Return true if device is locked."""
-        return self._state
-
-    def update(self):
+    @override
+    def _async_update_data(self) -> None:
         """Update device state."""
-        self._state = self.current_binary_state
+        super()._async_update_data()
+        self._attr_is_locked = self.current_binary_state

@@ -1,75 +1,129 @@
 """Kodi notification service."""
+
 import logging
+from typing import Any, override
 
 import aiohttp
 import jsonrpc_async
-import voluptuous as vol
+from jsonrpc_base.jsonrpc import ProtocolError, TransportError
+from pykodi import CannotConnectError, Kodi
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
-    PLATFORM_SCHEMA,
+    DOMAIN as NOTIFY_DOMAIN,
     BaseNotificationService,
+    NotifyEntity,
+    NotifyEntityFeature,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ICON,
     CONF_HOST,
+    CONF_NAME,
     CONF_PASSWORD,
     CONF_PORT,
     CONF_PROXY_SSL,
     CONF_USERNAME,
 )
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.util import slugify
+
+from . import KodiConfigEntry
+from .const import DEFAULT_NOTIFY_DISPLAYTIME, DEFAULT_NOTIFY_ICON, DOMAIN
+from .issue import (
+    DATA_YAML_NOTIFY,
+    YAML_NOTIFY_SCHEMA,
+    YamlNotifyConfig,
+    async_create_notify_entity_issue,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_PORT = 8080
-DEFAULT_PROXY_SSL = False
+PLATFORM_SCHEMA = YAML_NOTIFY_SCHEMA
+
 DEFAULT_TIMEOUT = 5
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Required(CONF_HOST): cv.string,
-        vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-        vol.Optional(CONF_PROXY_SSL, default=DEFAULT_PROXY_SSL): cv.boolean,
-        vol.Inclusive(CONF_USERNAME, "auth"): cv.string,
-        vol.Inclusive(CONF_PASSWORD, "auth"): cv.string,
-    }
-)
-
 ATTR_DISPLAYTIME = "displaytime"
+ATTR_ICON = "icon"
 
 
-async def async_get_service(hass, config, discovery_info=None):
+async def async_get_service(
+    hass: HomeAssistant,
+    config: ConfigType,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> KodiNotificationService:
     """Return the notify service."""
-    url = f"{config.get(CONF_HOST)}:{config.get(CONF_PORT)}"
+    username: str | None = config.get(CONF_USERNAME)
+    password: str | None = config.get(CONF_PASSWORD)
 
-    username = config.get(CONF_USERNAME)
-    password = config.get(CONF_PASSWORD)
-
-    host = config.get(CONF_HOST)
-    port = config.get(CONF_PORT)
+    host: str = config[CONF_HOST]
+    port: int = config[CONF_PORT]
     encryption = config.get(CONF_PROXY_SSL)
 
-    if host.startswith("http://") or host.startswith("https://"):
+    if host.startswith(("http://", "https://")):
         host = host[host.index("://") + 3 :]
         _LOGGER.warning(
             "Kodi host name should no longer contain http:// See updated "
             "definitions here: "
-            "https://www.home-assistant.io/integrations/media_player.kodi/"
+            "https://www.home-assistant.io/integrations/kodi/"
         )
 
     http_protocol = "https" if encryption else "http"
     url = f"{http_protocol}://{host}:{port}/jsonrpc"
 
-    if username is not None:
+    if username is not None and password is not None:
         auth = aiohttp.BasicAuth(username, password)
     else:
         auth = None
 
     return KodiNotificationService(hass, url, auth)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: KodiConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the Kodi notify entity."""
+    if (uid := entry.unique_id) is None:
+        uid = entry.entry_id
+    if yaml_configs := [
+        yaml_config
+        for yaml_config in hass.data.get(DATA_YAML_NOTIFY, [])
+        if yaml_config.matches(entry.data)
+    ]:
+        _async_link_yaml_notify(hass, entry, uid, yaml_configs)
+
+    async_add_entities(
+        [KodiNotifyEntity(entry.runtime_data.kodi, entry.data[CONF_NAME], uid)]
+    )
+
+
+@callback
+def _async_link_yaml_notify(
+    hass: HomeAssistant,
+    entry: KodiConfigEntry,
+    uid: str,
+    yaml_configs: list[YamlNotifyConfig],
+) -> None:
+    """Name the notify entity after the YAML notify platform and raise the issues."""
+    # Only a new entity is named after the first YAML name; an existing one keeps its ID
+    registry_entry = er.async_get(hass).async_get_or_create(
+        NOTIFY_DOMAIN,
+        DOMAIN,
+        uid,
+        config_entry=entry,
+        suggested_object_id=slugify(yaml_configs[0].name or entry.data[CONF_NAME]),
+    )
+    for yaml_config in yaml_configs:
+        async_create_notify_entity_issue(
+            hass, yaml_config, registry_entry.entity_id, entry.title
+        )
 
 
 class KodiNotificationService(BaseNotificationService):
@@ -86,15 +140,71 @@ class KodiNotificationService(BaseNotificationService):
 
         self._server = jsonrpc_async.Server(self._url, **kwargs)
 
-    async def async_send_message(self, message="", **kwargs):
+    @override
+    async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to Kodi."""
         try:
-            data = kwargs.get(ATTR_DATA) or {}
+            data = kwargs.get(NotifyServiceArgument.DATA) or {}
 
             displaytime = int(data.get(ATTR_DISPLAYTIME, 10000))
             icon = data.get(ATTR_ICON, "info")
-            title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+            title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
             await self._server.GUI.ShowNotification(title, message, icon, displaytime)
 
-        except jsonrpc_async.TransportError:
-            _LOGGER.warning("Unable to fetch Kodi data. Is Kodi online?")
+        except jsonrpc_async.TransportError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="notify_failed",
+            ) from err
+
+
+class KodiNotifyEntity(NotifyEntity):
+    """Notify entity of a Kodi device."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
+    _attr_supported_features = NotifyEntityFeature.TITLE
+
+    def __init__(self, kodi: Kodi, name: str, uid: str) -> None:
+        """Initialize the notify entity."""
+        self._kodi = kodi
+        self._attr_unique_id = uid
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, uid)},
+            manufacturer="Kodi",
+            name=name,
+        )
+
+    @override
+    async def async_send_message(self, message: str, title: str | None = None) -> None:
+        """Send the message via the notify.send_message action."""
+        await self._async_send(message, title)
+
+    async def kodi_send_message(
+        self,
+        message: str,
+        icon: str,
+        displaytime: int,
+        title: str | None = None,
+    ) -> None:
+        """Send the message via the kodi.send_message action."""
+        await self._async_send(message, title, icon, displaytime)
+        self._async_record_notification()
+
+    async def _async_send(
+        self,
+        message: str,
+        title: str | None,
+        icon: str = DEFAULT_NOTIFY_ICON,
+        displaytime: int = DEFAULT_NOTIFY_DISPLAYTIME,
+    ) -> None:
+        """Show the notification on the Kodi device."""
+        try:
+            await self._kodi.send_notification(
+                title or ATTR_TITLE_DEFAULT, message, icon, displaytime
+            )
+        except (TransportError, ProtocolError, CannotConnectError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="notify_failed",
+            ) from err

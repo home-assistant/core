@@ -1,104 +1,59 @@
-"""Open ports in your router for Home Assistant and provide statistics."""
-from __future__ import annotations
+"""UPnP/IGD integration."""
 
 import asyncio
-from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import timedelta
-from ipaddress import ip_address
-from typing import Any
 
-import voluptuous as vol
+from async_upnp_client.exceptions import UpnpConnectionError
 
-from homeassistant import config_entries
 from homeassistant.components import ssdp
-from homeassistant.components.binary_sensor import BinarySensorEntityDescription
-from homeassistant.components.sensor import SensorEntityDescription
-from homeassistant.components.ssdp import SsdpChange
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.typing import ConfigType
-from homeassistant.helpers.update_coordinator import (
-    CoordinatorEntity,
-    DataUpdateCoordinator,
-)
+from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 
 from .const import (
-    CONF_LOCAL_IP,
-    CONFIG_ENTRY_HOSTNAME,
-    CONFIG_ENTRY_SCAN_INTERVAL,
+    CONFIG_ENTRY_FORCE_POLL,
+    CONFIG_ENTRY_HOST,
+    CONFIG_ENTRY_MAC_ADDRESS,
+    CONFIG_ENTRY_ORIGINAL_UDN,
     CONFIG_ENTRY_ST,
     CONFIG_ENTRY_UDN,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    DOMAIN_DEVICES,
+    IDENTIFIER_HOST,
+    IDENTIFIER_SERIAL_NUMBER,
     LOGGER,
 )
-from .device import Device
+from .coordinator import UpnpConfigEntry, UpnpDataUpdateCoordinator
+from .device import async_create_device, get_preferred_location
 
 NOTIFICATION_ID = "upnp_notification"
 NOTIFICATION_TITLE = "UPnP/IGD Setup"
 
-PLATFORMS = ["binary_sensor", "sensor"]
-
-CONFIG_SCHEMA = vol.Schema(
-    vol.All(
-        cv.deprecated(DOMAIN),
-        {
-            DOMAIN: vol.Schema(
-                vol.All(
-                    cv.deprecated(CONF_LOCAL_IP),
-                    {
-                        vol.Optional(CONF_LOCAL_IP): vol.All(ip_address, cv.string),
-                    },
-                )
-            )
-        },
-    ),
-    extra=vol.ALLOW_EXTRA,
-)
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up UPnP component."""
-    hass.data[DOMAIN] = {
-        DOMAIN_DEVICES: {},
-    }
-
-    # Only start if set up via configuration.yaml.
-    if DOMAIN in config:
-        hass.async_create_task(
-            hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_IMPORT}
-            )
-        )
-
-    return True
-
-
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: UpnpConfigEntry) -> None:
     """Set up UPnP/IGD device from a config entry."""
-    LOGGER.debug("Setting up config entry: %s", entry.unique_id)
+    LOGGER.debug("Setting up config entry: %s", entry.entry_id)
 
     udn = entry.data[CONFIG_ENTRY_UDN]
-    st = entry.data[CONFIG_ENTRY_ST]  # pylint: disable=invalid-name
+    st = entry.data[CONFIG_ENTRY_ST]
     usn = f"{udn}::{st}"
 
     # Register device discovered-callback.
     device_discovered_event = asyncio.Event()
-    discovery_info: Mapping[str, Any] | None = None
+    discovery_info: SsdpServiceInfo | None = None
 
-    async def device_discovered(headers: Mapping[str, Any], change: SsdpChange) -> None:
-        if change == SsdpChange.BYEBYE:
+    async def device_discovered(
+        headers: SsdpServiceInfo, change: ssdp.SsdpChange
+    ) -> None:
+        if change is ssdp.SsdpChange.BYEBYE:
             return
 
         nonlocal discovery_info
-        LOGGER.debug(
-            "Device discovered: %s, at: %s", usn, headers[ssdp.ATTR_SSDP_LOCATION]
-        )
+        LOGGER.debug("Device discovered: %s, at: %s", usn, headers.ssdp_all_locations)
         discovery_info = headers
         device_discovered_event.set()
 
@@ -111,151 +66,132 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     try:
-        await asyncio.wait_for(device_discovered_event.wait(), timeout=10)
-    except asyncio.TimeoutError as err:
-        LOGGER.debug("Device not discovered: %s", usn)
-        raise ConfigEntryNotReady from err
+        async with asyncio.timeout(10):
+            await device_discovered_event.wait()
+    except TimeoutError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="device_not_discovered",
+            translation_placeholders={"usn": usn},
+        ) from err
     finally:
         cancel_discovered_callback()
 
     # Create device.
-    location = discovery_info[  # pylint: disable=unsubscriptable-object
-        ssdp.ATTR_SSDP_LOCATION
-    ]
-    device = await Device.async_create_device(hass, location)
+    assert discovery_info is not None
+    assert discovery_info.ssdp_udn
+    assert discovery_info.ssdp_all_locations
+    force_poll = entry.options.get(CONFIG_ENTRY_FORCE_POLL, False)
+    location = get_preferred_location(discovery_info.ssdp_all_locations)
+    try:
+        device = await async_create_device(hass, location, force_poll)
+    except UpnpConnectionError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"location": location},
+        ) from err
 
-    # Ensure entry has a unique_id.
-    if not entry.unique_id:
+    # Try to subscribe, if configured.
+    if not force_poll:
+        await device.async_subscribe_services()
+
+    entry.async_on_unload(device.async_stop)
+
+    # Track the original UDN such that existing sensors do not change their unique_id.
+    if CONFIG_ENTRY_ORIGINAL_UDN not in entry.data:
+        hass.config_entries.async_update_entry(
+            entry=entry,
+            data={
+                **entry.data,
+                CONFIG_ENTRY_ORIGINAL_UDN: device.udn,
+            },
+        )
+    device.original_udn = entry.data[CONFIG_ENTRY_ORIGINAL_UDN]
+
+    # Store mac address for changed UDN matching.
+    device_mac_address = await device.async_get_mac_address()
+    if device_mac_address and not entry.data.get(CONFIG_ENTRY_MAC_ADDRESS):
+        hass.config_entries.async_update_entry(
+            entry=entry,
+            data={
+                **entry.data,
+                CONFIG_ENTRY_MAC_ADDRESS: device_mac_address,
+                CONFIG_ENTRY_HOST: device.host,
+            },
+        )
+
+    identifiers = [(DOMAIN, device.usn)]
+    if device.host:
+        identifiers.append((IDENTIFIER_HOST, device.host))
+    if device.serial_number:
+        identifiers.append((IDENTIFIER_SERIAL_NUMBER, device.serial_number))
+
+    connections = [(dr.CONNECTION_UPNP, discovery_info.ssdp_udn)]
+    if discovery_info.ssdp_udn != device.udn:
+        connections.append((dr.CONNECTION_UPNP, device.udn))
+    if device_mac_address:
+        connections.append((dr.CONNECTION_NETWORK_MAC, device_mac_address))
+
+    dev_registry = dr.async_get(hass)
+    device_entry: dr.DeviceEntry | None = None
+    for identifier in identifiers:
+        if device_entry := dev_registry.async_get_device_by_identifier(
+            identifier, entry.entry_id
+        ):
+            break
+    if device_entry is None:
+        for connection in connections:
+            if device_entry := dev_registry.async_get_device_by_connection(
+                connection, entry.entry_id
+            ):
+                break
+    if device_entry:
         LOGGER.debug(
-            "Setting unique_id: %s, for config_entry: %s",
-            device.unique_id,
-            entry,
+            "Found device using connections: %s, device_entry: %s",
+            connections,
+            device_entry,
         )
-        hass.config_entries.async_update_entry(
-            entry=entry,
-            unique_id=device.unique_id,
+    if not device_entry:
+        # No device found, create new device entry.
+        device_entry = dev_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            connections=set(connections),
+            identifiers=set(identifiers),
+            name=device.name,
+            manufacturer=device.manufacturer,
+            model=device.model_name,
+        )
+        LOGGER.debug(
+            "Created device using UDN '%s', device_entry: %s", device.udn, device_entry
+        )
+    else:
+        device_entry = dev_registry.async_update_device(
+            device_entry.id,
+            new_identifiers=set(identifiers),
         )
 
-    # Ensure entry has a hostname, for older entries.
-    if (
-        CONFIG_ENTRY_HOSTNAME not in entry.data
-        or entry.data[CONFIG_ENTRY_HOSTNAME] != device.hostname
-    ):
-        hass.config_entries.async_update_entry(
-            entry=entry,
-            data={CONFIG_ENTRY_HOSTNAME: device.hostname, **entry.data},
-        )
-
-    # Create device registry entry.
-    device_registry = await dr.async_get_registry(hass)
-    device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        connections={(dr.CONNECTION_UPNP, device.udn)},
-        identifiers={(DOMAIN, device.udn)},
-        name=device.name,
-        manufacturer=device.manufacturer,
-        model=device.model_name,
-    )
-
-    update_interval_sec = entry.options.get(
-        CONFIG_ENTRY_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
-    )
-    update_interval = timedelta(seconds=update_interval_sec)
-    LOGGER.debug("update_interval: %s", update_interval)
+    assert device_entry
+    update_interval = timedelta(seconds=DEFAULT_SCAN_INTERVAL)
     coordinator = UpnpDataUpdateCoordinator(
         hass,
+        config_entry=entry,
         device=device,
+        device_entry=device_entry,
         update_interval=update_interval,
     )
 
-    # Save coordinator.
-    hass.data[DOMAIN][entry.entry_id] = coordinator
-
+    # Try an initial refresh.
     await coordinator.async_config_entry_first_refresh()
 
-    # Create sensors.
-    LOGGER.debug("Enabling sensors")
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
+    # Save coordinator.
+    entry.runtime_data = coordinator
 
-    return True
+    # Setup platforms, creating sensors/binary_sensors.
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
-async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: UpnpConfigEntry) -> None:
     """Unload a UPnP/IGD device from a config entry."""
-    LOGGER.debug("Unloading config entry: %s", config_entry.unique_id)
-
-    LOGGER.debug("Deleting sensors")
-    return await hass.config_entries.async_unload_platforms(config_entry, PLATFORMS)
-
-
-@dataclass
-class UpnpBinarySensorEntityDescription(BinarySensorEntityDescription):
-    """A class that describes UPnP entities."""
-
-    format: str = "s"
-
-
-@dataclass
-class UpnpSensorEntityDescription(SensorEntityDescription):
-    """A class that describes a sensor UPnP entities."""
-
-    format: str = "s"
-
-
-class UpnpDataUpdateCoordinator(DataUpdateCoordinator):
-    """Define an object to update data from UPNP device."""
-
-    def __init__(
-        self, hass: HomeAssistant, device: Device, update_interval: timedelta
-    ) -> None:
-        """Initialize."""
-        self.device = device
-
-        super().__init__(
-            hass, LOGGER, name=device.name, update_interval=update_interval
-        )
-
-    async def _async_update_data(self) -> Mapping[str, Any]:
-        """Update data."""
-        update_values = await asyncio.gather(
-            self.device.async_get_traffic_data(),
-            self.device.async_get_status(),
-        )
-
-        return {
-            **update_values[0],
-            **update_values[1],
-        }
-
-
-class UpnpEntity(CoordinatorEntity):
-    """Base class for UPnP/IGD entities."""
-
-    coordinator: UpnpDataUpdateCoordinator
-    entity_description: UpnpSensorEntityDescription | UpnpBinarySensorEntityDescription
-
-    def __init__(
-        self,
-        coordinator: UpnpDataUpdateCoordinator,
-        entity_description: UpnpSensorEntityDescription
-        | UpnpBinarySensorEntityDescription,
-    ) -> None:
-        """Initialize the base entities."""
-        super().__init__(coordinator)
-        self._device = coordinator.device
-        self.entity_description = entity_description
-        self._attr_name = f"{coordinator.device.name} {entity_description.name}"
-        self._attr_unique_id = f"{coordinator.device.udn}_{entity_description.key}"
-        self._attr_device_info = {
-            "connections": {(dr.CONNECTION_UPNP, coordinator.device.udn)},
-            "name": coordinator.device.name,
-            "manufacturer": coordinator.device.manufacturer,
-            "model": coordinator.device.model_name,
-        }
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return super().available and (
-            self.coordinator.data.get(self.entity_description.key) or False
-        )
+    LOGGER.debug("Unloading config entry: %s", entry.entry_id)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

@@ -1,9 +1,8 @@
 """The devolo_home_control integration."""
-from __future__ import annotations
 
 import asyncio
-from functools import partial
-from types import MappingProxyType
+from collections.abc import Mapping
+import logging
 from typing import Any
 
 from devolo_home_control_api.exceptions.gateway import GatewayOfflineError
@@ -15,87 +14,123 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers.device_registry import AnyDeviceEntry
 
-from .const import (
-    CONF_MYDEVOLO,
-    DEFAULT_MYDEVOLO,
-    DOMAIN,
-    GATEWAY_SERIAL_PATTERN,
-    PLATFORMS,
-)
+from .const import DOMAIN, PLATFORMS
+
+type DevoloHomeControlConfigEntry = ConfigEntry[list[HomeControl]]
+
+_LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(
+    hass: HomeAssistant, entry: DevoloHomeControlConfigEntry
+) -> None:
     """Set up the devolo account from a config entry."""
-    hass.data.setdefault(DOMAIN, {})
-
     mydevolo = configure_mydevolo(entry.data)
 
-    credentials_valid = await hass.async_add_executor_job(mydevolo.credentials_valid)
-
-    if not credentials_valid:
-        raise ConfigEntryAuthFailed
-
-    if await hass.async_add_executor_job(mydevolo.maintenance):
-        raise ConfigEntryNotReady
-
-    gateway_ids = await hass.async_add_executor_job(mydevolo.get_gateway_ids)
-
-    if entry.unique_id and GATEWAY_SERIAL_PATTERN.match(entry.unique_id):
-        uuid = await hass.async_add_executor_job(mydevolo.uuid)
-        hass.config_entries.async_update_entry(entry, unique_id=uuid)
-
-    try:
-        zeroconf_instance = await zeroconf.async_get_instance(hass)
-        hass.data[DOMAIN][entry.entry_id] = {"gateways": [], "listener": None}
-        for gateway_id in gateway_ids:
-            hass.data[DOMAIN][entry.entry_id]["gateways"].append(
-                await hass.async_add_executor_job(
-                    partial(
-                        HomeControl,
-                        gateway_id=gateway_id,
-                        mydevolo_instance=mydevolo,
-                        zeroconf_instance=zeroconf_instance,
-                    )
-                )
-            )
-    except GatewayOfflineError as err:
-        raise ConfigEntryNotReady from err
-
-    hass.config_entries.async_setup_platforms(entry, PLATFORMS)
+    gateway_ids = await hass.async_add_executor_job(
+        check_mydevolo_and_get_gateway_ids, mydevolo
+    )
 
     def shutdown(event: Event) -> None:
-        for gateway in hass.data[DOMAIN][entry.entry_id]["gateways"]:
+        for gateway in entry.runtime_data:
             gateway.websocket_disconnect(
                 f"websocket disconnect requested by {EVENT_HOMEASSISTANT_STOP}"
             )
 
     # Listen when EVENT_HOMEASSISTANT_STOP is fired
-    hass.data[DOMAIN][entry.entry_id]["listener"] = hass.bus.async_listen_once(
-        EVENT_HOMEASSISTANT_STOP, shutdown
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, shutdown)
     )
 
+    zeroconf_instance = await zeroconf.async_get_instance(hass)
+    entry.runtime_data = []
+    offline_gateways = await hass.async_add_executor_job(
+        connect_gateways, entry.runtime_data, gateway_ids, mydevolo, zeroconf_instance
+    )
+    if len(gateway_ids) == offline_gateways:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="connection_failed",
+        )
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+async def async_unload_entry(
+    hass: HomeAssistant, entry: DevoloHomeControlConfigEntry
+) -> None:
+    """Unload a config entry."""
+    try:
+        await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    finally:
+        await asyncio.gather(
+            *(
+                hass.async_add_executor_job(gateway.websocket_disconnect)
+                for gateway in entry.runtime_data
+            )
+        )
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: DevoloHomeControlConfigEntry,
+    device_entry: AnyDeviceEntry,
+) -> bool:
+    """Remove a config entry from a device."""
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
-    unload = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    await asyncio.gather(
-        *(
-            hass.async_add_executor_job(gateway.websocket_disconnect)
-            for gateway in hass.data[DOMAIN][entry.entry_id]["gateways"]
-        )
-    )
-    hass.data[DOMAIN][entry.entry_id]["listener"]()
-    hass.data[DOMAIN].pop(entry.entry_id)
-    return unload
-
-
-def configure_mydevolo(conf: dict[str, Any] | MappingProxyType[str, Any]) -> Mydevolo:
+def configure_mydevolo(conf: Mapping[str, Any]) -> Mydevolo:
     """Configure mydevolo."""
     mydevolo = Mydevolo()
     mydevolo.user = conf[CONF_USERNAME]
     mydevolo.password = conf[CONF_PASSWORD]
-    mydevolo.url = conf.get(CONF_MYDEVOLO, DEFAULT_MYDEVOLO)
     return mydevolo
+
+
+def check_mydevolo_and_get_gateway_ids(mydevolo: Mydevolo) -> list[str]:
+    """Check credentials and return user's gateway IDs.
+
+    Raises if mydevolo is in maintenance mode.
+    """
+    if not mydevolo.credentials_valid():
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_auth",
+        )
+    if mydevolo.maintenance():
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="maintenance",
+        )
+
+    return mydevolo.get_gateway_ids()
+
+
+def connect_gateways(
+    gateways: list[HomeControl],
+    gateway_ids: list[str],
+    mydevolo: Mydevolo,
+    zeroconf_instance: zeroconf.HaZeroconf,
+) -> int:
+    """Connect to the gateways and return the number of offline gateways.
+
+    Each connected gateway is added to *gateways* right away, so a shutdown
+    during setup can disconnect it.
+    """
+    offline_gateways = 0
+    for gateway_id in gateway_ids:
+        try:
+            gateways.append(
+                HomeControl(
+                    gateway_id=gateway_id,
+                    mydevolo_instance=mydevolo,
+                    zeroconf_instance=zeroconf_instance,
+                )
+            )
+        except GatewayOfflineError:
+            offline_gateways += 1
+            _LOGGER.info("Central unit %s cannot be reached locally", gateway_id)
+    return offline_gateways

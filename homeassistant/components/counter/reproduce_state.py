@@ -1,23 +1,14 @@
 """Reproduce an Counter state."""
-from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
 import logging
 from typing import Any
 
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 
-from . import (
-    ATTR_INITIAL,
-    ATTR_MAXIMUM,
-    ATTR_MINIMUM,
-    ATTR_STEP,
-    DOMAIN,
-    SERVICE_CONFIGURE,
-    VALUE,
-)
+from .const import DOMAIN, CounterService, CounterServiceArgument
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,9 +21,7 @@ async def _async_reproduce_state(
     reproduce_options: dict[str, Any] | None = None,
 ) -> None:
     """Reproduce a single state."""
-    cur_state = hass.states.get(state.entity_id)
-
-    if cur_state is None:
+    if (cur_state := hass.states.get(state.entity_id)) is None:
         _LOGGER.warning("Unable to find entity %s", state.entity_id)
         return
 
@@ -43,28 +32,16 @@ async def _async_reproduce_state(
         return
 
     # Return if we are already at the right state.
-    if (
-        cur_state.state == state.state
-        and cur_state.attributes.get(ATTR_INITIAL) == state.attributes.get(ATTR_INITIAL)
-        and cur_state.attributes.get(ATTR_MAXIMUM) == state.attributes.get(ATTR_MAXIMUM)
-        and cur_state.attributes.get(ATTR_MINIMUM) == state.attributes.get(ATTR_MINIMUM)
-        and cur_state.attributes.get(ATTR_STEP) == state.attributes.get(ATTR_STEP)
-    ):
+    if cur_state.state == state.state:
         return
 
-    service_data = {ATTR_ENTITY_ID: state.entity_id, VALUE: state.state}
-    service = SERVICE_CONFIGURE
-    if ATTR_INITIAL in state.attributes:
-        service_data[ATTR_INITIAL] = state.attributes[ATTR_INITIAL]
-    if ATTR_MAXIMUM in state.attributes:
-        service_data[ATTR_MAXIMUM] = state.attributes[ATTR_MAXIMUM]
-    if ATTR_MINIMUM in state.attributes:
-        service_data[ATTR_MINIMUM] = state.attributes[ATTR_MINIMUM]
-    if ATTR_STEP in state.attributes:
-        service_data[ATTR_STEP] = state.attributes[ATTR_STEP]
+    service_data: dict[str, Any] = {
+        TargetKey.ENTITY_ID: state.entity_id,
+        CounterServiceArgument.VALUE: state.state,
+    }
 
     await hass.services.async_call(
-        DOMAIN, service, service_data, context=context, blocking=True
+        DOMAIN, CounterService.SET_VALUE, service_data, context=context, blocking=True
     )
 
 

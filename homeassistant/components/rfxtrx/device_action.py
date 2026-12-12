@@ -1,16 +1,18 @@
 """Provides device automations for RFXCOM RFXtrx."""
-from __future__ import annotations
 
-import voluptuous as vol
+from collections.abc import Callable
 
-from homeassistant.components.device_automation.exceptions import (
-    InvalidDeviceAutomationConfig,
-)
+import probatio
+
+from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_TYPE
 from homeassistant.core import Context, HomeAssistant
-import homeassistant.helpers.config_validation as cv
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
-from . import DATA_RFXOBJECT, DOMAIN
+from . import RfxtrxConfigEntry
+from .const import DOMAIN
 from .helpers import async_get_device_object
 
 CONF_DATA = "data"
@@ -31,13 +33,15 @@ ACTION_SELECTION = {
 
 ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
-        vol.Required(CONF_TYPE): vol.In(ACTION_TYPES),
-        vol.Required(CONF_SUBTYPE): str,
+        probatio.Required(CONF_TYPE): probatio.In(ACTION_TYPES),
+        probatio.Required(CONF_SUBTYPE): str,
     }
 )
 
 
-async def async_get_actions(hass: HomeAssistant, device_id: str) -> list[dict]:
+async def async_get_actions(
+    hass: HomeAssistant, device_id: str
+) -> list[dict[str, str]]:
     """List device actions for RFXCOM RFXtrx devices."""
 
     try:
@@ -45,31 +49,31 @@ async def async_get_actions(hass: HomeAssistant, device_id: str) -> list[dict]:
     except ValueError:
         return []
 
-    actions = []
-    for action_type in ACTION_TYPES:
-        if hasattr(device, action_type):
-            values = getattr(device, ACTION_SELECTION[action_type], {})
-            for value in values.values():
-                actions.append(
-                    {
-                        CONF_DEVICE_ID: device_id,
-                        CONF_DOMAIN: DOMAIN,
-                        CONF_TYPE: action_type,
-                        CONF_SUBTYPE: value,
-                    }
-                )
-
-    return actions
+    return [
+        {
+            CONF_DEVICE_ID: device_id,
+            CONF_DOMAIN: DOMAIN,
+            CONF_TYPE: action_type,
+            CONF_SUBTYPE: value,
+        }
+        for action_type in ACTION_TYPES
+        if hasattr(device, action_type)
+        for value in getattr(device, ACTION_SELECTION[action_type], {}).values()
+    ]
 
 
-def _get_commands(hass, device_id, action_type):
+def _get_commands(
+    hass: HomeAssistant, device_id: str, action_type: str
+) -> tuple[dict[str, str], Callable[..., None]]:
     device = async_get_device_object(hass, device_id)
     send_fun = getattr(device, action_type)
     commands = getattr(device, ACTION_SELECTION[action_type], {})
     return commands, send_fun
 
 
-async def async_validate_action_config(hass, config):
+async def async_validate_action_config(
+    hass: HomeAssistant, config: ConfigType
+) -> ConfigType:
     """Validate config."""
     config = ACTION_SCHEMA(config)
     commands, _ = _get_commands(hass, config[CONF_DEVICE_ID], config[CONF_TYPE])
@@ -84,12 +88,16 @@ async def async_validate_action_config(hass, config):
 
 
 async def async_call_action_from_config(
-    hass: HomeAssistant, config: dict, variables: dict, context: Context | None
+    hass: HomeAssistant,
+    config: ConfigType,
+    variables: TemplateVarsType,
+    context: Context | None,
 ) -> None:
     """Execute a device action."""
-    config = ACTION_SCHEMA(config)
-
-    rfx = hass.data[DOMAIN][DATA_RFXOBJECT]
+    entries: list[RfxtrxConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not entries:
+        raise HomeAssistantError("RFXtrx is not connected, cannot send command")
+    rfx = entries[0].runtime_data
     commands, send_fun = _get_commands(hass, config[CONF_DEVICE_ID], config[CONF_TYPE])
     sub_type = config[CONF_SUBTYPE]
 

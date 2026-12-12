@@ -1,6 +1,8 @@
 """Sensor for checking the air quality around Norway."""
+
 from datetime import timedelta
 import logging
+from typing import Any, override
 
 from niluclient import (
     CO,
@@ -18,23 +20,28 @@ from niluclient import (
     create_station_client,
     lookup_stations_in_area,
 )
-import voluptuous as vol
+import probatio
 
-from homeassistant.components.air_quality import PLATFORM_SCHEMA, AirQualityEntity
+from homeassistant.components.air_quality import (
+    PLATFORM_SCHEMA as AIR_QUALITY_PLATFORM_SCHEMA,
+    AirQualityEntity,
+)
 from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_NAME,
     CONF_SHOW_ON_MAP,
 )
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import Throttle
 
 _LOGGER = logging.getLogger(__name__)
 
 ATTR_AREA = "area"
 ATTR_POLLUTION_INDEX = "nilu_pollution_index"
-ATTRIBUTION = "Data provided by luftkvalitet.info and nilu.no"
 
 CONF_AREA = "area"
 CONF_STATION = "stations"
@@ -81,51 +88,61 @@ CONF_ALLOWED_AREAS = [
     "Ålesund",
 ]
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
+PLATFORM_SCHEMA = AIR_QUALITY_PLATFORM_SCHEMA.extend(
     {
-        vol.Inclusive(
+        probatio.Inclusive(
             CONF_LATITUDE, "coordinates", "Latitude and longitude must exist together"
         ): cv.latitude,
-        vol.Inclusive(
+        probatio.Inclusive(
             CONF_LONGITUDE, "coordinates", "Latitude and longitude must exist together"
         ): cv.longitude,
-        vol.Exclusive(
+        probatio.Exclusive(
             CONF_AREA,
             "station_collection",
-            "Can only configure one specific station or "
-            "stations in a specific area pr sensor. "
-            "Please only configure station or area.",
-        ): vol.All(cv.string, vol.In(CONF_ALLOWED_AREAS)),
-        vol.Exclusive(
+            (
+                "Can only configure one specific station or "
+                "stations in a specific area pr sensor. "
+                "Please only configure station or area."
+            ),
+        ): probatio.All(cv.string, probatio.In(CONF_ALLOWED_AREAS)),
+        probatio.Exclusive(
             CONF_STATION,
             "station_collection",
-            "Can only configure one specific station or "
-            "stations in a specific area pr sensor. "
-            "Please only configure station or area.",
-        ): vol.All(cv.ensure_list, [cv.string]),
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_SHOW_ON_MAP, default=False): cv.boolean,
+            (
+                "Can only configure one specific station or "
+                "stations in a specific area pr sensor. "
+                "Please only configure station or area."
+            ),
+        ): probatio.All(probatio.EnsureList(), [cv.string]),
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Optional(CONF_SHOW_ON_MAP, default=False): cv.boolean,
     }
 )
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
+def setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
     """Set up the NILU air quality sensor."""
-    name = config.get(CONF_NAME)
-    area = config.get(CONF_AREA)
-    stations = config.get(CONF_STATION)
-    show_on_map = config.get(CONF_SHOW_ON_MAP)
+    name: str = config[CONF_NAME]
+    area: str | None = config.get(CONF_AREA)
+    stations: list[str] | None = config.get(CONF_STATION)
+    show_on_map: bool = config[CONF_SHOW_ON_MAP]
 
     sensors = []
 
     if area:
         stations = lookup_stations_in_area(area)
-    elif not area and not stations:
+    elif not stations:
         latitude = config.get(CONF_LATITUDE, hass.config.latitude)
         longitude = config.get(CONF_LONGITUDE, hass.config.longitude)
         location_client = create_location_client(latitude, longitude)
         stations = location_client.station_names
 
+    assert stations is not None
     for station in stations:
         client = NiluData(create_station_client(station))
         client.update()
@@ -158,6 +175,8 @@ class NiluData:
 class NiluSensor(AirQualityEntity):
     """Single nilu station air sensor."""
 
+    _attr_attribution = "Data provided by luftkvalitet.info and nilu.no"
+
     def __init__(self, api_data: NiluData, name: str, show_on_map: bool) -> None:
         """Initialize the sensor."""
         self._api = api_data
@@ -170,76 +189,84 @@ class NiluSensor(AirQualityEntity):
             self._attrs[CONF_LONGITUDE] = api_data.data.longitude
 
     @property
-    def attribution(self) -> str:
-        """Return the attribution."""
-        return ATTRIBUTION
-
-    @property
-    def extra_state_attributes(self) -> dict:
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Return other details about the sensor state."""
         return self._attrs
 
     @property
+    @override
     def name(self) -> str:
         """Return the name of the sensor."""
         return self._name
 
     @property
-    def air_quality_index(self) -> str:
+    @override
+    def air_quality_index(self) -> str | None:
         """Return the Air Quality Index (AQI)."""
         return self._max_aqi
 
     @property
-    def carbon_monoxide(self) -> str:
+    @override
+    def carbon_monoxide(self) -> str | None:
         """Return the CO (carbon monoxide) level."""
         return self.get_component_state(CO)
 
     @property
-    def carbon_dioxide(self) -> str:
+    @override
+    def carbon_dioxide(self) -> str | None:
         """Return the CO2 (carbon dioxide) level."""
         return self.get_component_state(CO2)
 
     @property
-    def nitrogen_oxide(self) -> str:
+    @override
+    def nitrogen_oxide(self) -> str | None:
         """Return the N2O (nitrogen oxide) level."""
         return self.get_component_state(NOX)
 
     @property
-    def nitrogen_monoxide(self) -> str:
+    @override
+    def nitrogen_monoxide(self) -> str | None:
         """Return the NO (nitrogen monoxide) level."""
         return self.get_component_state(NO)
 
     @property
-    def nitrogen_dioxide(self) -> str:
+    @override
+    def nitrogen_dioxide(self) -> str | None:
         """Return the NO2 (nitrogen dioxide) level."""
         return self.get_component_state(NO2)
 
     @property
-    def ozone(self) -> str:
+    @override
+    def ozone(self) -> str | None:
         """Return the O3 (ozone) level."""
         return self.get_component_state(OZONE)
 
     @property
-    def particulate_matter_2_5(self) -> str:
+    @override
+    def particulate_matter_2_5(self) -> str | None:
         """Return the particulate matter 2.5 level."""
         return self.get_component_state(PM25)
 
     @property
-    def particulate_matter_10(self) -> str:
+    @override
+    def particulate_matter_10(self) -> str | None:
         """Return the particulate matter 10 level."""
         return self.get_component_state(PM10)
 
     @property
-    def particulate_matter_0_1(self) -> str:
+    @override
+    def particulate_matter_0_1(self) -> str | None:
         """Return the particulate matter 0.1 level."""
         return self.get_component_state(PM1)
 
     @property
-    def sulphur_dioxide(self) -> str:
+    @override
+    def sulphur_dioxide(self) -> str | None:
         """Return the SO2 (sulphur dioxide) level."""
         return self.get_component_state(SO2)
 
-    def get_component_state(self, component_name: str) -> str:
+    def get_component_state(self, component_name: str) -> str | None:
         """Return formatted value of specified component."""
         if component_name in self._api.data.sensors:
             sensor = self._api.data.sensors[component_name]

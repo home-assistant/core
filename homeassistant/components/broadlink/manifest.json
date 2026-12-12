@@ -1,11 +1,14 @@
 {
   "domain": "broadlink",
   "name": "Broadlink",
-  "documentation": "https://www.home-assistant.io/integrations/broadlink",
-  "requirements": ["broadlink==0.17.0"],
-  "codeowners": ["@danielhiversen", "@felipediel"],
+  "categories": ["buttons_remotes", "plugs_switches"],
+  "codeowners": ["@danielhiversen", "@felipediel", "@L-I-Am", "@DAB-LABS"],
   "config_flow": true,
+  "connectivity": ["infrared", "network", "rf"],
   "dhcp": [
+    {
+      "registered_devices": true
+    },
     {
       "macaddress": "34EA34*"
     },
@@ -17,7 +20,26 @@
     },
     {
       "macaddress": "B4430D*"
+    },
+    {
+      "macaddress": "C8F742*"
+    },
+    {
+      "macaddress": "E81656*"
+    },
+    {
+      "macaddress": "E87072*"
+    },
+    {
+      "macaddress": "EC0BAE*"
+    },
+    {
+      "macaddress": "780F77*"
     }
   ],
-  "iot_class": "local_polling"
+  "documentation": "https://www.home-assistant.io/integrations/broadlink",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "loggers": ["broadlink_async"],
+  "requirements": ["broadlink-async==1.4.1"]
 }

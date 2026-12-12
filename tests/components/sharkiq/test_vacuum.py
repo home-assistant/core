@@ -1,16 +1,27 @@
 """Test the Shark IQ vacuum entity."""
-from __future__ import annotations
 
+from collections.abc import Iterable
 from copy import deepcopy
+from datetime import datetime, timedelta
 import enum
-from typing import Any, Iterable
+from typing import Any
 from unittest.mock import patch
 
+from probatio.error import MultipleInvalid
 import pytest
-from sharkiqpy import AylaApi, SharkIqAuthError, SharkIqNotAuthedError, SharkIqVacuum
+from pytest_homeassistant.common import MockConfigEntry
+from sharkiq import AylaApi, SharkIqAuthError, SharkIqNotAuthedError, SharkIqVacuum
 
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
-from homeassistant.components.sharkiq import DOMAIN
+from homeassistant import exceptions
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
+from homeassistant.components.sharkiq.const import ATTR_ROOMS, DOMAIN
+from homeassistant.components.sharkiq.services import (
+    SharkIqService,
+    SharkIqServiceArgument,
+)
 from homeassistant.components.sharkiq.vacuum import (
     ATTR_ERROR_CODE,
     ATTR_ERROR_MSG,
@@ -19,37 +30,23 @@ from homeassistant.components.sharkiq.vacuum import (
     FAN_SPEEDS_MAP,
 )
 from homeassistant.components.vacuum import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_FAN_SPEED,
-    ATTR_FAN_SPEED_LIST,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
-    SERVICE_STOP,
-    STATE_CLEANING,
-    STATE_IDLE,
-    STATE_PAUSED,
-    STATE_RETURNING,
-    SUPPORT_BATTERY,
-    SUPPORT_FAN_SPEED,
-    SUPPORT_LOCATE,
-    SUPPORT_PAUSE,
-    SUPPORT_RETURN_HOME,
-    SUPPORT_START,
-    SUPPORT_STATE,
-    SUPPORT_STATUS,
-    SUPPORT_STOP,
+    VacuumActivity,
+    VacuumEntityCapabilityAttribute,
+    VacuumEntityFeature,
+    VacuumEntityStateAttribute,
+    VacuumService,
+    VacuumServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONFIG,
@@ -60,27 +57,35 @@ from .const import (
     TEST_USERNAME,
 )
 
-from tests.common import MockConfigEntry
-
 VAC_ENTITY_ID = f"vacuum.{SHARK_DEVICE_DICT['product_name'].lower()}"
+ROOM_LIST = ["Kitchen", "Living Room"]
 EXPECTED_FEATURES = (
-    SUPPORT_BATTERY
-    | SUPPORT_FAN_SPEED
-    | SUPPORT_PAUSE
-    | SUPPORT_RETURN_HOME
-    | SUPPORT_START
-    | SUPPORT_STATE
-    | SUPPORT_STATUS
-    | SUPPORT_STOP
-    | SUPPORT_LOCATE
+    VacuumEntityFeature.FAN_SPEED
+    | VacuumEntityFeature.PAUSE
+    | VacuumEntityFeature.RETURN_HOME
+    | VacuumEntityFeature.START
+    | VacuumEntityFeature.STATE
+    | VacuumEntityFeature.STOP
+    | VacuumEntityFeature.LOCATE
 )
 
 
 class MockAyla(AylaApi):
     """Mocked AylaApi that doesn't do anything."""
 
+    desired_expiry = False
+
     async def async_sign_in(self):
         """Instead of signing in, just return."""
+
+    async def async_set_cookie(self):
+        """Instead of getting cookies, just return."""
+
+    async def async_refresh_auth(self):
+        """Instead of refreshing auth, just return."""
+
+    async def async_sign_out(self):
+        """Instead of signing out, just return."""
 
     async def async_list_devices(self) -> list[dict]:
         """Return the device list."""
@@ -90,11 +95,23 @@ class MockAyla(AylaApi):
         """Get the list of devices."""
         shark = MockShark(self, SHARK_DEVICE_DICT)
         shark.properties_full = deepcopy(SHARK_PROPERTIES_DICT)
-        shark._update_metadata(SHARK_METADATA_DICT)  # pylint: disable=protected-access
+        shark._update_metadata(SHARK_METADATA_DICT)
         return [shark]
 
     async def async_request(self, http_method: str, url: str, **kwargs):
         """Don't make an HTTP request."""
+
+    @property
+    def token_expiring_soon(self) -> bool:
+        """Toggling Property for Token Expiration Flag."""
+        # Alternate expiry flag for each test
+        self.desired_expiry = not self.desired_expiry
+        return self.desired_expiry
+
+    @property
+    def auth_expiration(self) -> datetime:
+        """Sample expiration timestamp that is always 1200 seconds behind now()."""
+        return dt_util.naive_now() - timedelta(seconds=1200)
 
 
 class MockShark(SharkIqVacuum):
@@ -115,10 +132,14 @@ class MockShark(SharkIqVacuum):
         """Set a property locally without hitting the API."""
         self.set_property_value(property_name, value)
 
+    def get_room_list(self):
+        """Return the list of available rooms without hitting the API."""
+        return ROOM_LIST
+
 
 @pytest.fixture(autouse=True)
-@patch("sharkiqpy.ayla_api.AylaApi", MockAyla)
-async def setup_integration(hass):
+@patch("sharkiq.ayla_api.AylaApi", MockAyla)
+async def setup_integration(hass: HomeAssistant) -> None:
     """Build the mock integration."""
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=TEST_USERNAME, data=CONFIG, entry_id=ENTRY_ID
@@ -128,51 +149,54 @@ async def setup_integration(hass):
     await hass.async_block_till_done()
 
 
-async def test_simple_properties(hass: HomeAssistant):
+async def test_simple_properties(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
     """Test that simple properties work as intended."""
     state = hass.states.get(VAC_ENTITY_ID)
-    registry = er.async_get(hass)
-    entity = registry.async_get(VAC_ENTITY_ID)
+    entity = entity_registry.async_get(VAC_ENTITY_ID)
 
     assert entity
     assert state
-    assert state.state == STATE_CLEANING
+    assert state.state == VacuumActivity.CLEANING
     assert entity.unique_id == "AC000Wxxxxxxxxx"
 
 
 @pytest.mark.parametrize(
-    "attribute,target_value",
+    ("attribute", "target_value"),
     [
-        (ATTR_SUPPORTED_FEATURES, EXPECTED_FEATURES),
-        (ATTR_BATTERY_LEVEL, 50),
-        (ATTR_FAN_SPEED, "Eco"),
-        (ATTR_FAN_SPEED_LIST, list(FAN_SPEEDS_MAP)),
+        (EntityStateAttribute.SUPPORTED_FEATURES, EXPECTED_FEATURES),
+        (VacuumEntityStateAttribute.FAN_SPEED, "Eco"),
+        (VacuumEntityCapabilityAttribute.FAN_SPEED_LIST, list(FAN_SPEEDS_MAP)),
         (ATTR_ERROR_CODE, 7),
         (ATTR_ERROR_MSG, "Cliff sensor is blocked"),
         (ATTR_LOW_LIGHT, False),
         (ATTR_RECHARGE_RESUME, True),
+        (ATTR_ROOMS, ROOM_LIST),
     ],
 )
 async def test_initial_attributes(
     hass: HomeAssistant, attribute: str, target_value: Any
-):
+) -> None:
     """Test initial config attributes."""
     state = hass.states.get(VAC_ENTITY_ID)
     assert state.attributes.get(attribute) == target_value
 
 
 @pytest.mark.parametrize(
-    "service,target_state",
+    ("service", "target_state"),
     [
-        (SERVICE_STOP, STATE_IDLE),
-        (SERVICE_PAUSE, STATE_PAUSED),
-        (SERVICE_RETURN_TO_BASE, STATE_RETURNING),
-        (SERVICE_START, STATE_CLEANING),
+        (VacuumService.STOP, VacuumActivity.IDLE),
+        (VacuumService.PAUSE, VacuumActivity.PAUSED),
+        (VacuumService.RETURN_TO_BASE, VacuumActivity.RETURNING),
+        (VacuumService.START, VacuumActivity.CLEANING),
     ],
 )
-async def test_cleaning_states(hass: HomeAssistant, service: str, target_state: str):
+async def test_cleaning_states(
+    hass: HomeAssistant, service: str, target_state: str
+) -> None:
     """Test cleaning states."""
-    service_data = {ATTR_ENTITY_ID: VAC_ENTITY_ID}
+    service_data = {TargetKey.ENTITY_ID: VAC_ENTITY_ID}
     await hass.services.async_call("vacuum", service, service_data, blocking=True)
     state = hass.states.get(VAC_ENTITY_ID)
     assert state.state == target_state
@@ -181,16 +205,19 @@ async def test_cleaning_states(hass: HomeAssistant, service: str, target_state: 
 @pytest.mark.parametrize("fan_speed", list(FAN_SPEEDS_MAP))
 async def test_fan_speed(hass: HomeAssistant, fan_speed: str) -> None:
     """Test setting fan speeds."""
-    service_data = {ATTR_ENTITY_ID: VAC_ENTITY_ID, ATTR_FAN_SPEED: fan_speed}
+    service_data = {
+        TargetKey.ENTITY_ID: VAC_ENTITY_ID,
+        VacuumServiceArgument.FAN_SPEED: fan_speed,
+    }
     await hass.services.async_call(
-        "vacuum", SERVICE_SET_FAN_SPEED, service_data, blocking=True
+        "vacuum", VacuumService.SET_FAN_SPEED, service_data, blocking=True
     )
     state = hass.states.get(VAC_ENTITY_ID)
-    assert state.attributes.get(ATTR_FAN_SPEED) == fan_speed
+    assert state.attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == fan_speed
 
 
 @pytest.mark.parametrize(
-    "device_property,target_value",
+    ("device_property", "target_value"),
     [
         ("manufacturer", "Shark"),
         ("model", "RV1001AE"),
@@ -199,24 +226,64 @@ async def test_fan_speed(hass: HomeAssistant, fan_speed: str) -> None:
     ],
 )
 async def test_device_properties(
-    hass: HomeAssistant, device_property: str, target_value: str
-):
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    device_property: str,
+    target_value: str,
+) -> None:
     """Test device properties."""
-    registry = dr.async_get(hass)
-    device = registry.async_get_device({(DOMAIN, "AC000Wxxxxxxxxx")})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "AC000Wxxxxxxxxx"), ENTRY_ID
+    )
     assert getattr(device, device_property) == target_value
 
 
-async def test_locate(hass):
+@pytest.mark.parametrize(
+    ("room_list", "exception"),
+    [
+        (["KITCHEN", "MUD_ROOM", "DOG HOUSE"], exceptions.ServiceValidationError),
+        (["Office"], exceptions.ServiceValidationError),
+        ([], MultipleInvalid),
+    ],
+)
+async def test_clean_room_error(
+    hass: HomeAssistant, room_list: list, exception: Exception
+) -> None:
+    """Test clean_room errors."""
+    data = {ATTR_ENTITY_ID: VAC_ENTITY_ID, SharkIqServiceArgument.ROOMS: room_list}
+
+    with pytest.raises(exception):
+        await hass.services.async_call(
+            DOMAIN, SharkIqService.CLEAN_ROOM, data, blocking=True
+        )
+
+
+async def test_locate(hass: HomeAssistant) -> None:
     """Test that the locate command works."""
     with patch.object(SharkIqVacuum, "async_find_device") as mock_locate:
-        data = {ATTR_ENTITY_ID: VAC_ENTITY_ID}
-        await hass.services.async_call("vacuum", SERVICE_LOCATE, data, blocking=True)
+        data = {TargetKey.ENTITY_ID: VAC_ENTITY_ID}
+        await hass.services.async_call(
+            "vacuum", VacuumService.LOCATE, data, blocking=True
+        )
         mock_locate.assert_called_once()
 
 
 @pytest.mark.parametrize(
-    "side_effect,success",
+    ("room_list"),
+    [(ROOM_LIST), (["Kitchen"])],
+)
+async def test_clean_room(hass: HomeAssistant, room_list: list) -> None:
+    """Test that the clean_room command works."""
+    with patch.object(SharkIqVacuum, "async_clean_rooms") as mock_clean_room:
+        data = {ATTR_ENTITY_ID: VAC_ENTITY_ID, SharkIqServiceArgument.ROOMS: room_list}
+        await hass.services.async_call(
+            DOMAIN, SharkIqService.CLEAN_ROOM, data, blocking=True
+        )
+        mock_clean_room.assert_called_once_with(room_list)
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "success"),
     [
         (None, True),
         (SharkIqAuthError, False),
@@ -224,21 +291,26 @@ async def test_locate(hass):
         (RuntimeError, False),
     ],
 )
-@patch("sharkiqpy.ayla_api.AylaApi", MockAyla)
+@patch("sharkiq.ayla_api.AylaApi", MockAyla)
 async def test_coordinator_updates(
     hass: HomeAssistant, side_effect: Exception | None, success: bool
 ) -> None:
     """Test the update coordinator update functions."""
-    coordinator = hass.data[DOMAIN][ENTRY_ID]
+    entry = hass.config_entries.async_get_entry(ENTRY_ID)
+    assert entry is not None
+    coordinator = entry.runtime_data
 
-    await async_setup_component(hass, "homeassistant", {})
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
 
     with patch.object(
         MockShark, "async_update", side_effect=side_effect
     ) as mock_update:
         data = {ATTR_ENTITY_ID: [VAC_ENTITY_ID]}
         await hass.services.async_call(
-            "homeassistant", SERVICE_UPDATE_ENTITY, data, blocking=True
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            data,
+            blocking=True,
         )
         assert coordinator.last_update_success == success
         mock_update.assert_called_once()

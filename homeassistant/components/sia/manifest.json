@@ -1,9 +1,13 @@
 {
   "domain": "sia",
   "name": "SIA Alarm Systems",
-  "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/sia",
-  "requirements": ["pysiaalarm==3.0.1"],
+  "categories": ["security_safety.alarm_systems"],
   "codeowners": ["@eavanvalkenburg"],
-  "iot_class": "local_push"
+  "config_flow": true,
+  "connectivity": ["network"],
+  "documentation": "https://www.home-assistant.io/integrations/sia",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "loggers": ["pysiaalarm"],
+  "requirements": ["pysiaalarm==3.2.2"]
 }

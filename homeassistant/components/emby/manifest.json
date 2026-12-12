@@ -1,8 +1,12 @@
 {
   "domain": "emby",
   "name": "Emby",
-  "documentation": "https://www.home-assistant.io/integrations/emby",
-  "requirements": ["pyemby==1.7"],
+  "categories": ["media_entertainment.tv_streaming"],
   "codeowners": ["@mezz64"],
-  "iot_class": "local_push"
+  "connectivity": ["network"],
+  "documentation": "https://www.home-assistant.io/integrations/emby",
+  "iot_class": "local_push",
+  "loggers": ["pyemby"],
+  "quality_scale": "legacy",
+  "requirements": ["pyEmby==1.11"]
 }

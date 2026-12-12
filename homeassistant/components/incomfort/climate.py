@@ -1,94 +1,125 @@
 """Support for an Intergas boiler via an InComfort/InTouch Lan2RF gateway."""
-from __future__ import annotations
 
-from typing import Any
+from typing import Any, override
 
-from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN, ClimateEntity
-from homeassistant.components.climate.const import (
-    HVAC_MODE_HEAT,
-    SUPPORT_TARGET_TEMPERATURE,
+from incomfortclient import Heater as InComfortHeater, Room as InComfortRoom
+
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACAction,
+    HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, TEMP_CELSIUS
+from homeassistant.const import UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import DOMAIN, IncomfortChild
+from .const import CONF_LEGACY_SETPOINT_STATUS, DOMAIN
+from .coordinator import InComfortConfigEntry, InComfortDataCoordinator
+from .entity import IncomfortEntity
+
+PARALLEL_UPDATES = 1
 
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Set up an InComfort/InTouch climate device."""
-    if discovery_info is None:
-        return
-
-    client = hass.data[DOMAIN]["client"]
-    heaters = hass.data[DOMAIN]["heaters"]
-
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: InComfortConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up InComfort/InTouch climate devices."""
+    incomfort_coordinator = entry.runtime_data
+    legacy_setpoint_status = entry.options.get(CONF_LEGACY_SETPOINT_STATUS, False)
+    heaters = incomfort_coordinator.data.heaters
     async_add_entities(
-        [InComfortClimate(client, h, r) for h in heaters for r in h.rooms]
+        InComfortClimate(incomfort_coordinator, h, r, legacy_setpoint_status)
+        for h in heaters
+        for r in h.rooms
     )
 
 
-class InComfortClimate(IncomfortChild, ClimateEntity):
+class InComfortClimate(IncomfortEntity, ClimateEntity):
     """Representation of an InComfort/InTouch climate device."""
 
-    def __init__(self, client, heater, room) -> None:
+    _attr_min_temp = 5.0
+    _attr_max_temp = 30.0
+    _attr_name = None
+    _attr_hvac_mode = HVACMode.HEAT
+    _attr_hvac_modes = [HVACMode.HEAT]
+    _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+
+    def __init__(
+        self,
+        coordinator: InComfortDataCoordinator,
+        heater: InComfortHeater,
+        room: InComfortRoom,
+        legacy_setpoint_status: bool,
+    ) -> None:
         """Initialize the climate device."""
-        super().__init__()
+        super().__init__(coordinator)
 
-        self._unique_id = f"{heater.serial_no}_{room.room_no}"
-        self.entity_id = f"{CLIMATE_DOMAIN}.{DOMAIN}_{room.room_no}"
-        self._name = f"Thermostat {room.room_no}"
-
-        self._client = client
+        self._heater = heater
         self._room = room
+        self._legacy_setpoint_status = legacy_setpoint_status
+
+        self._attr_unique_id = f"{heater.serial_no}_{room.room_no}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._attr_unique_id)},
+            manufacturer="Intergas",
+            name=f"Thermostat {room.room_no}",
+        )
+        if coordinator.unique_id:
+            self._attr_device_info.via_device_id = dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (DOMAIN, coordinator.config_entry.entry_id),
+                config_entry_id=coordinator.config_entry.entry_id,
+            )
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the device state attributes."""
         return {"status": self._room.status}
 
     @property
-    def temperature_unit(self) -> str:
-        """Return the unit of measurement."""
-        return TEMP_CELSIUS
-
-    @property
-    def hvac_mode(self) -> str:
-        """Return hvac operation ie. heat, cool mode."""
-        return HVAC_MODE_HEAT
-
-    @property
-    def hvac_modes(self) -> list[str]:
-        """Return the list of available hvac operation modes."""
-        return [HVAC_MODE_HEAT]
-
-    @property
-    def current_temperature(self) -> float | None:
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._room.room_temp
 
     @property
-    def target_temperature(self) -> float | None:
-        """Return the temperature we try to reach."""
-        return self._room.setpoint
+    @override
+    def hvac_action(self) -> HVACAction | None:
+        """Return the actual current HVAC action."""
+        if self._heater.is_burning and self._heater.is_pumping:
+            return HVACAction.HEATING
+        return HVACAction.IDLE
 
     @property
-    def supported_features(self) -> int:
-        """Return the list of supported features."""
-        return SUPPORT_TARGET_TEMPERATURE
+    @override
+    def native_target_temperature(self) -> float | None:
+        """Return the (override)temperature we try to reach.
 
-    @property
-    def min_temp(self) -> float:
-        """Return max valid temperature that can be set."""
-        return 5.0
+        As we set the override, we report back the override. The actual set point is
+        is returned at a later time.
+        Some older thermostats do not clear the override
+        setting in that case, so we fallback to the returning
+        actual setpoint.
+        """
+        if self._legacy_setpoint_status:
+            return self._room.setpoint
+        return self._room.override or self._room.setpoint
 
-    @property
-    def max_temp(self) -> float:
-        """Return max valid temperature that can be set."""
-        return 30.0
-
-    async def async_set_temperature(self, **kwargs) -> None:
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set a new target temperature for this zone."""
-        temperature = kwargs.get(ATTR_TEMPERATURE)
+        temperature: float = kwargs[ClimateServiceArgument.TEMPERATURE]
         await self._room.set_override(temperature)
+        await self.coordinator.async_refresh()
 
-    async def async_set_hvac_mode(self, hvac_mode: str) -> None:
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""

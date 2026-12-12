@@ -1,8 +1,14 @@
 {
   "domain": "essent",
   "name": "Essent",
+  "categories": ["energy.energy_prices"],
+  "codeowners": ["@jaapp"],
+  "config_flow": true,
+  "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/essent",
-  "requirements": ["PyEssent==0.14"],
-  "codeowners": ["@TheLastProject"],
-  "iot_class": "cloud_polling"
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "quality_scale": "silver",
+  "requirements": ["essent-dynamic-pricing==0.3.1"],
+  "single_config_entry": true
 }

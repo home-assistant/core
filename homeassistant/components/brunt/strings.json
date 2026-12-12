@@ -1,0 +1,8 @@
+{
+  "issues": {
+    "integration_removed": {
+      "description": "The Brunt Blind Engine integration has been removed.\n\nBrunt, the company behind Brunt Blind Engine, has ceased operations, and its cloud API is no longer available.\n\nTo resolve this issue, please remove the (now defunct) integration entries from your Home Assistant setup. [View your existing Brunt Blind Engine integration entries]({entries}).",
+      "title": "The Brunt Blind Engine integration has been removed"
+    }
+  }
+}

@@ -1,249 +1,225 @@
 """Support for the Vallox ventilation unit fan."""
-from __future__ import annotations
 
 from collections.abc import Mapping
-import logging
-from typing import Any
+from typing import Any, NamedTuple, override
 
-from vallox_websocket_api import Vallox
-from vallox_websocket_api.exceptions import ValloxApiException
+from vallox_websocket_api import ValloxApiException, ValloxInvalidInputException
 
-from homeassistant.components.fan import (
-    SUPPORT_PRESET_MODE,
-    FanEntity,
-    NotValidPresetModeError,
-)
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.components.fan import FanEntity, FanEntityFeature
+from homeassistant.const import CONF_NAME
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
 
-from . import ValloxStateProxy
 from .const import (
     DOMAIN,
-    METRIC_KEY_MODE,
     METRIC_KEY_PROFILE_FAN_SPEED_AWAY,
     METRIC_KEY_PROFILE_FAN_SPEED_BOOST,
     METRIC_KEY_PROFILE_FAN_SPEED_HOME,
-    MODE_OFF,
-    MODE_ON,
-    SIGNAL_VALLOX_STATE_UPDATE,
-    STR_TO_VALLOX_PROFILE_SETTABLE,
-    VALLOX_PROFILE_TO_STR_SETTABLE,
+    PRESET_MODE_TO_VALLOX_PROFILE,
+    VALLOX_PROFILE_TO_PRESET_MODE,
+)
+from .coordinator import ValloxConfigEntry, ValloxDataUpdateCoordinator
+from .entity import ValloxEntity
+
+
+class ExtraStateAttributeDetails(NamedTuple):
+    """Extra state attribute details."""
+
+    description: str
+    metric_key: str
+
+
+EXTRA_STATE_ATTRIBUTES = (
+    ExtraStateAttributeDetails(
+        description="fan_speed_home", metric_key=METRIC_KEY_PROFILE_FAN_SPEED_HOME
+    ),
+    ExtraStateAttributeDetails(
+        description="fan_speed_away", metric_key=METRIC_KEY_PROFILE_FAN_SPEED_AWAY
+    ),
+    ExtraStateAttributeDetails(
+        description="fan_speed_boost", metric_key=METRIC_KEY_PROFILE_FAN_SPEED_BOOST
+    ),
 )
 
-_LOGGER = logging.getLogger(__name__)
 
-ATTR_PROFILE_FAN_SPEED_HOME = {
-    "description": "fan_speed_home",
-    "metric_key": METRIC_KEY_PROFILE_FAN_SPEED_HOME,
-}
-ATTR_PROFILE_FAN_SPEED_AWAY = {
-    "description": "fan_speed_away",
-    "metric_key": METRIC_KEY_PROFILE_FAN_SPEED_AWAY,
-}
-ATTR_PROFILE_FAN_SPEED_BOOST = {
-    "description": "fan_speed_boost",
-    "metric_key": METRIC_KEY_PROFILE_FAN_SPEED_BOOST,
-}
+def _convert_to_int(value: StateType) -> int | None:
+    if isinstance(value, (int, float)):
+        return int(value)
+
+    return None
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: ValloxConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the fan device."""
-    if discovery_info is None:
-        return
+    coordinator = entry.runtime_data
 
-    client = hass.data[DOMAIN]["client"]
-    client.set_settable_address(METRIC_KEY_MODE, int)
+    device = ValloxFanEntity(entry.data[CONF_NAME], coordinator)
 
-    device = ValloxFan(
-        hass.data[DOMAIN]["name"], client, hass.data[DOMAIN]["state_proxy"]
-    )
-
-    async_add_entities([device], update_before_add=False)
+    async_add_entities([device])
 
 
-class ValloxFan(FanEntity):
+class ValloxFanEntity(ValloxEntity, FanEntity):
     """Representation of the fan."""
 
-    _attr_should_poll = False
+    _attr_name = None
+    _attr_translation_key = "ventilation"
+    _attr_supported_features = (
+        FanEntityFeature.PRESET_MODE
+        | FanEntityFeature.SET_SPEED
+        | FanEntityFeature.TURN_OFF
+        | FanEntityFeature.TURN_ON
+    )
 
     def __init__(
-        self, name: str, client: Vallox, state_proxy: ValloxStateProxy
+        self,
+        name: str,
+        coordinator: ValloxDataUpdateCoordinator,
     ) -> None:
         """Initialize the fan."""
-        self._client = client
-        self._state_proxy = state_proxy
-        self._is_on = False
-        self._preset_mode: str | None = None
-        self._fan_speed_home: int | None = None
-        self._fan_speed_away: int | None = None
-        self._fan_speed_boost: int | None = None
+        super().__init__(name, coordinator)
 
-        self._attr_name = name
-        self._attr_available = False
+        self._attr_unique_id = str(self._device_uuid)
+        self._attr_preset_modes = list(PRESET_MODE_TO_VALLOX_PROFILE)
 
     @property
-    def supported_features(self) -> int:
-        """Flag supported features."""
-        return SUPPORT_PRESET_MODE
-
-    @property
-    def preset_modes(self) -> list[str]:
-        """Return a list of available preset modes."""
-        # Use the Vallox profile names for the preset names.
-        return list(STR_TO_VALLOX_PROFILE_SETTABLE.keys())
-
-    @property
-    def is_on(self) -> bool:
+    @override
+    def is_on(self) -> bool | None:
         """Return if device is on."""
-        return self._is_on
+        return self.coordinator.data.is_switched_on
 
     @property
+    @override
     def preset_mode(self) -> str | None:
         """Return the current preset mode."""
-        return self._preset_mode
+        vallox_profile = self.coordinator.data.profile
+        return VALLOX_PROFILE_TO_PRESET_MODE.get(vallox_profile)
 
     @property
+    @override
+    def percentage(self) -> int | None:
+        """Return the current speed as a percentage."""
+
+        vallox_profile = self.coordinator.data.profile
+        return _convert_to_int(self.coordinator.data.get_fan_speed(vallox_profile))
+
+    @property
+    @override
     def extra_state_attributes(self) -> Mapping[str, int | None]:
         """Return device specific state attributes."""
+        data = self.coordinator.data
+
         return {
-            ATTR_PROFILE_FAN_SPEED_HOME["description"]: self._fan_speed_home,
-            ATTR_PROFILE_FAN_SPEED_AWAY["description"]: self._fan_speed_away,
-            ATTR_PROFILE_FAN_SPEED_BOOST["description"]: self._fan_speed_boost,
+            attr.description: _convert_to_int(data.get(attr.metric_key))
+            for attr in EXTRA_STATE_ATTRIBUTES
         }
 
-    async def async_added_to_hass(self) -> None:
-        """Call to update."""
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, SIGNAL_VALLOX_STATE_UPDATE, self._update_callback
-            )
-        )
-
-    @callback
-    def _update_callback(self) -> None:
-        """Call update method."""
-        self.async_schedule_update_ha_state(True)
-
-    async def async_update(self) -> None:
-        """Fetch state from the device."""
-        try:
-            # Fetch if the whole device is in regular operation state.
-            self._is_on = self._state_proxy.fetch_metric(METRIC_KEY_MODE) == MODE_ON
-
-            vallox_profile = self._state_proxy.get_profile()
-
-            # Fetch the profile fan speeds.
-            fan_speed_home = self._state_proxy.fetch_metric(
-                ATTR_PROFILE_FAN_SPEED_HOME["metric_key"]
-            )
-            fan_speed_away = self._state_proxy.fetch_metric(
-                ATTR_PROFILE_FAN_SPEED_AWAY["metric_key"]
-            )
-            fan_speed_boost = self._state_proxy.fetch_metric(
-                ATTR_PROFILE_FAN_SPEED_BOOST["metric_key"]
-            )
-
-        except (OSError, KeyError, TypeError) as err:
-            self._attr_available = False
-            _LOGGER.error("Error updating fan: %s", err)
-            return
-
-        self._preset_mode = VALLOX_PROFILE_TO_STR_SETTABLE.get(vallox_profile)
-
-        self._fan_speed_home = (
-            int(fan_speed_home) if isinstance(fan_speed_home, (int, float)) else None
-        )
-        self._fan_speed_away = (
-            int(fan_speed_away) if isinstance(fan_speed_away, (int, float)) else None
-        )
-        self._fan_speed_boost = (
-            int(fan_speed_boost) if isinstance(fan_speed_boost, (int, float)) else None
-        )
-
-        self._attr_available = True
-
-    async def _async_set_preset_mode_internal(self, preset_mode: str) -> bool:
-        """
-        Set new preset mode.
-
-        Returns true if the mode has been changed, false otherwise.
-        """
-        try:
-            self._valid_preset_mode_or_raise(preset_mode)  # type: ignore[no-untyped-call]
-
-        except NotValidPresetModeError as err:
-            _LOGGER.error(err)
-            return False
-
-        if preset_mode == self.preset_mode:
-            return False
-
-        try:
-            await self._client.set_profile(STR_TO_VALLOX_PROFILE_SETTABLE[preset_mode])
-
-        except (OSError, ValloxApiException) as err:
-            _LOGGER.error("Error setting preset: %s", err)
-            return False
-
-        return True
-
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new preset mode."""
-        update_needed = await self._async_set_preset_mode_internal(preset_mode)
+        await self._async_set_preset_mode_internal(preset_mode)
 
-        if update_needed:
-            # This state change affects other entities like sensors. Force an immediate update that
-            # can be observed by all parties involved.
-            await self._state_proxy.async_update()
+        # This state change affects other entities like
+        # sensors. Force an immediate update that can be
+        # observed by all parties involved.
+        await self.coordinator.async_request_refresh()
 
+    @override
     async def async_turn_on(
         self,
-        speed: str | None = None,
         percentage: int | None = None,
         preset_mode: str | None = None,
         **kwargs: Any,
     ) -> None:
         """Turn the device on."""
-        _LOGGER.debug("Turn on: %s", speed)
+        if percentage == 0:
+            await self.async_turn_off()
+            return
 
         update_needed = False
 
-        if preset_mode:
-            update_needed = await self._async_set_preset_mode_internal(preset_mode)
-
-        if not self.is_on:
-            try:
-                await self._client.set_values({METRIC_KEY_MODE: MODE_ON})
-
-            except OSError as err:
-                _LOGGER.error("Error turning on: %s", err)
-
-            else:
+        try:
+            # Set speed before the preset. For a preset without a speed setting
+            # (e.g. Fireplace), set_fan_speed() raises before sending anything, so
+            # the call fails without changing the unit. And a unit goes straight
+            # to the new speed when the preset switches below.
+            if percentage is not None:
+                await self._async_set_percentage_internal(percentage, preset_mode)
                 update_needed = True
 
-        if update_needed:
-            # This state change affects other entities like sensors. Force an immediate update that
-            # can be observed by all parties involved.
-            await self._state_proxy.async_update()
+            if preset_mode:
+                await self._async_set_preset_mode_internal(preset_mode)
+                update_needed = True
 
+            # Last, so the unit starts in its final profile and speed.
+            await self._async_set_power(True)
+            update_needed = True
+        finally:
+            if update_needed:
+                await self.coordinator.async_request_refresh()
+
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
-        if not self.is_on:
+        await self._async_set_power(False)
+        await self.coordinator.async_request_refresh()
+
+    @override
+    async def async_set_percentage(self, percentage: int) -> None:
+        """Set the speed of the fan, as a percentage."""
+        if percentage == 0:
+            await self.async_turn_off()
             return
+
+        await self._async_set_percentage_internal(percentage)
+        await self.coordinator.async_request_refresh()
+
+    async def _async_set_power(self, on: bool) -> None:
+        try:
+            if on:
+                await self.coordinator.client.switch_on()
+            else:
+                await self.coordinator.client.switch_off()
+        except ValloxApiException as err:
+            raise HomeAssistantError("Failed to set power mode") from err
+
+    async def _async_set_preset_mode_internal(self, preset_mode: str) -> None:
+        """Set new preset mode."""
+        try:
+            profile = PRESET_MODE_TO_VALLOX_PROFILE[preset_mode]
+            await self.coordinator.client.set_profile(profile)
+
+        except ValloxApiException as err:
+            raise HomeAssistantError(f"Failed to set profile: {preset_mode}") from err
+
+    async def _async_set_percentage_internal(
+        self, percentage: int, preset_mode: str | None = None
+    ) -> None:
+        """Set the fan speed of the given preset, or of the current profile."""
+        vallox_profile = (
+            PRESET_MODE_TO_VALLOX_PROFILE[preset_mode]
+            if preset_mode is not None
+            else self.coordinator.data.profile
+        )
 
         try:
-            await self._client.set_values({METRIC_KEY_MODE: MODE_OFF})
-
-        except OSError as err:
-            _LOGGER.error("Error turning off: %s", err)
-            return
-
-        # Same as for turn_on method.
-        await self._state_proxy.async_update()
+            await self.coordinator.client.set_fan_speed(vallox_profile, percentage)
+        except ValloxInvalidInputException as err:
+            # The service schema limits the percentage to 0-100, so only the
+            # profile can be rejected here.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="preset_without_fan_speed",
+                translation_placeholders={
+                    "preset_mode": VALLOX_PROFILE_TO_PRESET_MODE.get(
+                        vallox_profile, vallox_profile.name
+                    )
+                },
+            ) from err
+        except ValloxApiException as err:
+            raise HomeAssistantError("Failed to set fan speed") from err

@@ -1,165 +1,134 @@
 """Support for the Netatmo climate schedule selector."""
-from __future__ import annotations
 
 import logging
-from typing import cast
-
-import pyatmo
+from typing import override
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import PlatformNotReady
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    DATA_HANDLER,
-    DATA_SCHEDULES,
-    DOMAIN,
-    EVENT_TYPE_SCHEDULE,
-    MANUFACTURER,
-    SIGNAL_NAME,
-)
-from .data_handler import HOMEDATA_DATA_CLASS_NAME, NetatmoDataHandler
-from .helper import get_all_home_ids, update_climate_schedules
-from .netatmo_entity_base import NetatmoBase
+from .const import DOMAIN, EVENT_TYPE_SCHEDULE, NETATMO_CREATE_SELECT
+from .coordinator import HOME, SIGNAL_NAME, NetatmoConfigEntry, NetatmoHome
+from .entity import NetatmoBaseEntity
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: NetatmoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Netatmo energy platform schedule selector."""
-    data_handler = hass.data[DOMAIN][entry.entry_id][DATA_HANDLER]
 
-    await data_handler.register_data_class(
-        HOMEDATA_DATA_CLASS_NAME, HOMEDATA_DATA_CLASS_NAME, None
-    )
-    home_data = data_handler.data.get(HOMEDATA_DATA_CLASS_NAME)
+    @callback
+    def _create_entity(netatmo_home: NetatmoHome) -> None:
+        entity = NetatmoScheduleSelect(netatmo_home)
+        async_add_entities([entity])
 
-    if not home_data or home_data.raw_data == {}:
-        raise PlatformNotReady
-
-    hass.data[DOMAIN][DATA_SCHEDULES].update(
-        update_climate_schedules(
-            home_ids=get_all_home_ids(home_data),
-            schedules=data_handler.data[HOMEDATA_DATA_CLASS_NAME].schedules,
-        )
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, NETATMO_CREATE_SELECT, _create_entity)
     )
 
-    entities = [
-        NetatmoScheduleSelect(
-            data_handler,
-            home_id,
-            list(hass.data[DOMAIN][DATA_SCHEDULES][home_id].values()),
-        )
-        for home_id in hass.data[DOMAIN][DATA_SCHEDULES]
-    ]
 
-    _LOGGER.debug("Adding climate schedule select entities %s", entities)
-    async_add_entities(entities, True)
-
-
-class NetatmoScheduleSelect(NetatmoBase, SelectEntity):
+class NetatmoScheduleSelect(NetatmoBaseEntity, SelectEntity):
     """Representation a Netatmo thermostat schedule selector."""
 
-    def __init__(
-        self, data_handler: NetatmoDataHandler, home_id: str, options: list
-    ) -> None:
+    _attr_translation_key = "schedule"
+
+    def __init__(self, netatmo_home: NetatmoHome) -> None:
         """Initialize the select entity."""
-        SelectEntity.__init__(self)
-        super().__init__(data_handler)
+        super().__init__(netatmo_home.data_handler)
 
-        self._home_id = home_id
+        self.home = netatmo_home.home
 
-        self._data_classes.extend(
+        self._publishers.extend(
             [
                 {
-                    "name": HOMEDATA_DATA_CLASS_NAME,
-                    SIGNAL_NAME: HOMEDATA_DATA_CLASS_NAME,
+                    "name": HOME,
+                    "home_id": self.home.entity_id,
+                    SIGNAL_NAME: netatmo_home.signal_name,
                 },
             ]
         )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self.home.entity_id)},
+        )
 
-        self._device_name = self._data.homes[home_id]["name"]
-        self._attr_name = f"{MANUFACTURER} {self._device_name}"
+        # Legacy format, kept as migrating existing unique IDs is not worth the risk
+        self._attr_unique_id = f"{self.home.entity_id}-schedule-select"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
 
-        self._model: str = "NATherm1"
+        self._attr_current_option = self._selected_schedule_name()
+        self._attr_options = self._available_schedule_names()
 
-        self._attr_unique_id = f"{self._home_id}-schedule-select"
+    def _available_schedule_names(self) -> list[str]:
+        """Return the schedules matching the home temperature control mode."""
+        return [
+            schedule.name
+            for schedule in self.home.get_available_schedules()
+            if schedule.name
+        ]
 
-        self._attr_current_option = self._data._get_selected_schedule(
-            home_id=self._home_id
-        ).get("name")
-        self._attr_options = options
+    def _selected_schedule_name(self) -> str | None:
+        """Return the name of the schedule selected for the current mode.
 
+        None when no schedule of the home's temperature control mode is selected,
+        such as after switching to cooling without a cooling schedule.
+        """
+        schedule = self.home.get_selected_schedule()
+        return schedule.name if schedule else None
+
+    @override
     async def async_added_to_hass(self) -> None:
         """Entity created."""
         await super().async_added_to_hass()
 
-        for event_type in (EVENT_TYPE_SCHEDULE,):
-            self._listeners.append(
-                async_dispatcher_connect(
-                    self.hass,
-                    f"signal-{DOMAIN}-webhook-{event_type}",
-                    self.handle_event,
-                )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"signal-{DOMAIN}-webhook-{EVENT_TYPE_SCHEDULE}",
+                self.handle_event,
             )
+        )
 
     @callback
     def handle_event(self, event: dict) -> None:
         """Handle webhook events."""
         data = event["data"]
 
-        if self._home_id != data["home_id"]:
+        if self.home.entity_id != data["home_id"]:
             return
 
         if data["event_type"] == EVENT_TYPE_SCHEDULE and "schedule_id" in data:
-            self._attr_current_option = self.hass.data[DOMAIN][DATA_SCHEDULES][
-                self._home_id
-            ].get(data["schedule_id"])
-            self.async_write_ha_state()
+            schedule = self.data_handler.schedules[self.home.entity_id].get(
+                data["schedule_id"]
+            )
+            if schedule is not None and schedule in self.home.get_available_schedules():
+                self._attr_current_option = schedule.name
+                self.async_write_ha_state()
 
-    @property
-    def _data(self) -> pyatmo.AsyncHomeData:
-        """Return data for this entity."""
-        return cast(
-            pyatmo.AsyncHomeData,
-            self.data_handler.data[self._data_classes[0]["name"]],
-        )
-
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
-        for sid, name in self.hass.data[DOMAIN][DATA_SCHEDULES][self._home_id].items():
-            if name != option:
-                continue
-            _LOGGER.debug(
-                "Setting %s schedule to %s (%s)",
-                self._home_id,
-                option,
-                sid,
-            )
-            await self._data.async_switch_home_schedule(
-                home_id=self._home_id, schedule_id=sid
-            )
-            break
+        schedule = self.home.get_schedule_by_name(option)
+        assert schedule
+        _LOGGER.debug(
+            "Setting %s schedule to %s (%s)",
+            self.home.entity_id,
+            option,
+            schedule.entity_id,
+        )
+        await self.home.async_switch_schedule(schedule_id=schedule.entity_id)
 
     @callback
+    @override
     def async_update_callback(self) -> None:
         """Update the entity's state."""
-        self._attr_current_option = (
-            self._data._get_selected_schedule(  # pylint: disable=protected-access
-                home_id=self._home_id
-            ).get("name")
-        )
-        self.hass.data[DOMAIN][DATA_SCHEDULES][self._home_id] = {
-            schedule_id: schedule_data.get("name")
-            for schedule_id, schedule_data in (
-                self._data.schedules[self._home_id].items()
-            )
-        }
-        self._attr_options = list(
-            self.hass.data[DOMAIN][DATA_SCHEDULES][self._home_id].values()
-        )
+        self._attr_current_option = self._selected_schedule_name()
+        self.data_handler.schedules[self.home.entity_id] = self.home.schedules
+        self._attr_options = self._available_schedule_names()
+        self.async_write_ha_state()

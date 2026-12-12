@@ -1,16 +1,23 @@
 """Tests for the system health component init."""
-import asyncio
+
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp.client_exceptions import ClientError
+import pytest
+from pytest_homeassistant.common import get_system_health_info, mock_platform
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import system_health
+from homeassistant.components.system_health import DOMAIN, async_register_info
+from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from tests.common import get_system_health_info, mock_platform
 
-
-async def gather_system_health_info(hass, hass_ws_client):
+async def gather_system_health_info(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> dict[str, Any]:
     """Gather all info."""
     client = await hass_ws_client(hass)
 
@@ -44,7 +51,9 @@ async def gather_system_health_info(hass, hass_ws_client):
     return data
 
 
-async def test_info_endpoint_return_info(hass, hass_ws_client):
+async def test_info_endpoint_return_info(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
     """Test that the info endpoint works."""
     assert await async_setup_component(hass, "homeassistant", {})
 
@@ -52,23 +61,32 @@ async def test_info_endpoint_return_info(hass, hass_ws_client):
         "homeassistant.components.homeassistant.system_health.system_health_info",
         return_value={"hello": True},
     ):
-        assert await async_setup_component(hass, "system_health", {})
-
-    data = await gather_system_health_info(hass, hass_ws_client)
+        assert await async_setup_component(hass, DOMAIN, {})
+        data = await gather_system_health_info(hass, hass_ws_client)
 
     assert len(data) == 1
     data = data["homeassistant"]
     assert data == {"info": {"hello": True}}
 
 
-async def test_info_endpoint_register_callback(hass, hass_ws_client):
+async def test_info_endpoint_register_callback(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Test that the info endpoint allows registering callbacks."""
 
-    async def mock_info(hass):
+    async def mock_info(hass: HomeAssistant) -> dict[str, Any]:
         return {"storage": "YAML"}
 
-    hass.components.system_health.async_register_info("lovelace", mock_info)
-    assert await async_setup_component(hass, "system_health", {})
+    async_register_info(hass, "lovelace", mock_info)
+
+    assert "calls system_health.async_register_info, which is deprecated" in caplog.text
+    assert "This will stop working in Home Assistant 2027.1" in caplog.text
+    # The deprecation must not be attributed to system_health itself
+    assert "integration 'system_health'" not in caplog.text
+
+    assert await async_setup_component(hass, DOMAIN, {})
     data = await gather_system_health_info(hass, hass_ws_client)
 
     assert len(data) == 1
@@ -79,14 +97,16 @@ async def test_info_endpoint_register_callback(hass, hass_ws_client):
     assert await get_system_health_info(hass, "lovelace") == {"storage": "YAML"}
 
 
-async def test_info_endpoint_register_callback_timeout(hass, hass_ws_client):
+async def test_info_endpoint_register_callback_timeout(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
     """Test that the info endpoint timing out."""
 
-    async def mock_info(hass):
-        raise asyncio.TimeoutError
+    async def mock_info(hass: HomeAssistant) -> dict[str, Any]:
+        raise TimeoutError
 
-    hass.components.system_health.async_register_info("lovelace", mock_info)
-    assert await async_setup_component(hass, "system_health", {})
+    async_register_info(hass, "lovelace", mock_info)
+    assert await async_setup_component(hass, DOMAIN, {})
     data = await gather_system_health_info(hass, hass_ws_client)
 
     assert len(data) == 1
@@ -94,14 +114,16 @@ async def test_info_endpoint_register_callback_timeout(hass, hass_ws_client):
     assert data == {"info": {"error": {"type": "failed", "error": "timeout"}}}
 
 
-async def test_info_endpoint_register_callback_exc(hass, hass_ws_client):
+async def test_info_endpoint_register_callback_exc(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
     """Test that the info endpoint requires auth."""
 
-    async def mock_info(hass):
-        raise Exception("TEST ERROR")
+    async def mock_info(hass: HomeAssistant) -> dict[str, Any]:
+        raise Exception("TEST ERROR")  # noqa: TRY002
 
-    hass.components.system_health.async_register_info("lovelace", mock_info)
-    assert await async_setup_component(hass, "system_health", {})
+    async_register_info(hass, "lovelace", mock_info)
+    assert await async_setup_component(hass, DOMAIN, {})
     data = await gather_system_health_info(hass, hass_ws_client)
 
     assert len(data) == 1
@@ -109,11 +131,15 @@ async def test_info_endpoint_register_callback_exc(hass, hass_ws_client):
     assert data == {"info": {"error": {"type": "failed", "error": "unknown"}}}
 
 
-async def test_platform_loading(hass, hass_ws_client, aioclient_mock):
+async def test_platform_loading(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
     """Test registering via platform."""
     aioclient_mock.get("http://example.com/status", text="")
     aioclient_mock.get("http://example.com/status_fail", exc=ClientError)
-    aioclient_mock.get("http://example.com/timeout", exc=asyncio.TimeoutError)
+    aioclient_mock.get("http://example.com/timeout", exc=TimeoutError)
     hass.config.components.add("fake_integration")
     mock_platform(
         hass,
@@ -126,10 +152,12 @@ async def test_platform_loading(hass, hass_ws_client, aioclient_mock):
                         "server_reachable": system_health.async_check_can_reach_url(
                             hass, "http://example.com/status"
                         ),
-                        "server_fail_reachable": system_health.async_check_can_reach_url(
-                            hass,
-                            "http://example.com/status_fail",
-                            more_info="http://more-info-url.com",
+                        "server_fail_reachable": (
+                            system_health.async_check_can_reach_url(
+                                hass,
+                                "http://example.com/status_fail",
+                                more_info="http://more-info-url.com",
+                            )
                         ),
                         "server_timeout": system_health.async_check_can_reach_url(
                             hass,
@@ -144,7 +172,7 @@ async def test_platform_loading(hass, hass_ws_client, aioclient_mock):
         ),
     )
 
-    assert await async_setup_component(hass, "system_health", {})
+    assert await async_setup_component(hass, DOMAIN, {})
     data = await gather_system_health_info(hass, hass_ws_client)
 
     assert data["fake_integration"] == {
@@ -168,3 +196,23 @@ async def test_platform_loading(hass, hass_ws_client, aioclient_mock):
         },
         "manage_url": "/config/fake_integration",
     }
+
+
+async def test_check_can_reach_url_session(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test the reachability check uses the session passed to it."""
+    session = AsyncMock()
+    session.get.return_value = Mock()
+
+    assert (
+        await system_health.async_check_can_reach_url(
+            hass, "http://localhost/status", session=session
+        )
+        == "ok"
+    )
+
+    session.get.assert_awaited_once()
+    assert session.get.await_args.args == ("http://localhost/status",)
+    session.get.return_value.release.assert_called_once()
+    assert len(aioclient_mock.mock_calls) == 0

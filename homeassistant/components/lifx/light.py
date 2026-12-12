@@ -1,751 +1,1019 @@
 """Support for LIFX lights."""
+
 import asyncio
-from datetime import timedelta
-from functools import partial
-import logging
-import math
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from operator import attrgetter
+from typing import Any, Self, cast, override
 
-import aiolifx as aiolifx_module
-import aiolifx_effects as aiolifx_effects_module
-import voluptuous as vol
+from lifx import (
+    HSBK,
+    CeilingLight,
+    CeilingLightState,
+    FirmwareEffect,
+    HevLight,
+    InfraredLight,
+    LifxError,
+    Light,
+    LightWaveform,
+    MatrixLight,
+    MatrixLightState,
+    MirrorLight,
+    MirrorLightState,
+    MultiZoneLight,
+    MultiZoneLightState,
+    TileEffectSkyType,
+)
+from lifx.products import supports_sky_effect
 
-from homeassistant import util
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_NAME,
-    ATTR_COLOR_TEMP,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
-    COLOR_GROUP,
-    DOMAIN,
-    LIGHT_TURN_ON_SCHEMA,
-    SUPPORT_BRIGHTNESS,
-    SUPPORT_COLOR,
-    SUPPORT_COLOR_TEMP,
-    SUPPORT_EFFECT,
-    SUPPORT_TRANSITION,
-    VALID_BRIGHTNESS,
-    VALID_BRIGHTNESS_PCT,
+    ColorMode,
     LightEntity,
-    preprocess_turn_on_alternatives,
+    LightEntityDescription,
+    LightEntityFeature,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_MODE, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import callback
-from homeassistant.helpers import entity_platform
-import homeassistant.helpers.config_validation as cv
-import homeassistant.helpers.device_registry as dr
-from homeassistant.helpers.event import async_track_point_in_utc_time
-import homeassistant.util.color as color_util
+from homeassistant.const import ENTITY_MATCH_ALL, Platform, TargetKey
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    callback,
+)
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.group import IntegrationSpecificGroup
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.service import remove_entity_service_fields
+from homeassistant.helpers.target import (
+    TargetSelection,
+    async_extract_excluded_entity_ids,
+    async_extract_referenced_entity_ids,
+)
 
-from . import (
-    CONF_BROADCAST,
-    CONF_PORT,
-    CONF_SERVER,
+from .const import (
     DATA_LIFX_MANAGER,
-    DOMAIN as LIFX_DOMAIN,
+    DOMAIN,
+    INFRARED_BRIGHTNESS,
+    LOGGER,
+    LIFXComponent,
+    LIFXService,
+    LIFXServiceArgument,
+)
+from .coordinator import LIFXConfigEntry, LIFXUpdateCoordinator
+from .entity import LIFXEntity
+from .manager import LIFXManager
+from .util import (
+    HSBKChanges,
+    device_error,
+    find_hsbk,
+    overwrites_existing_color,
+    parse_hsbk_changes,
+    replace_hsbk,
+    requested,
+    resolve_brightness_step,
 )
 
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 1
 
-SCAN_INTERVAL = timedelta(seconds=10)
+LIFX_STATE_SETTLE_DELAY = 0.3
 
-DISCOVERY_INTERVAL = 60
-MESSAGE_TIMEOUT = 1.0
-MESSAGE_RETRIES = 8
-UNAVAILABLE_GRACE = 90
+LIFX_MIN_COLOR_RAMP = 0.25
 
-SERVICE_LIFX_SET_STATE = "set_state"
-
-ATTR_INFRARED = "infrared"
-ATTR_ZONES = "zones"
-ATTR_POWER = "power"
-
-LIFX_SET_STATE_SCHEMA = cv.make_entity_service_schema(
-    {
-        **LIGHT_TURN_ON_SCHEMA,
-        ATTR_INFRARED: vol.All(vol.Coerce(int), vol.Clamp(min=0, max=255)),
-        ATTR_ZONES: vol.All(cv.ensure_list, [cv.positive_int]),
-        ATTR_POWER: cv.boolean,
-    }
-)
-
-SERVICE_EFFECT_PULSE = "effect_pulse"
-SERVICE_EFFECT_COLORLOOP = "effect_colorloop"
-SERVICE_EFFECT_STOP = "effect_stop"
-
-ATTR_POWER_ON = "power_on"
-ATTR_PERIOD = "period"
-ATTR_CYCLES = "cycles"
-ATTR_SPREAD = "spread"
-ATTR_CHANGE = "change"
-
-PULSE_MODE_BLINK = "blink"
-PULSE_MODE_BREATHE = "breathe"
-PULSE_MODE_PING = "ping"
-PULSE_MODE_STROBE = "strobe"
-PULSE_MODE_SOLID = "solid"
-
-PULSE_MODES = [
-    PULSE_MODE_BLINK,
-    PULSE_MODE_BREATHE,
-    PULSE_MODE_PING,
-    PULSE_MODE_STROBE,
-    PULSE_MODE_SOLID,
-]
-
-LIFX_EFFECT_SCHEMA = {
-    vol.Optional(ATTR_POWER_ON, default=True): cv.boolean,
+# Matrix firmware effects run on the whole device, and stopping covers every effect
+COMPONENT_FORWARDED_EFFECTS = {
+    LIFXService.EFFECT_CLOUDS,
+    LIFXService.EFFECT_COLORSWEEP,
+    LIFXService.EFFECT_FLAME,
+    LIFXService.EFFECT_MORPH,
+    LIFXService.EFFECT_SKY,
+    LIFXService.EFFECT_STOP,
+    LIFXService.EFFECT_SUNRISE,
+    LIFXService.EFFECT_SUNSET,
 }
 
-LIFX_EFFECT_PULSE_SCHEMA = cv.make_entity_service_schema(
-    {
-        **LIFX_EFFECT_SCHEMA,
-        ATTR_BRIGHTNESS: VALID_BRIGHTNESS,
-        ATTR_BRIGHTNESS_PCT: VALID_BRIGHTNESS_PCT,
-        vol.Exclusive(ATTR_COLOR_NAME, COLOR_GROUP): cv.string,
-        vol.Exclusive(ATTR_RGB_COLOR, COLOR_GROUP): vol.All(
-            vol.ExactSequence((cv.byte, cv.byte, cv.byte)), vol.Coerce(tuple)
-        ),
-        vol.Exclusive(ATTR_XY_COLOR, COLOR_GROUP): vol.All(
-            vol.ExactSequence((cv.small_float, cv.small_float)), vol.Coerce(tuple)
-        ),
-        vol.Exclusive(ATTR_HS_COLOR, COLOR_GROUP): vol.All(
-            vol.ExactSequence(
-                (
-                    vol.All(vol.Coerce(float), vol.Range(min=0, max=360)),
-                    vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
-                )
-            ),
-            vol.Coerce(tuple),
-        ),
-        vol.Exclusive(ATTR_COLOR_TEMP, COLOR_GROUP): vol.All(
-            vol.Coerce(int), vol.Range(min=1)
-        ),
-        vol.Exclusive(ATTR_KELVIN, COLOR_GROUP): cv.positive_int,
-        ATTR_PERIOD: vol.All(vol.Coerce(float), vol.Range(min=0.05)),
-        ATTR_CYCLES: vol.All(vol.Coerce(float), vol.Range(min=1)),
-        ATTR_MODE: vol.In(PULSE_MODES),
-    }
-)
-
-LIFX_EFFECT_COLORLOOP_SCHEMA = cv.make_entity_service_schema(
-    {
-        **LIFX_EFFECT_SCHEMA,
-        ATTR_BRIGHTNESS: VALID_BRIGHTNESS,
-        ATTR_BRIGHTNESS_PCT: VALID_BRIGHTNESS_PCT,
-        ATTR_PERIOD: vol.All(vol.Coerce(float), vol.Clamp(min=0.05)),
-        ATTR_CHANGE: vol.All(vol.Coerce(float), vol.Clamp(min=0, max=360)),
-        ATTR_SPREAD: vol.All(vol.Coerce(float), vol.Clamp(min=0, max=360)),
-        ATTR_TRANSITION: cv.positive_float,
-    }
-)
-
-LIFX_EFFECT_STOP_SCHEMA = cv.make_entity_service_schema({})
+# Each sky type the Sky effect runs is an action of its own
+SKY_TYPE_EFFECTS = {
+    TileEffectSkyType.CLOUDS: LIFXService.EFFECT_CLOUDS,
+    TileEffectSkyType.SUNRISE: LIFXService.EFFECT_SUNRISE,
+    TileEffectSkyType.SUNSET: LIFXService.EFFECT_SUNSET,
+}
 
 
-def aiolifx():
-    """Return the aiolifx module."""
-    return aiolifx_module
+@callback
+def _async_setup_component_sync(
+    hass: HomeAssistant,
+    entry: LIFXConfigEntry,
+    main_unique_id: str,
+    unique_ids: set[str],
+) -> None:
+    """Keep components enabled together, and only while their main light is.
 
-
-def aiolifx_effects():
-    """Return the aiolifx_effects module."""
-    return aiolifx_effects_module
-
-
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Set up the LIFX light platform. Obsolete."""
-    _LOGGER.warning("LIFX no longer works with light platform configuration")
-
-
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    """Set up LIFX from a config entry."""
-    # Priority 1: manual config
-    interfaces = hass.data[LIFX_DOMAIN].get(DOMAIN)
-    if not interfaces:
-        # Priority 2: scanned interfaces
-        lifx_ip_addresses = await aiolifx().LifxScan(hass.loop).scan()
-        interfaces = [{CONF_SERVER: ip} for ip in lifx_ip_addresses]
-        if not interfaces:
-            # Priority 3: default interface
-            interfaces = [{}]
-
-    platform = entity_platform.async_get_current_platform()
-    lifx_manager = LIFXManager(hass, platform, async_add_entities)
-    hass.data[DATA_LIFX_MANAGER] = lifx_manager
-
-    for interface in interfaces:
-        lifx_manager.start_discovery(interface)
-
-    return True
-
-
-def lifx_features(bulb):
-    """Return a feature map for this bulb, or a default map if unknown."""
-    return aiolifx().products.features_map.get(
-        bulb.product
-    ) or aiolifx().products.features_map.get(1)
-
-
-def find_hsbk(hass, **kwargs):
-    """Find the desired color from a number of possible inputs."""
-    hue, saturation, brightness, kelvin = [None] * 4
-
-    preprocess_turn_on_alternatives(hass, kwargs)
-
-    if ATTR_HS_COLOR in kwargs:
-        hue, saturation = kwargs[ATTR_HS_COLOR]
-    elif ATTR_RGB_COLOR in kwargs:
-        hue, saturation = color_util.color_RGB_to_hs(*kwargs[ATTR_RGB_COLOR])
-    elif ATTR_XY_COLOR in kwargs:
-        hue, saturation = color_util.color_xy_to_hs(*kwargs[ATTR_XY_COLOR])
-
-    if hue is not None:
-        hue = int(hue / 360 * 65535)
-        saturation = int(saturation / 100 * 65535)
-        kelvin = 3500
-
-    if ATTR_COLOR_TEMP in kwargs:
-        kelvin = int(
-            color_util.color_temperature_mired_to_kelvin(kwargs[ATTR_COLOR_TEMP])
-        )
-        saturation = 0
-
-    if ATTR_BRIGHTNESS in kwargs:
-        brightness = convert_8_to_16(kwargs[ATTR_BRIGHTNESS])
-
-    hsbk = [hue, saturation, brightness, kelvin]
-    return None if hsbk == [None] * 4 else hsbk
-
-
-def merge_hsbk(base, change):
-    """Copy change on top of base, except when None."""
-    if change is None:
-        return None
-    return [b if c is None else c for b, c in zip(base, change)]
-
-
-class LIFXManager:
-    """Representation of all known LIFX entities."""
-
-    def __init__(self, hass, platform, async_add_entities):
-        """Initialize the light."""
-        self.entities = {}
-        self.hass = hass
-        self.platform = platform
-        self.async_add_entities = async_add_entities
-        self.effects_conductor = aiolifx_effects().Conductor(hass.loop)
-        self.discoveries = []
-        self.cleanup_unsub = self.hass.bus.async_listen(
-            EVENT_HOMEASSISTANT_STOP, self.cleanup
-        )
-
-        self.register_set_state()
-        self.register_effects()
-
-    def start_discovery(self, interface):
-        """Start discovery on a network interface."""
-        kwargs = {"discovery_interval": DISCOVERY_INTERVAL}
-        broadcast_ip = interface.get(CONF_BROADCAST)
-        if broadcast_ip:
-            kwargs["broadcast_ip"] = broadcast_ip
-        lifx_discovery = aiolifx().LifxDiscovery(self.hass.loop, self, **kwargs)
-
-        kwargs = {}
-        listen_ip = interface.get(CONF_SERVER)
-        if listen_ip:
-            kwargs["listen_ip"] = listen_ip
-        listen_port = interface.get(CONF_PORT)
-        if listen_port:
-            kwargs["listen_port"] = listen_port
-        lifx_discovery.start(**kwargs)
-
-        self.discoveries.append(lifx_discovery)
+    Each component routes by the other, and a component forwards firmware
+    effects through the main light, which does nothing while it is disabled.
+    """
+    entity_registry = er.async_get(hass)
 
     @callback
-    def cleanup(self, event=None):
-        """Release resources."""
-        self.cleanup_unsub()
+    def _event_filter(event_data: er.EventEntityRegistryUpdatedData) -> bool:
+        """Skip everything except a disable or enable, cheaply."""
+        return (
+            event_data["action"] == "update" and "disabled_by" in event_data["changes"]
+        )
 
-        for discovery in self.discoveries:
-            discovery.cleanup()
+    @callback
+    def _async_update(
+        unique_id: str, disabled_by: er.RegistryEntryDisabler | None
+    ) -> None:
+        """Set whether one of this device's lights is disabled."""
+        if (
+            entity_id := entity_registry.async_get_entity_id(
+                Platform.LIGHT, DOMAIN, unique_id
+            )
+        ) is not None:
+            entity_registry.async_update_entity(entity_id, disabled_by=disabled_by)
 
-        for service in (
-            SERVICE_LIFX_SET_STATE,
-            SERVICE_EFFECT_STOP,
-            SERVICE_EFFECT_PULSE,
-            SERVICE_EFFECT_COLORLOOP,
+    @callback
+    def _async_sync(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        """Carry an enable or disable over to the device's other lights.
+
+        No reentrancy guard is needed: the registry fires no event at all
+        for an entity already at the target disabled_by, which is what each
+        carried-over update ends at, so the chain runs out on its own.
+        """
+        changed = entity_registry.async_get(event.data["entity_id"])
+        if (
+            changed is None
+            or changed.domain != Platform.LIGHT
+            or changed.platform != DOMAIN
         ):
-            self.hass.services.async_remove(LIFX_DOMAIN, service)
+            return
+        if changed.unique_id == main_unique_id:
+            # Re-enabling the main light leaves its components as they were
+            if changed.disabled_by is not None:
+                for unique_id in unique_ids:
+                    _async_update(unique_id, changed.disabled_by)
+            return
+        if changed.unique_id not in unique_ids:
+            return
+        for unique_id in unique_ids - {changed.unique_id}:
+            _async_update(unique_id, changed.disabled_by)
+        if changed.disabled_by is None:
+            _async_update(main_unique_id, None)
 
-    def register_set_state(self):
-        """Register the LIFX set_state service call."""
-        self.platform.async_register_entity_service(
-            SERVICE_LIFX_SET_STATE, LIFX_SET_STATE_SCHEMA, "set_state"
+    entry.async_on_unload(
+        hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            _async_sync,
+            event_filter=_event_filter,
+        )
+    )
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: LIFXConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up LIFX from a config entry."""
+    coordinator = entry.runtime_data
+    manager = hass.data[DATA_LIFX_MANAGER]
+    device = coordinator.device
+    entity: LIFXLight
+    components: list[
+        LIFXComponentLight[CeilingLight, CeilingLightState]
+        | LIFXComponentLight[MirrorLight, MirrorLightState]
+    ] = []
+    if isinstance(device, MirrorLight):
+        entity = LIFXMirror(coordinator, manager)
+        components = [
+            LIFXComponentLight(coordinator, manager, device, description)
+            for description in MIRROR_COMPONENTS
+        ]
+    elif isinstance(device, CeilingLight):
+        entity = LIFXMatrix(coordinator, manager)
+        components = [
+            LIFXComponentLight(coordinator, manager, device, description)
+            for description in CEILING_COMPONENTS
+        ]
+    elif isinstance(device, MatrixLight):
+        entity = LIFXMatrix(coordinator, manager)
+    elif isinstance(device, MultiZoneLight):
+        entity = LIFXMultiZone(coordinator, manager)
+    elif isinstance(device, HevLight):
+        entity = LIFXHevLight(coordinator, manager)
+    elif coordinator.data.capabilities.has_color:
+        entity = LIFXColor(coordinator, manager)
+    else:
+        entity = LIFXLight(coordinator, manager)
+    component_unique_ids = [cast(str, component.unique_id) for component in components]
+    if component_unique_ids:
+        entity.group = IntegrationSpecificGroup(entity, component_unique_ids)
+    async_add_entities([entity, *components])
+    if component_unique_ids:
+        _async_setup_component_sync(
+            hass,
+            entry,
+            cast(str, entity.unique_id),
+            set(component_unique_ids),
         )
 
-    def register_effects(self):
-        """Register the LIFX effects as hass service calls."""
 
-        async def service_handler(service):
-            """Apply a service, i.e. start an effect."""
-            entities = await self.platform.async_extract_from_service(service)
-            if entities:
-                await self.start_effect(entities, service.service, **service.data)
-
-        self.hass.services.async_register(
-            LIFX_DOMAIN,
-            SERVICE_EFFECT_PULSE,
-            service_handler,
-            schema=LIFX_EFFECT_PULSE_SCHEMA,
-        )
-
-        self.hass.services.async_register(
-            LIFX_DOMAIN,
-            SERVICE_EFFECT_COLORLOOP,
-            service_handler,
-            schema=LIFX_EFFECT_COLORLOOP_SCHEMA,
-        )
-
-        self.hass.services.async_register(
-            LIFX_DOMAIN,
-            SERVICE_EFFECT_STOP,
-            service_handler,
-            schema=LIFX_EFFECT_STOP_SCHEMA,
-        )
-
-    async def start_effect(self, entities, service, **kwargs):
-        """Start a light effect on entities."""
-        bulbs = [light.bulb for light in entities]
-
-        if service == SERVICE_EFFECT_PULSE:
-            effect = aiolifx_effects().EffectPulse(
-                power_on=kwargs.get(ATTR_POWER_ON),
-                period=kwargs.get(ATTR_PERIOD),
-                cycles=kwargs.get(ATTR_CYCLES),
-                mode=kwargs.get(ATTR_MODE),
-                hsbk=find_hsbk(self.hass, **kwargs),
-            )
-            await self.effects_conductor.start(effect, bulbs)
-        elif service == SERVICE_EFFECT_COLORLOOP:
-            preprocess_turn_on_alternatives(self.hass, kwargs)
-
-            brightness = None
-            if ATTR_BRIGHTNESS in kwargs:
-                brightness = convert_8_to_16(kwargs[ATTR_BRIGHTNESS])
-
-            effect = aiolifx_effects().EffectColorloop(
-                power_on=kwargs.get(ATTR_POWER_ON),
-                period=kwargs.get(ATTR_PERIOD),
-                change=kwargs.get(ATTR_CHANGE),
-                spread=kwargs.get(ATTR_SPREAD),
-                transition=kwargs.get(ATTR_TRANSITION),
-                brightness=brightness,
-            )
-            await self.effects_conductor.start(effect, bulbs)
-        elif service == SERVICE_EFFECT_STOP:
-            await self.effects_conductor.stop(bulbs)
-
-    @callback
-    def register(self, bulb):
-        """Handle aiolifx detected bulb."""
-        self.hass.async_create_task(self.register_new_bulb(bulb))
-
-    async def register_new_bulb(self, bulb):
-        """Handle newly detected bulb."""
-        if bulb.mac_addr in self.entities:
-            entity = self.entities[bulb.mac_addr]
-            entity.registered = True
-            _LOGGER.debug("%s register AGAIN", entity.who)
-            await entity.update_hass()
-        else:
-            _LOGGER.debug("%s register NEW", bulb.ip_addr)
-
-            # Read initial state
-            ack = AwaitAioLIFX().wait
-
-            # Used to populate sw_version
-            # no need to wait as we do not
-            # need it until later
-            bulb.get_hostfirmware()
-
-            color_resp = await ack(bulb.get_color)
-            if color_resp:
-                version_resp = await ack(bulb.get_version)
-
-            if color_resp is None or version_resp is None:
-                _LOGGER.error("Failed to initialize %s", bulb.ip_addr)
-                bulb.registered = False
-            else:
-                bulb.timeout = MESSAGE_TIMEOUT
-                bulb.retry_count = MESSAGE_RETRIES
-                bulb.unregister_timeout = UNAVAILABLE_GRACE
-
-                if lifx_features(bulb)["multizone"]:
-                    entity = LIFXStrip(bulb, self.effects_conductor)
-                elif lifx_features(bulb)["color"]:
-                    entity = LIFXColor(bulb, self.effects_conductor)
-                else:
-                    entity = LIFXWhite(bulb, self.effects_conductor)
-
-                _LOGGER.debug("%s register READY", entity.who)
-                self.entities[bulb.mac_addr] = entity
-                self.async_add_entities([entity], True)
-
-    @callback
-    def unregister(self, bulb):
-        """Handle aiolifx disappearing bulbs."""
-        if bulb.mac_addr in self.entities:
-            entity = self.entities[bulb.mac_addr]
-            _LOGGER.debug("%s unregister", entity.who)
-            entity.registered = False
-            entity.async_write_ha_state()
-
-
-class AwaitAioLIFX:
-    """Wait for an aiolifx callback and return the message."""
-
-    def __init__(self):
-        """Initialize the wrapper."""
-        self.message = None
-        self.event = asyncio.Event()
-
-    @callback
-    def callback(self, bulb, message):
-        """Handle responses."""
-        self.message = message
-        self.event.set()
-
-    async def wait(self, method):
-        """Call an aiolifx method and wait for its response."""
-        self.message = None
-        self.event.clear()
-        method(callb=self.callback)
-
-        await self.event.wait()
-        return self.message
-
-
-def convert_8_to_16(value):
-    """Scale an 8 bit level into 16 bits."""
-    return (value << 8) | value
-
-
-def convert_16_to_8(value):
-    """Scale a 16 bit level into 8 bits."""
-    return value >> 8
-
-
-class LIFXLight(LightEntity):
+class LIFXLight(LIFXEntity, LightEntity):
     """Representation of a LIFX light."""
 
-    def __init__(self, bulb, effects_conductor):
+    _attr_supported_features = LightEntityFeature.TRANSITION | LightEntityFeature.EFFECT
+    _attr_name = None
+    # A light without hue runs the effects that do not paint a color
+    _attr_effect_list = [LIFXService.EFFECT_PULSE, LIFXService.EFFECT_STOP]
+    _unregister_manager: CALLBACK_TYPE
+
+    def __init__(
+        self,
+        coordinator: LIFXUpdateCoordinator,
+        manager: LIFXManager,
+    ) -> None:
         """Initialize the light."""
-        self.bulb = bulb
-        self.effects_conductor = effects_conductor
-        self.registered = True
-        self.postponed_update = None
-        self.lock = asyncio.Lock()
+        super().__init__(coordinator)
+
+        state = coordinator.data
+        device = coordinator.device
+        assert isinstance(device, Light)
+        self.device: Light = device
+        self.manager = manager
+        self.postponed_update: CALLBACK_TYPE | None = None
+        if (kelvin_min := state.capabilities.kelvin_min) is not None:
+            self._attr_min_color_temp_kelvin = kelvin_min
+        if (kelvin_max := state.capabilities.kelvin_max) is not None:
+            self._attr_max_color_temp_kelvin = kelvin_max
+        if state.capabilities.has_variable_color_temp:
+            color_mode = ColorMode.COLOR_TEMP
+        else:
+            color_mode = ColorMode.BRIGHTNESS
+
+        self._attr_color_mode = color_mode
+        self._attr_supported_color_modes = {color_mode}
 
     @property
-    def device_info(self):
-        """Return information about the device."""
-        info = {
-            "identifiers": {(LIFX_DOMAIN, self.unique_id)},
-            "name": self.name,
-            "connections": {(dr.CONNECTION_NETWORK_MAC, self.bulb.mac_addr)},
-            "manufacturer": "LIFX",
-        }
-
-        version = self.bulb.host_firmware_version
-        if version is not None:
-            info["sw_version"] = version
-
-        product_map = aiolifx().products.product_map
-
-        model = product_map.get(self.bulb.product) or self.bulb.product
-        if model is not None:
-            info["model"] = str(model)
-
-        return info
-
-    @property
-    def available(self):
-        """Return the availability of the bulb."""
-        return self.registered
-
-    @property
-    def unique_id(self):
-        """Return a unique ID."""
-        return self.bulb.mac_addr
-
-    @property
-    def name(self):
-        """Return the name of the bulb."""
-        return self.bulb.label
-
-    @property
-    def who(self):
-        """Return a string identifying the bulb."""
-        return f"{self.bulb.ip_addr} ({self.name})"
-
-    @property
-    def min_mireds(self):
-        """Return the coldest color_temp that this light supports."""
-        kelvin = lifx_features(self.bulb)["max_kelvin"]
-        return math.floor(color_util.color_temperature_kelvin_to_mired(kelvin))
-
-    @property
-    def max_mireds(self):
-        """Return the warmest color_temp that this light supports."""
-        kelvin = lifx_features(self.bulb)["min_kelvin"]
-        return math.ceil(color_util.color_temperature_kelvin_to_mired(kelvin))
-
-    @property
-    def supported_features(self):
-        """Flag supported features."""
-        support = SUPPORT_BRIGHTNESS | SUPPORT_TRANSITION | SUPPORT_EFFECT
-
-        bulb_features = lifx_features(self.bulb)
-        if bulb_features["min_kelvin"] != bulb_features["max_kelvin"]:
-            support |= SUPPORT_COLOR_TEMP
-
-        return support
-
-    @property
-    def brightness(self):
+    @override
+    def brightness(self) -> int:
         """Return the brightness of this light between 0..255."""
-        fade = self.bulb.power_level / 65535
-        return convert_16_to_8(int(fade * self.bulb.color[2]))
+        return self.coordinator.data.color.brightness_uint8
 
     @property
-    def color_temp(self):
-        """Return the color temperature."""
-        _, sat, _, kelvin = self.bulb.color
-        if sat:
-            return None
-        return color_util.color_temperature_kelvin_to_mired(kelvin)
+    @override
+    def color_temp_kelvin(self) -> int | None:
+        """Return the color temperature of this light in kelvin."""
+        return self.coordinator.data.color.kelvin
 
     @property
-    def is_on(self):
+    @override
+    def is_on(self) -> bool:
         """Return true if light is on."""
-        return self.bulb.power_level != 0
+        return self.coordinator.data.power != 0
 
     @property
-    def effect(self):
+    @override
+    def effect(self) -> str | None:
         """Return the name of the currently running effect."""
-        effect = self.effects_conductor.effect(self.bulb)
-        if effect:
-            return f"lifx_effect_{effect.name}"
+        if software_effect := self.manager.effects_conductor.effect(self.device):
+            return f"effect_{software_effect.name}"
+        state = self.coordinator.data
+        if (
+            isinstance(state, (MultiZoneLightState, MatrixLightState))
+            and (effect := state.effect) is not FirmwareEffect.OFF
+            # The library reads an effect the protocol does not document as an
+            # UNKNOWN member, which no effect list offers
+            and effect.name in FirmwareEffect.__members__
+        ):
+            if effect is FirmwareEffect.SKY:
+                # A sky type not read back, or not documented, is reported as no effect
+                tile_effect = cast(MatrixLight, self.device).tile_effect
+                return (
+                    SKY_TYPE_EFFECTS.get(tile_effect.sky_type) if tile_effect else None
+                )
+            # Action names drop the underscore, as in effect_colorsweep
+            return f"effect_{effect.name.lower().replace('_', '')}"
         return None
 
-    async def update_hass(self, now=None):
-        """Request new status and push it to hass."""
-        self.postponed_update = None
-        await self.async_update()
-        self.async_write_ha_state()
-
-    async def update_during_transition(self, when):
+    async def update_during_transition(self, duration: float) -> None:
         """Update state at the start and end of a transition."""
-        if self.postponed_update:
-            self.postponed_update()
+        self._cancel_postponed_update()
+        self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()
 
-        # Transition has started
-        await self.update_hass()
+        if duration > 0:
 
-        # Transition has ended
-        if when > 0:
-            self.postponed_update = async_track_point_in_utc_time(
+            async def _async_refresh(now: datetime) -> None:
+                """Refresh the state."""
+                await self.coordinator.async_refresh()
+
+            self.postponed_update = async_call_later(
                 self.hass,
-                self.update_hass,
-                util.dt.utcnow() + timedelta(milliseconds=when),
+                timedelta(seconds=duration),
+                _async_refresh,
             )
 
-    async def async_turn_on(self, **kwargs):
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        kwargs[ATTR_POWER] = True
-        self.hass.async_create_task(self.set_state(**kwargs))
+        await self.set_state(**{**kwargs, LIFXServiceArgument.POWER: True})
 
-    async def async_turn_off(self, **kwargs):
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        kwargs[ATTR_POWER] = False
-        self.hass.async_create_task(self.set_state(**kwargs))
+        await self.set_state(**{**kwargs, LIFXServiceArgument.POWER: False})
 
-    async def set_state(self, **kwargs):
+    async def async_handle_set_state(self, call: ServiceCall) -> None:
+        """Carry out a lifx.set_state call."""
+        await self.set_state(**remove_entity_service_fields(call))
+
+    async def set_state(self, **kwargs: Any) -> None:
         """Set a color on the light and turn it on/off."""
-        async with self.lock:
-            bulb = self.bulb
+        self._cancel_postponed_update()
 
-            await self.effects_conductor.stop([bulb])
+        # Stopping an effect restores the pre-effect state, which writes to the device
+        try:
+            await self.manager.effects_conductor.stop([self.device])
+        except LifxError as err:
+            raise device_error(err) from err
 
-            if ATTR_EFFECT in kwargs:
-                await self.default_effect(**kwargs)
-                return
+        if LightServiceArgument.EFFECT in kwargs:
+            await self.default_effect(**kwargs)
+            return
 
-            if ATTR_INFRARED in kwargs:
-                bulb.set_infrared(convert_8_to_16(kwargs[ATTR_INFRARED]))
+        await self._async_set_deprecated_infrared(kwargs)
 
-            if ATTR_TRANSITION in kwargs:
-                fade = int(kwargs[ATTR_TRANSITION] * 1000)
-            else:
-                fade = 0
+        duration = kwargs.get(LightServiceArgument.TRANSITION, 0.0)
 
-            # These are both False if ATTR_POWER is not set
-            power_on = kwargs.get(ATTR_POWER, False)
-            power_off = not kwargs.get(ATTR_POWER, True)
+        self._resolve_brightness_step(kwargs)
 
-            hsbk = find_hsbk(self.hass, **kwargs)
+        # These are both False if power is not set
+        power_on = kwargs.get(LIFXServiceArgument.POWER, False)
+        power_off = not kwargs.get(LIFXServiceArgument.POWER, True)
 
-            # Send messages, waiting for ACK each time
-            ack = AwaitAioLIFX().wait
+        new_hsbk = find_hsbk(self.coordinator.data.color, **kwargs)
 
-            if not self.is_on:
-                if power_off:
-                    await self.set_power(ack, False)
-                # If fading on with color, set color immediately
-                if hsbk and power_on:
-                    await self.set_color(ack, hsbk, kwargs)
-                    await self.set_power(ack, True, duration=fade)
-                elif hsbk:
-                    await self.set_color(ack, hsbk, kwargs, duration=fade)
-                elif power_on:
-                    await self.set_power(ack, True, duration=fade)
-            else:
-                if power_on:
-                    await self.set_power(ack, True)
-                if hsbk:
-                    await self.set_color(ack, hsbk, kwargs, duration=fade)
-                if power_off:
-                    await self.set_power(ack, False, duration=fade)
+        fading_on = power_on and not self.is_on
 
-            # Avoid state ping-pong by holding off updates as the state settles
-            await asyncio.sleep(0.3)
+        if new_hsbk:
+            # A firmware effect would draw over the new color
+            await self.manager.async_stop_firmware_effect(
+                self.device, self.coordinator.data
+            )
+            await self.set_color(
+                new_hsbk,
+                kwargs,
+                duration=0.0 if fading_on else max(duration, LIFX_MIN_COLOR_RAMP),
+            )
+        if power_on:
+            await self.set_power(True, duration=duration if fading_on else 0.0)
+        if power_off:
+            await self.set_power(False, duration=duration if self.is_on else 0.0)
+
+        # Avoid state ping-pong by holding off updates as the state settles
+        await asyncio.sleep(LIFX_STATE_SETTLE_DELAY)
 
         # Update when the transition starts and ends
-        await self.update_during_transition(fade)
+        await self.update_during_transition(duration)
 
-    async def set_power(self, ack, pwr, duration=0):
-        """Send a power change to the bulb."""
-        await ack(partial(self.bulb.set_power, pwr, duration=duration))
+    async def _async_set_deprecated_infrared(self, kwargs: dict[str, Any]) -> None:
+        """Handle the deprecated 'infrared' attribute of 'lifx.set_state'."""
+        if LIFXServiceArgument.INFRARED not in kwargs:
+            return
 
-    async def set_color(self, ack, hsbk, kwargs, duration=0):
-        """Send a color change to the bulb."""
-        hsbk = merge_hsbk(self.bulb.color, hsbk)
-        await ack(partial(self.bulb.set_color, hsbk, duration=duration))
+        if not isinstance(self.device, InfraredLight):
+            self.raise_no_infrared()
 
-    async def default_effect(self, **kwargs):
-        """Start an effect with default parameters."""
-        service = kwargs[ATTR_EFFECT]
-        data = {ATTR_ENTITY_ID: self.entity_id}
-        await self.hass.services.async_call(
-            LIFX_DOMAIN, service, data, context=self._context
+        LOGGER.warning(
+            (
+                "The 'infrared' attribute of 'lifx.set_state' is deprecated:"
+                " call 'number.set_value' targeting '%s' instead"
+            ),
+            self.coordinator.async_get_entity_id(Platform.NUMBER, INFRARED_BRIGHTNESS),
         )
 
-    async def async_update(self):
-        """Update bulb status."""
-        if self.available and not self.lock.locked():
-            await AwaitAioLIFX().wait(self.bulb.get_color)
+        try:
+            await self.device.set_infrared(kwargs[LIFXServiceArgument.INFRARED] / 255)
+        except LifxError as err:
+            raise device_error(err) from err
 
+    def _resolve_brightness_step(self, kwargs: dict[str, Any]) -> None:
+        """Turn a relative brightness step into the absolute brightness it asks for."""
+        resolve_brightness_step(
+            kwargs, self.brightness if self.is_on and self.brightness else 0
+        )
 
-class LIFXWhite(LIFXLight):
-    """Representation of a white-only LIFX light."""
+    async def set_power(
+        self,
+        pwr: bool,
+        duration: float = 0.0,
+    ) -> None:
+        """Send a power change to the bulb."""
+        try:
+            await self.device.set_power(pwr, duration=duration)
+        except LifxError as err:
+            raise device_error(err) from err
 
-    @property
-    def effect_list(self):
-        """Return the list of supported effects for this light."""
-        return [SERVICE_EFFECT_PULSE, SERVICE_EFFECT_STOP]
+    async def set_color(
+        self,
+        hsbk: HSBK,
+        kwargs: dict[str, Any],
+        duration: float = 0.0,
+    ) -> None:
+        """Send a color change to the bulb."""
+        changes = parse_hsbk_changes(**kwargs)
+        try:
+            await self.device.set_waveform_optional(
+                hsbk,
+                period=duration,
+                cycles=1,
+                waveform=LightWaveform.HALF_SINE,
+                transient=False,
+                set_hue=changes["hue"] is not None,
+                set_saturation=changes["saturation"] is not None,
+                set_brightness=changes["brightness"] is not None,
+                set_kelvin=changes["kelvin"] is not None,
+            )
+        except LifxError as err:
+            raise device_error(err) from err
+
+    async def default_effect(self, **kwargs: Any) -> None:
+        """Start an effect with default parameters."""
+        await self.hass.services.async_call(
+            DOMAIN,
+            kwargs[LightServiceArgument.EFFECT],
+            {TargetKey.ENTITY_ID: self.entity_id},
+            blocking=True,
+            context=self._context,
+        )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register callbacks."""
+        self._unregister_manager = self.manager.async_register_entity(
+            self.entity_id, self.coordinator
+        )
+        self.async_on_remove(self._async_unregister_from_manager)
+        return await super().async_added_to_hass()
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Re-register with the manager under the new entity_id."""
+        self._unregister_manager()
+        self._unregister_manager = self.manager.async_register_entity(
+            self.entity_id, self.coordinator
+        )
+        super().async_entity_id_changed(old_entity_id)
+
+    @callback
+    def _async_unregister_from_manager(self) -> None:
+        """Unregister from the manager under the current entity_id."""
+        self._unregister_manager()
+
+    def _cancel_postponed_update(self) -> None:
+        """Cancel postponed update, if applicable."""
+        if self.postponed_update:
+            self.postponed_update()
+            self.postponed_update = None
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Run when entity will be removed from hass."""
+        self._cancel_postponed_update()
+        return await super().async_will_remove_from_hass()
 
 
 class LIFXColor(LIFXLight):
     """Representation of a color LIFX light."""
 
-    @property
-    def supported_features(self):
-        """Flag supported features."""
-        support = super().supported_features
-        support |= SUPPORT_COLOR
-        return support
+    _attr_effect_list = [
+        LIFXService.EFFECT_COLORLOOP,
+        LIFXService.EFFECT_PULSE,
+        LIFXService.EFFECT_STOP,
+    ]
 
     @property
-    def effect_list(self):
-        """Return the list of supported effects for this light."""
-        return [SERVICE_EFFECT_COLORLOOP, SERVICE_EFFECT_PULSE, SERVICE_EFFECT_STOP]
+    @override
+    def supported_color_modes(self) -> set[ColorMode]:
+        """Return the supported color modes."""
+        return {ColorMode.COLOR_TEMP, ColorMode.HS}
 
     @property
-    def hs_color(self):
+    @override
+    def color_mode(self) -> ColorMode:
+        """Return the color mode of the light."""
+        has_sat = self.coordinator.data.color.saturation
+        return ColorMode.HS if has_sat else ColorMode.COLOR_TEMP
+
+    @property
+    @override
+    def hs_color(self) -> tuple[float, float] | None:
         """Return the hs value."""
-        hue, sat, _, _ = self.bulb.color
-        hue = hue / 65535 * 360
-        sat = sat / 65535 * 100
-        return (hue, sat) if sat else None
+        color = self.coordinator.data.color
+        sat = color.saturation_pct
+        return (color.hue, sat) if sat else None
 
 
-class LIFXStrip(LIFXColor):
-    """Representation of a LIFX light strip with multiple zones."""
+class LIFXHevLight(LIFXColor):
+    """Representation of a LIFX Clean bulb, which has HEV LEDs."""
 
-    async def set_color(self, ack, hsbk, kwargs, duration=0):
-        """Send a color change to the bulb."""
-        bulb = self.bulb
-        num_zones = len(bulb.color_zones)
+    @override
+    async def set_hev_cycle_state(
+        self, power: bool, duration: float | None = None
+    ) -> None:
+        """Run or stop a cycle of the HEV LEDs."""
+        # The protocol carries the cycle duration as whole seconds
+        await self.coordinator.async_set_hev_cycle_state(power, round(duration or 0))
+        await self.update_during_transition(duration or 0)
 
-        zones = kwargs.get(ATTR_ZONES)
-        if zones is None:
-            # Fast track: setting all zones to the same brightness and color
-            # can be treated as a single-zone bulb.
-            if hsbk[2] is not None and hsbk[3] is not None:
-                await super().set_color(ack, hsbk, kwargs, duration)
-                return
 
-            zones = list(range(0, num_zones))
+class LIFXMultiZone(LIFXColor):
+    """Representation of a LIFX multizone device."""
+
+    device: MultiZoneLight
+
+    _attr_effect_list = [
+        LIFXService.EFFECT_COLORLOOP,
+        LIFXService.EFFECT_PULSE,
+        LIFXService.EFFECT_MOVE,
+        LIFXService.EFFECT_STOP,
+    ]
+
+    @override
+    async def set_color(
+        self,
+        hsbk: HSBK,
+        kwargs: dict[str, Any],
+        duration: float = 0.0,
+    ) -> None:
+        """Set the requested zones, leaving every other zone as it is."""
+        device = self.device
+        changes = parse_hsbk_changes(**kwargs)
+        requested_zones = kwargs.get(LIFXServiceArgument.ZONES)
+
+        overwrites_every_zone = requested_zones is None and overwrites_existing_color(
+            changes
+        )
+        if not overwrites_every_zone:
+            # Every zone is written back, so a zone changed outside Home
+            # Assistant has to be read before it is merged over
+            await self.async_refresh_before_merge()
+
+        state = cast(MultiZoneLightState, self.coordinator.data)
+        if overwrites_every_zone:
+            colors = [hsbk] * state.zone_count
+            zones = list(range(state.zone_count))
         else:
-            zones = [x for x in set(zones) if x < num_zones]
-
-        # Zone brightness is not reported when powered off
-        if not self.is_on and hsbk[2] is None:
-            await self.set_power(ack, True)
-            await asyncio.sleep(0.3)
-            await self.update_color_zones()
-            await self.set_power(ack, False)
-            await asyncio.sleep(0.3)
-
-        # Send new color to each zone
-        for index, zone in enumerate(zones):
-            zone_hsbk = merge_hsbk(bulb.color_zones[zone], hsbk)
-            apply = 1 if (index == len(zones) - 1) else 0
-            set_zone = partial(
-                bulb.set_color_zones,
-                start_index=zone,
-                end_index=zone,
-                color=zone_hsbk,
-                duration=duration,
-                apply=apply,
+            colors = list(state.zones)
+            # The device can report more zones than it has returned colors for
+            zone_count = min(state.zone_count, len(colors))
+            zones = (
+                list(range(zone_count))
+                if requested_zones is None
+                else sorted({zone for zone in requested_zones if zone < zone_count})
             )
-            await ack(set_zone)
+            for zone in zones:
+                colors[zone] = replace_hsbk(colors[zone], changes)
 
-    async def async_update(self):
-        """Update strip status."""
-        if self.available and not self.lock.locked():
-            await super().async_update()
-            await self.update_color_zones()
+        if not zones:
+            return
 
-    async def update_color_zones(self):
-        """Get updated color information for each zone."""
-        zone = 0
-        top = 1
-        while self.available and zone < top:
-            # Each get_color_zones can update 8 zones at once
-            resp = await AwaitAioLIFX().wait(
-                partial(self.bulb.get_color_zones, start_index=zone)
+        try:
+            await device.set_all_color_zones(
+                colors, start=zones[0], end=zones[-1], duration=duration
             )
-            if resp:
-                zone += 8
-                top = resp.count
+        except LifxError as err:
+            raise device_error(err) from err
 
-                # We only await multizone responses so don't ask for just one
-                if zone == top - 1:
-                    zone -= 1
+
+class LIFXMatrix(LIFXColor):
+    """Representation of a LIFX matrix device."""
+
+    device: MatrixLight
+
+    # Firmware effects that only some matrix models run
+    _model_effects: tuple[str, ...] = ()
+
+    def __init__(
+        self,
+        coordinator: LIFXUpdateCoordinator,
+        manager: LIFXManager,
+    ) -> None:
+        """Initialize the matrix light, offering Sky if its firmware runs it."""
+        super().__init__(coordinator, manager)
+        state = coordinator.data
+        effects = [
+            LIFXService.EFFECT_COLORLOOP,
+            LIFXService.EFFECT_FLAME,
+            LIFXService.EFFECT_PULSE,
+            LIFXService.EFFECT_MORPH,
+        ]
+        if supports_sky_effect(
+            state.capabilities.has_matrix, state.host_firmware.version_major
+        ):
+            effects.extend(SKY_TYPE_EFFECTS.values())
+        self._attr_effect_list = [
+            *effects,
+            *self._model_effects,
+            LIFXService.EFFECT_STOP,
+        ]
+
+    @override
+    async def set_color(
+        self,
+        hsbk: HSBK,
+        kwargs: dict[str, Any],
+        duration: float = 0.0,
+    ) -> None:
+        """Set the tile colors, leaving each tile at its own brightness."""
+        device = self.device
+        if not cast(MatrixLightState, self.coordinator.data).tile_colors:
+            await super().set_color(hsbk, kwargs, duration)
+            return
+        changes = parse_hsbk_changes(**kwargs)
+        if not overwrites_existing_color(changes):
+            # Every tile is written back, so a tile changed outside Home
+            # Assistant has to be read before it is merged over
+            await self.async_refresh_before_merge()
+        state = cast(MatrixLightState, self.coordinator.data)
+        colors = [replace_hsbk(color, changes) for color in state.tile_colors]
+        # tile_colors spans the whole chain, but each tile is written on its own
+        offset = 0
+        try:
+            for tile in state.chain:
+                tile_colors = colors[offset : offset + tile.total_zones]
+                offset += tile.total_zones
+                if len(tile_colors) != tile.total_zones:
+                    LOGGER.warning(
+                        "Not writing tile %s of %s: the device reported %s of the"
+                        " %s colors the tile covers",
+                        tile.tile_index,
+                        self.entity_id,
+                        len(tile_colors),
+                        tile.total_zones,
+                    )
+                    continue
+                await device.set_matrix_colors(
+                    tile.tile_index,
+                    tile_colors,
+                    duration=round(duration * 1000),
+                )
+        except LifxError as err:
+            raise device_error(err) from err
+
+
+class LIFXMirror(LIFXMatrix):
+    """Representation of a LIFX Mirror device."""
+
+    _model_effects = (LIFXService.EFFECT_COLORSWEEP,)
+
+
+@dataclass(frozen=True, kw_only=True)
+class LIFXComponentDescription[
+    DeviceT: CeilingLight | MirrorLight,
+    StateT: CeilingLightState | MirrorLightState,
+](LightEntityDescription):
+    """Describes one component of a LIFX device, as a list of zone colours."""
+
+    is_on_fn: Callable[[StateT], bool]
+    colors_fn: Callable[[StateT], list[HSBK]]
+    partner_colors_fn: Callable[[StateT], list[HSBK]]
+    stored_colors_fn: Callable[[StateT], list[HSBK] | None]
+    turn_on_fn: Callable[
+        [DeviceT], Callable[[list[HSBK] | None, float], Awaitable[None]]
+    ]
+    turn_off_fn: Callable[
+        [DeviceT], Callable[[list[HSBK] | None, float], Awaitable[None]]
+    ]
+
+
+CEILING_COMPONENTS: tuple[
+    LIFXComponentDescription[CeilingLight, CeilingLightState], ...
+] = (
+    LIFXComponentDescription[CeilingLight, CeilingLightState](
+        key=LIFXComponent.UPLIGHT,
+        translation_key=LIFXComponent.UPLIGHT,
+        is_on_fn=lambda state: state.uplight_is_on,
+        colors_fn=lambda state: [state.uplight_color],
+        partner_colors_fn=lambda state: state.downlight_colors,
+        stored_colors_fn=lambda state: (
+            None if state.stored_uplight_color is None else [state.stored_uplight_color]
+        ),
+        turn_on_fn=attrgetter("turn_uplight_on"),
+        turn_off_fn=attrgetter("turn_uplight_off"),
+    ),
+    LIFXComponentDescription[CeilingLight, CeilingLightState](
+        key=LIFXComponent.DOWNLIGHT,
+        translation_key=LIFXComponent.DOWNLIGHT,
+        is_on_fn=lambda state: state.downlight_is_on,
+        colors_fn=lambda state: state.downlight_colors,
+        partner_colors_fn=lambda state: [state.uplight_color],
+        stored_colors_fn=lambda state: state.stored_downlight_colors,
+        turn_on_fn=attrgetter("turn_downlight_on"),
+        turn_off_fn=attrgetter("turn_downlight_off"),
+    ),
+)
+
+MIRROR_COMPONENTS: tuple[
+    LIFXComponentDescription[MirrorLight, MirrorLightState], ...
+] = (
+    LIFXComponentDescription[MirrorLight, MirrorLightState](
+        key=LIFXComponent.FRONT,
+        translation_key=LIFXComponent.FRONT,
+        is_on_fn=lambda state: state.front_is_on,
+        colors_fn=lambda state: state.front_colors,
+        partner_colors_fn=lambda state: state.back_colors,
+        stored_colors_fn=lambda state: state.stored_front_colors,
+        turn_on_fn=attrgetter("turn_front_on"),
+        turn_off_fn=attrgetter("turn_front_off"),
+    ),
+    LIFXComponentDescription[MirrorLight, MirrorLightState](
+        key=LIFXComponent.BACK,
+        translation_key=LIFXComponent.BACK,
+        is_on_fn=lambda state: state.back_is_on,
+        colors_fn=lambda state: state.back_colors,
+        partner_colors_fn=lambda state: state.front_colors,
+        stored_colors_fn=lambda state: state.stored_back_colors,
+        turn_on_fn=attrgetter("turn_back_on"),
+        turn_off_fn=attrgetter("turn_back_off"),
+    ),
+)
+
+
+@dataclass
+class LIFXComponentExtraData(ExtraStoredData):
+    """The colors a component returns to when turned on after a restart."""
+
+    colors: list[HSBK] | None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return the colors in a form that can be saved."""
+        return {
+            "colors": None
+            if self.colors is None
+            else [
+                [color.hue, color.saturation, color.brightness, color.kelvin]
+                for color in self.colors
+            ]
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        """Return the colors saved by as_dict, or none if they cannot be read."""
+        if (colors := data.get("colors")) is None:
+            return cls(None)
+        try:
+            return cls([HSBK(*color) for color in colors])
+        except TypeError, ValueError:
+            return cls(None)
+
+
+class LIFXComponentLight[
+    DeviceT: CeilingLight | MirrorLight,
+    StateT: CeilingLightState | MirrorLightState,
+](LIFXEntity, LightEntity, RestoreEntity):
+    """Representation of one component of a LIFX device, controlled on its own."""
+
+    entity_description: LIFXComponentDescription[DeviceT, StateT]
+
+    _attr_entity_registry_visible_default = False
+    _attr_supported_features = LightEntityFeature.TRANSITION
+    _attr_supported_color_modes = {ColorMode.COLOR_TEMP, ColorMode.HS}
+
+    def __init__(
+        self,
+        coordinator: LIFXUpdateCoordinator,
+        manager: LIFXManager,
+        device: DeviceT,
+        description: LIFXComponentDescription[DeviceT, StateT],
+    ) -> None:
+        """Initialise the component light."""
+        super().__init__(coordinator, description)
+        self.device = device
+        self.manager = manager
+        capabilities = coordinator.data.capabilities
+        if (kelvin_min := capabilities.kelvin_min) is not None:
+            self._attr_min_color_temp_kelvin = kelvin_min
+        if (kelvin_max := capabilities.kelvin_max) is not None:
+            self._attr_max_color_temp_kelvin = kelvin_max
+        self._restored_colors: list[HSBK] | None = None
+        self._async_update_attrs()
+
+    @property
+    def _state(self) -> StateT:
+        """Return the device state, which is always the state of DeviceT."""
+        return cast(StateT, self.coordinator.data)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Pick up the colors the component had before the restart."""
+        await super().async_added_to_hass()
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            self._restored_colors = LIFXComponentExtraData.from_dict(
+                extra.as_dict()
+            ).colors
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> LIFXComponentExtraData:
+        """Return the colors to restore after the next restart."""
+        return LIFXComponentExtraData(
+            self._library_remembered_colors() or self._restored_colors
+        )
+
+    @callback
+    @override
+    def _async_update_attrs(self) -> None:
+        """Update the attributes that track coordinator data."""
+        state = self._state
+        description = self.entity_description
+        self._attr_is_on = description.is_on_fn(state)
+        # The firmware only averages the whole device, so average each component
+        color = HSBK.average(description.colors_fn(state))
+        self._attr_brightness = color.brightness_uint8
+        self._attr_hs_color = (color.hue, color.saturation_pct)
+        self._attr_color_temp_kelvin = color.kelvin
+        self._attr_color_mode = (
+            ColorMode.COLOR_TEMP if color.saturation == 0 else ColorMode.HS
+        )
+
+    def _library_remembered_colors(self) -> list[HSBK] | None:
+        """Return the colors the library remembers, if any of them are lit."""
+        stored = self.entity_description.stored_colors_fn(self._state)
+        if stored is None or all(color.brightness == 0 for color in stored):
+            return None
+        return stored
+
+    def _remembered_colors(self) -> list[HSBK] | None:
+        """Prefer the library's memory, then what was restored after a restart."""
+        return self._library_remembered_colors() or self._valid_restored_colors()
+
+    def _valid_restored_colors(self) -> list[HSBK] | None:
+        """Return the restored colors if they still fit the device."""
+        restored = self._restored_colors
+        # The library refuses a dark color, so dark colors are never restored
+        if restored is None or all(color.brightness == 0 for color in restored):
+            return None
+        current = self.entity_description.colors_fn(self._state)
+        # A color changed while Home Assistant was down no longer matches. The
+        # zone count is fixed in hardware and the data belongs to this serial
+        if any(
+            now.replace(brightness=then.brightness) != then
+            for then, now in zip(restored, current, strict=True)
+        ):
+            return None
+        return restored
+
+    def _bare_turn_on_colors(self) -> list[HSBK] | None:
+        """Use the restored colors once, until the library remembers its own."""
+        if self._library_remembered_colors() is not None:
+            return None
+        colors, self._restored_colors = self._valid_restored_colors(), None
+        return colors
+
+    def _merge_base(self) -> list[HSBK]:
+        """Return the colors a change is merged onto, which are never dark."""
+        state = self._state
+        description = self.entity_description
+        current = description.colors_fn(state)
+        if any(color.brightness > 0 for color in current):
+            return current
+        if (remembered := self._remembered_colors()) is not None:
+            return remembered
+        # The library powers the device off rather than leave both components
+        # dark, so the other component has a brightness to borrow
+        brightness = HSBK.average(description.partner_colors_fn(state)).brightness
+        return [color.with_brightness(brightness) for color in current]
+
+    def _colors_to_write(self, changes: HSBKChanges) -> list[HSBK]:
+        """Return every zone's color with the change applied."""
+        return [replace_hsbk(color, changes) for color in self._merge_base()]
+
+    async def _async_apply(self, kwargs: dict[str, Any], *, power: bool) -> None:
+        """Apply a light call to the component, leaving it on or off as asked."""
+        # Stopping an effect restores the pre-effect state, which writes to the device
+        try:
+            await self.manager.async_stop_effects(self.device)
+        except LifxError as err:
+            raise device_error(err) from err
+        duration = kwargs.pop(LightServiceArgument.TRANSITION, 0.0)
+        resolve_brightness_step(
+            kwargs, self.brightness if self.is_on and self.brightness else 0
+        )
+        changes = parse_hsbk_changes(**kwargs)
+        colors: list[HSBK] | None = None
+        if changes["brightness"] == 0:
+            # The library refuses a dark color, so zero brightness means off
+            power = False
+        elif requested(changes):
+            # A firmware effect would draw over the new colors
+            await self.manager.async_stop_firmware_effect(self.device, self._state)
+            if not overwrites_existing_color(changes):
+                # Every zone is written back, so a zone changed outside Home
+                # Assistant has to be read before it is merged over
+                await self.async_refresh_before_merge()
+            colors = self._colors_to_write(changes)
+        elif power and self.is_on:
+            # Turning on again would repaint the component from the library's
+            # remembered colors, which can be older than what it shows now
+            await self.coordinator.async_request_refresh()
+            return
+        elif power:
+            colors = self._bare_turn_on_colors()
+        write = (
+            self.entity_description.turn_on_fn
+            if power
+            else self.entity_description.turn_off_fn
+        )(self.device)
+        try:
+            await write(colors, duration)
+        except LifxError as err:
+            raise device_error(err) from err
+        await self.coordinator.async_request_refresh()
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the component on."""
+        await self._async_apply(kwargs, power=True)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the component off."""
+        await self._async_apply(kwargs, power=False)
+
+    async def async_handle_set_state(self, call: ServiceCall) -> None:
+        """Carry out a lifx.set_state call, unless its main light carries it out.
+
+        The main light applies the call to the whole device, which a component
+        would only repeat, or step a second time.
+        """
+        if self._main_light_targeted(call):
+            return
+        await self.set_state(**remove_entity_service_fields(call))
+
+    def _main_light_targeted(self, call: ServiceCall) -> bool:
+        """Return whether a call also targets the main light of this component."""
+        selection = TargetSelection(call.data)
+        if call.data.get(TargetKey.ENTITY_ID) == ENTITY_MATCH_ALL:
+            return self._main_entity_id not in async_extract_excluded_entity_ids(
+                self.hass, selection
+            )
+        referenced = async_extract_referenced_entity_ids(self.hass, selection)
+        return self._main_entity_id in (
+            referenced.referenced | referenced.indirectly_referenced
+        )
+
+    @property
+    def _main_entity_id(self) -> str:
+        """Return the entity ID of the main light of this component."""
+        return cast(
+            str,
+            er.async_get(self.hass).async_get_entity_id(
+                Platform.LIGHT, DOMAIN, self.coordinator.serial_number
+            ),
+        )
+
+    async def set_state(self, **kwargs: Any) -> None:
+        """Carry out lifx.set_state on the component as far as it can."""
+        if LIFXServiceArgument.INFRARED in kwargs:
+            self.raise_no_infrared()
+        if (effect := kwargs.pop(LightServiceArgument.EFFECT, None)) is not None:
+            await self._async_forward_effect(effect)
+            return
+        # Resolved here so a step counts towards whether anything was
+        # requested; _async_apply's own resolve then has nothing left to do
+        resolve_brightness_step(
+            kwargs, self.brightness if self.is_on and self.brightness else 0
+        )
+        if (power := kwargs.pop(LIFXServiceArgument.POWER, None)) is None:
+            if not self.is_on and not requested(parse_hsbk_changes(**kwargs)):
+                return
+            # Without a power change, a color set while off is kept for later
+            power = self.is_on
+        await self._async_apply(kwargs, power=power)
+
+    async def _async_forward_effect(self, effect: str) -> None:
+        """Run a firmware effect on the whole device, through its main light."""
+        if effect not in COMPONENT_FORWARDED_EFFECTS:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="component_software_effect",
+                translation_placeholders={
+                    "entity_id": self.entity_id,
+                    "effect": effect,
+                },
+            )
+        await self.hass.services.async_call(
+            DOMAIN,
+            effect,
+            {TargetKey.ENTITY_ID: self._main_entity_id},
+            blocking=True,
+            context=self._context,
+        )
