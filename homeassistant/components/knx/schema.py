@@ -1045,7 +1045,9 @@ class ValveSchema(KNXPlatformSchema):
                 probatio.Optional(
                     ValveConf.TRAVELLING_TIME_OPEN, default=DEFAULT_TRAVEL_TIME
                 ): cv.positive_float,
-                probatio.Optional(ValveConf.INVERT_OPEN_CLOSE, default=False): cv.boolean,
+                probatio.Optional(
+                    ValveConf.INVERT_OPEN_CLOSE, default=False
+                ): cv.boolean,
                 probatio.Optional(ValveConf.INVERT_POSITION, default=False): cv.boolean,
                 probatio.Optional(CONF_DEVICE_CLASS): VALVE_DEVICE_CLASSES_SCHEMA,
                 probatio.Optional(

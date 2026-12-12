@@ -180,7 +180,6 @@ class _KnxValve(ValveEntity, RestoreEntity):
         await self._device.stop()
 
 
-
 class KnxYamlValve(_KnxValve, KnxYamlEntity):
     """Representation of a KNX valve configured from YAML."""
 

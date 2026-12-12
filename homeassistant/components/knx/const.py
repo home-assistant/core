@@ -321,6 +321,7 @@ class SelectConf:
     GA_CUSTOM: Final = "ga_custom"
     CUSTOM_OPTIONS: Final = "custom_options"
 
+
 class ValveConf:
     """Common config keys for cover."""
 
