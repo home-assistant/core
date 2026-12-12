@@ -1150,7 +1150,7 @@ gTTS==2.5.4
 gardena-bluetooth==3.1.0
 
 # homeassistant.components.google_assistant_sdk
-gassist-text==0.1.0
+gassist-text==0.2.1
 
 # homeassistant.components.gatus
 gatus-api==1.2.0
