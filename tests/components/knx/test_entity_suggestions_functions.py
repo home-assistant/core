@@ -885,6 +885,50 @@ def test_panel_sending_and_receiving_a_temperature_is_no_sensor() -> None:
     assert _build_platform_suggestion(project, function) is None
 
 
+def test_push_button_with_an_unsent_led_is_no_actuator() -> None:
+    """Test a push button receiving a status nothing sends is no actuator."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the push button switches the actuator and shows a status of its own
+            "O-1": _com_object(
+                "1/0/1", write=False, read=False, transmit=True, device="1.1.2"
+            ),
+            "O-2": _com_object("1/0/2", write=True, device="1.1.2"),
+            "O-3": _com_object("1/0/1", write=True, device="1.1.1"),
+        },
+    }
+    function = _function("Light", "FT-1", "P-2", ("1/0/1", ""), ("1/0/2", ""))
+    assert "SwitchOnOff" not in _function_roles(project, function).addresses
+    assert _build_platform_suggestion(project, function) is None
+
+
+def test_push_button_answering_reads_of_a_stored_command() -> None:
+    """Test a stored command a push button answers reads of tells no actuator."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the actuator receives the command and sends its status
+            "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object(
+                "1/0/2", write=False, read=False, transmit=True, device="1.1.1"
+            ),
+            # the push button sends the command answering reads, shows the status
+            "O-3": _com_object(
+                "1/0/1", write=False, read=True, transmit=True, device="1.1.2"
+            ),
+            "O-4": _com_object("1/0/2", write=True, device="1.1.2"),
+        },
+    }
+    function = _function(
+        "Light", "FT-1", "P-2", ("1/0/1", "SwitchOnOff"), ("1/0/2", "")
+    )
+    assert _function_roles(project, function).addresses == {
+        "SwitchOnOff": "1/0/1",
+        "InfoOnOff": "1/0/2",
+    }
+
+
 def test_push_buttons_command_a_group() -> None:
     """Test a push button sending and receiving a command of a group."""
     project = {

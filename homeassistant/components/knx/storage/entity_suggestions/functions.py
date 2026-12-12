@@ -426,20 +426,22 @@ def _direction(
     address: str,
     state_devices: dict[str, set[str]],
     actuators: set[str],
+    push_buttons: set[str],
     linked: LinkedObjects,
 ) -> _Direction:
     """Whether a group address of a function is a command or a state.
 
     A command is received by an object not sending it, on an actuator of the
-    function if one is known - a push button receives the status the same way;
-    without a known actuator, nothing may send it.
+    function if one is known - a push button receives the status the same way -
+    and no other actuator sends it; without a known actuator, nothing may send
+    it and no push button of the function receive it.
     """
     receivers = linked.only_receivers.get(address, set())
     if actuators:
         command = bool(receivers & actuators)
     else:
         # a sender besides: the receiver may be a push button's status feedback
-        command = bool(receivers) and not linked.senders.get(address)
+        command = bool(receivers - push_buttons) and not linked.senders.get(address)
     state = bool(state_devices[address])
     if command != state:
         return _Direction.COMMAND if command else _Direction.STATE
@@ -578,16 +580,38 @@ def _function_roles(
         if (dpt := dpt_of(address)) is not None
         and any(_fits(dpt, point) for point in measurement_dpts)
     }
+    stored_commands = {
+        address for role, address in roles.addresses.items() if is_command(role)
+    }
     # only an address fitting a state point of the function tells an actuator by
     # the state it sends (a push button may answer reads of a dimming command)
     state_points = {
         address
         for address in function_addresses
-        if (dpt := dpt_of(address)) is not None
+        if address not in stored_commands
+        and (dpt := dpt_of(address)) is not None
         and any(
             _fits_role(dpt, point, is_command=False)
             for role, point in point_dpts.items()
             if role in targets and not is_command(role)
+        )
+    }
+    # devices sending a 1-bit address of the function another device receives
+    # and receiving another 1-bit one: push buttons with their status LED
+    one_bit = [
+        address
+        for address in function_addresses
+        if (dpt := dpt_of(address)) is not None and dpt["main"] == 1
+    ]
+    push_buttons = {
+        device
+        for address in one_bit
+        for device in linked.senders.get(address, set())
+        if linked.receivers.get(address, set()) - {device}
+        and any(
+            device in linked.only_receivers.get(other, set())
+            for other in one_bit
+            if other != address
         )
     }
     sources, gateway_directions = _generic_actuator(
@@ -682,16 +706,20 @@ def _function_roles(
             # else devices receiving an address nothing sends: no status feedback -
             # but not a device answering reads on a status: a gateway's other
             # addresses tell nothing of what it only receives
-            actuators = {
-                device
-                for address in function_addresses
-                if not linked.senders.get(address)
-                for device in linked.only_receivers.get(address, set())
-            } - set().union(
-                *(
-                    linked.readable_senders.get(address, set())
+            actuators = (
+                {
+                    device
                     for address in function_addresses
-                    if _is_status(dpt_of(address))
+                    if not linked.senders.get(address)
+                    for device in linked.only_receivers.get(address, set())
+                }
+                - push_buttons
+                - set().union(
+                    *(
+                        linked.readable_senders.get(address, set())
+                        for address in function_addresses
+                        if _is_status(dpt_of(address))
+                    )
                 )
             )
         # the feedback of an actuator known by another state, a known command or a
@@ -726,7 +754,7 @@ def _function_roles(
         }
         directions = {
             address: generic.get(address)
-            or _direction(address, state_devices, actuators, linked)
+            or _direction(address, state_devices, actuators, push_buttons, linked)
             for address in without_role
         }
         # a command inferred before the actuators were known can turn out a state
