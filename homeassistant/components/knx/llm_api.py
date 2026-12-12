@@ -30,15 +30,17 @@ from homeassistant.util.json import JsonObjectType
 
 from .const import DOMAIN, SUPPORTED_PLATFORMS_UI
 from .device import async_create_ui_device, async_remove_ui_entities_of_device
-from .storage.config_store import ConfigStoreException, EntityRegistryOptions
-from .storage.const import CONF_DATA
+from .storage.config_store import ConfigStoreException
+from .storage.const import CONF_AREA, CONF_AREA_FROM_SPACE, CONF_DATA, CONF_REGISTRY
 from .storage.entity_store_validation import (
+    EntityRegistryOptions,
     EntityStoreValidationException,
+    async_validate_registry_options,
     validate_entity_data,
 )
 from .storage.entity_suggestions import async_get_entity_suggestions
 from .storage.entity_suggestions.const import SuggestionFilter
-from .storage.serialize import get_serialized_schema
+from .storage.serialize import get_serialized_registry_schema, get_serialized_schema
 
 if TYPE_CHECKING:
     from .knx_module import KNXModule
@@ -459,7 +461,11 @@ def _suggestions_func() -> _ToolFunc:
 
 async def _entity_schema(knx: KNXModule, args: Mapping[str, Any]) -> Any:
     """The options of the `knx` part of an entity configuration."""
-    return {"schema": get_serialized_schema(args[CONF_PLATFORM])}
+    platform = args[CONF_PLATFORM]
+    return {
+        "knx": get_serialized_schema(platform),
+        CONF_REGISTRY: get_serialized_registry_schema(platform),
+    }
 
 
 async def _entity_store_data(
@@ -471,11 +477,12 @@ async def _entity_store_data(
     next to it take precedence, so a suggestion can be adjusted on the way. An
     entity without a device is put in the suggested area, which is created if
     missing - its name leaves out what the area tells apart.
+    The registry options are validated when they are applied.
     """
     platform: str | None = args.get(CONF_PLATFORM)
     entity: dict[str, Any] = dict(args.get("entity", {}))
     knx_options: dict[str, Any] = {}
-    registry: EntityRegistryOptions = {}
+    registry: dict[str, Any] = {}
     if (suggestion_id := args.get("suggestion_id")) is not None:
         result = await async_get_entity_suggestions(knx.hass, knx)
         suggestion = next(
@@ -496,13 +503,13 @@ async def _entity_store_data(
             if not entity.get("name"):
                 entity["name"] = suggestion["suggested_name"]
             if suggestion["suggested_area"] is not None and suggestion["space_id"]:
-                registry["area_from_space"] = suggestion["space_id"]
+                registry[CONF_AREA] = {CONF_AREA_FROM_SPACE: suggestion["space_id"]}
     elif platform is None:
         raise ValueError("One of `platform` or `suggestion_id` is required")
     return {
         CONF_PLATFORM: platform,
         CONF_DATA: {"entity": entity, "knx": knx_options | args.get("knx", {})},
-    }, registry
+    }, cast(EntityRegistryOptions, registry | args.get(CONF_REGISTRY, {}))
 
 
 def _entity_func(*, create: bool) -> _ToolFunc:
@@ -522,8 +529,8 @@ def _entity_func(*, create: bool) -> _ToolFunc:
                     validated[CONF_PLATFORM], validated[CONF_DATA], registry
                 )
             else:
-                await knx.config_store.validate_registry_options(
-                    registry, validated[CONF_DATA]
+                await async_validate_registry_options(
+                    knx.hass, validated[CONF_PLATFORM], registry, validated[CONF_DATA]
                 )
         except EntityStoreValidationException as err:
             return err.validation_error
@@ -658,6 +665,17 @@ _ENTITY_MARKERS: dict[Any, Any] = {
             '"passive": [], "dpt": "9.001"} - `dpt` only where the schema lists '
             "DPTs to choose from. Options given next to a suggestion replace "
             "those of the suggestion."
+        ),
+    ): dict,
+    probatio.Optional(
+        CONF_REGISTRY,
+        description=(
+            "Settings applied once to the new entity, as described by "
+            'get_entity_schema: `area` as {"area_id": ...} for a Home Assistant '
+            'area or {"area_from_space": space_id} for the area of an ETS room, '
+            "which is created if missing, and `device_class` where the platform "
+            "has one. An area given here replaces the suggested one. The main "
+            "entity of a device takes the area of its device."
         ),
     ): dict,
 }
@@ -940,10 +958,10 @@ def _tool_specs() -> list[_ToolSpec]:
         _ToolSpec(
             "get_entity_schema",
             "Entity options of a platform",
-            "The options of the `knx` part of an entity configuration of a platform: "
-            "their names, whether they are required, defaults, and for group "
-            "address options which of write/state/passive addresses and which "
-            "DPTs they accept.",
+            "The options of the `knx` and `registry` parts of an entity "
+            "configuration of a platform: their names, whether they are required, "
+            "defaults, and for group address options which of write/state/passive "
+            "addresses and which DPTs they accept.",
             probatio.Schema(
                 {
                     probatio.Required(

@@ -1180,10 +1180,14 @@ async def test_get_entity_schema(hass: HomeAssistant) -> None:
     ).data
 
     ga_switch = next(
-        option for option in result["schema"] if option["name"] == "ga_switch"
+        option for option in result["knx"] if option["name"] == "ga_switch"
     )
     assert ga_switch["required"] is True
     assert ga_switch["options"]["write"] == {"required": True}
+    assert [option["name"] for option in result["registry"]] == [
+        "area",
+        "device_class",
+    ]
     json.dumps(result)  # must not raise
 
     with pytest.raises(probatio.Invalid):
@@ -1271,6 +1275,43 @@ async def test_create_entity_from_configuration(
         )["data"]["knx"]["ga_switch"]["write"]
         == "1/2/3"
     )
+
+
+async def test_create_entity_registry_options(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_admin_user: MockUser,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Registry options are validated, and applied to the new entity."""
+    await knx.setup_integration()
+    area = area_registry.async_create("Kitchen")
+    config = {
+        "platform": "switch",
+        "entity": {"name": "Socket"},
+        "knx": {"ga_switch": {"write": "1/2/3"}},
+    }
+
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        "validate_entity",
+        config | {"registry": {"area": {"area_id": "unknown"}}},
+    )
+    assert result["success"] is False
+    assert result["errors"][0]["path"] == ["data", "registry", "area", "area_id"]
+
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        "create_entity",
+        config | {"registry": {"area": {"area_id": area.id}, "device_class": "outlet"}},
+    )
+    assert result == {"success": True, "entity_id": "switch.kitchen_socket"}
+    entry = entity_registry.async_get("switch.kitchen_socket")
+    assert entry.area_id == area.id
+    assert entry.device_class == "outlet"
 
 
 @pytest.mark.usefixtures("stub_suggestions")
