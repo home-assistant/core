@@ -909,7 +909,10 @@ def _tool_specs() -> list[_ToolSpec]:
             "Entities that could be created, derived from the ETS project "
             "(functional blocks of device channels, building functions) and from "
             "entities already configured for similar channels. Each suggestion "
-            "has a ready-made configuration per platform it can be created as.",
+            "has a ready-made configuration per platform it can be created as. "
+            "Suggestions listed in `overlapping_suggestion_ids` may control the "
+            "same channel - usually only one of them is wanted; they can be on "
+            "another page.",
             probatio.Schema(
                 {
                     probatio.Optional(
