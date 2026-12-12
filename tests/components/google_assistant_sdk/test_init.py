@@ -1,7 +1,7 @@
 """Tests for Google Assistant SDK."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 import http
 import time
@@ -644,15 +644,7 @@ async def test_conversation_agent_concurrent_requests(
             microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
         )
 
-    def create_client(
-        *, access_token_provider: Callable[[], Awaitable[str]] | None = None
-    ) -> MockAssistantClient:
-        client = MockAssistantClient(access_token_provider=access_token_provider)
-        client.stream_handler = concurrent_stream
-        mock_assistant_clients.append(client)
-        return client
-
-    mock_assistant.side_effect = create_client
+    mock_assistant.stream_handler = concurrent_stream
     result1, result2 = await asyncio.gather(
         conversation.async_converse(
             hass, "one", None, Context(), "en-US", config_entry.entry_id

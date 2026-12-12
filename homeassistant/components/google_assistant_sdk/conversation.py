@@ -237,14 +237,10 @@ class GoogleAssistantConversationEntity(
 
         def add_transcript() -> None:
             nonlocal transcript_added
-            if (
-                audio_in is not None
-                and not transcript_added
-                and (transcript := latest_transcript.strip())
-            ):
+            if audio_in is not None and not transcript_added and latest_transcript:
                 transcript_added = True
                 chat_log.async_add_user_content(
-                    conversation.UserContent(content=transcript)
+                    conversation.UserContent(content=latest_transcript)
                 )
 
         stream_error: HomeAssistantError | None = None
@@ -272,8 +268,8 @@ class GoogleAssistantConversationEntity(
                     if isinstance(event, EndOfUtteranceEvent):
                         end_input()
                     elif isinstance(event, TranscriptEvent):
-                        if event.text:
-                            latest_transcript = event.text
+                        if transcript := event.text.strip():
+                            latest_transcript = transcript
                         if event.is_final:
                             add_transcript()
                     elif isinstance(event, AudioOutEvent):
