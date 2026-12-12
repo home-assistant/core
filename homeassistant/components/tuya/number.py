@@ -539,6 +539,21 @@ NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
     ),
     DeviceCategory.ZNRB: (
         TuyaNumberEntityDescription(
+            key=DPCode.COOLING_TARGET_TEMP,
+            translation_key="cooling_target_temperature",
+            device_class=NumberDeviceClass.TEMPERATURE,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.DHW_TARGET_TEMP,
+            translation_key="dhw_target_temperature",
+            device_class=NumberDeviceClass.TEMPERATURE,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.HEATING_TARGET_TEMP,
+            translation_key="heating_target_temperature",
+            device_class=NumberDeviceClass.TEMPERATURE,
+        ),
+        TuyaNumberEntityDescription(
             key=DPCode.TEMP_SET,
             translation_key="temperature",
             device_class=NumberDeviceClass.TEMPERATURE,
