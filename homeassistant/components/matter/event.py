@@ -8,6 +8,7 @@ from matter_server.client.models import device_types
 from matter_server.common.models import EventType, MatterNodeEvent
 
 from homeassistant.components.event import (
+    DoorbellEventType,
     EventDeviceClass,
     EventEntity,
     EventEntityDescription,
@@ -149,6 +150,48 @@ class MatterEventEntity(MatterEntity, EventEntity):
         self.async_write_ha_state()
 
 
+class MatterDoorbellEventEntity(MatterEntity, EventEntity):
+    """Representation of a Matter Doorbell event entity."""
+
+    _attr_event_types = [DoorbellEventType.RING]
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Handle being added to Home Assistant."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.matter_client.subscribe_events(
+                callback=self._on_matter_node_event,
+                event_filter=EventType.NODE_EVENT,
+                node_filter=self._endpoint.node.node_id,
+            )
+        )
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Call when Node attribute(s) changed."""
+
+    @callback
+    def _on_matter_node_event(
+        self,
+        event: EventType,
+        data: MatterNodeEvent,
+    ) -> None:
+        """Call on NodeEvent."""
+        # InitialPress is mandatory for a doorbell whatever its feature map;
+        # the other switch events of the same press must not overwrite the ring
+        if (
+            data.endpoint_id != self._endpoint.endpoint_id
+            or data.cluster_id != clusters.Switch.id
+            or data.event_id != clusters.Switch.Events.InitialPress.event_id
+        ):
+            return
+
+        self._trigger_event(DoorbellEventType.RING, data.data)
+        self.async_write_ha_state()
+
+
 # Discovery schema(s) to map Matter Attributes to HA entities
 DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
@@ -164,10 +207,27 @@ DISCOVERY_SCHEMAS = [
             clusters.Switch.Attributes.FeatureMap,
         ),
         device_type=(device_types.GenericSwitch,),
+        # a Matter 1.5 doorbell may also list its Generic Switch subset
+        not_device_type=(device_types.Doorbell,),
         optional_attributes=(
             clusters.Switch.Attributes.NumberOfPositions,
             clusters.FixedLabel.Attributes.LabelList,
         ),
+        allow_multi=True,  # also used for sensor (current position) entity
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.EVENT,
+        entity_description=MatterEventEntityDescription(
+            key="Doorbell",
+            device_class=EventDeviceClass.DOORBELL,
+        ),
+        entity_class=MatterDoorbellEventEntity,
+        required_attributes=(
+            clusters.Switch.Attributes.CurrentPosition,
+            clusters.Switch.Attributes.FeatureMap,
+        ),
+        device_type=(device_types.Doorbell,),
+        optional_attributes=(clusters.FixedLabel.Attributes.LabelList,),
         allow_multi=True,  # also used for sensor (current position) entity
     ),
 ]
