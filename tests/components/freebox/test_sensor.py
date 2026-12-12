@@ -403,3 +403,31 @@ async def test_wifi_clients_band(
     await setup_platform(hass, SENSOR_DOMAIN)
 
     assert hass.states.get(entity_id).state == "7"
+
+
+async def test_wifi_clients_band_reported_later(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, router: Mock
+) -> None:
+    """Test the name gets the band once reported and then keeps it."""
+    without_band = deepcopy(DATA_WIFI_GET_BSS[:1])
+    del without_band[0]["status"]["band"]
+    router().wifi.get_bss.side_effect = [
+        without_band,
+        DATA_WIFI_GET_BSS[:1],
+        without_band,
+    ]
+    await setup_platform(hass, SENSOR_DOMAIN)
+
+    entity_id = "sensor.freebox_server_r2_freebox_test_clients"
+    assert hass.states.get(entity_id).name == (
+        "Freebox Server (r2) Freebox-Test clients"
+    )
+
+    for _ in range(2):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert hass.states.get(entity_id).name == (
+            "Freebox Server (r2) Freebox-Test 2.4 GHz clients"
+        )

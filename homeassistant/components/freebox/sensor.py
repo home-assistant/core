@@ -449,14 +449,20 @@ class FreeboxWifiClientsSensor(FreeboxSensor):
         super().__init__(router, description)
         self._bss_id = bss_id
         network = router.wifi_networks[bss_id]
-        self._ssid = network["ssid"]
+        self._ssid: str = network["ssid"]
+        self._band: str | None = network["band"]
+        self._set_name_translation()
+        self._attr_unique_id = f"{router.mac} wifi {bss_id} {description.key}"
+
+    def _set_name_translation(self) -> None:
+        """Set the translation of the name from the SSID and band."""
         placeholders = {"ssid": self._ssid}
-        if band := network["band"]:
-            placeholders["band"] = WIFI_BAND_NAMES.get(band.lower(), band)
+        if self._band:
+            self._attr_translation_key = "wifi_clients"
+            placeholders["band"] = WIFI_BAND_NAMES.get(self._band.lower(), self._band)
         else:
             self._attr_translation_key = "wifi_clients_unknown_band"
         self._attr_translation_placeholders = placeholders
-        self._attr_unique_id = f"{router.mac} wifi {bss_id} {description.key}"
 
     @callback
     @override
@@ -467,13 +473,13 @@ class FreeboxWifiClientsSensor(FreeboxSensor):
         if network is None:
             return
         self._attr_native_value = network["sta_count"]
-        if network["ssid"] != self._ssid:
-            self._ssid = network["ssid"]
-            self._attr_translation_placeholders = {
-                **self._attr_translation_placeholders,
-                "ssid": self._ssid,
-            }
-            # The name is cached, drop it so it is built with the new SSID
+        # Keep the last known band if it is missing
+        ssid, band = network["ssid"], network["band"] or self._band
+        if (ssid, band) != (self._ssid, self._band):
+            self._ssid, self._band = ssid, band
+            self._set_name_translation()
+            # The name is cached, drop it so it is built again
+            self.__dict__.pop("_name_translation_key", None)
             self.__dict__.pop("name", None)
 
 
