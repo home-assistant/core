@@ -1338,6 +1338,121 @@ async def test_esphome_device_with_current_bluetooth(
     )
 
 
+UDP_AUDIO_ISSUE_ID = "udp_audio_deprecated-11:22:33:44:55:AA"
+
+
+@pytest.mark.parametrize(
+    "voice_assistant_feature_flags",
+    [
+        pytest.param(VoiceAssistantFeature.VOICE_ASSISTANT, id="microphone"),
+        pytest.param(
+            VoiceAssistantFeature.VOICE_ASSISTANT | VoiceAssistantFeature.SPEAKER,
+            id="speaker",
+        ),
+    ],
+)
+async def test_esphome_device_with_udp_audio(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+    voice_assistant_feature_flags: VoiceAssistantFeature,
+) -> None:
+    """Test a voice assistant without API audio creates an issue and warns once."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={"voice_assistant_feature_flags": voice_assistant_feature_flags},
+    )
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(DOMAIN, UDP_AUDIO_ISSUE_ID)
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity == ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+    assert issue.translation_placeholders == {"name": "Test", "version": "2024.6.0"}
+    assert issue.config_entry_id == device.entry.entry_id
+
+    await reconnect_with_updated_entity_info(hass, device, [])
+    assert issue_registry.async_get_issue(DOMAIN, UDP_AUDIO_ISSUE_ID) is not None
+    assert caplog.text.count("does not stream voice assistant audio") == 1
+
+    await hass.config_entries.async_remove(device.entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, UDP_AUDIO_ISSUE_ID) is None
+
+
+@pytest.mark.parametrize(
+    "voice_assistant_feature_flags",
+    [
+        pytest.param(0, id="no_voice_assistant"),
+        pytest.param(
+            VoiceAssistantFeature.VOICE_ASSISTANT | VoiceAssistantFeature.API_AUDIO,
+            id="microphone",
+        ),
+        pytest.param(
+            VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.SPEAKER
+            | VoiceAssistantFeature.API_AUDIO,
+            id="speaker",
+        ),
+    ],
+)
+async def test_esphome_device_with_api_audio(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    issue_registry: ir.IssueRegistry,
+    voice_assistant_feature_flags: VoiceAssistantFeature,
+) -> None:
+    """Test a device that does not stream audio over UDP creates no issue."""
+    await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={"voice_assistant_feature_flags": voice_assistant_feature_flags},
+    )
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, UDP_AUDIO_ISSUE_ID) is None
+
+
+@pytest.mark.parametrize(
+    "voice_assistant_feature_flags",
+    [
+        pytest.param(
+            VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.SPEAKER
+            | VoiceAssistantFeature.API_AUDIO,
+            id="firmware_updated",
+        ),
+        pytest.param(0, id="voice_assistant_removed"),
+    ],
+)
+async def test_udp_audio_issue_removed_on_reconnect(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    issue_registry: ir.IssueRegistry,
+    voice_assistant_feature_flags: VoiceAssistantFeature,
+) -> None:
+    """Test the issue goes when the device reconnects without UDP audio."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.SPEAKER
+        },
+    )
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, UDP_AUDIO_ISSUE_ID) is not None
+
+    await reconnect_with_updated_entity_info(
+        hass,
+        device,
+        [],
+        device_info={"voice_assistant_feature_flags": voice_assistant_feature_flags},
+    )
+    assert issue_registry.async_get_issue(DOMAIN, UDP_AUDIO_ISSUE_ID) is None
+
+
 @pytest.mark.usefixtures("mock_zeroconf")
 async def test_unique_id_updated_to_mac(
     hass: HomeAssistant, mock_client: APIClient
