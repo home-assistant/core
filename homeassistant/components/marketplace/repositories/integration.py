@@ -442,9 +442,9 @@ class IntegrationRepository(Repository):
             "%s Getting %s for ref=%s", self.string, manifest_path, target_ref
         )
 
-        response = await self.marketplace.async_github_api_method(
-            method=self.marketplace.githubapi.repos.contents.get,
-            repository=self.data.full_name,
+        response = await self.async_api_method(
+            method=self.api.repos.contents.get,
+            repository=self.api_name,
             path=manifest_path,
             params={"ref": target_ref},
         )

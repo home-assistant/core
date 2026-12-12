@@ -49,7 +49,8 @@ def _tree_file(full_path: str, *, directory: bool = False) -> GitHubGitTreeEntry
         ("user/repo.git", "user/repo"),
         ("user/repo.repo", "user/repo.repo"),
         ("git@github.com:user/repo.git", "user/repo"),
-        ("https://google.com/user/repo", None),
+        # Any https host can be a Forgejo or Gitea forge, adding it asks its API
+        ("https://google.com/user/repo", "google.com/user/repo"),
     ],
 )
 def test_extract_repository_from_url(url: str, expected: str | None) -> None:
