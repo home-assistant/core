@@ -2,7 +2,10 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "cannot_bind": "Could not listen for SMA Speedwire telegrams on this network. Check that no other program uses port 9522.",
+      "no_homemanager_found": "No SMA Home Manager 2.0 found. Make sure Speedwire data protocol is enabled on the device and that it is on the same network.",
       "not_supported": "This SMA device is not supported",
+      "reconfigure_homemanager": "An SMA Home Manager 2.0 has no settings to reconfigure. To use a different device, remove this entry and add the new device.",
       "unique_id_mismatch": "You selected a different SMA device than the one this config entry was configured with, this is not allowed."
     },
     "error": {
@@ -14,13 +17,23 @@
     "step": {
       "discovery_confirm": {
         "data": {
-          "group": "[%key:component::sma::config::step::user::data::group%]",
+          "group": "[%key:component::sma::config::step::webconnect::data::group%]",
           "password": "[%key:common::config_flow::data::password%]",
           "ssl": "[%key:common::config_flow::data::ssl%]",
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "description": "Do you want to set up the discovered SMA device ({host})?",
-        "title": "[%key:component::sma::config::step::user::title%]"
+        "title": "[%key:component::sma::config::step::webconnect::title%]"
+      },
+      "homemanager": {
+        "title": "SMA Home Manager 2.0"
+      },
+      "homemanager_select": {
+        "data": {
+          "serial": "Home Manager serial number"
+        },
+        "description": "Several SMA Home Manager 2.0 devices were found. Select the one to set up.",
+        "title": "Select SMA Home Manager 2.0"
       },
       "reauth_confirm": {
         "data": {
@@ -31,23 +44,31 @@
       },
       "reconfigure": {
         "data": {
-          "group": "[%key:component::sma::config::step::user::data::group%]",
+          "group": "[%key:component::sma::config::step::webconnect::data::group%]",
           "host": "[%key:common::config_flow::data::host%]",
           "password": "[%key:common::config_flow::data::password%]",
           "ssl": "[%key:common::config_flow::data::ssl%]",
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
-          "group": "[%key:component::sma::config::step::user::data_description::group%]",
-          "host": "[%key:component::sma::config::step::user::data_description::host%]",
-          "password": "[%key:component::sma::config::step::user::data_description::password%]",
-          "ssl": "[%key:component::sma::config::step::user::data_description::ssl%]",
-          "verify_ssl": "[%key:component::sma::config::step::user::data_description::verify_ssl%]"
+          "group": "[%key:component::sma::config::step::webconnect::data_description::group%]",
+          "host": "[%key:component::sma::config::step::webconnect::data_description::host%]",
+          "password": "[%key:component::sma::config::step::webconnect::data_description::password%]",
+          "ssl": "[%key:component::sma::config::step::webconnect::data_description::ssl%]",
+          "verify_ssl": "[%key:component::sma::config::step::webconnect::data_description::verify_ssl%]"
         },
         "description": "Use the following form to reconfigure your SMA device.",
         "title": "Reconfigure SMA Solar Integration"
       },
       "user": {
+        "description": "Choose the kind of SMA device to add.\n\n**Sunny Boy / Sunny Tripower with Webconnect**: an inverter or Sunny Boy that you reach over the network by its IP address or hostname, with its password. Use this for inverter data.\n\n**SMA Home Manager 2.0 (Speedwire)**: a Home Manager 2.0 on the same network that broadcasts its data. No address or password is needed, but Speedwire must be enabled on the device. Use this for grid import/export, phase values and energy totals.",
+        "menu_options": {
+          "homemanager": "SMA Home Manager 2.0 (Speedwire, same network)",
+          "webconnect": "Sunny Boy / Sunny Tripower with Webconnect (host and password)"
+        },
+        "title": "Set up SMA Solar"
+      },
+      "webconnect": {
         "data": {
           "group": "Group",
           "host": "[%key:common::config_flow::data::host%]",
@@ -67,7 +88,59 @@
       }
     }
   },
+  "entity": {
+    "sensor": {
+      "energy_export": {
+        "name": "Grid energy export"
+      },
+      "energy_import": {
+        "name": "Grid energy import"
+      },
+      "frequency": {
+        "name": "Grid frequency"
+      },
+      "l1_current": {
+        "name": "l1 current"
+      },
+      "l1_power_net": {
+        "name": "l1 grid power"
+      },
+      "l1_voltage": {
+        "name": "l1 voltage"
+      },
+      "l2_current": {
+        "name": "l2 current"
+      },
+      "l2_power_net": {
+        "name": "l2 grid power"
+      },
+      "l2_voltage": {
+        "name": "l2 voltage"
+      },
+      "l3_current": {
+        "name": "l3 current"
+      },
+      "l3_power_net": {
+        "name": "l3 grid power"
+      },
+      "l3_voltage": {
+        "name": "l3 voltage"
+      },
+      "power_export": {
+        "name": "Grid export power"
+      },
+      "power_import": {
+        "name": "Grid import power"
+      },
+      "power_net": {
+        "name": "Grid power"
+      }
+    }
+  },
   "exceptions": {
+    "cannot_bind": {
+      "message": "Could not listen for SMA Speedwire telegrams on the network (port 9522)"
+    },
     "cannot_connect": {
       "message": "Could not connect to SMA device"
     },
