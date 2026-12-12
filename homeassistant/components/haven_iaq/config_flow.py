@@ -9,6 +9,7 @@ from haveniaq import (
     HavenClient,
     HavenUnsupportedApiVersionError,
     HavenUnsupportedProductError,
+    ProductType,
 )
 import probatio
 
@@ -102,9 +103,14 @@ class HavenConfigFlow(ConfigFlow, domain=DOMAIN):
         session = async_get_clientsession(self.hass)
         client = HavenClient(host, session=session)
         info = await client.get_info()
-        if not info.supports(Capability.AIR_QUALITY):
+        capability = (
+            Capability.RELAY_STATE
+            if info.product_type == ProductType.CENTRAL_AIR_CONTROLLER
+            else Capability.AIR_QUALITY
+        )
+        if not info.supports(capability):
             raise HavenUnsupportedProductError(
-                "The HAVEN device does not provide air-quality data"
+                "The HAVEN device has no supported read-only capability"
             )
         return info
 
