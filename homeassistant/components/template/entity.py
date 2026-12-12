@@ -16,6 +16,7 @@ from homeassistant.const import (
     CONF_OPTIMISTIC,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityCapabilityAttribute,
     EntityStateAttribute,
 )
 from homeassistant.core import Context, HomeAssistant, State, callback
@@ -452,3 +453,37 @@ class AbstractTemplateEntity(Entity):
                 if attr not in last_state.attributes:
                     continue
                 self._attr_extra_state_attributes[attr] = last_state.attributes[attr]
+        elif self._attributes_template:
+            # The whole attributes map is templated, so the attribute names
+            # are only known from the last state. Restore everything except
+            # independently managed and blocked attributes. Permitted
+            # template attributes such as attribution, latitude and
+            # longitude are preserved.
+            blocked_attributes: set[str] = {
+                *EntityCapabilityAttribute,
+                EntityStateAttribute.ASSUMED_STATE,
+                EntityStateAttribute.DEVICE_CLASS,
+                EntityStateAttribute.FRIENDLY_NAME,
+                EntityStateAttribute.RESTORED,
+                EntityStateAttribute.SUPPORTED_FEATURES,
+            }
+            # Icon and entity picture are only managed separately when
+            # their top-level templates are configured. Otherwise they may
+            # come from the whole attributes map and must be restored.
+            if CONF_ICON in self._config:
+                blocked_attributes.add(EntityStateAttribute.ICON)
+            if CONF_PICTURE in self._config:
+                blocked_attributes.add(EntityStateAttribute.ENTITY_PICTURE)
+            # Likewise, only block the unit of measurement when the entity
+            # supplies one independently of the attributes map.
+            if self.unit_of_measurement is not None:
+                blocked_attributes.add(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+            if self._blocked_attributes is not None:
+                blocked_attributes |= self._blocked_attributes.blocked(
+                    last_state.attributes
+                )
+            self._attr_extra_state_attributes = {
+                attr: value
+                for attr, value in last_state.attributes.items()
+                if attr not in blocked_attributes
+            }
