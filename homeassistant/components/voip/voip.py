@@ -126,12 +126,6 @@ class HassVoipDatagramProtocol(VoipDatagramProtocol):
     def is_valid_registration(self, registration: RegistrationInfo) -> bool:
         """Accept registrations from phones that are allowed to call."""
         device = self.devices.async_get_or_create(registration)
-        # A legacy switch approves a host. Check the packet source before using it.
-        if device.voip_id not in (
-            registration.caller_endpoint.uri,
-            registration.peer_address[0],
-        ):
-            return False
         return device.async_allow_call(self.hass)
 
     def connection_lost(self, exc):

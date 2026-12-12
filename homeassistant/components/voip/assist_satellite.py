@@ -240,6 +240,12 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
                 translation_key="non_tts_announcement",
             )
 
+        if self.voip_device.needs_call_contact:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="missing_call_contact",
+            )
+
         self._call_end_future = asyncio.Future()
         self._run_pipeline_after_announce = run_pipeline_after
 

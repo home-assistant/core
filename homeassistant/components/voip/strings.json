@@ -36,6 +36,9 @@
     }
   },
   "exceptions": {
+    "missing_call_contact": {
+      "message": "Call Home Assistant from this phone first so Home Assistant can learn its address."
+    },
     "non_tts_announcement": {
       "message": "VoIP does not currently support non-TTS announcements"
     }

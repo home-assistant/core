@@ -207,9 +207,6 @@ async def test_device_registry_migration(
         "switch", "turn_on", {"entity_id": switch}, blocking=True
     )
     assert protocol.is_valid_registration(registration)
-    assert not protocol.is_valid_registration(
-        replace(registration, peer_address=("192.168.1.211", 5062))
-    )
     assert legacy.voip_id == host
     assert legacy.contact is None
     assert device_registry.async_get(legacy.device_id) is legacy_dev_reg_entry
@@ -251,6 +248,42 @@ async def test_device_registry_migration(
         entity_registry.async_get_entity_id("switch", DOMAIN, f"{new_id}-allow_calls")
         is not None
     )
+
+
+async def test_host_only_registration_through_proxy(
+    hass: HomeAssistant,
+    legacy_dev_reg_entry: dr.DeviceEntry,
+    voip_devices: VoIPDevices,
+    call_info: CallInfo,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A proxied registration and the direct legacy phone have separate switches."""
+    host = call_info.caller_endpoint.host
+    uri = call_info.caller_endpoint.uri
+    direct = (host, 5060)
+    proxy = ("192.168.1.99", 5060)
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    registration = RegistrationInfo(call_info.caller_endpoint, None, {}, proxy, 3600)
+    switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{host}-allow_call")
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+
+    assert not protocol.is_valid_registration(registration)
+    await hass.async_block_till_done()
+    assert voip_devices.devices[uri].device_id != legacy_dev_reg_entry.id
+    assert protocol.is_valid_registration(replace(registration, peer_address=direct))
+    assert protocol.is_valid_call(replace(call_info, peer_address=direct))
+    assert not protocol.is_valid_call(replace(call_info, peer_address=proxy))
+    proxy_switch = entity_registry.async_get_entity_id(
+        "switch", DOMAIN, f"{uri}-allow_call"
+    )
+    assert proxy_switch and proxy_switch != switch
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": proxy_switch}, blocking=True
+    )
+    assert protocol.is_valid_registration(registration)
+    assert protocol.is_valid_call(replace(call_info, peer_address=proxy))
 
 
 async def test_legacy_call_through_proxy(

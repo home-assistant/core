@@ -11,7 +11,7 @@ import wave
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
-from voip_utils import CallInfo
+from voip_utils import CallInfo, RegistrationInfo
 from voip_utils.sip import SipEndpoint
 
 from homeassistant.components import (
@@ -78,6 +78,61 @@ async def test_is_valid_call(
     # Allow calls
     hass.states.async_set(allowed_call_entity_id, STATE_ON)
     assert protocol.is_valid_call(call_info)
+
+
+async def test_registered_phone_outbound_contact(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    voip_devices: VoIPDevices,
+    call_info: CallInfo,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Registration alone cannot supply an outbound destination, even after reload."""
+    account = SipEndpoint("<sip:phone@home-assistant>")
+    registration = RegistrationInfo(
+        caller_endpoint=account,
+        contact_endpoint=SipEndpoint("<sip:phone@registrar>"),
+        headers={},
+        peer_address=("192.168.1.210", 5060),
+        expires=3600,
+    )
+    voip_devices.async_get_or_create(registration)
+    await hass.async_block_till_done()
+    call_info.caller_endpoint = account
+    call_info.contact_endpoint = SipEndpoint("<sip:phone@192.168.1.210:5064>")
+    assert not HassVoipDatagramProtocol(hass, voip_devices).is_valid_call(call_info)
+    switch = entity_registry.async_get_entity_id(
+        "switch", voip.DOMAIN, f"{account.uri}-allow_call"
+    )
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    devices = config_entry.runtime_data.domain_data.devices
+    protocol = HassVoipDatagramProtocol(hass, devices)
+    assert protocol.is_valid_registration(registration)
+    device = devices.devices[account.uri]
+    satellite = device.protocol
+    assert isinstance(satellite, VoipAssistSatellite)
+    announcement = assist_satellite.AssistSatelliteAnnouncement(
+        message="Hello",
+        media_id=_MEDIA_ID,
+        original_media_id=_MEDIA_ID,
+        tts_token=None,
+        media_id_source="tts",
+    )
+    for action in (satellite.async_announce, satellite.async_start_conversation):
+        with pytest.raises(HomeAssistantError) as err:
+            await action(announcement)
+        assert err.value.translation_key == "missing_call_contact"
+    config_entry.runtime_data.domain_data.protocol.outgoing_call.assert_not_called()
+    assert protocol.is_valid_call(call_info)
+    await hass.async_block_till_done()
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    restored = config_entry.runtime_data.domain_data.devices.devices[account.uri]
+    assert restored.contact == call_info.contact_endpoint
+    assert not restored.needs_call_contact
 
 
 async def test_register_then_call(
