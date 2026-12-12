@@ -3512,13 +3512,13 @@ vizaio==0.7.1
 vobject==0.9.9
 
 # homeassistant.components.voip
-voip-utils==0.5.1
+voip-utils==0.7.0
 
 # homeassistant.components.volkszaehler
 volkszaehler==0.4.0
 
 # homeassistant.components.volvo
-volvocarsapi==0.6.0
+volvocarsapi==0.7.0
 
 # homeassistant.components.verisure
 vsure==2.10.0
