@@ -1,7 +1,7 @@
 """Tests for the Google Assistant SDK conversation platform."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 import http
 import struct
 import time
@@ -18,7 +18,6 @@ from gassist_text import (
     MicrophoneMode,
     TranscriptEvent,
 )
-from google.oauth2.credentials import Credentials
 from grpc import RpcError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -39,6 +38,7 @@ from homeassistant.components.google_assistant_sdk.const import SUPPORTED_LANGUA
 from homeassistant.components.google_assistant_sdk.conversation import (
     EMPTY_RESPONSE_TEXT,
     OUTPUT_AUDIO_FORMAT,
+    UNLOAD_CLOSE_TIMEOUT,
 )
 from homeassistant.components.tts import PcmFormat
 from homeassistant.core import Context, HomeAssistant
@@ -46,7 +46,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, intent
 from homeassistant.setup import async_setup_component
 
-from .conftest import ComponentSetup, ExpectedCredentials, MockAssistantClient
+from .conftest import ACCESS_TOKEN, ComponentSetup, MockAssistantClient
 
 from tests.components.conversation import (
     MockChatLog,
@@ -899,8 +899,10 @@ async def test_cancel_inflight_voice_turn(
         finally:
             stream_closed = True
 
-    def create_client(credentials: Credentials) -> MockAssistantClient:
-        client = MockAssistantClient(credentials)
+    def create_client(
+        *, access_token_provider: Callable[[], Awaitable[str]] | None = None
+    ) -> MockAssistantClient:
+        client = MockAssistantClient(access_token_provider=access_token_provider)
         client.stream_handler = blocking_stream
         mock_assistant_clients.append(client)
         return client
@@ -933,7 +935,7 @@ async def test_cancel_inflight_voice_turn(
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await hass.async_block_till_done()
-    mock_assistant_clients[0].close.assert_awaited_once()
+    mock_assistant_clients[0].close.assert_awaited_once_with(grace=UNLOAD_CLOSE_TIMEOUT)
 
 
 async def test_reauth_error_on_token_refresh(
@@ -942,8 +944,9 @@ async def test_reauth_error_on_token_refresh(
     setup_integration: ComponentSetup,
     aioclient_mock: AiohttpClientMocker,
     mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
-    """Test terminal OAuth refresh failure triggers reauth and returns error."""
+    """Test terminal OAuth refresh failure triggers reauth before starting an RPC."""
     await setup_integration()
 
     config_entry.data["token"]["expires_at"] = time.time() - 3600
@@ -963,10 +966,12 @@ async def test_reauth_error_on_token_refresh(
 
     assert result.response.response_type is intent.IntentResponseType.ERROR
     assert any(config_entry.async_get_active_flows(hass, {"reauth"}))
-    mock_assistant.assert_not_called()
+    mock_assistant.assert_called_once()
+    assert not mock_assistant_clients[0].received_tokens
+    assert not mock_assistant_clients[0].calls
 
 
-async def test_token_refresh_waits_for_inflight_rpc(
+async def test_token_refresh_reuses_client_during_inflight_rpc(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     setup_integration: ComponentSetup,
@@ -974,33 +979,33 @@ async def test_token_refresh_waits_for_inflight_rpc(
     mock_assistant: MagicMock,
     mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
-    """Test superseded client is closed only after in-flight RPCs complete."""
+    """Test token rotation uses one shared client without interrupting in-flight RPCs."""
     await setup_integration()
 
     first_started = asyncio.Event()
     release_first = asyncio.Event()
 
-    async def first_stream(**kwargs: Any) -> AsyncGenerator[AssistEvent]:
-        first_started.set()
-        await release_first.wait()
-        yield DialogStateEvent(
-            text="first-done",
-            conversation_state=None,
-            microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
-        )
-
-    async def second_stream(**kwargs: Any) -> AsyncGenerator[AssistEvent]:
+    async def concurrent_stream(**kwargs: Any) -> AsyncGenerator[AssistEvent]:
+        if kwargs["text_query"] == "one":
+            first_started.set()
+            await release_first.wait()
+            yield DialogStateEvent(
+                text="first-done",
+                conversation_state=None,
+                microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+            )
+            return
         yield DialogStateEvent(
             text="second-done",
             conversation_state=None,
             microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
         )
 
-    handlers = iter((first_stream, second_stream))
-
-    def create_client(credentials: Credentials) -> MockAssistantClient:
-        client = MockAssistantClient(credentials)
-        client.stream_handler = next(handlers)
+    def create_client(
+        *, access_token_provider: Callable[[], Awaitable[str]] | None = None
+    ) -> MockAssistantClient:
+        client = MockAssistantClient(access_token_provider=access_token_provider)
+        client.stream_handler = concurrent_stream
         mock_assistant_clients.append(client)
         return client
 
@@ -1027,29 +1032,27 @@ async def test_token_refresh_waits_for_inflight_rpc(
         hass, "two", None, Context(), "en-US", AGENT_ID
     )
     assert result2.response.speech["plain"]["speech"] == "second-done"
-    assert len(mock_assistant_clients) == 2
-    assert mock_assistant_clients[0].credentials == ExpectedCredentials()
-    assert mock_assistant_clients[1].credentials == ExpectedCredentials(
-        "updated-access-token"
-    )
-    # Client 1 must remain open until request 1 completes
+    assert len(mock_assistant_clients) == 1
+    assert mock_assistant_clients[0].received_tokens == [
+        ACCESS_TOKEN,
+        "updated-access-token",
+    ]
     mock_assistant_clients[0].close.assert_not_awaited()
 
     release_first.set()
     result1 = await first_task
     assert result1.response.speech["plain"]["speech"] == "first-done"
-    mock_assistant_clients[0].close.assert_awaited_once()
-    mock_assistant_clients[1].close.assert_not_awaited()
+    mock_assistant_clients[0].close.assert_not_awaited()
 
 
-async def test_external_token_rotation_recreates_client(
+async def test_external_token_rotation_reuses_client(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     setup_integration: ComponentSetup,
     mock_assistant: MagicMock,
     mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
-    """Test rotating the shared session token externally replaces the client."""
+    """Test rotating the shared session token externally reuses the same client."""
     await setup_integration()
 
     mock_assistant.steps.extend(
@@ -1079,102 +1082,66 @@ async def test_external_token_rotation_recreates_client(
         hass, "second", None, Context(), "en-US", AGENT_ID
     )
 
-    assert len(mock_assistant_clients) == 2
-    assert mock_assistant_clients[1].credentials == ExpectedCredentials(
-        "externally-refreshed-token"
-    )
-    mock_assistant_clients[0].close.assert_awaited_once()
-
-
-async def test_unload_waits_for_inflight_rpc(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    setup_integration: ComponentSetup,
-    mock_assistant: MagicMock,
-    mock_assistant_clients: list[MockAssistantClient],
-) -> None:
-    """Test unloading waits for an active RPC before closing the gRPC channel."""
-    await setup_integration()
-
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    async def slow_stream(**kwargs: Any) -> AsyncGenerator[AssistEvent]:
-        started.set()
-        await release.wait()
-        yield DialogStateEvent(
-            text="done",
-            conversation_state=None,
-            microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
-        )
-
-    def create_client(credentials: Credentials) -> MockAssistantClient:
-        client = MockAssistantClient(credentials)
-        client.stream_handler = slow_stream
-        mock_assistant_clients.append(client)
-        return client
-
-    mock_assistant.side_effect = create_client
-
-    rpc_task = hass.async_create_task(
-        conversation.async_converse(hass, "hello", None, Context(), "en-US", AGENT_ID)
-    )
-    await asyncio.wait_for(started.wait(), timeout=2)
-
-    unload_task = hass.async_create_task(
-        hass.config_entries.async_unload(config_entry.entry_id)
-    )
-    await asyncio.sleep(0)
+    assert len(mock_assistant_clients) == 1
+    assert mock_assistant_clients[0].received_tokens == [
+        ACCESS_TOKEN,
+        "externally-refreshed-token",
+    ]
     mock_assistant_clients[0].close.assert_not_awaited()
 
-    release.set()
-    await rpc_task
-    assert await unload_task
-    mock_assistant_clients[0].close.assert_awaited_once()
 
-
-async def test_unload_closes_channel_after_grace_timeout(
+async def test_unload_during_token_refresh_fails_without_opening_rpc(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     setup_integration: ComponentSetup,
     mock_assistant: MagicMock,
     mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
-    """Test unload bounds the wait for stuck RPCs and still closes the channel."""
+    """Test unload racing with token refresh aborts before starting an RPC."""
     await setup_integration()
 
-    started = asyncio.Event()
-    channel_closed = asyncio.Event()
+    refresh_started = asyncio.Event()
+    release_refresh = asyncio.Event()
 
-    async def stuck_stream(**kwargs: Any) -> AsyncGenerator[AssistEvent]:
-        started.set()
-        await channel_closed.wait()
-        raise RpcError
-        yield  # pragma: no cover
+    async def slow_ensure_token_valid() -> None:
+        refresh_started.set()
+        await release_refresh.wait()
 
-    def create_client(credentials: Credentials) -> MockAssistantClient:
-        client = MockAssistantClient(credentials)
-        client.stream_handler = stuck_stream
-        client.close.side_effect = channel_closed.set
-        mock_assistant_clients.append(client)
-        return client
+    agent = conversation.async_get_agent(hass, AGENT_ID)
+    assert isinstance(agent, conversation.ConversationEntity)
 
-    mock_assistant.side_effect = create_client
-
-    rpc_task = hass.async_create_task(
-        conversation.async_converse(hass, "hello", None, Context(), "en-US", AGENT_ID)
-    )
-    await asyncio.wait_for(started.wait(), timeout=2)
-
-    with patch(
-        "homeassistant.components.google_assistant_sdk.conversation.UNLOAD_CLOSE_TIMEOUT",
-        0,
+    with patch.object(
+        config_entry.runtime_data.session,
+        "async_ensure_token_valid",
+        side_effect=slow_ensure_token_valid,
     ):
-        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        rpc_task = hass.async_create_task(
+            agent.async_process(
+                conversation.ConversationInput(
+                    text="hello",
+                    context=Context(),
+                    conversation_id=CONVERSATION_ID,
+                    device_id=None,
+                    satellite_id=None,
+                    language="en-US",
+                    agent_id=AGENT_ID,
+                )
+            )
+        )
+        await asyncio.wait_for(refresh_started.wait(), timeout=2)
 
-    mock_assistant_clients[0].close.assert_awaited_once()
-    result = await rpc_task
-    assert result.response.response_type is intent.IntentResponseType.ERROR
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        release_refresh.set()
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await rpc_task
+        await hass.async_block_till_done()
+
+    assert exc_info.value.translation_key == "entry_not_loaded"
+    mock_assistant.assert_called_once()
+    assert not mock_assistant_clients[0].received_tokens
+    assert not mock_assistant_clients[0].calls
+    mock_assistant_clients[0].close.assert_awaited_once_with(grace=UNLOAD_CLOSE_TIMEOUT)
 
 
 async def test_request_after_unload_started_fails_without_leaking_client(

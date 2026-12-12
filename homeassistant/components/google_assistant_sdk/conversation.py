@@ -1,8 +1,8 @@
 """Conversation platform for the Google Assistant SDK integration."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import aclosing, asynccontextmanager, suppress
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
@@ -15,7 +15,6 @@ from gassist_text import (
     MicrophoneMode,
     TranscriptEvent,
 )
-from google.oauth2.credentials import Credentials
 from grpc import RpcError
 
 from homeassistant.components import conversation, tts
@@ -53,64 +52,6 @@ def _get_conversation_state(chat_log: conversation.ChatLog) -> bytes | None:
         ):
             return content.native.state
     return None
-
-
-class _AssistantClientHolder:
-    """Ref-counted wrapper around AssistantAsync for safe channel teardown."""
-
-    def __init__(self, client: AssistantAsync) -> None:
-        """Initialize the holder."""
-        self.client = client
-        self._in_flight = 0
-        self._closing = False
-        self._closed = False
-        self._close_lock = asyncio.Lock()
-        self._idle = asyncio.Event()
-        self._idle.set()
-
-    @property
-    def closed(self) -> bool:
-        """Return whether the underlying client has been closed."""
-        return self._closed
-
-    def acquire(self) -> AssistantAsync:
-        """Acquire a reference for one in-flight RPC."""
-        self._in_flight += 1
-        self._idle.clear()
-        return self.client
-
-    async def release(self) -> None:
-        """Release a reference and close the client if teardown was deferred."""
-        self._in_flight -= 1
-        if self._in_flight == 0:
-            self._idle.set()
-            if self._closing:
-                await self._close_now()
-
-    def mark_closing(self) -> None:
-        """Mark the client as superseded so it closes once idle."""
-        self._closing = True
-
-    async def close_if_idle(self) -> None:
-        """Close the client immediately if no RPCs are in flight."""
-        if self._closing and self._in_flight == 0:
-            await self._close_now()
-
-    async def wait_and_close(self) -> None:
-        """Wait briefly for in-flight RPCs to complete, then close the client."""
-        self._closing = True
-        with suppress(TimeoutError):
-            async with asyncio.timeout(UNLOAD_CLOSE_TIMEOUT):
-                await self._idle.wait()
-        await self._close_now()
-
-    async def _close_now(self) -> None:
-        """Close the underlying client at most once."""
-        async with self._close_lock:
-            if self._closed:
-                return
-            await self.client.close()
-            self._closed = True
 
 
 class _ResponseAudio:
@@ -191,12 +132,8 @@ class GoogleAssistantConversationEntity(
             manufacturer="Google",
             entry_type=dr.DeviceEntryType.SERVICE,
         )
-        self._client_holder: _AssistantClientHolder | None = None
-        self._retiring_holders: set[_AssistantClientHolder] = set()
-        self._access_token: str | None = None
+        self._assistant: AssistantAsync | None = None
         self._unloading = False
-        # Guards OAuth token refresh and client holder swap, never streaming RPCs.
-        self._lock = asyncio.Lock()
 
     @property
     @override
@@ -214,71 +151,41 @@ class GoogleAssistantConversationEntity(
     async def async_will_remove_from_hass(self) -> None:
         """Close the assistant, releasing its gRPC channel."""
         conversation.async_unset_agent(self.hass, self.entry)
-        async with self._lock:
-            self._unloading = True
-            holders = list(self._retiring_holders)
-            if self._client_holder is not None:
-                holders.append(self._client_holder)
-                self._client_holder = None
-            self._access_token = None
-            self._retiring_holders.clear()
-        if holders:
-            await asyncio.gather(*(holder.wait_and_close() for holder in holders))
+        self._unloading = True
+        assistant = self._assistant
+        self._assistant = None
+        if assistant is not None:
+            await assistant.close(grace=UNLOAD_CLOSE_TIMEOUT)
         await super().async_will_remove_from_hass()
 
-    @asynccontextmanager
-    async def _async_client(self) -> AsyncIterator[AssistantAsync]:
-        """Yield an authenticated AssistantAsync client with safe lifecycle cleanup."""
-        retiring: _AssistantClientHolder | None = None
-        async with self._lock:
-            if self._unloading:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="entry_not_loaded",
-                )
-            session = self.entry.runtime_data.session
-            refreshed = False
-            if not session.valid_token:
-                try:
-                    await session.async_ensure_token_valid()
-                except OAuth2TokenRequestReauthError:
-                    self.entry.async_start_reauth(self.hass)
-                    raise
-                refreshed = True
-
-            access_token: str = session.token[CONF_ACCESS_TOKEN]
-            if (
-                self._client_holder is None
-                or refreshed
-                or access_token != self._access_token
-            ):
-                retiring = self._client_holder
-                if retiring is not None:
-                    retiring.mark_closing()
-                    self._retiring_holders.add(retiring)
-                credentials = Credentials(access_token)  # type: ignore[no-untyped-call]
-                self._client_holder = _AssistantClientHolder(
-                    AssistantAsync(credentials)
-                )
-                self._access_token = access_token
-
-            holder = self._client_holder
-            client = holder.acquire()
-
+    async def _async_get_access_token(self) -> str:
+        """Return a valid OAuth access token, refreshing if needed."""
+        session = self.entry.runtime_data.session
         try:
-            if retiring is not None:
-                try:
-                    await retiring.close_if_idle()
-                finally:
-                    if retiring.closed:
-                        self._retiring_holders.discard(retiring)
-            yield client
-        finally:
-            try:
-                await holder.release()
-            finally:
-                if holder.closed:
-                    self._retiring_holders.discard(holder)
+            await session.async_ensure_token_valid()
+        except OAuth2TokenRequestReauthError:
+            self.entry.async_start_reauth(self.hass)
+            raise
+        if self._unloading:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="entry_not_loaded",
+            )
+        token: str = session.token[CONF_ACCESS_TOKEN]
+        return token
+
+    def _get_assistant(self) -> AssistantAsync:
+        """Return the shared AssistantAsync client, creating it lazily."""
+        if self._unloading:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="entry_not_loaded",
+            )
+        if self._assistant is None:
+            self._assistant = AssistantAsync(
+                access_token_provider=self._async_get_access_token
+            )
+        return self._assistant
 
     @override
     async def _async_handle_message(
@@ -342,28 +249,25 @@ class GoogleAssistantConversationEntity(
 
         stream_error: HomeAssistantError | None = None
         try:
-            async with (
-                self._async_client() as client,
-                aclosing(
-                    client.assist_stream(
-                        language_code=language,
-                        text_query=None if audio_in is not None else user_input.text,
-                        audio_in=audio_in.stream if audio_in is not None else None,
-                        audio_in_sample_rate=(
-                            audio_in.pcm_format.sample_rate
-                            if audio_in is not None
-                            else OUTPUT_AUDIO_FORMAT.sample_rate
-                        ),
-                        conversation_state=prior_state,
-                        audio_out_encoding=(
-                            AudioOutEncoding.LINEAR16
-                            if response_audio is not None
-                            else None
-                        ),
-                        audio_out_sample_rate=OUTPUT_AUDIO_FORMAT.sample_rate,
-                    )
-                ) as events,
-            ):
+            async with aclosing(
+                self._get_assistant().assist_stream(
+                    language_code=language,
+                    text_query=None if audio_in is not None else user_input.text,
+                    audio_in=audio_in.stream if audio_in is not None else None,
+                    audio_in_sample_rate=(
+                        audio_in.pcm_format.sample_rate
+                        if audio_in is not None
+                        else OUTPUT_AUDIO_FORMAT.sample_rate
+                    ),
+                    conversation_state=prior_state,
+                    audio_out_encoding=(
+                        AudioOutEncoding.LINEAR16
+                        if response_audio is not None
+                        else None
+                    ),
+                    audio_out_sample_rate=OUTPUT_AUDIO_FORMAT.sample_rate,
+                )
+            ) as events:
                 async for event in events:
                     if isinstance(event, EndOfUtteranceEvent):
                         end_input()

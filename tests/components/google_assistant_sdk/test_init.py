@@ -1,7 +1,7 @@
 """Tests for Google Assistant SDK."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import timedelta
 import http
 import time
@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, call, patch
 import aiohttp
 from freezegun.api import FrozenDateTimeFactory
 from gassist_text import AssistEvent, DialogStateEvent, MicrophoneMode
-from google.oauth2.credentials import Credentials
 from grpc import RpcError
 import pytest
 from pytest_homeassistant.common import (
@@ -25,6 +24,9 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from homeassistant.components import conversation
 from homeassistant.components.google_assistant_sdk import DOMAIN
 from homeassistant.components.google_assistant_sdk.const import SUPPORTED_LANGUAGE_CODES
+from homeassistant.components.google_assistant_sdk.conversation import (
+    UNLOAD_CLOSE_TIMEOUT,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
@@ -35,7 +37,12 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import ComponentSetup, ExpectedCredentials, MockAssistantClient
+from .conftest import (
+    ACCESS_TOKEN,
+    ComponentSetup,
+    ExpectedCredentials,
+    MockAssistantClient,
+)
 
 
 async def fetch_api_url(hass_client, url):
@@ -437,7 +444,8 @@ async def test_conversation_agent(
     )
 
     # Assert constructor is called only once since it's reused across requests
-    mock_assistant.assert_called_once_with(ExpectedCredentials())
+    mock_assistant.assert_called_once()
+    assert mock_assistant_clients[0].received_tokens == [ACCESS_TOKEN, ACCESS_TOKEN]
     assert [c["text_query"] for c in mock_assistant_clients[0].calls] == [text1, text2]
     assert [c["language_code"] for c in mock_assistant_clients[0].calls] == [
         "en-US",
@@ -543,19 +551,14 @@ async def test_conversation_agent_refresh_token(
         hass, text2, None, Context(), "en-US", config_entry.entry_id
     )
 
-    # Assert constructor is called twice since the token was expired
-    assert mock_assistant.call_count == 2
-    mock_assistant.assert_has_calls(
-        [
-            call(ExpectedCredentials()),
-            call(ExpectedCredentials(updated_access_token)),
-        ]
-    )
-    assert mock_assistant_clients[0].calls[0]["text_query"] == text1
-    assert mock_assistant_clients[1].calls[0]["text_query"] == text2
-    # The replaced assistant is closed rather than left holding its gRPC channel
-    mock_assistant_clients[0].close.assert_awaited_once()
-    mock_assistant_clients[1].close.assert_not_awaited()
+    # The single client is reused across token refreshes via access_token_provider
+    mock_assistant.assert_called_once()
+    assert mock_assistant_clients[0].received_tokens == [
+        ACCESS_TOKEN,
+        updated_access_token,
+    ]
+    assert [c["text_query"] for c in mock_assistant_clients[0].calls] == [text1, text2]
+    mock_assistant_clients[0].close.assert_not_awaited()
 
 
 async def test_conversation_agent_language_changed(
@@ -600,7 +603,8 @@ async def test_conversation_agent_language_changed(
         hass, text2, None, Context(), "es-ES", config_entry.entry_id
     )
 
-    mock_assistant.assert_called_once_with(ExpectedCredentials())
+    mock_assistant.assert_called_once()
+    assert mock_assistant_clients[0].received_tokens == [ACCESS_TOKEN, ACCESS_TOKEN]
     assert [
         (c["language_code"], c["text_query"]) for c in mock_assistant_clients[0].calls
     ] == [
@@ -640,8 +644,10 @@ async def test_conversation_agent_concurrent_requests(
             microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
         )
 
-    def create_client(credentials: Credentials) -> MockAssistantClient:
-        client = MockAssistantClient(credentials)
+    def create_client(
+        *, access_token_provider: Callable[[], Awaitable[str]] | None = None
+    ) -> MockAssistantClient:
+        client = MockAssistantClient(access_token_provider=access_token_provider)
         client.stream_handler = concurrent_stream
         mock_assistant_clients.append(client)
         return client
@@ -656,7 +662,8 @@ async def test_conversation_agent_concurrent_requests(
         ),
     )
 
-    mock_assistant.assert_called_once_with(ExpectedCredentials())
+    mock_assistant.assert_called_once()
+    assert mock_assistant_clients[0].received_tokens == [ACCESS_TOKEN, ACCESS_TOKEN]
     assert result1.response.speech["plain"]["speech"] == "one"
     assert result2.response.speech["plain"]["speech"] == "two"
 
@@ -694,7 +701,7 @@ async def test_conversation_agent_closed_on_unload(
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.NOT_LOADED
-    mock_assistant_clients[0].close.assert_awaited_once()
+    mock_assistant_clients[0].close.assert_awaited_once_with(grace=UNLOAD_CLOSE_TIMEOUT)
 
 
 async def test_oauth_implementation_not_available(
