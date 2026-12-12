@@ -178,11 +178,20 @@
     "invalid_user_input": {
       "message": "Alexa rejected the action because its input is invalid"
     },
+    "no_online_devices": {
+      "message": "{count} devices found, none online"
+    },
     "select_option_not_found": {
       "message": "Selected option not found: {option}"
     },
     "unknown_exception": {
       "message": "Unknown error occurred: {error}"
+    }
+  },
+  "issues": {
+    "no_online_devices": {
+      "description": "Your Amazon account has {count} Alexa devices, but none of them is online, so Home Assistant cannot create their entities.\n\nMake sure at least one of your Alexa devices is powered on and connected to the internet. You can check the status of your devices in the Alexa app.\n\nOnce a device is online, Home Assistant adds the devices automatically and this issue disappears.",
+      "title": "No online Alexa devices found"
     }
   },
   "selector": {
