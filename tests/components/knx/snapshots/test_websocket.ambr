@@ -2021,6 +2021,14 @@
           }),
           'validDPTs': list([
             dict({
+              'main': 11,
+              'sub': 1,
+            }),
+            dict({
+              'main': 19,
+              'sub': 1,
+            }),
+            dict({
               'main': 20,
               'sub': 102,
             }),
