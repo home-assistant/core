@@ -9,11 +9,12 @@ from boschshcpy.exceptions import SHCAuthenticationError, SHCConnectionError
 from homeassistant.components.zeroconf import async_get_instance
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import CONF_SSL_CERTIFICATE, CONF_SSL_KEY, DOMAIN
+from .entity import light_attached_child_lock_suffix
 
 PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
@@ -32,6 +33,8 @@ PLATFORMS = [
 ]
 
 _LOGGER = logging.getLogger(__name__)
+
+LIGHT_ATTACHED_MODEL = "MICROMODULE_LIGHT_ATTACHED"
 
 
 type BoschConfigEntry = ConfigEntry[SHCSession]
@@ -92,3 +95,57 @@ async def async_unload_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> No
     await hass.async_add_executor_job(entry.runtime_data.stop_polling)
 
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: BoschConfigEntry) -> None:
+    """Migrate an old config entry."""
+    if entry.version == 1 and entry.minor_version < 2:
+        device_registry = dr.async_get(hass)
+        entity_registry = er.async_get(hass)
+
+        @callback
+        def _migrate_unique_id(
+            entity_entry: er.RegistryEntry,
+        ) -> dict[str, str] | None:
+            """Give a shared Light Control II child lock its channel's unique ID.
+
+            All channels of a Light/shutter control II module used to share
+            ``{serial}_child_lock``, so only one of them got an entity. Move
+            that entity to the unique ID of the channel whose device it is
+            attached to, so it keeps its entity ID and history.
+            """
+            if (
+                entity_entry.domain != Platform.SWITCH
+                or not entity_entry.unique_id.endswith("_child_lock")
+                or entity_entry.device_id is None
+                or not isinstance(
+                    device := device_registry.async_get(entity_entry.device_id),
+                    dr.DeviceEntry,
+                )
+                or device.model != LIGHT_ATTACHED_MODEL
+                or (
+                    device_id := next(
+                        (
+                            identifier
+                            for domain, identifier in device.identifiers
+                            if domain == DOMAIN
+                        ),
+                        None,
+                    )
+                )
+                is None
+            ):
+                return None
+            suffix = light_attached_child_lock_suffix(device_id)
+            if suffix == "child_lock" or entity_entry.unique_id.endswith(f"_{suffix}"):
+                return None
+            serial = entity_entry.unique_id.removesuffix("_child_lock")
+            new_unique_id = f"{serial}_{suffix}"
+            if entity_registry.async_get_entity_id(
+                Platform.SWITCH, DOMAIN, new_unique_id
+            ):
+                return None
+            return {"new_unique_id": new_unique_id}
+
+        await er.async_migrate_entries(hass, entry.entry_id, _migrate_unique_id)
+        hass.config_entries.async_update_entry(entry, minor_version=2)

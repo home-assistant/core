@@ -97,6 +97,7 @@ class BoschSHCConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Bosch SHC."""
 
     VERSION = 1
+    MINOR_VERSION = 2
     info: dict[str, str | None]
     host: str
 
