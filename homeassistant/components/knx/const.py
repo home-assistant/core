@@ -208,6 +208,7 @@ SUPPORTED_PLATFORMS_YAML: Final = {
     Platform.SWITCH,
     Platform.TEXT,
     Platform.TIME,
+    Platform.VALVE,
     Platform.WEATHER,
 }
 
@@ -233,6 +234,7 @@ SUPPORTED_PLATFORMS_UI: Final = {
     Platform.SWITCH,
     Platform.TEXT,
     Platform.TIME,
+    Platform.VALVE,
     Platform.WEATHER,
 }
 
@@ -318,3 +320,12 @@ class SelectConf:
     GA_ENUM: Final = "ga_enum"
     GA_CUSTOM: Final = "ga_custom"
     CUSTOM_OPTIONS: Final = "custom_options"
+
+
+class ValveConf:
+    """Common config keys for cover."""
+
+    TRAVELLING_TIME_CLOSE: Final = "travelling_time_close"
+    TRAVELLING_TIME_OPEN: Final = "travelling_time_open"
+    INVERT_OPEN_CLOSE: Final = "invert_open_close"
+    INVERT_POSITION: Final = "invert_position"

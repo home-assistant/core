@@ -978,6 +978,56 @@ class TimeKnxConfig:
 TIME_KNX_SCHEMA = probatio.DataclassSchema(TimeKnxConfig)
 
 
+@dataclass(kw_only=True, slots=True)
+class ValveKnxConfig:
+    """UI configuration of a KNX valve."""
+
+    ga_open_close: Annotated[
+        GroupAddressConfig | None,
+        ga(state=False, valid_dpt="1", dpa_write=[dpa.FB800.MOVE_UP_DOWN]),
+    ] = None
+    invert_open_close: Annotated[bool, selector.BooleanSelector()] = False
+    ga_stop: Annotated[
+        GroupAddressConfig | None,
+        ga(state=False, valid_dpt="1", dpa_write=[dpa.FB800.DEDICATED_STOP]),
+    ] = None
+    ga_step: Annotated[
+        GroupAddressConfig | None,
+        ga(state=False, valid_dpt="1", dpa_write=[dpa.FB800.STOP_STEP_UP_DOWN]),
+    ] = None
+    section_position_control: Annotated[
+        None, Key(remove=True), KNXSectionFlat(collapsible=True)
+    ] = None
+    ga_position_set: Annotated[
+        GroupAddressConfig | None,
+        ga(
+            state=False,
+            valid_dpt=["5.001", "1"],
+            dpa_write=[dpa.FB800.SET_ABS_POS_BLINDS_PERCENT],
+        ),
+    ] = None
+    ga_position_state: Annotated[
+        GroupAddressConfig | None,
+        ga(
+            write=False,
+            valid_dpt=["5.001", "1"],
+            dpa_state=[dpa.FB800.CURRENT_ABS_POS_BLINDS_PERCENT],
+        ),
+    ] = None
+    invert_position: Annotated[bool, selector.BooleanSelector()] = False
+    section_travel_time: Annotated[None, Key(remove=True), KNXSectionFlat()] = None
+    travelling_time_open: Annotated[
+        float, Key(required=True), _TRAVELLING_TIME_SELECTOR
+    ] = 25
+    travelling_time_close: Annotated[
+        float, Key(required=True), _TRAVELLING_TIME_SELECTOR
+    ] = 25
+    sync_state: SyncState = True
+
+
+VALVE_KNX_SCHEMA = probatio.DataclassSchema(ValveKnxConfig)
+
+
 @unique
 class ConfSetpointShiftMode(StrEnum):
     """Enum for setpoint shift mode."""
@@ -1400,6 +1450,7 @@ KNX_SCHEMA_FOR_PLATFORM: dict[Platform, probatio.Schema | AllSerializeFirst] = {
     Platform.SWITCH: SWITCH_KNX_SCHEMA,
     Platform.TEXT: TEXT_KNX_SCHEMA,
     Platform.TIME: TIME_KNX_SCHEMA,
+    Platform.VALVE: VALVE_KNX_SCHEMA,
     Platform.WEATHER: WEATHER_KNX_SCHEMA,
 }
 

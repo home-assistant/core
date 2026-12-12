@@ -1166,6 +1166,55 @@
         "type_selection": {
           "header": "Select entity type"
         },
+        "valve": {
+          "description": "The KNX valve platform is used as an interface to valve actuators.",
+          "knx": {
+            "ga_open_close": {
+              "description": "Group addresses triggering a full movement.",
+              "label": "Open/Close control"
+            },
+            "ga_position_set": {
+              "description": "Group addresses for setting a new absolute position.",
+              "label": "Set position"
+            },
+            "ga_position_state": {
+              "description": "Group addresses reporting the current position.",
+              "label": "Current position"
+            },
+            "ga_step": {
+              "description": "Group addresses for stepwise movement. Used to stop the cover when no dedicated stop address is available.",
+              "label": "Stepwise move"
+            },
+            "ga_stop": {
+              "description": "Group addresses for stopping movement.",
+              "label": "Stop"
+            },
+            "invert_open_close": {
+              "description": "Default is UP (0) to open a cover and DOWN (1) to close a cover. Enable this to invert the open/close commands from/to your KNX actuator.",
+              "label": "Invert open/close"
+            },
+            "invert_position": {
+              "description": "Invert telegram payload before processing. Enable if KNX reports 0% as fully closed.",
+              "label": "Invert position"
+            },
+            "section_position_control": {
+              "description": "Control valve position.",
+              "title": "Position"
+            },
+            "section_travel_time": {
+              "description": "Used to calculate intermediate positions of the valve while traveling.",
+              "title": "Travel time"
+            },
+            "travelling_time_close": {
+              "description": "Time in seconds the cover needs to fully close.",
+              "label": "Time for closing"
+            },
+            "travelling_time_open": {
+              "description": "Time in seconds the cover needs to fully open.",
+              "label": "Time for opening"
+            }
+          }
+        },
         "weather": {
           "description": "The KNX weather platform is used as an interface to KNX weather stations.",
           "knx": {

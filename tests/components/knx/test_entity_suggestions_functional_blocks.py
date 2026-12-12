@@ -407,7 +407,7 @@ def test_functional_block_platforms() -> None:
         "422": [Platform.LIGHT],
         "423": [Platform.LIGHT],
         "427": [Platform.LIGHT],
-        "800": [Platform.COVER],
+        "800": [Platform.COVER, Platform.VALVE],
         "802": [Platform.BINARY_SENSOR],
         "803": [Platform.BINARY_SENSOR],
         "804": [Platform.BINARY_SENSOR],
@@ -945,7 +945,7 @@ async def test_ws_get_entity_suggestions(
     assert suggestions["fb_1.1.3_CH-1"]["suggested_name"] == ("Schaltaktor 2 Ausgang 1")
     assert suggestions["fb_1.1.1_CH-2"]["suggested_name"] == "Ausgang 2"
 
-    assert suggestions["fb_1.1.2_CH-1"]["platform_options"] == ["cover"]
+    assert suggestions["fb_1.1.2_CH-1"]["platform_options"] == ["cover", "valve"]
     assert suggestions["fb_1.3.1_CH-1"]["platform_options"] == ["binary_sensor"]
     assert suggestions["fb_1.3.2_CH-1"]["platform_options"] == ["switch"]
     assert suggestions["fb_1.3.3_CH-1"]["platform_options"] == ["fan"]
