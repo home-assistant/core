@@ -117,16 +117,19 @@ class MockAssistantClient:
 
     def __init__(
         self,
-        credentials: Credentials,
+        credentials: Credentials | None = None,
         *,
+        access_token_provider: Callable[[], Awaitable[str]] | None = None,
         steps: list[list[AssistEvent | Exception] | Exception] | None = None,
     ) -> None:
         """Initialize the fake client."""
         self.credentials = credentials
+        self.access_token_provider = access_token_provider
         self.steps: list[list[AssistEvent | Exception] | Exception] = (
             steps if steps is not None else []
         )
         self.calls: list[dict[str, Any]] = []
+        self.received_tokens: list[str] = []
         self.received_audio: list[list[bytes]] = []
         self.audio_ended_cleanly: list[bool] = []
         self.close = AsyncMock()
@@ -134,6 +137,8 @@ class MockAssistantClient:
 
     async def assist_stream(self, **kwargs: Any) -> AsyncGenerator[AssistEvent]:
         """Yield scripted events for one assist_stream call."""
+        if self.access_token_provider is not None:
+            self.received_tokens.append(await self.access_token_provider())
         self.calls.append(kwargs)
         if self.stream_handler is not None:
             async for event in self.stream_handler(**kwargs):
@@ -177,14 +182,17 @@ class MockAssistantClient:
                     if reader_task.done():
                         break
                     await asyncio.sleep(0)
-                ended_cleanly = reader_task.done()
-                self.audio_ended_cleanly.append(ended_cleanly)
-                if not ended_cleanly:
+                if not reader_task.done():
+                    self.audio_ended_cleanly.append(False)
                     reader_task.cancel()
                     with suppress(asyncio.CancelledError):
                         await reader_task
                 else:
-                    with suppress(Exception):
+                    ended_cleanly = (
+                        not reader_task.cancelled() and reader_task.exception() is None
+                    )
+                    self.audio_ended_cleanly.append(ended_cleanly)
+                    if not reader_task.cancelled():
                         await reader_task
 
 
@@ -201,8 +209,16 @@ def fixture_mock_assistant(
     """Patch AssistantAsync in the conversation module."""
     shared_steps: list[list[AssistEvent | Exception] | Exception] = []
 
-    def create_client(credentials: Credentials) -> MockAssistantClient:
-        client = MockAssistantClient(credentials, steps=shared_steps)
+    def create_client(
+        credentials: Credentials | None = None,
+        *,
+        access_token_provider: Callable[[], Awaitable[str]] | None = None,
+    ) -> MockAssistantClient:
+        client = MockAssistantClient(
+            credentials,
+            access_token_provider=access_token_provider,
+            steps=shared_steps,
+        )
         mock_assistant_clients.append(client)
         return client
 
