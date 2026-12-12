@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Generator
 from contextlib import suppress
+import itertools
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -150,3 +151,40 @@ def recording_transport() -> Generator[tuple[AsyncMock, AsyncMock]]:
         patch.object(Camera, "stop_recording_transport") as stop,
     ):
         yield start, stop
+
+
+@pytest.fixture
+def mock_homekit_runtime(mock_async_zeroconf: MagicMock) -> Generator[None]:
+    """Run real bridges and accessories without touching the network."""
+    ports = itertools.count(21064)
+    with (
+        patch("pyhap.accessory_driver.AsyncZeroconf"),
+        patch("pyhap.accessory_driver.AccessoryEncoder"),
+        patch("pyhap.accessory_driver.AccessoryDriver.async_start"),
+        patch("pyhap.accessory_driver.AccessoryDriver.async_stop"),
+        patch("pyhap.accessory_driver.AccessoryDriver.publish"),
+        patch("pyhap.accessory_driver.AccessoryDriver.persist"),
+        patch("pyhap.accessory_driver.AccessoryDriver.async_persist"),
+        patch("pyhap.accessory_driver.AccessoryDriver.async_update_advertisement"),
+        patch(
+            "homeassistant.components.homekit.async_port_is_available",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.homekit.config_flow.async_find_next_available_port",
+            side_effect=lambda _hass, _start: next(ports),
+        ),
+        patch(
+            "homeassistant.components.homekit.network.async_get_announce_addresses",
+            return_value=["10.0.0.2"],
+        ),
+    ):
+        yield
+
+
+@pytest.fixture
+def bridge_size(request: pytest.FixtureRequest) -> Generator[int]:
+    """Let a bridge hold only a few devices, three unless parametrized."""
+    size: int = getattr(request, "param", 3)
+    with patch("homeassistant.components.homekit.manager.MAX_DEVICES", size):
+        yield size

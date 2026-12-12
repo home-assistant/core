@@ -17,7 +17,9 @@ from homeassistant.components.homekit.const import (
     CONF_STREAM_SOURCE,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
+    SHARED_DOMAINS,
 )
+from homeassistant.components.homekit.rules import Rules
 from homeassistant.const import (
     ATTR_CODE,
     CONF_NAME,
@@ -42,11 +44,18 @@ async def test_config_entry_not_running(
     diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
     assert diag == {
         "config-entry": {
-            "data": {"name": "mock_name", "port": 12345},
-            "options": {},
+            "data": {
+                "name": "mock_name",
+                "port": 12345,
+                "unique_linked_sensors": False,
+            },
+            # A bridge from before Apple Home gets rules that share the same
+            "options": {"rules": Rules(domains=frozenset(SHARED_DOMAINS)).as_dict()},
             "title": "Mock Title",
-            "version": 1,
+            "version": 2,
         },
+        "entity_config": {},
+        "entity_config_overrides": {},
         "status": 0,
     }
 
@@ -80,7 +89,7 @@ async def test_config_entry_redacts_codes(
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
 
-    assert diag["config-entry"]["options"][CONF_ENTITY_CONFIG] == {
+    assert diag["entity_config"] == {
         "lock.front_door": {ATTR_CODE: "**REDACTED**"},
         "camera.porch": {CONF_STREAM_SOURCE: "**REDACTED**"},
     }
@@ -190,13 +199,20 @@ async def test_config_entry_running(
         ],
         "client_properties": {},
         "config-entry": {
-            "data": {"name": "mock_name", "port": 12345},
-            "options": {},
+            "data": {
+                "name": "mock_name",
+                "port": 12345,
+                "unique_linked_sensors": False,
+            },
+            # A bridge from before Apple Home gets rules that share the same
+            "options": {"rules": Rules(domains=frozenset(SHARED_DOMAINS)).as_dict()},
             "title": "Mock Title",
-            "version": 1,
+            "version": 2,
         },
         "config_version": 2,
         "pairing_id": ANY,
+        "entity_config": {},
+        "entity_config_overrides": {},
         "status": 1,
     }
 
@@ -331,7 +347,11 @@ async def test_config_entry_accessory(
         },
         "client_properties": {},
         "config-entry": {
-            "data": {"name": "mock_name", "port": 12345},
+            "data": {
+                "name": "mock_name",
+                "port": 12345,
+                "unique_linked_sensors": False,
+            },
             "options": {
                 "filter": {
                     "exclude_domains": [],
@@ -342,7 +362,7 @@ async def test_config_entry_accessory(
                 "mode": "accessory",
             },
             "title": "Mock Title",
-            "version": 1,
+            "version": 2,
         },
         "config_version": 2,
         "pairing_id": ANY,
@@ -360,6 +380,8 @@ async def test_config_entry_accessory(
                 "A2___": 8,
             }
         },
+        "entity_config": {},
+        "entity_config_overrides": {},
         "status": 1,
     }
     with (
@@ -685,7 +707,11 @@ async def test_config_entry_with_trigger_accessory(
         ],
         "client_properties": {},
         "config-entry": {
-            "data": {"name": "mock_name", "port": 12345},
+            "data": {
+                "name": "mock_name",
+                "port": 12345,
+                "unique_linked_sensors": False,
+            },
             "options": {
                 "devices": [device_id],
                 "filter": {
@@ -694,12 +720,15 @@ async def test_config_entry_with_trigger_accessory(
                     "include_domains": [],
                     "include_entities": ["light.none"],
                 },
+                "rules": Rules(domains=frozenset(), always=("light.none",)).as_dict(),
             },
             "title": "Mock Title",
-            "version": 1,
+            "version": 2,
         },
         "config_version": 2,
         "pairing_id": ANY,
+        "entity_config": {},
+        "entity_config_overrides": {},
         "status": 1,
     }
 

@@ -297,17 +297,46 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     hass.states.async_set("light.kitchen", "on")
     hass.states.async_set("light.porch", "on")
     hass.states.async_set("switch.fountain", "off")
-    bridges = {"main": ["light.kitchen"], "other": ["switch.fountain"]}
+    hass.states.async_set("media_player.speaker", "unavailable")
+    bridges = {
+        "main": ["light.kitchen", "media_player.speaker"],
+        "other": ["switch.fountain"],
+    }
 
     preview = async_preview_rules(
-        hass, Rules(domains=frozenset({"light"})), bridges, ["main", "other"], set()
+        hass,
+        Rules(domains=frozenset({"light", "media_player"})),
+        bridges,
+        ["main", "other"],
+        set(),
     )
 
     assert preview.added == ["light.porch"]
+    # One unavailable can look unsupported, so it is not judged on that
     assert preview.no_longer_matching == ["switch.fountain"]
+    # but the rules still decide on it, when they leave its domain out
+    preview = async_preview_rules(
+        hass, Rules(domains=frozenset({"light"})), bridges, ["main"], set()
+    )
+    assert preview.no_longer_matching == ["media_player.speaker"]
+    # or never share it
+    preview = async_preview_rules(
+        hass,
+        Rules(domains=frozenset({"light", "media_player"})).with_never(
+            ["media_player.speaker"]
+        ),
+        bridges,
+        ["main"],
+        set(),
+    )
+    assert preview.no_longer_matching == ["media_player.speaker"]
     # Only the bridges in scope are checked, and accessories are never added
     preview = async_preview_rules(
-        hass, Rules(domains=frozenset({"light"})), bridges, ["main"], {"light.porch"}
+        hass,
+        Rules(domains=frozenset({"light", "media_player"})),
+        bridges,
+        ["main"],
+        {"light.porch"},
     )
     assert preview.added == []
     assert preview.no_longer_matching == []
@@ -438,3 +467,126 @@ async def test_rules_from_legacy_config_over_the_limit(hass: HomeAssistant) -> N
         "light.porch",
         "switch.fountain",
     }
+
+
+@pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_leaves_room_for_devices(
+    hass: HomeAssistant,
+) -> None:
+    """Test new entities wait where buttons and doorbells take the slots."""
+    config = {"filter": {"include_domains": ["light", "switch"]}}
+
+    rules, shared = async_rules_from_legacy_config(
+        hass, config, ["switch.fountain", "light.kitchen"], capacity=1
+    )
+
+    # What it paired stays, also over the capacity
+    assert sorted(shared) == ["light.kitchen", "switch.fountain"]
+    assert async_matching_states(hass, rules) == {
+        "light.kitchen",
+        "light.porch",
+        "switch.fountain",
+    }
+
+
+async def test_rules_from_legacy_config_skips_disabled_cameras(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a disabled camera without a state takes no slot."""
+    entity_registry.async_get_or_create(
+        "camera", "test", "porch", suggested_object_id="porch"
+    )
+    entity_registry.async_get_or_create(
+        "camera",
+        "test",
+        "garage",
+        suggested_object_id="garage",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    _, shared = async_rules_from_legacy_config(hass, {})
+
+    assert shared == ["camera.porch"]
+
+
+@pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_lets_gone_entities_wait(
+    hass: HomeAssistant,
+) -> None:
+    """Test an entity known only by an old accessory ID does not take a live one's place."""
+    config = {"filter": {"include_domains": ["light", "switch"]}}
+
+    with patch("homeassistant.components.homekit.rules.MAX_DEVICES", 3):
+        _, shared = async_rules_from_legacy_config(
+            hass, config, ["light.gone", "light.kitchen", "switch.fountain"]
+        )
+
+    assert sorted(shared) == ["light.kitchen", "switch.fountain"]
+
+
+@pytest.mark.usefixtures("legacy_states")
+async def test_rules_from_legacy_config_gone_entities_go_before_new_ones(
+    hass: HomeAssistant,
+) -> None:
+    """Test an entity known only by an old accessory ID still goes before a new one."""
+    config = {"filter": {"include_domains": ["light", "lock"]}}
+
+    with patch("homeassistant.components.homekit.rules.MAX_DEVICES", 3):
+        _, shared = async_rules_from_legacy_config(
+            hass, config, ["light.kitchen", "lock.front_door"]
+        )
+
+    assert shared == ["light.kitchen", "lock.front_door"]
+
+
+@pytest.mark.parametrize(
+    ("exclude_accessory_mode", "shared"),
+    [
+        pytest.param(
+            False,
+            {"camera.garden", "light.attic", "lock.back_door", "media_player.tv"},
+            id="bridges_accessory_mode",
+        ),
+        pytest.param(True, {"light.attic"}, id="excludes_accessory_mode"),
+    ],
+)
+async def test_rules_from_legacy_config_named_entities_not_there_yet(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    exclude_accessory_mode: bool,
+    shared: set[str],
+) -> None:
+    """Test named entities that are not there yet are shared later as the filter did.
+
+    Only the TV is in the registry already; the camera and lock are known by domain.
+    """
+    entity_registry.async_get_or_create(
+        "media_player",
+        "test",
+        "tv",
+        suggested_object_id="tv",
+        original_device_class=MediaPlayerDeviceClass.TV,
+    )
+    config = {
+        "filter": {
+            "include_entities": [
+                "camera.garden",
+                "light.attic",
+                "lock.back_door",
+                "media_player.tv",
+            ]
+        },
+        "exclude_accessory_mode": exclude_accessory_mode,
+    }
+
+    rules, _ = async_rules_from_legacy_config(hass, config)
+    hass.states.async_set("camera.garden", "idle")
+    hass.states.async_set("light.attic", "on")
+    hass.states.async_set("lock.back_door", "locked")
+    hass.states.async_set(
+        "media_player.tv",
+        "on",
+        {EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV},
+    )
+
+    assert async_matching_states(hass, rules) == shared

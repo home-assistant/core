@@ -1,7 +1,14 @@
 """Constants used be the HomeKit component."""
 
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
 from homeassistant.const import CONF_DEVICES
-from homeassistant.util.signal_type import SignalTypeFormat
+from homeassistant.util.hass_dict import HassKey
+from homeassistant.util.signal_type import SignalType, SignalTypeFormat
+
+if TYPE_CHECKING:
+    from .manager import AppleHomeManager
 
 # #### Misc ####
 DEBOUNCE_TIMEOUT = 0.5
@@ -60,10 +67,47 @@ PERSIST_LOCK_DATA = f"{DOMAIN}_persist_lock"
 HOMEKIT_FILE = ".homekit.state"
 SHUTDOWN_TIMEOUT = 30
 CONF_ENTRY_INDEX = "index"
+# The name and port YAML imported a bridge with, which the page may change
+CONF_YAML_NAME = "yaml_name"
+CONF_YAML_PORT = "yaml_port"
 EMPTY_MAC = "00:00:00:00:00:00"
 SIGNAL_RELOAD_ENTITIES: SignalTypeFormat[tuple[str, ...]] = SignalTypeFormat(
     "homekit_reload_entities_{}"
 )
+# Fired with the entry id when a bridge or accessory starts, stops or pairs
+SIGNAL_STATUS_CHANGED: SignalType[str] = SignalType("homekit_status_changed")
+# Anything on the Apple Home page changed
+SIGNAL_APPLE_HOME_UPDATED: SignalType[()] = SignalType("homekit_apple_home_updated")
+
+# #### Apple Home ####
+DATA_MANAGER: HassKey[AppleHomeManager] = HassKey(f"{DOMAIN}_manager")
+CONF_RULES = "rules"
+# Entries made from the Apple Home page link a sensor from the device only when
+# it has exactly one of its kind; older entries keep the last one they find
+CONF_UNIQUE_LINKED_SENSORS = "unique_linked_sensors"
+MANAGEMENT_AUTO = "auto"
+MANAGEMENT_MANUAL = "manual"
+
+
+class Unmatched(StrEnum):
+    """What to do with paired entities a change no longer shares."""
+
+    KEEP = "keep"
+    REMOVE = "remove"
+
+
+FIRST_BRIDGE_NAME = "Home Assistant"
+# Names for the bridges Home Assistant adds when the previous one is full,
+# famous bridges from different continents, the same in every language
+EXTRA_BRIDGE_NAMES = [
+    "Golden Gate bridge",
+    "Tower bridge",
+    "Rialto bridge",
+    "Charles bridge",
+    "Erasmus bridge",
+    "Ponte Vecchio bridge",
+    "Sydney Harbour bridge",
+]
 
 # ### Codecs ####
 VIDEO_CODEC_COPY = "copy"
@@ -131,7 +175,6 @@ DEFAULT_SUPPORT_AUDIO = False
 DEFAULT_AUDIO_CODEC = AUDIO_CODEC_OPUS
 DEFAULT_AUDIO_MAP = "0:a:0"
 DEFAULT_AUDIO_PACKET_SIZE = 188
-DEFAULT_EXCLUDE_ACCESSORY_MODE = False
 DEFAULT_LOW_BATTERY_THRESHOLD = 20
 DEFAULT_MAX_FPS = 30
 DEFAULT_MAX_HEIGHT = 1080
@@ -169,7 +212,6 @@ CAMERA_MODES = [CAMERA_MODE_STANDARD, CAMERA_MODE_SECURE_VIDEO]
 # #### String Constants ####
 BRIDGE_MODEL = "Bridge"
 BRIDGE_NAME = "Home Assistant Bridge"
-SHORT_BRIDGE_NAME = "HASS Bridge"
 SHORT_ACCESSORY_NAME = "HASS Accessory"
 BRIDGE_SERIAL_NUMBER = "homekit.bridge"
 MANUFACTURER = "Home Assistant"

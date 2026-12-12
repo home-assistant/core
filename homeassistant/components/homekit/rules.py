@@ -6,8 +6,11 @@ from typing import Any, Self
 
 import probatio
 
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant, State, callback, split_entity_id
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
@@ -33,7 +36,11 @@ from .const import (
     MAX_DEVICES,
     SHARED_DOMAINS,
 )
-from .util import get_media_player_features, state_needs_accessory_mode
+from .util import (
+    entity_needs_accessory_mode,
+    get_media_player_features,
+    state_needs_accessory_mode,
+)
 
 ATTR_DOMAINS = "domains"
 ATTR_WHERE = "where"
@@ -84,9 +91,13 @@ class Rules:
     always_globs: tuple[str, ...] = ()
     never_globs: tuple[str, ...] = ()
     _exceptions: EntityFilter = field(init=False, compare=False, repr=False)
+    _always: frozenset[str] = field(init=False, compare=False, repr=False)
+    _never: frozenset[str] = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         """Compile the exceptions once."""
+        object.__setattr__(self, "_always", frozenset(self.always))
+        object.__setattr__(self, "_never", frozenset(self.never))
         object.__setattr__(
             self,
             "_exceptions",
@@ -183,6 +194,14 @@ class Rules:
             never=tuple(new_entity_id if e == old_entity_id else e for e in self.never),
         )
 
+    def names_always(self, entity_id: str) -> bool:
+        """Return if an always exception names the entity itself."""
+        return entity_id in self._always
+
+    def names_never(self, entity_id: str) -> bool:
+        """Return if a never exception names the entity itself."""
+        return entity_id in self._never
+
     def always_matches(self, entity_id: str) -> bool:
         """Return if an exception always shares the entity."""
         return self._exceptions.explicitly_included(entity_id)
@@ -229,6 +248,10 @@ class LocationLookup:
     def entry(self, entity_id: str) -> er.RegistryEntry | None:
         """Return the registry entry of an entity."""
         return self._ent_reg.async_get(entity_id)
+
+    def registry_entries(self) -> Iterable[er.RegistryEntry]:
+        """Return every entity in the registry."""
+        return self._ent_reg.entities.values()
 
     def area_and_floor(
         self, entry: er.RegistryEntry | None
@@ -277,20 +300,26 @@ def _rules_pick(rules: Rules, state: State, lookup: LocationLookup) -> bool:
 
 
 @callback
-def async_match_state(rules: Rules, state: State, lookup: LocationLookup) -> bool:
-    """Return if the rules share a state."""
+def async_match_state(
+    rules: Rules, state: State, lookup: LocationLookup, *, by_state: bool = True
+) -> bool:
+    """Return if the rules share a state.
+
+    Without by_state, only what the rules say counts, not what the state
+    tells about the entity, like whether HomeKit supports it.
+    """
     entity_id = state.entity_id
-    if entity_id in rules.never:
+    if rules.names_never(entity_id):
         return False
     # An exception keeps a TV, camera or lock on a bridge it was already on
-    if entity_id not in rules.always and (
-        state_needs_accessory_mode(state)
+    if not rules.names_always(entity_id) and (
+        (by_state and state_needs_accessory_mode(state))
         or rules.never_matches(entity_id)
         or not (rules.always_matches(entity_id) or _rules_pick(rules, state, lookup))
     ):
         return False
     # The accessory type lookup is the costly check, so it runs last
-    return async_state_is_bridgeable(state)
+    return not by_state or async_state_is_bridgeable(state)
 
 
 @callback
@@ -337,8 +366,11 @@ def async_preview_rules(
         entity_id
         for entry_id in scope
         for entity_id in bridges[entry_id]
+        # One unavailable can look unsupported, so only the rules judge it
         if (state := states.get(entity_id)) is not None
-        and not async_match_state(rules, state, lookup)
+        and not async_match_state(
+            rules, state, lookup, by_state=state.state != STATE_UNAVAILABLE
+        )
     }
     assigned = {entity_id for entities in bridges.values() for entity_id in entities}
     added = [
@@ -365,11 +397,13 @@ def async_merge_exceptions(
     Apple Home.
     """
     lookup = LocationLookup(hass)
-    candidates = {entity_id for entities in bridges.values() for entity_id in entities}
+    bridged = {entity_id for entities in bridges.values() for entity_id in entities}
+    candidates = set(bridged)
     for other in other_rules:
         candidates |= async_matching_states(hass, other)
+    # One a bridge shares stays shared, also when it is paired on its own too
     exceptions: list[str] = []
-    for entity_id in candidates.difference(accessories):
+    for entity_id in candidates.difference(set(accessories) - bridged):
         if (state := hass.states.get(entity_id)) is None:
             # Not loaded yet, so nothing tells if the rules pick it
             if lookup.entry(entity_id) is not None:
@@ -409,34 +443,81 @@ def rules_from_filter(entity_filter: Mapping[str, list[str]]) -> Rules:
     )
 
 
+def legacy_filter_shares(
+    entity_filter: EntityFilter, entity_id: str, entry: er.RegistryEntry | None
+) -> bool:
+    """Return if a legacy filter shares an entity; hidden ones only when named."""
+    return entity_filter(entity_id) and (
+        not entry_is_hidden(entry) or entity_filter.explicitly_included(entity_id)
+    )
+
+
 @callback
 def async_rules_from_legacy_config(
-    hass: HomeAssistant, config: Mapping[str, Any]
+    hass: HomeAssistant,
+    config: Mapping[str, Any],
+    paired: Collection[str] = (),
+    capacity: int | None = None,
 ) -> tuple[Rules, list[str]]:
     """Convert a bridge's legacy filter into rules that share exactly the same.
 
     Returns the rules and the entities the filter shares right now, which
-    the rules keep as exceptions where they would otherwise differ.
+    the rules keep as exceptions where they would otherwise differ. The
+    paired entities, which the bridge had accessories for, also those with
+    no state yet, keep their places, so new ones over the limit wait. The
+    limit is `capacity`, which leaves out the bridge's buttons and doorbells.
     """
+    if capacity is None:
+        capacity = MAX_DEVICES - 1
     entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
     exclude_accessory_mode = config.get(CONF_EXCLUDE_ACCESSORY_MODE, False)
     lookup = LocationLookup(hass)
-    shared: list[str] = []
+    unloaded = [entity_id for entity_id in paired if hass.states.get(entity_id) is None]
+    shared = [entity_id for entity_id in unloaded if lookup.entry(entity_id)]
+    # Known only by an accessory ID it once had, it may be gone, so the paired
+    # ones that are there go first
+    unknown = [entity_id for entity_id in unloaded if not lookup.entry(entity_id)]
     over_limit: set[str] = set()
-    for state in hass.states.async_all():
+    paired_set = set(paired)
+    states = sorted(
+        hass.states.async_all(), key=lambda state: state.entity_id not in paired_set
+    )
+    for state in states:
         entity_id = state.entity_id
-        if not entity_filter(entity_id) or not async_state_is_bridgeable(state):
+        # After the paired ones that are there, still before new ones
+        if unknown and entity_id not in paired_set:
+            shared.extend(unknown[: max(0, MAX_DEVICES - 1 - len(shared))])
+            unknown = []
+        if not legacy_filter_shares(entity_filter, entity_id, lookup.entry(entity_id)):
             continue
-        if entry_is_hidden(
-            lookup.entry(entity_id)
-        ) and not entity_filter.explicitly_included(entity_id):
+        # One it paired stays, also while it is unavailable and looks unsupported
+        if entity_id not in paired_set and not async_state_is_bridgeable(state):
             continue
         if exclude_accessory_mode and state_needs_accessory_mode(state):
             continue
-        if len(shared) >= MAX_DEVICES - 1:
+        if len(shared) >= (MAX_DEVICES - 1 if entity_id in paired_set else capacity):
             over_limit.add(entity_id)
             continue
         shared.append(entity_id)
+    shared.extend(unknown[: max(0, MAX_DEVICES - 1 - len(shared))])
+    # A TV, camera or lock not loaded yet joins at the next start, as before;
+    # the rules only keep one on a bridge as an exception
+    if not exclude_accessory_mode:
+        shared_set = set(shared)
+        for entry in lookup.registry_entries():
+            entity_id = entry.entity_id
+            if (
+                entity_id in shared_set
+                or entry.disabled_by is not None
+                or hass.states.get(entity_id) is not None
+                or not entity_needs_accessory_mode(entry)
+                or not legacy_filter_shares(entity_filter, entity_id, entry)
+            ):
+                continue
+            if len(shared) >= capacity:
+                over_limit.add(entity_id)
+                continue
+            shared.append(entity_id)
 
     rules = rules_from_filter(config.get(CONF_FILTER, {}))
     shared_set = set(shared)
@@ -444,4 +525,20 @@ def async_rules_from_legacy_config(
     rules = rules.with_always(
         entity_id for entity_id in shared if entity_id not in matched
     ).with_never(sorted(matched - shared_set - over_limit))
+    if exclude_accessory_mode:
+        # A TV, camera or lock it names that is not there yet never joined
+        # the bridge, so it is suggested to pair on its own instead
+        rules = rules.with_never(
+            [
+                entity_id
+                for entity_id in rules.always
+                if entity_id not in shared_set
+                and hass.states.get(entity_id) is None
+                and (
+                    entity_needs_accessory_mode(registry_entry)
+                    if (registry_entry := lookup.entry(entity_id))
+                    else split_entity_id(entity_id)[0] in (CAMERA_DOMAIN, LOCK_DOMAIN)
+                )
+            ]
+        )
     return rules, shared
