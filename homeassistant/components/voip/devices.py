@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import logging
 from typing import TYPE_CHECKING, Any
 
-from voip_utils import CallInfo, VoipDatagramProtocol
+from voip_utils import CallInfo, RegistrationInfo, VoipDatagramProtocol
 from voip_utils.sip import SipEndpoint
 
 from homeassistant.core import Event, HomeAssistant, callback
@@ -137,11 +137,41 @@ class VoIPDevices:
     @callback
     def async_get_or_create(self, call_info: CallInfo) -> VoIPDevice:
         """Get or create a device."""
-        user_agent = call_info.headers.get("user-agent", "")
+        if call_info.caller_endpoint is None:
+            raise RuntimeError("Could not identify VOIP caller")
+        return self._async_get_or_create(
+            call_info.caller_endpoint, call_info.headers, call_info.contact_endpoint
+        )
+
+    @callback
+    def async_register(self, registration: RegistrationInfo) -> bool:
+        """Return if a phone may register, and store its contact if so.
+
+        The phone becomes a device even when it may not register. Its Allow
+        calls switch starts off, so the user approves it before it registers.
+        """
+        voip_device = self._async_get_or_create(
+            registration.caller_endpoint, registration.headers, None
+        )
+        if not voip_device.async_allow_call(self.hass):
+            return False
+        if registration.contact_endpoint is not None and registration.expires > 0:
+            self._async_update_contact(voip_device, registration.contact_endpoint)
+        return True
+
+    @callback
+    def _async_get_or_create(
+        self,
+        caller_endpoint: SipEndpoint,
+        headers: dict[str, str],
+        contact_endpoint: SipEndpoint | None,
+    ) -> VoIPDevice:
+        """Get or create a device, and update its contact if one is given."""
+        user_agent = headers.get("user-agent", "")
         user_agent_parts = user_agent.split()
         if len(user_agent_parts) == 3 and user_agent_parts[0] == "Grandstream":
             manuf = user_agent_parts[0]
-            model = user_agent_parts[1]
+            model: str | None = user_agent_parts[1]
             fw_version = user_agent_parts[2]
         else:
             manuf = None
@@ -149,15 +179,13 @@ class VoIPDevices:
             fw_version = None
 
         dev_reg = dr.async_get(self.hass)
-        if call_info.caller_endpoint is None:
-            raise RuntimeError("Could not identify VOIP caller")
-        voip_id = call_info.caller_endpoint.uri
+        voip_id = caller_endpoint.uri
         voip_device = self.devices.get(voip_id)
 
         if voip_device is None:
             # If we couldn't find the device based on SIP URI, see if we can
             # find an old device based on just the host/IP and migrate it
-            old_id = call_info.caller_endpoint.host
+            old_id = caller_endpoint.host
             voip_device = self.devices.get(old_id)
             if voip_device is not None:
                 voip_device.voip_id = voip_id
@@ -189,41 +217,42 @@ class VoIPDevices:
         device = dev_reg.async_get_or_create(
             config_entry_id=self.config_entry.entry_id,
             identifiers={(DOMAIN, voip_id)},
-            name=call_info.caller_endpoint.host,
+            name=caller_endpoint.host,
             manufacturer=manuf,
             model=model,
             sw_version=fw_version,
-            configuration_url=f"http://{call_info.caller_ip}",
+            configuration_url=f"http://{caller_endpoint.host}",
         )
 
         if voip_device is not None:
-            if (
-                call_info.contact_endpoint is not None
-                and voip_device.contact != call_info.contact_endpoint
-            ):
-                # Update VOIP device with contact information from call info
-                voip_device.contact = call_info.contact_endpoint
-                self.hass.async_create_task(
-                    self.device_store.async_update_device(
-                        voip_id, call_info.contact_endpoint.sip_header
-                    )
-                )
+            if contact_endpoint is not None:
+                self._async_update_contact(voip_device, contact_endpoint)
             return voip_device
 
         voip_device = self.devices[voip_id] = VoIPDevice(
-            voip_id=voip_id, device_id=device.id, contact=call_info.contact_endpoint
+            voip_id=voip_id, device_id=device.id
         )
-        if call_info.contact_endpoint is not None:
-            self.hass.async_create_task(
-                self.device_store.async_update_device(
-                    voip_id, call_info.contact_endpoint.sip_header
-                )
-            )
+        if contact_endpoint is not None:
+            self._async_update_contact(voip_device, contact_endpoint)
 
         for listener in self._new_device_listeners:
             listener(voip_device)
 
         return voip_device
+
+    @callback
+    def _async_update_contact(
+        self, voip_device: VoIPDevice, contact_endpoint: SipEndpoint
+    ) -> None:
+        """Store the contact of a device if it changed."""
+        if voip_device.contact == contact_endpoint:
+            return
+        voip_device.contact = contact_endpoint
+        self.hass.async_create_task(
+            self.device_store.async_update_device(
+                voip_device.voip_id, contact_endpoint.sip_header
+            )
+        )
 
     def __iter__(self) -> Iterator[VoIPDevice]:
         """Iterate over devices."""

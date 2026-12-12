@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from voip_utils import (
     CallInfo,
+    RegistrationInfo,
     RtcpState,
     RtpDatagramProtocol,
     SdpInfo,
@@ -121,6 +122,10 @@ class HassVoipDatagramProtocol(VoipDatagramProtocol):
         """Filter calls."""
         device = self.devices.async_get_or_create(call_info)
         return device.async_allow_call(self.hass)
+
+    def is_valid_registration(self, registration: RegistrationInfo) -> bool:
+        """Accept registrations from phones that are allowed to call."""
+        return self.devices.async_register(registration)
 
     def connection_lost(self, exc):
         """Signal wait_closed when transport is completely closed."""

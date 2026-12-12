@@ -11,7 +11,8 @@ import wave
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
-from voip_utils import CallInfo
+from voip_utils import CallInfo, RegistrationInfo
+from voip_utils.sip import SipEndpoint
 
 from homeassistant.components import (
     assist_pipeline,
@@ -77,6 +78,117 @@ async def test_is_valid_call(
     # Allow calls
     hass.states.async_set(allowed_call_entity_id, STATE_ON)
     assert protocol.is_valid_call(call_info)
+
+
+def _registration(
+    call_info: CallInfo, contact: str | None, expires: int = 3600
+) -> RegistrationInfo:
+    """Return a REGISTER from the phone that placed call_info."""
+    return RegistrationInfo(
+        caller_endpoint=call_info.caller_endpoint,
+        contact_endpoint=SipEndpoint(contact) if contact is not None else None,
+        headers=call_info.headers,
+        peer_address=("192.168.1.210", 5060),
+        expires=expires,
+    )
+
+
+async def test_registration_from_new_phone(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    voip_devices: VoIPDevices,
+    call_info: CallInfo,
+) -> None:
+    """Test that a new phone becomes a device but may not register."""
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    with patch.object(
+        voip_devices.device_store, "async_update_device"
+    ) as mock_update_device:
+        assert not protocol.is_valid_registration(
+            _registration(call_info, "<sip:IPCall@192.168.1.210:5062>")
+        )
+        await hass.async_block_till_done()
+
+    voip_device = voip_devices.devices[call_info.caller_endpoint.uri]
+    assert voip_device.contact is None
+    mock_update_device.assert_not_called()
+
+    allowed_call_entity_id = entity_registry.async_get_entity_id(
+        "switch", voip.DOMAIN, f"{voip_device.voip_id}-allow_call"
+    )
+    assert allowed_call_entity_id is not None
+    state = hass.states.get(allowed_call_entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("allow_calls", "contact", "expires", "accepted", "expected_contact"),
+    [
+        (
+            False,
+            "<sip:IPCall@192.168.1.210:5062>",
+            3600,
+            False,
+            "<sip:IPCall@192.168.1.210:5060>",
+        ),
+        (
+            True,
+            "<sip:IPCall@192.168.1.210:5062>",
+            3600,
+            True,
+            "<sip:IPCall@192.168.1.210:5062>",
+        ),
+        (
+            True,
+            "<sip:IPCall@192.168.1.210:5062>",
+            0,
+            True,
+            "<sip:IPCall@192.168.1.210:5060>",
+        ),
+        (True, None, 3600, True, "<sip:IPCall@192.168.1.210:5060>"),
+    ],
+)
+async def test_registration_from_known_phone(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    voip_devices: VoIPDevices,
+    voip_device: VoIPDevice,
+    call_info: CallInfo,
+    allow_calls: bool,
+    contact: str | None,
+    expires: int,
+    accepted: bool,
+    expected_contact: str,
+) -> None:
+    """Test that the Allow calls switch decides if a known phone may register."""
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    allowed_call_entity_id = entity_registry.async_get_entity_id(
+        "switch", voip.DOMAIN, f"{voip_device.voip_id}-allow_call"
+    )
+    assert allowed_call_entity_id is not None
+    hass.states.async_set(
+        allowed_call_entity_id, STATE_ON if allow_calls else STATE_OFF
+    )
+    stored_contact = "<sip:IPCall@192.168.1.210:5060>"
+    voip_device.contact = SipEndpoint(stored_contact)
+
+    with patch.object(
+        voip_devices.device_store, "async_update_device"
+    ) as mock_update_device:
+        assert (
+            protocol.is_valid_registration(_registration(call_info, contact, expires))
+            is accepted
+        )
+        await hass.async_block_till_done()
+
+    assert voip_device.contact == SipEndpoint(expected_contact)
+    if expected_contact == stored_contact:
+        mock_update_device.assert_not_called()
+    else:
+        mock_update_device.assert_called_once_with(
+            voip_device.voip_id, SipEndpoint(expected_contact).sip_header
+        )
 
 
 async def test_calls_not_allowed(
