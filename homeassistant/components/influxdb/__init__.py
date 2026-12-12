@@ -401,14 +401,31 @@ def get_influx_connection(  # noqa: C901
             if precision is not None:
                 data["write_precision"] = precision
 
-            try:
-                write_api.write(**data)
-            except (urllib3.exceptions.HTTPError, OSError) as exc:
-                raise ConnectionError(CONNECTION_ERROR % exc) from exc
-            except ApiException as exc:
-                if exc.status == CODE_INVALID_INPUTS:
-                    raise ValueError(WRITE_ERROR % (json, exc)) from exc
-                raise ConnectionError(CLIENT_ERROR_V2 % exc) from exc
+            for attempt in range(2):
+                try:
+                    write_api.write(**data)
+                    return
+                except (
+                    urllib3.exceptions.ProtocolError,
+                    ConnectionResetError,
+                    BrokenPipeError,
+                ) as exc:
+                    if attempt:
+                        raise ConnectionError(CONNECTION_ERROR % exc) from exc
+                    # The server closed an idle keep-alive connection just as
+                    # the pooled connection was reused. Retry once on a fresh
+                    # connection; the points are identical (their time is
+                    # event.time_fired), so replaying is safe.
+                    _LOGGER.debug(
+                        "InfluxDB v2 write hit a closed connection, retrying once: %s",
+                        exc,
+                    )
+                except (urllib3.exceptions.HTTPError, OSError) as exc:
+                    raise ConnectionError(CONNECTION_ERROR % exc) from exc
+                except ApiException as exc:
+                    if exc.status == CODE_INVALID_INPUTS:
+                        raise ValueError(WRITE_ERROR % (json, exc)) from exc
+                    raise ConnectionError(CLIENT_ERROR_V2 % exc) from exc
 
         def query_v2(query, _=None):
             """Query V2 influx."""
