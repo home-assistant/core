@@ -86,6 +86,7 @@ from .const import (
     DATA_KEY_SUPERVISOR_ISSUES,
     DATA_NETWORK_INFO,
     DATA_OS_INFO,
+    DATA_QUEUED_CORE_UPDATE,
     DATA_STORE,
     DATA_SUPERVISOR_INFO,
     DATA_SUPERVISOR_STATS,
@@ -133,7 +134,7 @@ from .const import (
 from .exceptions import HassioNotReadyError
 from .handler import get_supervisor_client
 from .issues import Issue, IssueDataType, Suggestion
-from .update_helper import DATA_QUEUED_CORE_UPDATE, update_core
+from .update_helper import update_core
 
 _LOGGER = logging.getLogger(__name__)
 

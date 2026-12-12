@@ -24,11 +24,13 @@ from homeassistant.core import (
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util import dt as dt_util
 
 from .const import (
     ADDONS_COORDINATOR,
     ATTR_VERSION_LATEST,
     DATA_AUTO_UPDATE,
+    DATA_QUEUED_CORE_UPDATE,
     DOMAIN,
     JOBS_COORDINATOR,
     MAIN_COORDINATOR,
@@ -462,6 +464,15 @@ class SupervisorCoreUpdateEntity(HassioCoreEntity, UpdateEntity):
             return "https://github.com/home-assistant/core/commits/dev"
         subdomain = "rc" if version.beta else "www"
         return f"https://{subdomain}.home-assistant.io/latest-release-notes/"
+
+    @property
+    @override
+    def in_progress(self) -> bool | None:
+        """Return if the update is in progress or waits in the queue."""
+        queued = self.hass.data.get(DATA_QUEUED_CORE_UPDATE)
+        return self._attr_in_progress or (
+            queued is not None and dt_util.utcnow() < queued[0]
+        )
 
     @override
     async def async_install(

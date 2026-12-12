@@ -1757,11 +1757,23 @@ async def test_update_core_queued_when_supervisor_unreachable(
     await _install_core_update(hass)
     supervisor_client.homeassistant.update.assert_not_called()
 
+    # The entity shows the queued update as an installation in progress
+    entity_id = "update.home_assistant_core_update"
+    assert hass.states.get(entity_id).attributes["in_progress"] is True
+    with pytest.raises(HomeAssistantError, match="already in progress"):
+        await _install_core_update(hass)
+
     jobs_info.side_effect = None
     await _supervisor_started(hass, hass_supervisor_ws_client)
     supervisor_client.homeassistant.update.assert_called_once_with(
         HomeAssistantUpdateOptions(version=None, backup=False)
     )
+
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DELAY + 1)
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes["in_progress"] is False
 
 
 async def test_update_core_queue_expires(
@@ -1777,9 +1789,18 @@ async def test_update_core_queue_expires(
     jobs_info.side_effect = SupervisorConnectionError
     await _install_core_update(hass)
 
+    entity_id = "update.home_assistant_core_update"
+    assert hass.states.get(entity_id).attributes["in_progress"] is True
+
     freezer.tick(QUEUED_CORE_UPDATE_TIMEOUT)
+    jobs_info.side_effect = None
     await _supervisor_started(hass, hass_supervisor_ws_client)
     supervisor_client.homeassistant.update.assert_not_called()
+
+    freezer.tick(REQUEST_REFRESH_DELAY + 1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes["in_progress"] is False
 
 
 @pytest.mark.no_fail_on_log_exception

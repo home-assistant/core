@@ -1,6 +1,6 @@
 """Update helpers for Supervisor."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 
 from aiohasupervisor import SupervisorConnectionError, SupervisorError
@@ -13,19 +13,14 @@ from aiohasupervisor.models import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
-from homeassistant.util.hass_dict import HassKey
 
+from .const import DATA_QUEUED_CORE_UPDATE
 from .handler import get_supervisor_client
 
 _LOGGER = logging.getLogger(__name__)
 
 # How long a queued Core update waits for Supervisor to start
 QUEUED_CORE_UPDATE_TIMEOUT = timedelta(minutes=5)
-
-# The queued Core update: when it expires, the version, and the backup setting
-DATA_QUEUED_CORE_UPDATE: HassKey[tuple[datetime, str | None, bool]] = HassKey(
-    "hassio_queued_core_update"
-)
 
 
 async def update_addon(
