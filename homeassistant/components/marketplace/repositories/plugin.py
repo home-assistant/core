@@ -63,6 +63,19 @@ class PluginRepository(Repository):
 
     ships_release_assets = True
 
+    @property
+    @override
+    def should_try_releases(self) -> bool:
+        """Return if the content comes from the assets of a release.
+
+        A card with content_in_root takes its files from the repository root,
+        the catalog path already skips the release probe for such a card.
+        """
+        if self.repository_manifest.content_in_root:
+            return False
+
+        return super().should_try_releases
+
     def __init__(self, marketplace: MarketplaceManager, full_name: str) -> None:
         """Initialize."""
         super().__init__(marketplace=marketplace)
