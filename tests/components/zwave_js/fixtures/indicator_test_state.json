@@ -94,7 +94,7 @@
         "type": "number",
         "readable": true,
         "writeable": false,
-        "description": "Tests non-writeable Indicator CC number gets created as a sensor entity",
+        "description": "Tests read-only Indicator CC number gets no entity",
         "label": "Sensor",
         "ccSpecific": {
           "indicatorId": 80,

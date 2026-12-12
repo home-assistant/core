@@ -1732,21 +1732,6 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     NewZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.NUMBER},
-            readable=True,
-            writeable=False,
-        ),
-        entity_class=NewZWaveNumericSensor,
-        entity_description=SensorEntityDescription(
-            key="indicator",
-            entity_category=EntityCategory.DIAGNOSTIC,
-            entity_registry_enabled_default=False,
-        ),
-    ),
-    NewZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BASIC},
             type={ValueType.NUMBER},
             property={CURRENT_VALUE_PROPERTY},
@@ -1755,6 +1740,32 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=NewZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="basic_current_value", name="Basic"
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_ALARM},
+            property={"severity"},
+            type={ValueType.NUMBER},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="sensor_alarm_severity",
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_ALARM},
+            property={"duration"},
+            type={ValueType.NUMBER},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="sensor_alarm_duration",
+            native_unit_of_measurement=UnitOfTime.SECONDS,
         ),
     ),
 ]

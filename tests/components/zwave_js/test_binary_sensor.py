@@ -7,11 +7,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    load_json_object_fixture,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
@@ -480,36 +476,6 @@ async def test_battery_sensors(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == STATE_OFF
-
-
-@pytest.fixture(name="zooz_zse44_sensor_alarm")
-def zooz_zse44_sensor_alarm_fixture(client: MagicMock) -> Node:
-    """Load Zooz ZSE44 node with an added Sensor Alarm boolean value."""
-    node_state = load_json_object_fixture("zooz_zse44_state.json", DOMAIN)
-    node_state["values"].append(
-        {
-            "endpoint": 0,
-            "commandClass": 156,
-            "commandClassName": "Alarm Sensor",
-            "property": "state",
-            "propertyKey": 0,
-            "propertyName": "state",
-            "propertyKeyName": "General Purpose",
-            "ccVersion": 1,
-            "metadata": {
-                "type": "boolean",
-                "readable": True,
-                "writeable": False,
-                "label": "General Purpose state",
-                "stateful": True,
-                "secret": False,
-            },
-            "value": True,
-        }
-    )
-    node = Node(client, node_state)
-    client.driver.controller.nodes[node.node_id] = node
-    return node
 
 
 @pytest.mark.parametrize(
