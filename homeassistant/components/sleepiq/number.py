@@ -234,6 +234,7 @@ async def async_setup_entry(
                 NUMBER_DESCRIPTIONS[FAVORITE_FIRMNESS],
             )
             for sleeper in bed.sleepers
+            if sleeper in data.pause_coordinator.favorite_firmness_sleepers
         )
         entities.extend(
             SleepIQNumberEntity(
