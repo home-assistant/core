@@ -10,7 +10,7 @@ from uuid import UUID
 
 from aiohttp import ClientConnectorError
 from mozart_api import __version__ as MOZART_API_VERSION
-from mozart_api.exceptions import ApiException, NotFoundException
+from mozart_api.exceptions import ApiException, BadRequestException, NotFoundException
 from mozart_api.models import (
     Action,
     Art,
@@ -409,7 +409,11 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
         }
 
         # Add Beolink peers
-        peers = await self._client.get_beolink_peers()
+        try:
+            peers = await self._client.get_beolink_peers()
+        except BadRequestException:
+            # The device rejects the request when Beolink is disabled
+            peers = []
 
         if len(peers) > 0:
             self._beolink_attributes[BeoAttribute.BEOLINK][
@@ -447,7 +451,11 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
 
         # If not listener, check if leader.
         else:
-            beolink_listeners = await self._client.get_beolink_listeners()
+            try:
+                beolink_listeners = await self._client.get_beolink_listeners()
+            except BadRequestException:
+                # The device rejects the request when Beolink is disabled
+                beolink_listeners = []
             beolink_listeners_attribute = {}
 
             # Check if the device is a leader.
