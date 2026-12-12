@@ -487,7 +487,11 @@ def stringify_invalid(
     # This function is an alternative to the stringification done by
     # probatio.Invalid.__str__, so we need to call Exception.__str__ here
     # instead of str(exc)
-    output = Exception.__str__(exc)
+    if isinstance(exc, HomeAssistantError):
+        # The args of a translated error hold the translation key
+        output = exc.msg
+    else:
+        output = Exception.__str__(exc)
     if error_type := exc.error_type:
         output += " for " + error_type
     if exc.secret:

@@ -1,7 +1,8 @@
 """Tests for WebSocket API commands."""
 
 import asyncio
-from copy import deepcopy
+from collections.abc import Callable
+from copy import copy, deepcopy
 import io
 import logging
 import math
@@ -30,7 +31,10 @@ from pytest_homeassistant.typing import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import loader
-from homeassistant.components.device_automation import toggle_entity
+from homeassistant.components.device_automation import (
+    InvalidDeviceAutomationConfig,
+    toggle_entity,
+)
 from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
 from homeassistant.components.light import LightEntityFeature
 from homeassistant.components.logger import DOMAIN as LOGGER_DOMAIN
@@ -2879,12 +2883,12 @@ async def test_subscribe_trigger(
                 "message": "Invalid trigger 'nonexistent' specified at 'trigger[1]'",
             },
         ),
-        # Unknown device, raised as a HomeAssistantError by the platform validator
+        # Unknown device, raised as an InvalidDeviceAutomationConfig
         (
             {"platform": "device", "domain": "light", "device_id": "nonexistent"},
             {
-                "code": "home_assistant_error",
-                "message": "Unknown device 'nonexistent'",
+                "code": "invalid_format",
+                "message": "Unknown device 'nonexistent' at 'trigger[0]'",
             },
         ),
         # Empty device or domain of a device trigger, raised as probatio.Invalid
@@ -3900,10 +3904,13 @@ async def test_execute_script_with_dynamically_validated_action(
                 {"device_id": "nonexistent", "domain": "light"},
             ],
             {
-                "code": "home_assistant_error",
-                "message": "Unknown device 'nonexistent'",
+                "code": "invalid_format",
+                "message": (
+                    "Unknown device 'nonexistent' at 'sequence[1]'. "
+                    "Got {'device_id': 'nonexistent', 'domain': 'light'}"
+                ),
             },
-            id="homeassistant_error",
+            id="device_automation_error",
         ),
     ],
 )
@@ -3921,6 +3928,173 @@ async def test_execute_script_config_error(
     assert msg["type"] == const.TYPE_RESULT
     assert not msg["success"]
     assert msg["error"] == expected_error
+
+
+def _raise_copy(error: Exception) -> Callable[..., None]:
+    """Return a side effect which raises a new copy of error on each call."""
+
+    def raise_copy(*args: Any) -> None:
+        raise copy(error)
+
+    return raise_copy
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_message"),
+    [
+        pytest.param(
+            InvalidDeviceAutomationConfig("Device has no such trigger"),
+            "Device has no such trigger",
+            id="untranslated",
+        ),
+        pytest.param(
+            InvalidDeviceAutomationConfig(
+                translation_domain="homeassistant",
+                translation_key="service_not_found",
+                translation_placeholders={"domain": "test", "service": "missing"},
+            ),
+            "Action test.missing not found",
+            id="translated",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("command", "validator", "expected_location"),
+    [
+        pytest.param(
+            {
+                "type": "subscribe_trigger",
+                "trigger": {
+                    "platform": "device",
+                    "domain": "light",
+                    "device_id": "abc",
+                },
+            },
+            "trigger",
+            " at 'trigger[0]'",
+            id="subscribe_trigger",
+        ),
+        pytest.param(
+            {
+                "type": "test_condition",
+                "condition": {
+                    "condition": "device",
+                    "domain": "light",
+                    "device_id": "abc",
+                },
+            },
+            "condition",
+            " at 'condition'",
+            id="test_condition",
+        ),
+        pytest.param(
+            {
+                "type": "subscribe_condition",
+                "condition": {
+                    "condition": "device",
+                    "domain": "light",
+                    "device_id": "abc",
+                },
+            },
+            "condition",
+            " at 'condition'",
+            id="subscribe_condition",
+        ),
+        pytest.param(
+            {
+                "type": "execute_script",
+                "sequence": [{"device_id": "abc", "domain": "light"}],
+            },
+            "action",
+            " at 'sequence[0]'. Got {'device_id': 'abc', 'domain': 'light'}",
+            id="execute_script",
+        ),
+    ],
+)
+async def test_device_automation_config_error(
+    websocket_client: MockHAClientWebSocket,
+    command: dict[str, Any],
+    validator: str,
+    expected_location: str,
+    error: InvalidDeviceAutomationConfig,
+    expected_message: str,
+) -> None:
+    """Test a device automation config error is reported as invalid format."""
+    with patch(
+        f"homeassistant.components.device_automation.{validator}"
+        ".async_validate_device_automation_config",
+        side_effect=_raise_copy(error),
+    ):
+        await websocket_client.send_json_auto_id(command)
+        msg = await websocket_client.receive_json()
+
+    assert msg["type"] == const.TYPE_RESULT
+    assert not msg["success"]
+    # An invalid format error carries no translation
+    assert msg["error"] == {
+        "code": "invalid_format",
+        "message": f"{expected_message}{expected_location}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_error"),
+    [
+        pytest.param(
+            InvalidDeviceAutomationConfig("Device has no such trigger"),
+            {
+                "message": "Device has no such trigger",
+                "path": [0],
+                "code": None,
+                "translation_key": None,
+                "translation_domain": None,
+                "translation_placeholders": {},
+            },
+            id="untranslated",
+        ),
+        pytest.param(
+            InvalidDeviceAutomationConfig(
+                path=["device_id"],
+                translation_domain="homeassistant",
+                translation_key="service_not_found",
+                translation_placeholders={"domain": "test", "service": "missing"},
+            ),
+            {
+                "message": "Action test.missing not found",
+                "path": [0, "device_id"],
+                "code": None,
+                "translation_key": "service_not_found",
+                "translation_domain": "homeassistant",
+                "translation_placeholders": {"domain": "test", "service": "missing"},
+            },
+            id="translated",
+        ),
+    ],
+)
+async def test_validate_config_device_automation_error(
+    websocket_client: MockHAClientWebSocket,
+    error: InvalidDeviceAutomationConfig,
+    expected_error: dict[str, Any],
+) -> None:
+    """Test a device automation config error keeps its translation and path."""
+    with patch(
+        "homeassistant.components.device_automation.trigger"
+        ".async_validate_device_automation_config",
+        side_effect=_raise_copy(error),
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "validate_config",
+                "triggers": [
+                    {"platform": "device", "domain": "light", "device_id": "abc"}
+                ],
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+    assert msg["result"]["triggers"]["errors"] == [expected_error]
 
 
 async def test_subscribe_bootstrap_progress(

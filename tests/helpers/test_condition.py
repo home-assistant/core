@@ -314,6 +314,20 @@ _INVALID_CONDITION_ERROR = (
             [1],
             id="platform_path",
         ),
+        pytest.param(
+            [
+                {
+                    "condition": "and",
+                    "conditions": [
+                        {"condition": "device", "domain": "light", "device_id": "abc"}
+                    ],
+                }
+            ],
+            InvalidDeviceAutomationConfig,
+            "Unknown device 'abc'",
+            [0, "conditions", 0],
+            id="device_automation",
+        ),
     ],
 )
 async def test_validate_conditions_config_error_path(
@@ -356,19 +370,6 @@ async def test_validate_condition_config_error_path(hass: HomeAssistant) -> None
             HomeAssistantError,
             'Invalid condition "non_existing" specified',
             id="condition_list",
-        ),
-        pytest.param(
-            [
-                {
-                    "condition": "and",
-                    "conditions": [
-                        {"condition": "device", "domain": "light", "device_id": "abc"}
-                    ],
-                }
-            ],
-            InvalidDeviceAutomationConfig,
-            "Unknown device 'abc'",
-            id="nested",
         ),
     ],
 )

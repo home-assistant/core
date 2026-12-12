@@ -251,7 +251,9 @@ def validation_error_as_dict(info: ValidationErrorInfo) -> ValidationErrorDict:
     """
     err = info.exception
     path = _json_path(info.path)
-    if not isinstance(err, probatio.Invalid):
+    # An error which is both carries the translation of a HomeAssistantError,
+    # the translation key of a probatio.Invalid is not of an integration
+    if isinstance(err, HomeAssistantError):
         return {
             "message": info.message,
             "path": path,

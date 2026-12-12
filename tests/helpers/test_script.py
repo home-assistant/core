@@ -6500,6 +6500,20 @@ _NESTED_INVALID_TRIGGER = {
             ],
             id="nested_7_levels",
         ),
+        pytest.param(
+            [_VALID_ACTION, _INVALID_DEVICE_ACTION],
+            InvalidDeviceAutomationConfig,
+            _INVALID_DEVICE_ACTION_ERROR,
+            [1],
+            id="device_action",
+        ),
+        pytest.param(
+            [{"if": [], "then": [{"parallel": [_INVALID_DEVICE_ACTION]}]}],
+            InvalidDeviceAutomationConfig,
+            _INVALID_DEVICE_ACTION_ERROR,
+            [0, "then", 0, "parallel", 0, "sequence", 0],
+            id="nested_device_action",
+        ),
     ],
 )
 async def test_validate_actions_config_error_path(
@@ -6523,18 +6537,6 @@ async def test_validate_actions_config_error_path(
 @pytest.mark.parametrize(
     ("actions", "expected_exception", "expected_error"),
     [
-        pytest.param(
-            [_VALID_ACTION, _INVALID_DEVICE_ACTION],
-            InvalidDeviceAutomationConfig,
-            _INVALID_DEVICE_ACTION_ERROR,
-            id="action_list",
-        ),
-        pytest.param(
-            [{"if": [], "then": [{"parallel": [_INVALID_DEVICE_ACTION]}]}],
-            InvalidDeviceAutomationConfig,
-            _INVALID_DEVICE_ACTION_ERROR,
-            id="nested_action",
-        ),
         pytest.param(
             [{"repeat": {"while": [{"condition": "non_existing"}], "sequence": []}}],
             HomeAssistantError,
@@ -6633,7 +6635,7 @@ async def test_validate_action_config_missing_required_block(
                 "else": [{"wait_for_trigger": [_INVALID_TRIGGER]}],
             },
             InvalidDeviceAutomationConfig,
-            _INVALID_DEVICE_ACTION_ERROR,
+            f"{_INVALID_DEVICE_ACTION_ERROR} at '[0].then[0]'",
             id="then_before_else",
         ),
         pytest.param(
@@ -6644,7 +6646,7 @@ async def test_validate_action_config_missing_required_block(
                 "default": [_INVALID_DEVICE_ACTION],
             },
             InvalidDeviceAutomationConfig,
-            _INVALID_DEVICE_ACTION_ERROR,
+            f"{_INVALID_DEVICE_ACTION_ERROR} at '[0].default[0]'",
             id="choose_default_before_options",
         ),
         pytest.param(
@@ -6668,7 +6670,7 @@ async def test_validate_action_config_missing_required_block(
                 ],
             },
             InvalidDeviceAutomationConfig,
-            _INVALID_DEVICE_ACTION_ERROR,
+            f"{_INVALID_DEVICE_ACTION_ERROR} at '[0].choose[0].sequence[0]'",
             id="choose_option_sequence_before_next_option_conditions",
         ),
         pytest.param(
@@ -6690,7 +6692,7 @@ async def test_validate_action_config_missing_required_block(
                 ]
             },
             InvalidDeviceAutomationConfig,
-            _INVALID_DEVICE_ACTION_ERROR,
+            f"{_INVALID_DEVICE_ACTION_ERROR} at '[0].parallel[0].sequence[0]'",
             id="parallel_branches_in_order",
         ),
     ],
