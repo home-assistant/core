@@ -13,6 +13,7 @@ import httpx2
 from mcp.types import (
     CallToolResult,
     ErrorData,
+    ImageContent,
     Implementation,
     InitializeResult,
     ListToolsResult,
@@ -739,6 +740,54 @@ async def test_llm_tool_annotations(
                 error=True,
             ),
             id="error",
+        ),
+        pytest.param(
+            CallToolResult(
+                content=[TextContent(type="text", text='{"birth_month": "February"}')],
+                structuredContent={"birth_month": "February"},
+            ),
+            llm.ToolResult(
+                data={
+                    "content": [],
+                    "structuredContent": {"birth_month": "February"},
+                }
+            ),
+            id="structured_content_drops_serialized_text",
+        ),
+        pytest.param(
+            CallToolResult(
+                content=[
+                    TextContent(type="text", text='{"birth_month": "February"}'),
+                    TextContent(type="text", text="Found 1 memory"),
+                    TextContent(type="text", text='{"birth_month": "March"}'),
+                    ImageContent(type="image", data="aW1hZ2U=", mimeType="image/png"),
+                ],
+                structuredContent={"birth_month": "February"},
+            ),
+            llm.ToolResult(
+                data={
+                    "content": [
+                        {"text": "Found 1 memory", "type": "text"},
+                        {"text": '{"birth_month": "March"}', "type": "text"},
+                        {"data": "aW1hZ2U=", "mimeType": "image/png", "type": "image"},
+                    ],
+                    "structuredContent": {"birth_month": "February"},
+                }
+            ),
+            id="structured_content_keeps_other_content",
+        ),
+        pytest.param(
+            CallToolResult(
+                content=[TextContent(type="text", text='{"enabled": true}')],
+                structuredContent={"enabled": 1},
+            ),
+            llm.ToolResult(
+                data={
+                    "content": [{"text": '{"enabled": true}', "type": "text"}],
+                    "structuredContent": {"enabled": 1},
+                }
+            ),
+            id="structured_content_keeps_boolean_vs_number",
         ),
     ],
 )

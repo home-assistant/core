@@ -16,7 +16,13 @@ from mcp import MCPError
 from mcp.client.session import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import InitializeResult, RequestParamsMeta, ToolAnnotations
+from mcp.types import (
+    CallToolResult,
+    InitializeResult,
+    RequestParamsMeta,
+    TextContent,
+    ToolAnnotations,
+)
 import probatio
 
 # Imported by name because the tests patch it on this module.
@@ -32,7 +38,9 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import llm
 from homeassistant.helpers.httpx_client import SERVER_SOFTWARE, USER_AGENT
+from homeassistant.helpers.json import json_dumps_sorted
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.json import json_loads
 from homeassistant.util.ssl import SSL_ALPN_HTTP11, SSLCipherList, client_context
 
 from .auth import AuthenticateHeader
@@ -259,11 +267,37 @@ class ModelContextProtocolTool(llm.Tool):
                 f"Error communicating with MCP server when calling tool: {error}"
             ) from error
         return llm.ToolResult(
-            data=result.model_dump(
-                by_alias=True, exclude_unset=True, exclude_none=True
-            ),
-            error=bool(result.is_error),
+            data=_tool_result_data(result), error=bool(result.is_error)
         )
+
+
+def _tool_result_data(result: CallToolResult) -> dict[str, Any]:
+    """Return the tool result data without text that repeats the structured content.
+
+    MCP servers that return structuredContent also return it serialized as JSON
+    in a text block, so the model would otherwise receive the same data twice.
+    """
+    data = result.model_dump(by_alias=True, exclude_unset=True, exclude_none=True)
+    if result.structured_content is None:
+        return data
+    data["content"] = [
+        dumped
+        for block, dumped in zip(result.content, data["content"], strict=True)
+        if not _repeats_structured_content(block, result.structured_content)
+    ]
+    return data
+
+
+def _repeats_structured_content(block: Any, structured_content: Any) -> bool:
+    """Return True if a content block is the structured content as JSON text."""
+    if not isinstance(block, TextContent):
+        return False
+    try:
+        return json_dumps_sorted(json_loads(block.text)) == json_dumps_sorted(
+            structured_content
+        )
+    except TypeError, ValueError:
+        return False
 
 
 class ModelContextProtocolCoordinator(DataUpdateCoordinator[list[llm.Tool]]):
