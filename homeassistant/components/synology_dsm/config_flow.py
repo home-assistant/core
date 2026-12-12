@@ -62,9 +62,11 @@ from .const import (
     CONF_BACKUP_PATH,
     CONF_BACKUP_SHARE,
     CONF_DEVICE_TOKEN,
+    CONF_MONITOR_EXTERNAL_USB,
     CONF_SNAPSHOT_QUALITY,
     CONF_VOLUMES,
     DEFAULT_BACKUP_PATH,
+    DEFAULT_MONITOR_EXTERNAL_USB,
     DEFAULT_PORT,
     DEFAULT_PORT_SSL,
     DEFAULT_SNAPSHOT_QUALITY,
@@ -545,6 +547,12 @@ class SynologyDSMOptionsFlowHandler(OptionsFlowWithReload):
                         CONF_SNAPSHOT_QUALITY, DEFAULT_SNAPSHOT_QUALITY
                     ),
                 ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=2)),
+                probatio.Required(
+                    CONF_MONITOR_EXTERNAL_USB,
+                    default=self.config_entry.options.get(
+                        CONF_MONITOR_EXTERNAL_USB, DEFAULT_MONITOR_EXTERNAL_USB
+                    ),
+                ): bool,
             }
         )
 
