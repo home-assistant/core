@@ -47,8 +47,7 @@ async def async_setup_entry(
         [
             FibaroBinarySensor(device, controller)
             for device in controller.fibaro_devices[Platform.BINARY_SENSOR]
-        ],
-        True,
+        ]
     )
 
 
@@ -72,6 +71,13 @@ class FibaroBinarySensor(FibaroEntity, BinarySensorEntity):
             )
             self._attr_icon = SENSOR_TYPES[self._fibaro_sensor_type][1]
 
+        # If we cannot evaluate the device class, use name from fibaro as no meaningful
+        # entity name can be generated.
+        # If the device class is motion, we also use the name from fibaro as there can
+        # be different meanings (Motion, Tamper, etc.).
+        if not self.device_class or self.device_class == BinarySensorDeviceClass.MOTION:
+            self._attr_name = fibaro_device.name
+
     @property
     @override
     def extra_state_attributes(self) -> Mapping[str, Any]:
@@ -79,9 +85,9 @@ class FibaroBinarySensor(FibaroEntity, BinarySensorEntity):
         return {**super().extra_state_attributes, **self._own_extra_state_attributes}
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Get the latest data and update the state."""
-        super().update()
+        super()._async_update_data()
         if self._fibaro_sensor_type == "com.fibaro.accelerometer":
             # Accelerator sensors have values for the three axis x, y and z
             moving_values = self._get_moving_values()

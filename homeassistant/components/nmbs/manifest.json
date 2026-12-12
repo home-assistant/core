@@ -1,6 +1,6 @@
 {
   "domain": "nmbs",
-  "name": "NMBS",
+  "name": "NMBS/SNCB",
   "categories": ["vehicles_transport.public_transport"],
   "codeowners": [],
   "config_flow": true,

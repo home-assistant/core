@@ -21,7 +21,7 @@ from homeassistant.components.weather import (
     WeatherService,
 )
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
-from homeassistant.const import ATTR_ATTRIBUTION, ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -174,8 +174,11 @@ async def test_v4_weather(hass: HomeAssistant, tomorrowio_config_entry_update) -
     )
 
     assert weather_state.state == ATTR_CONDITION_SUNNY
-    assert weather_state.attributes[ATTR_ATTRIBUTION] == ATTRIBUTION
-    assert weather_state.attributes[ATTR_FRIENDLY_NAME] == "Tomorrow.io Daily"
+    assert weather_state.attributes[EntityStateAttribute.ATTRIBUTION] == ATTRIBUTION
+    assert (
+        weather_state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Tomorrow.io Daily"
+    )
     assert weather_state.attributes[WeatherEntityStateAttribute.HUMIDITY] == 23
     assert weather_state.attributes[WeatherEntityStateAttribute.OZONE] == 46.53
     assert (
@@ -211,8 +214,11 @@ async def test_v4_weather_legacy_entities(hass: HomeAssistant) -> None:
     """Test v4 weather data."""
     weather_state = await _setup_legacy(hass, API_V4_ENTRY_DATA)
     assert weather_state.state == ATTR_CONDITION_SUNNY
-    assert weather_state.attributes[ATTR_ATTRIBUTION] == ATTRIBUTION
-    assert weather_state.attributes[ATTR_FRIENDLY_NAME] == "Tomorrow.io Daily"
+    assert weather_state.attributes[EntityStateAttribute.ATTRIBUTION] == ATTRIBUTION
+    assert (
+        weather_state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Tomorrow.io Daily"
+    )
     assert weather_state.attributes[WeatherEntityStateAttribute.HUMIDITY] == 23
     assert weather_state.attributes[WeatherEntityStateAttribute.OZONE] == 46.53
     assert (

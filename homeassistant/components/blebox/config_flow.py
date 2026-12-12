@@ -1,4 +1,4 @@
-"""Config flow for BleBox devices integration."""
+"""Config flow for BleBox integration."""
 
 from collections.abc import Mapping
 import logging
@@ -55,7 +55,7 @@ LOG_MSG = {
 
 
 class BleBoxConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for BleBox devices."""
+    """Handle a config flow for BleBox."""
 
     VERSION = 1
 

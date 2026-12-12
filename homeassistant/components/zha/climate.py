@@ -16,12 +16,9 @@ from zha.application.platforms.climate.const import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TEMPERATURE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -223,9 +220,9 @@ class Thermostat(ZHASupportedFeaturesEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         await self.entity_data.entity.async_set_temperature(
-            target_temp_low=kwargs.get(ATTR_TARGET_TEMP_LOW),
-            target_temp_high=kwargs.get(ATTR_TARGET_TEMP_HIGH),
-            temperature=kwargs.get(ATTR_TEMPERATURE),
-            hvac_mode=kwargs.get(ATTR_HVAC_MODE),
+            target_temp_low=kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW),
+            target_temp_high=kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH),
+            temperature=kwargs.get(ClimateServiceArgument.TEMPERATURE),
+            hvac_mode=kwargs.get(ClimateServiceArgument.HVAC_MODE),
         )
         self.async_write_ha_state()

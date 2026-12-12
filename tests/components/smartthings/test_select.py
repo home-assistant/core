@@ -9,8 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -111,7 +111,7 @@ async def test_select_option_map(
     state = hass.states.get("select.vulcan_lamp")
     assert state
     assert state.state == "extra_high"
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "off",
         "extra_high",
     ]
@@ -200,7 +200,10 @@ async def test_tv_picture_mode_unmapped_name(
     state = hass.states.get("select.theater_tv_samsung_8_series_49_picture_mode")
     assert state
     assert state.state == "Film"
-    assert state.attributes[ATTR_OPTIONS] == ["Dynamisch", "Film"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "Dynamisch",
+        "Film",
+    ]
 
     await hass.services.async_call(
         SELECT_DOMAIN,
@@ -315,7 +318,10 @@ async def test_select_option_as_integer(
 
     state = hass.states.get("select.clim_salon_dust_filter_alarm_threshold")
     assert state.state == "500"
-    assert all(isinstance(option, str) for option in state.attributes[ATTR_OPTIONS])
+    assert all(
+        isinstance(option, str)
+        for option in state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
+    )
 
     await hass.services.async_call(
         SELECT_DOMAIN,

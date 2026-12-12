@@ -1,10 +1,10 @@
 """Test against characteristics captured from an LG TV."""
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE_LIST,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_ON
+from homeassistant.const import STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from ..common import (
@@ -40,7 +40,7 @@ async def test_lg_tv_setup(hass: HomeAssistant) -> None:
     state = hass.states.get("media_player.lg_webos_tv_af80")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "AirPlay",
         "Live TV",
         "HDMI 1",
@@ -49,7 +49,7 @@ async def test_lg_tv_setup(hass: HomeAssistant) -> None:
         "AV",
         "HDMI 4",
     ]
-    features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert features & MediaPlayerEntityFeature.TURN_ON
     assert features & MediaPlayerEntityFeature.TURN_OFF
     assert features & MediaPlayerEntityFeature.SELECT_SOURCE

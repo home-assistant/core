@@ -42,6 +42,7 @@ from .const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_MAX_TOKENS,
     CONF_PROMPT_CACHING,
     CONF_RECOMMENDED,
@@ -72,6 +73,7 @@ from .model_options import (
     get_unsupported_tool_options,
     is_effort_compatible_with_thinking,
     reconcile_model_options,
+    supports_fast_mode,
 )
 
 if TYPE_CHECKING:
@@ -458,6 +460,11 @@ class ConversationSubentryFlowHandler(ConfigSubentryFlow):
                     "mode": SelectSelectorMode.DROPDOWN,
                 }
             )
+
+        if supports_fast_mode(self.model_info):
+            step_schema[
+                probatio.Optional(CONF_FAST_MODE, default=DEFAULT[CONF_FAST_MODE])
+            ] = bool
 
         unsupported_tool_options = get_unsupported_tool_options(
             self.model_info.capabilities

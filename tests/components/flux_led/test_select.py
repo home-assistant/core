@@ -11,14 +11,15 @@ from flux_led.protocol import PowerRestoreState, RemoteConfig
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components import flux_led
 from homeassistant.components.flux_led.const import CONF_WHITE_CHANNEL_TYPE, DOMAIN
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION, CONF_HOST, CONF_NAME
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectServiceArgument,
+)
+from homeassistant.const import CONF_HOST, CONF_NAME, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import (
     DEFAULT_ENTRY_TITLE,
@@ -50,7 +51,7 @@ async def test_switch_power_restore_state(hass: HomeAssistant) -> None:
     config_entry.add_to_hass(hass)
     switch = _mocked_switch()
     with _patch_discovery(), _patch_wifibulb(device=switch):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "select.bulb_rgbcw_ddeeff_power_restored"
@@ -61,7 +62,7 @@ async def test_switch_power_restore_state(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: "Always On"},
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "Always On"},
         blocking=True,
     )
     switch.async_set_power_restore.assert_called_once_with(
@@ -81,7 +82,7 @@ async def test_power_restored_unique_id(
     config_entry.add_to_hass(hass)
     switch = _mocked_switch()
     with _patch_discovery(), _patch_wifibulb(device=switch):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "select.bulb_rgbcw_ddeeff_power_restored"
@@ -102,7 +103,7 @@ async def test_power_restored_unique_id_no_discovery(
     config_entry.add_to_hass(hass)
     switch = _mocked_switch()
     with _patch_discovery(no_device=True), _patch_wifibulb(device=switch):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "select.bulb_rgbcw_ddeeff_power_restored"
@@ -123,7 +124,7 @@ async def test_select_addressable_strip_config(hass: HomeAssistant) -> None:
     bulb = _mocked_bulb()
     bulb.raw_state = bulb.raw_state._replace(model_num=0xA2)  # addressable model
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     wiring_entity_id = "select.bulb_rgbcw_ddeeff_wiring"
@@ -138,13 +139,16 @@ async def test_select_addressable_strip_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: wiring_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: wiring_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: wiring_entity_id, ATTR_OPTION: "GRBW"},
+        {TargetKey.ENTITY_ID: wiring_entity_id, SelectServiceArgument.OPTION: "GRBW"},
         blocking=True,
     )
     bulb.async_set_device_config.assert_called_once_with(wiring="GRBW")
@@ -154,17 +158,23 @@ async def test_select_addressable_strip_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: ic_type_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: ic_type_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
 
     with patch(
-        "homeassistant.components.flux_led.async_setup_entry"
+        "homeassistant.components.flux_led.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: ic_type_entity_id, ATTR_OPTION: "UCS1618"},
+            {
+                TargetKey.ENTITY_ID: ic_type_entity_id,
+                SelectServiceArgument.OPTION: "UCS1618",
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -185,7 +195,7 @@ async def test_select_mutable_0x25_strip_config(hass: HomeAssistant) -> None:
     bulb.operating_modes = ["DIM", "CCT", "RGB", "RGBW", "RGBWW"]
     bulb.raw_state = bulb.raw_state._replace(model_num=0x25)  # addressable model
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     operating_mode_entity_id = "select.bulb_rgbcw_ddeeff_operating_mode"
@@ -196,17 +206,23 @@ async def test_select_mutable_0x25_strip_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: operating_mode_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: operating_mode_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
 
     with patch(
-        "homeassistant.components.flux_led.async_setup_entry"
+        "homeassistant.components.flux_led.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: operating_mode_entity_id, ATTR_OPTION: "CCT"},
+            {
+                TargetKey.ENTITY_ID: operating_mode_entity_id,
+                SelectServiceArgument.OPTION: "CCT",
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -216,11 +232,11 @@ async def test_select_mutable_0x25_strip_config(hass: HomeAssistant) -> None:
 
 async def test_select_24ghz_remote_config(hass: HomeAssistant) -> None:
     """Test selecting 2.4ghz remote config."""
-    _mock_config_entry_for_bulb(hass)
+    config_entry = _mock_config_entry_for_bulb(hass)
     bulb = _mocked_bulb()
     bulb.discovery = FLUX_DISCOVERY
     with _patch_discovery(device=FLUX_DISCOVERY), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     remote_config_entity_id = "select.bulb_rgbcw_ddeeff_remote_config"
@@ -231,7 +247,10 @@ async def test_select_24ghz_remote_config(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: remote_config_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: remote_config_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
 
@@ -239,7 +258,10 @@ async def test_select_24ghz_remote_config(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: remote_config_entity_id, ATTR_OPTION: "Disabled"},
+        {
+            TargetKey.ENTITY_ID: remote_config_entity_id,
+            SelectServiceArgument.OPTION: "Disabled",
+        },
         blocking=True,
     )
     bulb.async_config_remotes.assert_called_once_with(RemoteConfig.DISABLED)
@@ -249,7 +271,10 @@ async def test_select_24ghz_remote_config(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SELECT_DOMAIN,
         "select_option",
-        {ATTR_ENTITY_ID: remote_config_entity_id, ATTR_OPTION: "Paired Only"},
+        {
+            TargetKey.ENTITY_ID: remote_config_entity_id,
+            SelectServiceArgument.OPTION: "Paired Only",
+        },
         blocking=True,
     )
     bulb.async_config_remotes.assert_called_once_with(RemoteConfig.PAIRED_ONLY)
@@ -269,7 +294,7 @@ async def test_select_white_channel_type(hass: HomeAssistant) -> None:
     bulb.color_mode = FLUX_COLOR_MODE_RGBW
     bulb.raw_state = bulb.raw_state._replace(model_num=0x06)  # rgbw
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     operating_mode_entity_id = "select.bulb_rgbcw_ddeeff_white_channel"
@@ -280,19 +305,22 @@ async def test_select_white_channel_type(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
-            {ATTR_ENTITY_ID: operating_mode_entity_id, ATTR_OPTION: "INVALID"},
+            {
+                TargetKey.ENTITY_ID: operating_mode_entity_id,
+                SelectServiceArgument.OPTION: "INVALID",
+            },
             blocking=True,
         )
 
     with patch(
-        "homeassistant.components.flux_led.async_setup_entry"
+        "homeassistant.components.flux_led.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         await hass.services.async_call(
             SELECT_DOMAIN,
             "select_option",
             {
-                ATTR_ENTITY_ID: operating_mode_entity_id,
-                ATTR_OPTION: WhiteChannelType.NATURAL.name.title(),
+                TargetKey.ENTITY_ID: operating_mode_entity_id,
+                SelectServiceArgument.OPTION: WhiteChannelType.NATURAL.name.title(),
             },
             blocking=True,
         )
@@ -317,7 +345,7 @@ async def test_select_device_no_wiring(hass: HomeAssistant) -> None:
     bulb.wirings = ["RGB", "GRB"]
     bulb.raw_state = bulb.raw_state._replace(model_num=0x25)
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     wiring_entity_id = "select.bulb_rgbcw_ddeeff_wiring"

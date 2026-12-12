@@ -6,6 +6,7 @@ import logging
 from typing import Any, override
 
 from fishaudio.exceptions import APIError, RateLimitError, WebSocketError
+from fishaudio.types import LatencyMode
 
 from homeassistant.components.tts import (
     TextToSpeechEntity,
@@ -112,14 +113,16 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         """Return a list of supported languages."""
         return TTS_SUPPORTED_LANGUAGES
 
-    def _get_options(self, options: dict[str, Any]) -> tuple[str, str, str, float]:
+    def _get_options(
+        self, options: dict[str, Any]
+    ) -> tuple[str, str, LatencyMode, float]:
         voice_id = options.get(
             FishAudioTextToSpeechOption.VOICE_ID, self.sub_entry.data.get(CONF_VOICE_ID)
         )
         backend = options.get(
             FishAudioTextToSpeechOption.BACKEND, self.sub_entry.data.get(CONF_BACKEND)
         )
-        latency = options.get(
+        latency: LatencyMode = options.get(
             FishAudioTextToSpeechOption.LATENCY,
             self.sub_entry.data.get(CONF_LATENCY, "balanced"),
         )

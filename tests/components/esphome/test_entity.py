@@ -24,14 +24,12 @@ import pytest
 from homeassistant.components.esphome import DOMAIN
 from homeassistant.components.esphome.const import TEMPERATURE_UNIT_MAP
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
-    ATTR_RESTORED,
     EVENT_HOMEASSISTANT_STOP,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
@@ -134,14 +132,14 @@ async def test_entities_removed(
 
     state = hass.states.get("binary_sensor.test_my_binary_sensor")
     assert state is not None
-    assert state.attributes[ATTR_RESTORED] is True
+    assert state.attributes[EntityStateAttribute.RESTORED] is True
     state = hass.states.get("binary_sensor.test_my_binary_sensor_to_be_removed")
     assert state is not None
     reg_entry = entity_registry.async_get(
         "binary_sensor.test_my_binary_sensor_to_be_removed"
     )
     assert reg_entry is not None
-    assert state.attributes[ATTR_RESTORED] is True
+    assert state.attributes[EntityStateAttribute.RESTORED] is True
 
     entity_info = [
         BinarySensorInfo(
@@ -225,10 +223,10 @@ async def test_entities_removed_after_reload(
 
     state = hass.states.get("binary_sensor.test_my_binary_sensor")
     assert state is not None
-    assert state.attributes[ATTR_RESTORED] is True
+    assert state.attributes[EntityStateAttribute.RESTORED] is True
     state = hass.states.get("binary_sensor.test_my_binary_sensor_to_be_removed")
     assert state is not None
-    assert state.attributes[ATTR_RESTORED] is True
+    assert state.attributes[EntityStateAttribute.RESTORED] is True
 
     reg_entry = entity_registry.async_get(
         "binary_sensor.test_my_binary_sensor_to_be_removed"
@@ -242,10 +240,10 @@ async def test_entities_removed_after_reload(
 
     state = hass.states.get("binary_sensor.test_my_binary_sensor")
     assert state is not None
-    assert ATTR_RESTORED not in state.attributes
+    assert EntityStateAttribute.RESTORED not in state.attributes
     state = hass.states.get("binary_sensor.test_my_binary_sensor_to_be_removed")
     assert state is not None
-    assert ATTR_RESTORED not in state.attributes
+    assert EntityStateAttribute.RESTORED not in state.attributes
     reg_entry = entity_registry.async_get(
         "binary_sensor.test_my_binary_sensor_to_be_removed"
     )
@@ -342,7 +340,7 @@ async def test_entities_for_entire_platform_removed(
         "binary_sensor.test_my_binary_sensor_to_be_removed"
     )
     assert reg_entry is not None
-    assert state.attributes[ATTR_RESTORED] is True
+    assert state.attributes[EntityStateAttribute.RESTORED] is True
 
     mock_device = await mock_esphome_device(
         mock_client=mock_client,
@@ -544,7 +542,7 @@ async def test_entity_without_name_device_with_friendly_name(
     assert state.state == STATE_ON
     # Make sure we have set the name to `None` as otherwise
     # the friendly_name will be "The Best Mixer "
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "The Best Mixer"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "The Best Mixer"
 
 
 @pytest.mark.usefixtures("hass_storage")
@@ -877,15 +875,24 @@ async def test_entity_assignment_to_sub_device(
     # Check entity friendly names
     # Main device entity should have: "{device_name} {entity_name}"
     main_sensor_state = hass.states.get("binary_sensor.test_main_sensor")
-    assert main_sensor_state.attributes[ATTR_FRIENDLY_NAME] == "Test Main Sensor"
+    assert (
+        main_sensor_state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Test Main Sensor"
+    )
 
     # Sub device 1 entity should have: "Motion Sensor Motion"
     motion_sensor_state = hass.states.get(motion_entity_id)
-    assert motion_sensor_state.attributes[ATTR_FRIENDLY_NAME] == "Motion Sensor Motion"
+    assert (
+        motion_sensor_state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Motion Sensor Motion"
+    )
 
     # Sub device 2 entity should have: "Door Sensor Door"
     door_sensor_state = hass.states.get(door_entity_id)
-    assert door_sensor_state.attributes[ATTR_FRIENDLY_NAME] == "Door Sensor Door"
+    assert (
+        door_sensor_state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Door Sensor Door"
+    )
 
 
 @pytest.mark.parametrize(
@@ -985,24 +992,32 @@ async def test_entity_friendly_names_with_empty_device_names(
     assert state_1 is not None
     # With has_entity_name, friendly name is "{device_name} {entity_name}"
     # Since sub-device falls back to main device name: "Main Device Motion Detected"
-    assert state_1.attributes[ATTR_FRIENDLY_NAME] == "Main Device Motion Detected"
+    assert (
+        state_1.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Main Device Motion Detected"
+    )
 
     # Check entity friendly name on sub-device with valid name
     state_2 = hass.states.get(status_entity_id)
     assert state_2 is not None
     # Device has name "Kitchen Light", entity has name "Status"
-    assert state_2.attributes[ATTR_FRIENDLY_NAME] == "Kitchen Light Status"
+    assert (
+        state_2.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Kitchen Light Status"
+    )
 
     # Test entity with empty name on sub-device
     state_3 = hass.states.get(kitchen_light_entity_id)
     assert state_3 is not None
     # Entity has empty name, so friendly name is just the device name
-    assert state_3.attributes[ATTR_FRIENDLY_NAME] == "Kitchen Light"
+    assert state_3.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Kitchen Light"
 
     # Test entity on main device
     state_4 = hass.states.get("binary_sensor.main_device_main_status")
     assert state_4 is not None
-    assert state_4.attributes[ATTR_FRIENDLY_NAME] == "Main Device Main Status"
+    assert (
+        state_4.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Main Device Main Status"
+    )
 
 
 @pytest.mark.parametrize(("relation", "lookup"), SUB_DEVICE_RELATIONS)
@@ -2045,7 +2060,7 @@ async def test_entities_rekeyed_after_firmware_update(
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.test_sensor_one")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_ICON] == "mdi:motion-sensor"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:motion-sensor"
     assert actions_one == []
     assert actions_two == []
 
@@ -2204,7 +2219,7 @@ async def test_entity_rekeyed_to_another_entities_old_key(
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.test_sensor_one")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Test Sensor One"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Test Sensor One"
 
 
 async def test_entity_renamed_with_stable_key(
@@ -2262,7 +2277,7 @@ async def test_entity_renamed_with_stable_key(
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.test_sensor_one")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Test SENSOR ONE"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Test SENSOR ONE"
 
 
 async def test_entity_renamed_and_rekeyed(
@@ -2456,8 +2471,8 @@ async def test_entities_swap_keys(
     state_two = hass.states.get("binary_sensor.test_sensor_two")
     assert state_one.state == STATE_OFF
     assert state_two.state == STATE_ON
-    assert state_one.attributes[ATTR_FRIENDLY_NAME] == "Test Sensor One"
-    assert state_two.attributes[ATTR_FRIENDLY_NAME] == "Test Sensor Two"
+    assert state_one.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Test Sensor One"
+    assert state_two.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Test Sensor Two"
 
 
 async def test_entity_rekeyed_and_moved_between_devices(
@@ -2779,7 +2794,7 @@ async def test_entity_rekeyed_while_old_key_reused_by_renamed_entity(
     state_two = hass.states.get("binary_sensor.test_sensor_two")
     state_renamed = hass.states.get("binary_sensor.test_sensor_renamed")
     assert state_two.state == STATE_OFF
-    assert state_two.attributes[ATTR_FRIENDLY_NAME] == "Test Sensor Two"
+    assert state_two.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Test Sensor Two"
     assert state_renamed.state == STATE_ON
 
 
@@ -2868,7 +2883,7 @@ async def test_entity_moved_into_removed_entities_key_slot(
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.sub_one_batt")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "sub_two Batt"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "sub_two Batt"
 
 
 async def test_entity_moved_while_new_entity_takes_old_slot_listed_first(
@@ -3044,7 +3059,7 @@ async def test_entity_renamed_with_stable_key_and_same_named_sibling(
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.sub_one_battery")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "sub_one BATTERY"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "sub_one BATTERY"
 
 
 async def test_disabled_entity_rekeyed(
@@ -3192,7 +3207,7 @@ async def test_entity_renamed_while_same_named_sibling_moves(
     state_main = hass.states.get("binary_sensor.test_battery")
     state_sub = hass.states.get("binary_sensor.sub_one_battery")
     assert state_main.state == STATE_OFF
-    assert state_main.attributes[ATTR_FRIENDLY_NAME] == "Test BATTERY"
+    assert state_main.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Test BATTERY"
     assert state_sub.state == STATE_ON
 
 

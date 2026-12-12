@@ -113,7 +113,7 @@ class ImmichConfigFlow(ConfigFlow, domain=DOMAIN):
                     await self.async_set_unique_id(my_user_info.user_id)
                     self._abort_if_unique_id_configured()
                     return self.async_create_entry(
-                        title=my_user_info.name,
+                        title=my_user_info.name or my_user_info.email,
                         data={
                             CONF_HOST: host,
                             CONF_PORT: port,

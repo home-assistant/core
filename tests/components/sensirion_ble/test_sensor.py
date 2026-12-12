@@ -1,19 +1,23 @@
 """Test the Sensirion BLE sensors."""
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensirion_ble.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.const import ATTR_FRIENDLY_NAME, ATTR_UNIT_OF_MEASUREMENT
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from .fixtures import CONFIGURED_NAME, CONFIGURED_PREFIX, SENSIRION_SERVICE_INFO
+from .fixtures import SENSIRION_SERVICE_INFO
 
 
 @pytest.mark.usefixtures("enable_bluetooth")
-async def test_sensors(hass: HomeAssistant) -> None:
+async def test_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test the Sensirion BLE sensors."""
     entry = MockConfigEntry(domain=DOMAIN, unique_id=SENSIRION_SERVICE_INFO.address)
     entry.add_to_hass(hass)
@@ -27,19 +31,8 @@ async def test_sensors(hass: HomeAssistant) -> None:
         SENSIRION_SERVICE_INFO,
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) >= 3
 
-    for sensor, value, unit, state_class in (
-        ("carbon_dioxide", "724", "ppm", "measurement"),
-        ("humidity", "27.8", "%", "measurement"),
-        ("temperature", "20.1", "°C", "measurement"),
-    ):
-        state = hass.states.get(f"sensor.{CONFIGURED_PREFIX}_{sensor}")
-        assert state is not None
-        assert state.state == value
-        name_lower = state.attributes[ATTR_FRIENDLY_NAME].lower()
-        assert name_lower == f"{CONFIGURED_NAME} {sensor}".lower().replace("_", " ")
-        assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == unit
-        assert state.attributes[ATTR_STATE_CLASS] == state_class
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

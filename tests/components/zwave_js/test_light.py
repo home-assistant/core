@@ -6,25 +6,18 @@ import pytest
 from zwave_js_server.event import Event
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -58,10 +51,20 @@ async def test_light(
 
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 6500
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 2700
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.TRANSITION
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "hs"]
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 6500
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 2700
+    )
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.TRANSITION
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "hs",
+    ]
 
     # Test turning on
     await hass.services.async_call(
@@ -95,7 +98,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_TRANSITION: 10},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.TRANSITION: 10,
+        },
         blocking=True,
     )
 
@@ -135,16 +141,19 @@ async def test_light(
 
     state = hass.states.get(BULB_6_MULTI_COLOR_LIGHT_ENTITY)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == "color_temp"
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 2702
-    assert state.attributes[ATTR_RGB_COLOR] is not None
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 2702
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] is not None
 
     # Test turning on with same brightness
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_BRIGHTNESS: 255},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
 
@@ -156,7 +165,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_BRIGHTNESS: 129},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.BRIGHTNESS: 129,
+        },
         blocking=True,
     )
 
@@ -180,8 +192,8 @@ async def test_light(
         "turn_on",
         {
             "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
-            ATTR_BRIGHTNESS: 129,
-            ATTR_TRANSITION: 20,
+            LightServiceArgument.BRIGHTNESS: 129,
+            LightServiceArgument.TRANSITION: 20,
         },
         blocking=True,
     )
@@ -204,7 +216,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_RGB_COLOR: (255, 76, 255)},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.RGB_COLOR: (255, 76, 255),
+        },
         blocking=True,
     )
 
@@ -260,10 +275,10 @@ async def test_light(
 
     state = hass.states.get(BULB_6_MULTI_COLOR_LIGHT_ENTITY)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == "hs"
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
-    assert state.attributes[ATTR_RGB_COLOR] == (255, 76, 255)
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] is None
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 76, 255)
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] is None
 
     client.async_send_command.reset_mock()
 
@@ -271,7 +286,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_RGB_COLOR: (255, 76, 255)},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.RGB_COLOR: (255, 76, 255),
+        },
         blocking=True,
     )
 
@@ -285,8 +303,8 @@ async def test_light(
         "turn_on",
         {
             "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
-            ATTR_RGB_COLOR: (128, 76, 255),
-            ATTR_TRANSITION: 20,
+            LightServiceArgument.RGB_COLOR: (128, 76, 255),
+            LightServiceArgument.TRANSITION: 20,
         },
         blocking=True,
     )
@@ -300,7 +318,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_COLOR_TEMP_KELVIN: 5881},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 5881,
+        },
         blocking=True,
     )
 
@@ -363,16 +384,19 @@ async def test_light(
 
     state = hass.states.get(BULB_6_MULTI_COLOR_LIGHT_ENTITY)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == "color_temp"
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 5881
-    assert ATTR_RGB_COLOR in state.attributes
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 5881
+    assert LightEntityStateAttribute.RGB_COLOR in state.attributes
 
     # Test turning on with same color temp
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_COLOR_TEMP_KELVIN: 5881},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 5881,
+        },
         blocking=True,
     )
 
@@ -386,8 +410,8 @@ async def test_light(
         "turn_on",
         {
             "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
-            ATTR_COLOR_TEMP_KELVIN: 5881,
-            ATTR_TRANSITION: 35,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 5881,
+            LightServiceArgument.TRANSITION: 35,
         },
         blocking=True,
     )
@@ -441,8 +465,8 @@ async def test_light(
 
     state = hass.states.get(BULB_6_MULTI_COLOR_LIGHT_ENTITY)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
 
 
 async def test_v4_dimmer_light(
@@ -454,7 +478,7 @@ async def test_v4_dimmer_light(
     assert state
     assert state.state == STATE_ON
     # the light should pick currentvalue which has zwave value 22
-    assert state.attributes[ATTR_BRIGHTNESS] == 57
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 57
 
 
 async def test_optional_light(
@@ -471,13 +495,16 @@ async def test_rgbw_light(hass: HomeAssistant, client, zen_31, integration) -> N
 
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.TRANSITION
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.TRANSITION
+    )
 
     # Test turning on
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": ZEN_31_ENTITY, ATTR_RGBW_COLOR: (0, 0, 0, 128)},
+        {"entity_id": ZEN_31_ENTITY, LightServiceArgument.RGBW_COLOR: (0, 0, 0, 128)},
         blocking=True,
     )
 
@@ -514,8 +541,13 @@ async def test_light_none_color_value(
 
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.TRANSITION
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs"]
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.TRANSITION
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "hs"
+    ]
 
 
 async def test_light_on_off_color(
@@ -1263,7 +1295,7 @@ async def test_basic_cc_light(
     state = hass.states.get(BASIC_LIGHT_ENTITY)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes["supported_features"] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Send value to 0
     event = Event(
@@ -1345,7 +1377,7 @@ async def test_basic_cc_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BASIC_LIGHT_ENTITY, ATTR_BRIGHTNESS: 128},
+        {"entity_id": BASIC_LIGHT_ENTITY, LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
 

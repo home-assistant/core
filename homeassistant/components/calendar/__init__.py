@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime as dt
+from functools import partial
 from http import HTTPStatus
 import logging
 import re
@@ -25,21 +26,28 @@ from homeassistant.const import CONF_EVENT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, Unauthorized
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonValueType
 
 from .const import (
-    CREATE_EVENT_SERVICE,
+    _DEPRECATED_CREATE_EVENT_SERVICE as _DEPRECATED_CREATE_EVENT_SERVICE,
+    _DEPRECATED_EVENT_DURATION as _DEPRECATED_EVENT_DURATION,
+    _DEPRECATED_EVENT_END_DATE as _DEPRECATED_EVENT_END_DATE,
+    _DEPRECATED_EVENT_END_DATETIME as _DEPRECATED_EVENT_END_DATETIME,
+    _DEPRECATED_EVENT_IN as _DEPRECATED_EVENT_IN,
+    _DEPRECATED_EVENT_START_DATE as _DEPRECATED_EVENT_START_DATE,
+    _DEPRECATED_EVENT_START_DATETIME as _DEPRECATED_EVENT_START_DATETIME,
+    _DEPRECATED_SERVICE_GET_EVENTS as _DEPRECATED_SERVICE_GET_EVENTS,
     DATA_COMPONENT,
     DOMAIN,
     EVENT_DESCRIPTION,
-    EVENT_DURATION,
     EVENT_END,
-    EVENT_END_DATE,
-    EVENT_END_DATETIME,
-    EVENT_IN,
     EVENT_IN_DAYS,
     EVENT_IN_WEEKS,
     EVENT_LOCATION,
@@ -47,14 +55,11 @@ from .const import (
     EVENT_RECURRENCE_RANGE,
     EVENT_RRULE,
     EVENT_START,
-    EVENT_START_DATE,
-    EVENT_START_DATETIME,
     EVENT_SUMMARY,
     EVENT_TIME_FIELDS,
     EVENT_TYPES,
     EVENT_UID,
     LIST_EVENT_FIELDS,
-    SERVICE_GET_EVENTS,
     CalendarEntityFeature,
     CalendarEntityStateAttribute,
     CalendarEventStatus,
@@ -497,3 +502,9 @@ async def handle_calendar_event_subscribe(
 
     # Push initial events only to the new subscriber
     entity.async_update_single_event_listener(start_date, end_date, event_listener)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

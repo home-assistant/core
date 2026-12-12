@@ -71,7 +71,7 @@ async def test_config_already_registered_not_configured(hass: HomeAssistant) -> 
 
 
 async def test_setup_entry_successful(hass: HomeAssistant) -> None:
-    """Test setup entry is successful."""
+    """Test setup uses the stored server name after the entry is renamed."""
     entry = MockConfigEntry(
         domain=emulated_roku.DOMAIN,
         data={
@@ -84,6 +84,7 @@ async def test_setup_entry_successful(hass: HomeAssistant) -> None:
         },
     )
     entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, title="Renamed Roku")
 
     with patch(
         "homeassistant.components.emulated_roku.binding.EmulatedRokuServer",
@@ -92,6 +93,7 @@ async def test_setup_entry_successful(hass: HomeAssistant) -> None:
         assert await hass.config_entries.async_setup(entry.entry_id) is True
 
     assert len(instantiate.mock_calls) == 1
+    assert entry.runtime_data.roku_usn == "Emulated Roku Test"
 
 
 async def test_setup_entry_failed(hass: HomeAssistant) -> None:

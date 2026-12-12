@@ -1,7 +1,8 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "wrong_device": "The selected USB interface does not match the configured Velbus USB adapter."
     },
     "error": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
@@ -121,13 +122,13 @@
       "message": "No Velbus modules found, please check your VLP file."
     },
     "scan_failed": {
-      "message": "Scan service: {error}."
+      "message": "Failed to scan the Velbus bus."
     },
     "set_memo_text_failed": {
-      "message": "Failed to set the memo text on the Velbus module: {error}."
+      "message": "Failed to set the memo text on the Velbus module."
     },
     "sync_clock_failed": {
-      "message": "Failed to sync the Velbus clock: {error}."
+      "message": "Failed to synchronize the Velbus module clocks."
     }
   },
   "issues": {

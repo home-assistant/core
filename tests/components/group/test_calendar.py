@@ -22,7 +22,7 @@ from homeassistant.components.calendar import (
     CalendarEvent,
     CalendarService,
 )
-from homeassistant.components.group import DOMAIN, SERVICE_RELOAD
+from homeassistant.components.group import DOMAIN, GroupService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     STATE_OFF,
@@ -528,7 +528,7 @@ async def test_reload(hass: HomeAssistant) -> None:
 
     yaml_path = get_fixture_path("calendar_configuration.yaml", DOMAIN)
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, {}, blocking=True)
+        await hass.services.async_call(DOMAIN, GroupService.RELOAD, {}, blocking=True)
         await hass.async_block_till_done()
 
     assert hass.states.get(GROUP_ENTITY_ID) is None

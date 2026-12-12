@@ -5,7 +5,6 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohasupervisor import SupervisorError
-from aiohasupervisor.models import AddonsOptions
 from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import (
@@ -29,7 +28,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import ATTR_COMPONENT
 
 TEST_DOMAIN = "test"
-TEST_DOMAIN_2 = "test_2"
 
 
 @pytest.fixture(autouse=True)
@@ -70,24 +68,6 @@ class FakeOptionsFlow(silabs_multiprotocol_addon.OptionsFlowHandler):
             baudrate="115200",
             flow_control=True,
         )
-
-    async def _async_zha_physical_discovery(self) -> dict[str, Any]:
-        """Return ZHA discovery data when multiprotocol FW is not used.
-
-        Passed to ZHA do determine if the ZHA config entry is connected to the radio
-        being migrated.
-        """
-        return {
-            "hw": {
-                "name": "Test",
-                "port": {
-                    "path": "/dev/ttyTEST123",
-                    "baudrate": 115200,
-                    "flow_control": "hardware",
-                },
-                "radio_type": "efr32",
-            }
-        }
 
     def _zha_name(self) -> str:
         """Return the ZHA name."""
@@ -167,17 +147,6 @@ class MockMultiprotocolPlatform(MockPlatform):
     channel = 15
     using_multipan = True
 
-    def __init__(self, **kwargs: Any) -> None:
-        """Initialize."""
-        super().__init__(**kwargs)
-        self.change_channel_calls = []
-
-    async def async_change_channel(
-        self, hass: HomeAssistant, channel: int, delay: float
-    ) -> None:
-        """Set the channel to be used."""
-        self.change_channel_calls.append((channel, delay))
-
     async def async_get_channel(self, hass: HomeAssistant) -> int | None:
         """Return the channel."""
         return self.channel
@@ -196,17 +165,6 @@ def mock_multiprotocol_platform(
     platform = MockMultiprotocolPlatform()
     mock_platform(hass, f"{TEST_DOMAIN}.silabs_multiprotocol", platform)
     return platform
-
-
-def get_suggested(schema, key):
-    """Get suggested value for key in probatio schema."""
-    for k in schema:
-        if k == key:
-            if k.description is None or "suggested_value" not in k.description:
-                return None
-            return k.description["suggested_value"]
-    # Wanted key absent from schema
-    raise KeyError("Wanted key absent from schema")
 
 
 @patch(
@@ -246,244 +204,6 @@ async def test_uninstall_addon_waiting(hass: HomeAssistant) -> None:
     ]
     await multipan_manager.async_uninstall_addon_waiting()
     multipan_manager.async_uninstall_addon.assert_called_once()
-
-
-async def test_option_flow_install_multi_pan_addon(
-    hass: HomeAssistant,
-    addon_store_info,
-    addon_info,
-    install_addon,
-    set_addon_options,
-    start_addon,
-    options_flow_poll_addon_state,
-) -> None:
-    """Test installing the multi pan addon."""
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": True,
-        },
-    )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "install_addon"
-    assert result["progress_action"] == "install_addon"
-
-    await hass.async_block_till_done()
-    install_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "start_addon"
-    set_addon_options.assert_called_once_with(
-        "core_silabs_multiprotocol",
-        AddonsOptions(
-            config={
-                "autoflash_firmware": True,
-                "device": "/dev/ttyTEST123",
-                "baudrate": "115200",
-                "flow_control": True,
-            }
-        ),
-    )
-
-    await hass.async_block_till_done()
-    start_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_option_flow_install_multi_pan_addon_zha(
-    hass: HomeAssistant,
-    addon_store_info,
-    addon_info,
-    install_addon,
-    set_addon_options,
-    start_addon,
-    options_flow_poll_addon_state,
-) -> None:
-    """Test installing the multi pan addon when a zha config entry exists."""
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    zha_config_entry = MockConfigEntry(
-        data={
-            "device": {
-                "path": "/dev/ttyTEST123",
-                "baudrate": 115200,
-                "flow_control": None,
-            },
-            "radio_type": "ezsp",
-        },
-        domain=ZHA_DOMAIN,
-        options={},
-        title="Test",
-    )
-    zha_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": True,
-        },
-    )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "install_addon"
-    assert result["progress_action"] == "install_addon"
-
-    await hass.async_block_till_done()
-    install_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    multipan_manager = await silabs_multiprotocol_addon.get_multiprotocol_addon_manager(
-        hass
-    )
-    assert multipan_manager._channel is None
-    with patch(
-        "homeassistant.components.zha.silabs_multiprotocol.async_get_channel",
-        return_value=11,
-    ):
-        result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "start_addon"
-    set_addon_options.assert_called_once_with(
-        "core_silabs_multiprotocol",
-        AddonsOptions(
-            config={
-                "autoflash_firmware": True,
-                "device": "/dev/ttyTEST123",
-                "baudrate": "115200",
-                "flow_control": True,
-            }
-        ),
-    )
-    # Check the channel is initialized from ZHA
-    assert multipan_manager._channel == 11
-    # Check the ZHA config entry data is updated
-    assert zha_config_entry.data == {
-        "device": {
-            "path": "socket://core-silabs-multiprotocol:9999",
-            "baudrate": 115200,
-            "flow_control": None,
-        },
-        "radio_type": "ezsp",
-    }
-    assert zha_config_entry.title == "Test Multiprotocol"
-
-    await hass.async_block_till_done()
-    start_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_option_flow_install_multi_pan_addon_zha_other_radio(
-    hass: HomeAssistant,
-    addon_store_info,
-    addon_info,
-    install_addon,
-    set_addon_options,
-    start_addon,
-    options_flow_poll_addon_state,
-) -> None:
-    """Test installing the multi pan addon when a zha config entry exists."""
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    zha_config_entry = MockConfigEntry(
-        data={
-            "device": {
-                "path": "/dev/other_radio",
-                "baudrate": 115200,
-                "flow_control": "hardware",
-            },
-            "radio_type": "ezsp",
-        },
-        domain=ZHA_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    zha_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": True,
-        },
-    )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "install_addon"
-    assert result["progress_action"] == "install_addon"
-
-    await hass.async_block_till_done()
-    install_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    addon_info.return_value.hostname = "core-silabs-multiprotocol"
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "start_addon"
-    set_addon_options.assert_called_once_with(
-        "core_silabs_multiprotocol",
-        AddonsOptions(
-            config={
-                "autoflash_firmware": True,
-                "device": "/dev/ttyTEST123",
-                "baudrate": "115200",
-                "flow_control": True,
-            }
-        ),
-    )
-
-    await hass.async_block_till_done()
-    start_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-    # Check the ZHA entry data is not changed
-    assert zha_config_entry.data == {
-        "device": {
-            "path": "/dev/other_radio",
-            "baudrate": 115200,
-            "flow_control": "hardware",
-        },
-        "radio_type": "ezsp",
-    }
 
 
 @pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
@@ -534,136 +254,6 @@ async def test_option_flow_addon_installed_other_device(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.parametrize(
-    ("configured_channel", "suggested_channel"), [(None, "15"), (11, "11")]
-)
-async def test_option_flow_addon_installed_same_device_reconfigure_unexpected_users(
-    hass: HomeAssistant,
-    addon_info,
-    addon_store_info,
-    addon_installed,
-    mock_multiprotocol_platform: MockMultiprotocolPlatform,
-    configured_channel: int | None,
-    suggested_channel: int,
-) -> None:
-    """Test reconfiguring the multi pan addon."""
-
-    addon_info.return_value.options["device"] = "/dev/ttyTEST123"
-
-    multipan_manager = await silabs_multiprotocol_addon.get_multiprotocol_addon_manager(
-        hass
-    )
-    multipan_manager._channel = configured_channel
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "addon_menu"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "reconfigure_addon"},
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "notify_unknown_multipan_user"
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "change_channel"
-    assert get_suggested(result["data_schema"].schema, "channel") == suggested_channel
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"channel": "14"}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "notify_channel_change"
-    assert result["description_placeholders"] == {"delay_minutes": "5"}
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-    assert mock_multiprotocol_platform.change_channel_calls == [(14, 300)]
-    assert multipan_manager._channel == 14
-
-
-@pytest.mark.parametrize(
-    ("configured_channel", "suggested_channel"), [(None, "15"), (11, "11")]
-)
-async def test_option_flow_addon_installed_same_device_reconfigure_expected_users(
-    hass: HomeAssistant,
-    addon_info,
-    addon_store_info,
-    addon_installed,
-    configured_channel: int | None,
-    suggested_channel: int,
-) -> None:
-    """Test reconfiguring the multi pan addon."""
-
-    addon_info.return_value.options["device"] = "/dev/ttyTEST123"
-
-    multipan_manager = await silabs_multiprotocol_addon.get_multiprotocol_addon_manager(
-        hass
-    )
-    multipan_manager._channel = configured_channel
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    mock_multiprotocol_platforms = {}
-    for domain in ("otbr", "zha"):
-        mock_multiprotocol_platform = MockMultiprotocolPlatform()
-        mock_multiprotocol_platforms[domain] = mock_multiprotocol_platform
-        mock_multiprotocol_platform.channel = configured_channel
-        mock_multiprotocol_platform.using_multipan = True
-
-        hass.config.components.add(domain)
-        mock_platform(
-            hass, f"{domain}.silabs_multiprotocol", mock_multiprotocol_platform
-        )
-        hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: domain})
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "addon_menu"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "reconfigure_addon"},
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "change_channel"
-    assert get_suggested(result["data_schema"].schema, "channel") == suggested_channel
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"channel": "14"}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "notify_channel_change"
-    assert result["description_placeholders"] == {"delay_minutes": "5"}
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-    for domain in ("otbr", "zha"):
-        assert mock_multiprotocol_platforms[domain].change_channel_calls == [(14, 300)]
-    assert multipan_manager._channel == 14
-
-
 async def test_option_flow_addon_installed_same_device_uninstall(
     hass: HomeAssistant,
     addon_info,
@@ -699,13 +289,6 @@ async def test_option_flow_addon_installed_same_device_uninstall(
     zha_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "addon_menu"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "uninstall_addon"},
-    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "uninstall_addon"
 
@@ -762,13 +345,6 @@ async def test_option_flow_addon_installed_same_device_do_not_uninstall_multi_pa
     config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "addon_menu"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "uninstall_addon"},
-    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "uninstall_addon"
 
@@ -777,6 +353,124 @@ async def test_option_flow_addon_installed_same_device_do_not_uninstall_multi_pa
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures(
+    "addon_not_installed", "options_flow_poll_addon_state", "mock_firmware_client"
+)
+async def test_option_flow_addon_not_installed_revert_firmware(
+    hass: HomeAssistant,
+    uninstall_addon: AsyncMock,
+) -> None:
+    """Test reverting the firmware when the multi pan addon is not installed."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=TEST_DOMAIN,
+        options={},
+        title="Test HW",
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "uninstall_addon"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {silabs_multiprotocol_addon.CONF_DISABLE_MULTI_PAN: True}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "uninstall_multiprotocol_addon"
+
+    await hass.async_block_till_done()
+    uninstall_addon.assert_not_called()
+
+    result = await hass.config_entries.options.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "install_zigbee_firmware"
+
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures(
+    "addon_not_installed", "options_flow_poll_addon_state", "mock_firmware_client"
+)
+async def test_option_flow_addon_not_installed_revert_firmware_zha(
+    hass: HomeAssistant,
+    uninstall_addon: AsyncMock,
+) -> None:
+    """Test reverting the firmware when the addon is gone but ZHA still uses it."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=TEST_DOMAIN,
+        options={},
+        title="Test HW",
+    )
+    config_entry.add_to_hass(hass)
+
+    zha_config_entry = MockConfigEntry(
+        data={
+            "device": {"path": "socket://core-silabs-multiprotocol:9999"},
+            "radio_type": "ezsp",
+        },
+        domain=ZHA_DOMAIN,
+        options={},
+        title="Test Multiprotocol",
+    )
+    zha_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "uninstall_addon"
+
+    stored_backup = Mock()
+
+    with (
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager.async_load_network_settings",
+            side_effect=OSError,
+        ),
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager._async_read_backups_from_database",
+            return_value=[stored_backup],
+        ),
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager.restore_backup",
+            autospec=True,
+        ) as mock_restore_backup,
+        patch("homeassistant.components.zha.radio_manager.RETRY_DELAY_S", 0),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {silabs_multiprotocol_addon.CONF_DISABLE_MULTI_PAN: True},
+        )
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        assert result["step_id"] == "uninstall_multiprotocol_addon"
+
+        await hass.async_block_till_done()
+        uninstall_addon.assert_not_called()
+
+        result = await hass.config_entries.options.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        assert result["step_id"] == "install_zigbee_firmware"
+
+        await hass.async_block_till_done()
+
+        result = await hass.config_entries.options.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    mock_restore_backup.assert_called_once()
+    assert mock_restore_backup.mock_calls[0].args[0].chosen_backup is stored_backup
+    assert zha_config_entry.data == {
+        "device": {
+            "path": "/dev/ttyTEST123",
+            "baudrate": 115200,
+            "flow_control": "hardware",
+        },
+        "radio_type": "ezsp",
+    }
 
 
 @pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
@@ -802,13 +496,6 @@ async def test_option_flow_firmware_flash_failure(
     config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "addon_menu"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "uninstall_addon"},
-    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "uninstall_addon"
 
@@ -879,13 +566,6 @@ async def test_option_flow_zigbee_firmware_fetch_failure(
     config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "addon_menu"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "uninstall_addon"},
-    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "uninstall_addon"
 
@@ -962,13 +642,6 @@ async def test_option_flow_uninstall_migration_initiate_failure(
     zha_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "addon_menu"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "uninstall_addon"},
-    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "uninstall_addon"
 
@@ -1021,13 +694,6 @@ async def test_option_flow_uninstall_migration_finish_failure(
     zha_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "addon_menu"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "uninstall_addon"},
-    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "uninstall_addon"
 
@@ -1048,185 +714,6 @@ async def test_option_flow_uninstall_migration_finish_failure(
     result = await hass.config_entries.options.async_configure(result["flow_id"])
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "zha_migration_failed"
-
-
-async def test_option_flow_do_not_install_multi_pan_addon(
-    hass: HomeAssistant,
-    addon_info,
-    addon_store_info,
-) -> None:
-    """Test installing the multi pan addon."""
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": False,
-        },
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
-async def test_option_flow_install_multi_pan_addon_install_fails(
-    hass: HomeAssistant,
-    addon_store_info,
-    addon_info,
-    install_addon,
-    set_addon_options,
-    start_addon,
-) -> None:
-    """Test installing the multi pan addon."""
-
-    install_addon.side_effect = SupervisorError("Boom")
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": True,
-        },
-    )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "install_addon"
-    assert result["progress_action"] == "install_addon"
-
-    await hass.async_block_till_done()
-    install_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "addon_install_failed"
-
-
-@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
-async def test_option_flow_install_multi_pan_addon_start_fails(
-    hass: HomeAssistant,
-    addon_store_info,
-    addon_info,
-    install_addon,
-    set_addon_options,
-    start_addon,
-) -> None:
-    """Test installing the multi pan addon."""
-
-    start_addon.side_effect = SupervisorError("Boom")
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": True,
-        },
-    )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "install_addon"
-    assert result["progress_action"] == "install_addon"
-
-    await hass.async_block_till_done()
-    install_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "start_addon"
-    set_addon_options.assert_called_once_with(
-        "core_silabs_multiprotocol",
-        AddonsOptions(
-            config={
-                "autoflash_firmware": True,
-                "device": "/dev/ttyTEST123",
-                "baudrate": "115200",
-                "flow_control": True,
-            }
-        ),
-    )
-
-    await hass.async_block_till_done()
-    start_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "addon_start_failed"
-
-
-@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
-async def test_option_flow_install_multi_pan_addon_set_options_fails(
-    hass: HomeAssistant,
-    addon_store_info,
-    addon_info,
-    install_addon,
-    set_addon_options,
-    start_addon,
-) -> None:
-    """Test installing the multi pan addon."""
-
-    set_addon_options.side_effect = SupervisorError("Boom")
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": True,
-        },
-    )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "install_addon"
-    assert result["progress_action"] == "install_addon"
-
-    await hass.async_block_till_done()
-    install_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "addon_set_config_failed"
 
 
 @pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
@@ -1251,136 +738,6 @@ async def test_option_flow_addon_info_fails(
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "addon_info_failed"
-
-
-@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
-@patch(
-    "homeassistant.components.zha.radio_manager.ZhaMultiPANMigrationHelper.async_initiate_migration",
-    side_effect=Exception("Boom!"),
-)
-async def test_option_flow_install_multi_pan_addon_zha_migration_fails_step_1(
-    mock_initiate_migration,
-    hass: HomeAssistant,
-    addon_store_info,
-    addon_info,
-    install_addon,
-    set_addon_options,
-    start_addon,
-) -> None:
-    """Test installing the multi pan addon."""
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    zha_config_entry = MockConfigEntry(
-        data={"device": {"path": "/dev/ttyTEST123"}, "radio_type": "ezsp"},
-        domain=ZHA_DOMAIN,
-        options={},
-        title="Test",
-    )
-    zha_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": True,
-        },
-    )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "install_addon"
-    assert result["progress_action"] == "install_addon"
-
-    await hass.async_block_till_done()
-    install_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "zha_migration_failed"
-    set_addon_options.assert_not_called()
-
-
-@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
-@patch(
-    "homeassistant.components.zha.radio_manager.ZhaMultiPANMigrationHelper.async_finish_migration",
-    side_effect=Exception("Boom!"),
-)
-async def test_option_flow_install_multi_pan_addon_zha_migration_fails_step_2(
-    mock_finish_migration,
-    hass: HomeAssistant,
-    addon_store_info,
-    addon_info,
-    install_addon,
-    set_addon_options,
-    start_addon,
-    options_flow_poll_addon_state,
-) -> None:
-    """Test installing the multi pan addon."""
-
-    # Setup the config entry
-    config_entry = MockConfigEntry(
-        data={},
-        domain=TEST_DOMAIN,
-        options={},
-        title="Test HW",
-    )
-    config_entry.add_to_hass(hass)
-
-    zha_config_entry = MockConfigEntry(
-        data={"device": {"path": "/dev/ttyTEST123"}, "radio_type": "ezsp"},
-        domain=ZHA_DOMAIN,
-        options={},
-        title="Test",
-    )
-    zha_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "addon_not_installed"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "enable_multi_pan": True,
-        },
-    )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "install_addon"
-    assert result["progress_action"] == "install_addon"
-
-    await hass.async_block_till_done()
-    install_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.SHOW_PROGRESS
-    assert result["step_id"] == "start_addon"
-    set_addon_options.assert_called_once_with(
-        "core_silabs_multiprotocol",
-        AddonsOptions(
-            config={
-                "autoflash_firmware": True,
-                "device": "/dev/ttyTEST123",
-                "baudrate": "115200",
-                "flow_control": True,
-            }
-        ),
-    )
-
-    await hass.async_block_till_done()
-    start_addon.assert_called_once_with("core_silabs_multiprotocol")
-
-    result = await hass.config_entries.options.async_configure(result["flow_id"])
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "zha_migration_failed"
 
 
 def test_is_multiprotocol_url() -> None:
@@ -1503,32 +860,6 @@ async def test_import_channel_not_overwritten_while_reading(
     assert multipan_manager.async_get_channel() == 11
 
 
-@pytest.mark.parametrize(
-    (
-        "platform_using_multipan",
-        "expected_calls",
-    ),
-    [
-        (True, [(15, 10)]),
-        (False, []),
-    ],
-)
-async def test_change_channel(
-    hass: HomeAssistant,
-    mock_multiprotocol_platform: MockMultiprotocolPlatform,
-    platform_using_multipan: bool,
-    expected_calls: list[int],
-) -> None:
-    """Test channel is initialized from first platform."""
-    multipan_manager = await silabs_multiprotocol_addon.get_multiprotocol_addon_manager(
-        hass
-    )
-    mock_multiprotocol_platform.using_multipan = platform_using_multipan
-
-    await multipan_manager.async_change_channel(15, 10)
-    assert mock_multiprotocol_platform.change_channel_calls == expected_calls
-
-
 async def test_load_preferences(hass: HomeAssistant) -> None:
     """Make sure that we can load/save data correctly."""
     multipan_manager = await silabs_multiprotocol_addon.get_multiprotocol_addon_manager(
@@ -1543,44 +874,6 @@ async def test_load_preferences(hass: HomeAssistant) -> None:
     await multipan_manager2.async_setup()
 
     assert multipan_manager._channel == multipan_manager2._channel
-
-
-@pytest.mark.parametrize(
-    (
-        "multipan_platforms",
-        "active_platforms",
-    ),
-    [
-        ({}, []),
-        ({TEST_DOMAIN: False}, []),
-        ({TEST_DOMAIN: True}, [TEST_DOMAIN]),
-        ({TEST_DOMAIN: True, TEST_DOMAIN_2: False}, [TEST_DOMAIN]),
-        ({TEST_DOMAIN: True, TEST_DOMAIN_2: True}, [TEST_DOMAIN, TEST_DOMAIN_2]),
-    ],
-)
-async def test_active_plaforms(
-    hass: HomeAssistant,
-    multipan_platforms: dict[str, bool],
-    active_platforms: list[str],
-) -> None:
-    """Test async_active_platforms."""
-    multipan_manager = await silabs_multiprotocol_addon.get_multiprotocol_addon_manager(
-        hass
-    )
-
-    for domain, platform_using_multipan in multipan_platforms.items():
-        mock_multiprotocol_platform = MockMultiprotocolPlatform()
-        mock_multiprotocol_platform.channel = 11
-        mock_multiprotocol_platform.using_multipan = platform_using_multipan
-
-        hass.config.components.add(domain)
-        mock_platform(
-            hass, f"{domain}.silabs_multiprotocol", mock_multiprotocol_platform
-        )
-        hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: domain})
-
-    await hass.async_block_till_done()
-    assert await multipan_manager.async_active_platforms() == active_platforms
 
 
 async def test_check_multi_pan_addon_no_hassio(hass: HomeAssistant) -> None:

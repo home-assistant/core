@@ -1,14 +1,25 @@
 """Test the Lovelace initialization."""
 
 from collections.abc import Generator
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import probatio
 import pytest
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components.lovelace import DOMAIN, _validate_url_slug
+from homeassistant.components import lovelace
+from homeassistant.components.lovelace import (
+    DOMAIN,
+    LovelaceService,
+    _validate_url_slug,
+)
+from homeassistant.const import EVENT_LOVELACE_UPDATED
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -124,3 +135,37 @@ def test_validate_url_slug_invalid(value: Any, error_message: str) -> None:
     """Test _validate_url_slug with invalid values."""
     with pytest.raises(probatio.Invalid, match=error_message):
         _validate_url_slug(value)
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(lovelace, id="lovelace"),
+        pytest.param(lovelace.const, id="lovelace.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [pytest.param(LovelaceService.RELOAD_RESOURCES, id="SERVICE_RELOAD_RESOURCES")],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: LovelaceService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )
+
+
+def test_deprecated_event_constant(caplog: pytest.LogCaptureFixture) -> None:
+    """Test the deprecated re-export of EVENT_LOVELACE_UPDATED."""
+    import_and_test_deprecated_constant(
+        caplog,
+        lovelace.const,
+        "EVENT_LOVELACE_UPDATED",
+        "homeassistant.const.EVENT_LOVELACE_UPDATED",
+        EVENT_LOVELACE_UPDATED,
+        "2028.2.0",
+    )

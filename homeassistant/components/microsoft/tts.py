@@ -2,6 +2,8 @@
 
 from enum import StrEnum
 import logging
+import threading
+import time
 from typing import Any, override
 
 import probatio
@@ -51,6 +53,9 @@ CONF_OUTPUT = "output"
 _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_OUTPUT = "audio-24khz-96kbitrate-mono-mp3"
+
+# Access tokens are valid for 10 minutes, Microsoft recommends reusing one for 9
+TOKEN_REUSE_SECONDS = 9 * 60
 
 
 class MicrosoftTextToSpeechOption(StrEnum):
@@ -172,6 +177,22 @@ class MicrosoftTTSEntity(TextToSpeechEntity):
             model="Azure AI Speech",
             name="Microsoft",
         )
+        self._translator: pycsspeechtts.TTSTranslator | None = None
+        self._translator_expires_at = 0.0
+        self._translator_lock = threading.Lock()
+
+    def _get_translator(self) -> pycsspeechtts.TTSTranslator:
+        """Return a translator whose access token is still valid."""
+        now = time.monotonic()
+        with self._translator_lock:
+            if self._translator is not None and now < self._translator_expires_at:
+                return self._translator
+        # Built outside the lock, as the token request has no timeout
+        translator = pycsspeechtts.TTSTranslator(self._api_key, self._region)
+        with self._translator_lock:
+            self._translator = translator
+            self._translator_expires_at = now + TOKEN_REUSE_SECONDS
+        return translator
 
     @override
     def get_tts_audio(
@@ -179,7 +200,7 @@ class MicrosoftTTSEntity(TextToSpeechEntity):
     ) -> TtsAudioType:
         """Load TTS from Microsoft."""
         try:
-            translator = pycsspeechtts.TTSTranslator(self._api_key, self._region)
+            translator = self._get_translator()
             data = translator.speak(
                 language=language,
                 gender=options[MicrosoftTextToSpeechOption.GENDER].capitalize(),
@@ -200,6 +221,10 @@ class MicrosoftTTSEntity(TextToSpeechEntity):
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
         if data is None:
+            # speak() hides the status code, so the token may have been rejected
+            with self._translator_lock:
+                if self._translator is translator:
+                    self._translator = None
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="synthesis_failed"
             )

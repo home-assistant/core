@@ -47,6 +47,9 @@
       "cook_time": {
         "default": "mdi:timer"
       },
+      "countdown": {
+        "default": "mdi:timer-cog-outline"
+      },
       "down_delay": {
         "default": "mdi:timer"
       },

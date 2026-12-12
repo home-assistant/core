@@ -16,11 +16,11 @@
   ],
   "config_flow": true,
   "connectivity": ["cloud"],
-  "dhcp": [{ "hostname": "levoit-*" }],
+  "dhcp": [{ "hostname": "levoit-*" }, { "hostname": "cosori-*" }],
   "documentation": "https://www.home-assistant.io/integrations/vesync",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["pyvesync"],
-  "quality_scale": "bronze",
-  "requirements": ["pyvesync==3.5.1"]
+  "quality_scale": "silver",
+  "requirements": ["pyvesync==3.6.0"]
 }

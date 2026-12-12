@@ -61,7 +61,7 @@ async def test_achievement_total_retried_after_failure(
 
     state = hass.states.get("sensor.gsr_ae_now_playing")
     assert state
-    assert state.attributes["achievements"] == "2 / 0"
+    assert state.attributes["achievements_total"] == 0
 
     achievements.get_achievements_xboxone_gameprogress.side_effect = None
     achievements.get_achievements_xboxone_gameprogress.return_value = gameprogress(
@@ -74,7 +74,7 @@ async def test_achievement_total_retried_after_failure(
 
     state = hass.states.get("sensor.gsr_ae_now_playing")
     assert state
-    assert state.attributes["achievements"] == f"2 / {TRUE_TOTAL}"
+    assert state.attributes["achievements_total"] == TRUE_TOTAL
 
 
 async def test_achievement_total_fetched_once(
@@ -122,7 +122,7 @@ async def test_achievement_total_failure_keeps_entities_available(
     state = hass.states.get("sensor.gsr_ae_now_playing")
     assert state
     assert state.state != "unavailable"
-    assert state.attributes["achievements"] == "2 / 0"
+    assert state.attributes["achievements_total"] == 0
 
 
 async def test_no_friend_polling_without_friend_subentries(

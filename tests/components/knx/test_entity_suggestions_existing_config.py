@@ -5,15 +5,23 @@ from typing import Any
 import pytest
 
 from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
+from homeassistant.components.knx.storage.entity_suggestions.const import (
+    ProviderSuggestion,
+)
 from homeassistant.components.knx.storage.entity_suggestions.existing_config import (
     _apply,
+    _disambiguate_names,
     _matched_group_addresses,
     _source_addresses,
+    _validates,
 )
 from homeassistant.components.knx.storage.entity_suggestions.ga_mapping import (
     ChannelMapping,
     ChannelRef,
     MappedAddress,
+    SourceAddress,
+    build_project_index,
+    derive_channel_mappings,
 )
 from homeassistant.const import Platform
 
@@ -23,6 +31,7 @@ from .conftest import KNXTestKit
 APP_COVER = "M-0001_A-COVER"
 APP_SWITCH = "M-0001_A-SWITCH"
 APP_BUTTON = "M-0002_A-BUTTON"
+APP_DALI = "M-0003_A-DALI"
 
 
 def _flags(write: bool = False, transmit: bool = False, read: bool = False) -> dict:
@@ -66,7 +75,12 @@ def _com_object(
     }
 
 
-def _device(name: str, application: str, channels: list[str] | None = None) -> dict:
+def _device(
+    name: str,
+    application: str,
+    channels: list[str] | None = None,
+    group_object_tree: list[dict] | None = None,
+) -> dict:
     return {
         "name": name,
         "hardware_name": name,
@@ -85,6 +99,19 @@ def _device(name: str, application: str, channels: list[str] | None = None) -> d
             }
             for channel in channels or []
         },
+        "group_object_tree": group_object_tree or [],
+    }
+
+
+def _node(
+    node_type: str, identifier: str, name: str, numbers: list[int], device: str
+) -> dict:
+    return {
+        "type": node_type,
+        "identifier": identifier,
+        "name": name,
+        "communication_object_ids": [f"{device}/O-{number}" for number in numbers],
+        "nodes": [],
     }
 
 
@@ -204,14 +231,89 @@ _BUTTON_OBJECTS = [
     ),
 ]
 
-_ALL_OBJECTS = _COVER_OBJECTS + _SWITCH_OBJECTS + _BUTTON_OBJECTS
+# a lighting gateway whose channels offer the brightness and the white colour
+# component with objects of the same function text - only the folder they are
+# placed in tells them apart
+_GATEWAY_OBJECTS = [
+    obj
+    for channel, base, addresses in (("CH-1", 30, "5/0"), ("CH-2", 40, "5/1"))
+    for obj in (
+        _com_object(
+            base, "1.0.20", "Switch", [f"{addresses}/1"], channel=channel, write=True
+        ),
+        _com_object(
+            base + 1,
+            "1.0.20",
+            "Dim absolute",
+            [f"{addresses}/2"],
+            channel=channel,
+            dpts=DPT_PERCENT,
+            write=True,
+        ),
+        _com_object(
+            base + 2,
+            "1.0.20",
+            "Status dim value",
+            [f"{addresses}/3"],
+            channel=channel,
+            dpts=DPT_PERCENT,
+            transmit=True,
+            read=True,
+        ),
+        _com_object(
+            base + 3,
+            "1.0.20",
+            "Dim absolute",
+            [f"{addresses}/4"],
+            channel=channel,
+            dpts=DPT_PERCENT,
+            write=True,
+        ),
+        _com_object(
+            base + 4,
+            "1.0.20",
+            "Status dim value",
+            [f"{addresses}/5"],
+            channel=channel,
+            dpts=DPT_PERCENT,
+            transmit=True,
+            read=True,
+        ),
+    )
+]
+_GATEWAY_TREE = [
+    _node("Channel", channel, f"Group {channel}", [], "1.0.20")
+    | {
+        "nodes": [
+            _node(
+                "Folder",
+                f"PB-{base}",
+                "Behaviour",
+                [base, base + 1, base + 2],
+                "1.0.20",
+            ),
+            _node(
+                "Folder",
+                f"PB-{base + 3}",
+                "Colour control",
+                [base + 3, base + 4],
+                "1.0.20",
+            ),
+        ]
+    }
+    for channel, base in (("CH-1", 30), ("CH-2", 40))
+]
+
+_ALL_OBJECTS = _COVER_OBJECTS + _SWITCH_OBJECTS + _BUTTON_OBJECTS + _GATEWAY_OBJECTS
 
 
-def _project() -> dict[str, Any]:
-    """Build a project out of the objects above."""
+def _project(
+    objects: list[dict] | None = None, devices: dict[str, dict] | None = None
+) -> dict[str, Any]:
+    """Build a project - out of the objects above unless others are given."""
     communication_objects = {
-        f"{com_object['device_address']}/O-{index}": com_object
-        for index, com_object in enumerate(_ALL_OBJECTS)
+        f"{com_object['device_address']}/O-{com_object['number']}": com_object
+        for com_object in (_ALL_OBJECTS if objects is None else objects)
     }
     group_addresses: dict[str, Any] = {}
     for com_object_id, com_object in communication_objects.items():
@@ -238,15 +340,28 @@ def _project() -> dict[str, Any]:
             "group_address_style": "ThreeLevel",
         },
         "group_addresses": group_addresses,
-        "devices": {
+        "devices": devices
+        or {
             "1.0.1": _device("Cover actuator", APP_COVER, ["CH-1", "CH-2"]),
             "1.0.2": _device("Cover actuator 2", APP_COVER, ["CH-1", "CH-2"]),
             "1.0.10": _device("Switch actuator", APP_SWITCH),
             "1.0.11": _device("Switch actuator 2", APP_SWITCH),
             "1.0.12": _device("Switch actuator 3", APP_SWITCH),
             "1.1.1": _device("Push button", APP_BUTTON, ["CH-1", "CH-2"]),
+            "1.0.20": _device(
+                "Lighting gateway", APP_DALI, ["CH-1", "CH-2"], _GATEWAY_TREE
+            ),
         },
         "communication_objects": communication_objects,
+        "locations": {
+            "P-1": {
+                "type": "Room",
+                "identifier": "P-1",
+                "name": "Room",
+                "devices": ["1.0.2"],
+                "spaces": {},
+            }
+        },
     }
 
 
@@ -290,13 +405,13 @@ async def test_suggestions_for_other_channels(
     assert result["providers"]["cfg"] == {"state": "ok"}
     by_id = _by_id(result)
     assert sorted(by_id) == [
-        "cfg_1.0.1_CH-2_cover",
-        "cfg_1.0.2_CH-1_cover",
-        "cfg_1.0.2_CH-2_cover",
+        "cfg_1.0.1_CH-2",
+        "cfg_1.0.2_CH-1",
+        "cfg_1.0.2_CH-2",
     ]
 
     # another channel of the same device - matched by what its objects do
-    channel_2 = by_id["cfg_1.0.1_CH-2_cover"]
+    channel_2 = by_id["cfg_1.0.1_CH-2"]
     assert channel_2["suggestions"]["cover"]["knx"] == {
         "ga_up_down": {"write": "1/1/1", "passive": []},
         "ga_stop": {"write": "1/1/2", "passive": []},
@@ -308,6 +423,7 @@ async def test_suggestions_for_other_channels(
         "invert_updown": False,
         "invert_position": False,
         "invert_angle": False,
+        "open_tilt_position": 100,
         "sync_state": True,
     }
     assert channel_2["suggestions"]["cover"]["matched_group_addresses"] == [
@@ -317,23 +433,26 @@ async def test_suggestions_for_other_channels(
         {"address": "1/1/4", "name": "GA 1/1/4"},
     ]
     assert channel_2["source"] == "cfg"
+    # a device no space lists
+    assert channel_2["space_id"] is None
     assert channel_2["platform_options"] == ["cover"]
     assert channel_2["suggested_name"] == "Cover actuator Output CH-2"
     assert channel_2["existing_entity_ids"] == []
 
     # an identically programmed device numbers its objects the same way
-    sibling = by_id["cfg_1.0.2_CH-1_cover"]
+    sibling = by_id["cfg_1.0.2_CH-1"]
     assert sibling["suggestions"]["cover"]["knx"]["ga_up_down"] == {
         "write": "2/0/1",
         "passive": [],
     }
     assert sibling["group_id"] == "1.0.2"
     assert sibling["group_name"] == "Cover actuator 2"
+    assert sibling["space_id"] == "P-1"
     assert sibling["secondary_info"] == "Output CH-1"
-    assert sibling["metadata"] == {"template_entity_id": entity.entity_id}
+    assert sibling["metadata"] == {"template_entity_ids": {"cover": entity.entity_id}}
 
     # a channel that doesn't offer one of the functions loses that key
-    partial = by_id["cfg_1.0.2_CH-2_cover"]["suggestions"]["cover"]
+    partial = by_id["cfg_1.0.2_CH-2"]["suggestions"]["cover"]
     assert "ga_position_set" not in partial["knx"]
     assert "ga_position_state" not in partial["knx"]
     assert partial["unmatched"] == [
@@ -365,32 +484,72 @@ async def test_suggestions_for_devices_without_channels(
     result = await get_entity_suggestions()
     by_id = _by_id(result)
     assert sorted(by_id) == [
-        "cfg_1.0.10_Channel B_switch",
-        "cfg_1.0.11_Channel A_switch",
+        "cfg_1.0.10_Channel B",
+        "cfg_1.0.11_Channel A",
     ]
 
-    assert by_id["cfg_1.0.10_Channel B_switch"]["suggestions"]["switch"]["knx"] == {
+    assert by_id["cfg_1.0.10_Channel B"]["suggestions"]["switch"]["knx"] == {
         "ga_switch": {"write": "3/1/1", "state": "3/1/2", "passive": []},
         "invert": True,
         "respond_to_read": False,
         "sync_state": "expire 60",
     }
     # such objects are named after the output, so the address name is used
-    assert by_id["cfg_1.0.10_Channel B_switch"]["suggested_name"] == "GA 3/1/1"
-    assert by_id["cfg_1.0.11_Channel A_switch"]["suggestions"]["switch"]["knx"][
+    assert by_id["cfg_1.0.10_Channel B"]["suggested_name"] == "GA 3/1/1"
+    assert by_id["cfg_1.0.11_Channel A"]["suggestions"]["switch"]["knx"][
         "ga_switch"
     ] == {"write": "4/0/1", "state": "4/0/2", "passive": []}
 
     # channels that can not be switched like the configured one are not offered:
     # one only reports its state, the object of another one sets a value instead
-    assert "cfg_1.0.11_Channel B_switch" not in by_id
-    assert "cfg_1.0.12_Channel A_switch" not in by_id
+    assert "cfg_1.0.11_Channel B" not in by_id
+    assert "cfg_1.0.12_Channel A" not in by_id
     # a channel using the very same address would only repeat the entity
-    assert "cfg_1.0.12_Channel B_switch" not in by_id
+    assert "cfg_1.0.12_Channel B" not in by_id
     # the push button linked to the same addresses is never a source or target
     assert all(
         suggestion["group_id"] != "1.1.1" for suggestion in result["suggestions"]
     )
+
+
+@pytest.mark.usefixtures("load_project")
+async def test_channel_is_suggested_once_for_multiple_platforms(
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+) -> None:
+    """Test configurations of multiple platforms are options of one suggestion."""
+    await knx.setup_integration()
+    switch = await create_ui_entity(Platform.SWITCH, SWITCH_CONFIG, {"name": "Switch"})
+    await knx.assert_read("3/0/2", 0)
+    light = await create_ui_entity(
+        Platform.LIGHT, {"ga_switch": {"write": "3/0/1"}}, {"name": "Light"}
+    )
+
+    by_id = _by_id(await get_entity_suggestions())
+    assert sorted(by_id) == ["cfg_1.0.10_Channel B", "cfg_1.0.11_Channel A"]
+    suggestion = by_id["cfg_1.0.10_Channel B"]
+    # the switch covers the status of the channel too, so it is the default
+    assert suggestion["platform_options"] == ["switch", "light"]
+    assert suggestion["metadata"] == {
+        "template_entity_ids": {"switch": switch.entity_id, "light": light.entity_id}
+    }
+    assert suggestion["existing_entity_ids"] == []
+
+    # every platform keeps the configuration of its own template
+    by_platform = suggestion["suggestions"]
+    assert by_platform["switch"]["knx"]["invert"] is True
+    assert by_platform["switch"]["matched_group_addresses"] == [
+        {"address": "3/1/1", "name": "GA 3/1/1"},
+        {"address": "3/1/2", "name": "GA 3/1/2"},
+    ]
+    assert "invert" not in by_platform["light"]["knx"]
+    assert by_platform["light"]["matched_group_addresses"] == [
+        {"address": "3/1/1", "name": "GA 3/1/1"},
+    ]
+
+    lights = _by_id(await get_entity_suggestions(platform="light"))
+    assert sorted(lights) == ["cfg_1.0.10_Channel B", "cfg_1.0.11_Channel A"]
 
 
 @pytest.mark.usefixtures("load_project")
@@ -401,7 +560,7 @@ async def test_most_complete_configuration_is_suggested(
 ) -> None:
     """Test the configuration covering most of a channel is the one suggested."""
     await knx.setup_integration()
-    basic = await create_ui_entity(
+    await create_ui_entity(
         Platform.COVER,
         {"ga_up_down": {"write": "2/1/1"}, "ga_stop": {"write": "2/1/2"}},
         {"name": "Basic"},
@@ -410,26 +569,366 @@ async def test_most_complete_configuration_is_suggested(
     await knx.assert_read("1/0/4", (0,))
 
     by_id = _by_id(await get_entity_suggestions())
-    # both configurations suggest the channels of the other, each offered once
-    assert sorted(by_id) == [
-        "cfg_1.0.1_CH-1_cover",
-        "cfg_1.0.1_CH-2_cover",
-        "cfg_1.0.2_CH-1_cover",
-        "cfg_1.0.2_CH-2_cover",
-    ]
+    # the channels that already have a cover are not offered again
+    assert sorted(by_id) == ["cfg_1.0.1_CH-2", "cfg_1.0.2_CH-1"]
     # the first configuration could be applied too, but it would leave the
     # position of that channel unused
-    for suggestion_id in ("cfg_1.0.1_CH-2_cover", "cfg_1.0.2_CH-1_cover"):
+    for suggestion_id in ("cfg_1.0.1_CH-2", "cfg_1.0.2_CH-1"):
         suggestion = by_id[suggestion_id]
-        assert suggestion["metadata"] == {"template_entity_id": full.entity_id}
+        assert suggestion["metadata"] == {
+            "template_entity_ids": {"cover": full.entity_id}
+        }
         assert "ga_position_set" in suggestion["suggestions"]["cover"]["knx"]
         assert suggestion["existing_entity_ids"] == []
-    # the channels that already have an entity are reported as such
-    assert by_id["cfg_1.0.1_CH-1_cover"]["existing_entity_ids"] == [full.entity_id]
-    assert by_id["cfg_1.0.2_CH-2_cover"]["existing_entity_ids"] == [basic.entity_id]
+
+
+@pytest.mark.usefixtures("load_project")
+async def test_channel_configured_in_yaml_is_not_suggested(
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+) -> None:
+    """Test a channel that has a YAML entity of the platform is not offered."""
+    await knx.setup_integration(
+        {
+            "cover": {
+                "name": "YAML cover",
+                "move_long_address": "1/1/1",
+                "stop_address": "1/1/2",
+            }
+        }
+    )
+    await create_ui_entity(Platform.COVER, COVER_CONFIG)
+    await knx.assert_read("1/0/4", (0,))
+
+    by_id = _by_id(await get_entity_suggestions())
+    assert sorted(by_id) == ["cfg_1.0.2_CH-1", "cfg_1.0.2_CH-2"]
+
+
+@pytest.mark.usefixtures("load_project")
+async def test_channel_used_by_another_platform_is_suggested(
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+) -> None:
+    """Test a channel used by an entity of another platform is still offered."""
+    await knx.setup_integration()
+    await create_ui_entity(Platform.COVER, COVER_CONFIG, {"name": "Cover"})
+    other = await create_ui_entity(
+        Platform.SWITCH, {"ga_switch": {"write": "1/1/1"}}, {"name": "Other"}
+    )
+    await knx.assert_read("1/0/4", (0,))
+
+    by_id = _by_id(await get_entity_suggestions())
+    assert by_id["cfg_1.0.1_CH-2"]["existing_entity_ids"] == [other.entity_id]
 
     unconfigured = _by_id(await get_entity_suggestions(include_configured=False))
-    assert sorted(unconfigured) == ["cfg_1.0.1_CH-2_cover", "cfg_1.0.2_CH-1_cover"]
+    assert "cfg_1.0.1_CH-2" not in unconfigured
+
+
+@pytest.mark.parametrize(
+    ("with_tree", "brightness"),
+    [
+        (True, {"write": "5/1/2", "state": "5/1/3", "passive": []}),
+        # project data stored by an older parser has no group object tree - an
+        # ambiguous function is left out rather than guessed
+        (False, None),
+    ],
+)
+async def test_functions_told_apart_by_folders(
+    hass_storage: dict[str, Any],
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+    with_tree: bool,
+    brightness: dict[str, Any] | None,
+) -> None:
+    """Test objects of the same function are matched by the folder they are in."""
+    project = _project()
+    if not with_tree:
+        for device in project["devices"].values():
+            del device["group_object_tree"]
+    hass_storage[KNX_PROJECT_STORAGE_KEY] = {"version": 1, "data": project}
+    await knx.setup_integration()
+    await create_ui_entity(
+        Platform.LIGHT,
+        {
+            "ga_switch": {"write": "5/0/1"},
+            "ga_brightness": {"write": "5/0/2", "state": "5/0/3"},
+        },
+    )
+    await knx.assert_read("5/0/3", (0,))
+
+    by_id = _by_id(await get_entity_suggestions())
+    assert list(by_id) == ["cfg_1.0.20_CH-2"]
+    suggestion = by_id["cfg_1.0.20_CH-2"]["suggestions"]["light"]
+    assert suggestion["knx"]["ga_switch"] == {
+        "write": "5/1/1",
+        "state": None,
+        "passive": [],
+    }
+    assert suggestion["knx"].get("ga_brightness") == brightness
+    assert suggestion["unmatched"] == (
+        [] if brightness else ["ga_brightness.state", "ga_brightness.write"]
+    )
+
+
+def _folder_project(
+    objects: list[dict], tree: list[dict], channels: list[str] | None = None
+) -> dict[str, Any]:
+    """Build a project of a single device with a group object tree."""
+    return _project(
+        objects,
+        {"1.0.30": _device("Gateway", APP_DALI, channels or ["CH-1", "CH-2"], tree)},
+    )
+
+
+def _dim_object(number: int, channel: str, address: str, **kwargs: Any) -> dict:
+    return _com_object(
+        number,
+        "1.0.30",
+        kwargs.pop("function_text", "Dim absolute"),
+        [address],
+        channel=channel,
+        dpts=DPT_PERCENT,
+        write=True,
+        **kwargs,
+    )
+
+
+def _folder(name: str, numbers: list[int], nodes: list[dict] | None = None) -> dict:
+    return _node("Folder", f"PB-{name}-{numbers}", name, numbers, "1.0.30") | {
+        "nodes": nodes or []
+    }
+
+
+def _channel(identifier: str, nodes: list[dict]) -> dict:
+    return _node("Channel", identifier, identifier, [], "1.0.30") | {"nodes": nodes}
+
+
+def test_lone_match_in_other_folder_is_not_used() -> None:
+    """Test an object of the same function text in another folder is no match.
+
+    Only linked objects are part of project data, so the brightness object of
+    a channel may be missing while its colour object of the same text is not.
+    """
+    project = _folder_project(
+        [
+            _dim_object(1, "CH-1", "6/0/1", function_text="Switch"),
+            _dim_object(2, "CH-1", "6/0/2"),
+            _dim_object(11, "CH-2", "6/1/1", function_text="Switch"),
+            _dim_object(13, "CH-2", "6/1/3"),
+        ],
+        [
+            _channel("CH-1", [_folder("Behaviour", [1, 2])]),
+            _channel(
+                "CH-2", [_folder("Behaviour", [11]), _folder("Colour control", [13])]
+            ),
+        ],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [
+            SourceAddress("switch", "6/0/1", "write"),
+            SourceAddress("brightness", "6/0/2", "write"),
+        ],
+    )
+    assert len(mappings) == 1
+    assert mappings[0].target == ChannelRef("1.0.30", "CH-2")
+    assert mappings[0].addresses == {"switch": MappedAddress("6/1/1")}
+    assert mappings[0].unmatched == ["brightness"]
+
+
+def test_address_of_the_source_channel_is_not_kept() -> None:
+    """Test an address linked to the source channel is never device global.
+
+    A state address linked to a write-only object of the source channel by
+    mistake has no object to map from - it must not be kept for other channels.
+    """
+    project = _folder_project(
+        [
+            _dim_object(1, "CH-1", "6/0/1", function_text="Switch"),
+            # the state address is linked to the absolute value object
+            _dim_object(2, "CH-1", "6/0/2"),
+            _dim_object(11, "CH-2", "6/1/1", function_text="Switch"),
+            _dim_object(12, "CH-2", "6/1/2"),
+        ],
+        [],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [
+            SourceAddress("switch", "6/0/1", "write"),
+            SourceAddress("brightness_state", "6/0/2", "state"),
+        ],
+    )
+    assert len(mappings) == 1
+    assert mappings[0].addresses == {"switch": MappedAddress("6/1/1")}
+    assert mappings[0].unmatched == ["brightness_state"]
+
+
+def test_address_received_by_both_channels_is_kept() -> None:
+    """Test a state address the target channel links as well is kept.
+
+    The ETS configuration is the same for both channels, so it is copied -
+    like a shared `write` address mapping to itself.
+    """
+    project = _folder_project(
+        [
+            _dim_object(1, "CH-1", "6/0/1", function_text="Switch"),
+            _com_object(
+                2, "1.0.30", "Dim absolute", ["6/9/1"], channel="CH-1", write=True
+            ),
+            _dim_object(11, "CH-2", "6/1/1", function_text="Switch"),
+            _com_object(
+                12, "1.0.30", "Dim absolute", ["6/9/1"], channel="CH-2", write=True
+            ),
+        ],
+        [],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [
+            SourceAddress("switch", "6/0/1", "write"),
+            SourceAddress("brightness_state", "6/9/1", "state"),
+        ],
+    )
+    assert len(mappings) == 1
+    assert mappings[0].addresses == {"switch": MappedAddress("6/1/1")}
+    assert mappings[0].unmatched == []
+
+
+def test_lone_match_without_folder_is_used() -> None:
+    """Test folders only rule a match out if both objects are in one."""
+    project = _folder_project(
+        [_dim_object(2, "CH-1", "6/0/2"), _dim_object(12, "CH-2", "6/1/2")],
+        # the object of CH-2 is placed directly in its channel
+        [_channel("CH-1", [_folder("Behaviour", [2])])],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [SourceAddress("brightness", "6/0/2", "write")],
+    )
+    assert [mapping.addresses for mapping in mappings] == [
+        {"brightness": MappedAddress("6/1/2")}
+    ]
+
+
+def test_folders_of_one_channel_only_are_not_compared() -> None:
+    """Test folders named after their channel don't rule a match out.
+
+    Names may be specific to a channel - eg. a module instance "ECG 4" or a text
+    entered for the channel - so they can't tell functions apart.
+    """
+    project = _folder_project(
+        [_dim_object(2, "CH-1", "6/0/2"), _dim_object(12, "CH-2", "6/1/2")],
+        [
+            _channel("CH-1", [_folder("Behaviour", [2])]),
+            _channel("CH-2", [_folder("ECG 4", [], [_folder("Behaviour", [12])])]),
+        ],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [SourceAddress("brightness", "6/0/2", "write")],
+    )
+    assert [mapping.addresses for mapping in mappings] == [
+        {"brightness": MappedAddress("6/1/2")}
+    ]
+
+
+def test_nested_folders_are_compared_as_path() -> None:
+    """Test folders of the same name below different folders are told apart."""
+    project = _folder_project(
+        [
+            _dim_object(2, "CH-1", "6/0/2"),
+            _dim_object(12, "CH-2", "6/1/2"),
+            _dim_object(13, "CH-2", "6/1/3"),
+        ],
+        [
+            _channel("CH-1", [_folder("Colour control", [], [_folder("Dim", [2])])]),
+            _channel(
+                "CH-2",
+                [
+                    _folder("Behaviour", [], [_folder("Dim", [12])]),
+                    _folder("Colour control", [], [_folder("Dim", [13])]),
+                ],
+            ),
+        ],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [SourceAddress("white", "6/0/2", "write")],
+    )
+    assert [mapping.addresses for mapping in mappings] == [
+        {"white": MappedAddress("6/1/3")}
+    ]
+
+
+def test_module_instances_told_apart_by_folders() -> None:
+    """Test objects of the same module definition are matched by their folder."""
+    module_def = {"definition": "MD-1", "root_number": 1}
+    project = _folder_project(
+        [
+            _dim_object(2, "CH-1", "6/0/2", module_def=module_def),
+            # the function texts differ - only the module identifies these
+            _dim_object(
+                12, "CH-2", "6/1/2", module_def=module_def, function_text="Dim %"
+            ),
+            _dim_object(
+                13, "CH-2", "6/1/3", module_def=module_def, function_text="Dim %"
+            ),
+        ],
+        [
+            _channel("CH-1", [_folder("Behaviour", [2])]),
+            _channel(
+                "CH-2", [_folder("Colour control", [13]), _folder("Behaviour", [12])]
+            ),
+        ],
+    )
+    mappings = derive_channel_mappings(
+        build_project_index(project),
+        [SourceAddress("brightness", "6/0/2", "write")],
+    )
+    assert [mapping.addresses for mapping in mappings] == [
+        {"brightness": MappedAddress("6/1/2")}
+    ]
+
+
+def test_folder_index() -> None:
+    """Test folders are indexed relative to the channel they are in."""
+    project = _folder_project(
+        [
+            _dim_object(1, "CH-1", "6/0/1"),
+            _dim_object(2, "CH-1", "6/0/2"),
+            _dim_object(3, "CH-1", "6/0/3"),
+            _com_object(4, "1.0.30", "Central", ["6/0/4"], write=True),
+        ],
+        [
+            # 99 is not part of the project - eg. data of another parser version
+            _folder("General", [4, 99]),
+            _folder(
+                "Outputs",
+                [],
+                [
+                    _node("Channel", "CH-1", "Group 1", [1], "1.0.30")
+                    | {
+                        "nodes": [
+                            _folder("Behaviour", [2], [_folder("Dim", [3])]),
+                        ]
+                    }
+                ],
+            ),
+        ],
+        ["CH-1"],
+    )
+    assert build_project_index(project).folders == {
+        # a folder that is in no channel
+        ("1.0.30", 4): ("General",),
+        # folders above a channel are not part of the path;
+        # object 1 is placed directly in its channel
+        ("1.0.30", 2): ("Behaviour",),
+        ("1.0.30", 3): ("Behaviour", "Dim"),
+    }
 
 
 async def test_no_project(
@@ -507,6 +1006,39 @@ def test_apply() -> None:
     assert config["ga_switch"]["write"] == "1/2/3"
 
 
+def test_apply_cover_without_state_addresses() -> None:
+    """Test a cover whose state addresses are cleared is still suggested."""
+    config = {
+        "ga_up_down": {"write": "2/0/1", "passive": []},
+        "ga_position_set": {"write": "2/0/2", "passive": []},
+        # linked to write-only objects of the template channel by mistake
+        "ga_position_state": {"state": "2/0/2", "passive": []},
+        "ga_angle": {"write": "2/0/3", "state": "2/0/3", "passive": []},
+        "travelling_time_up": 25,
+        "travelling_time_down": 25,
+    }
+    mapping = ChannelMapping(
+        target=ChannelRef("1.0.1", "CH-2"),
+        device_name="Device",
+        channel_name="Output",
+        addresses={
+            "ga_up_down.write": MappedAddress("2/1/1"),
+            "ga_position_set.write": MappedAddress("2/1/2"),
+            "ga_angle.write": MappedAddress("2/1/3"),
+        },
+        unmatched=["ga_position_state.state", "ga_angle.state"],
+    )
+    result = _apply(config, mapping)
+    assert result == {
+        "ga_up_down": {"write": "2/1/1", "passive": []},
+        "ga_position_set": {"write": "2/1/2", "passive": []},
+        "ga_angle": {"write": "2/1/3", "state": None, "passive": []},
+        "travelling_time_up": 25,
+        "travelling_time_down": 25,
+    }
+    assert _validates(Platform.COVER, result)
+
+
 def test_matched_group_addresses() -> None:
     """Test addresses shared with the template don't count as used by a channel."""
     template = {
@@ -521,4 +1053,71 @@ def test_matched_group_addresses() -> None:
     assert _matched_group_addresses(_project(), knx_config, template) == [
         {"address": "3/1/1", "name": "GA 3/1/1"},
         {"address": "3/1/2", "name": "GA 3/1/2"},
+    ]
+
+
+async def test_default_platform_is_closest_to_its_template(
+    hass_storage: dict[str, Any],
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+    get_entity_suggestions: KnxSuggestionGetter,
+) -> None:
+    """Test a platform losing less of its template is preferred on equal coverage."""
+    project = _project()
+    # without the group object tree the brightness of the channel isn't resolved
+    for device in project["devices"].values():
+        del device["group_object_tree"]
+    hass_storage[KNX_PROJECT_STORAGE_KEY] = {"version": 1, "data": project}
+    await knx.setup_integration()
+    await create_ui_entity(
+        Platform.LIGHT,
+        {
+            "ga_switch": {"write": "5/0/1"},
+            "ga_brightness": {"write": "5/0/2", "state": "5/0/3"},
+        },
+        {"name": "Light"},
+    )
+    await knx.assert_read("5/0/3", (0,))
+    await create_ui_entity(
+        Platform.SWITCH, {"ga_switch": {"write": "5/0/1"}}, {"name": "Switch"}
+    )
+
+    suggestion = _by_id(await get_entity_suggestions())["cfg_1.0.20_CH-2"]
+    by_platform = suggestion["suggestions"]
+    assert by_platform["light"]["unmatched"] == [
+        "ga_brightness.state",
+        "ga_brightness.write",
+    ]
+    assert by_platform["switch"]["unmatched"] == []
+    assert suggestion["platform_options"] == ["switch", "light"]
+
+
+def _named_suggestion(name: str, device: str, platform: str) -> ProviderSuggestion:
+    return ProviderSuggestion(
+        id=f"{device}_{name}_{platform}",
+        suggested_name=name,
+        group_id=device,
+        group_name=f"Device {device}",
+        secondary_info="",
+        platform_options=[platform],
+        suggestions={},
+        metadata={},
+    )
+
+
+def test_disambiguate_names() -> None:
+    """Test only names shared between devices get the device name."""
+    suggestions = [
+        # a channel suggested for two platforms
+        _named_suggestion("Socket", "1.0.1", "switch"),
+        _named_suggestion("Socket", "1.0.1", "light"),
+        _named_suggestion("Output A", "1.0.2", "switch"),
+        _named_suggestion("Output A", "1.0.3", "switch"),
+    ]
+    _disambiguate_names(suggestions)
+    assert [suggestion["suggested_name"] for suggestion in suggestions] == [
+        "Socket",
+        "Socket",
+        "Device 1.0.2 Output A",
+        "Device 1.0.3 Output A",
     ]

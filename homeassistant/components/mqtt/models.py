@@ -9,6 +9,7 @@ from enum import StrEnum
 import logging
 from typing import TYPE_CHECKING, Any, Required, TypedDict, override
 
+from cryptography.x509 import Certificate
 from paho.mqtt.client import MQTTMessage
 
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_NAME, Platform
@@ -167,6 +168,7 @@ class SubscriptionDebugInfo(TypedDict):
 
     messages: deque[ReceiveMessage]
     count: int
+    qos: int
 
 
 class EntityDebugInfo(TypedDict):
@@ -182,6 +184,8 @@ class TriggerDebugInfo(TypedDict):
 
     device_id: str
     discovery_data: DiscoveryInfoType
+    # Only received while an automation uses the trigger
+    messages: deque[ReceiveMessage]
 
 
 class PendingDiscovered(TypedDict):
@@ -575,6 +579,8 @@ class MqttData:
 
     client: MQTT
     config: list[ConfigType]
+    # The client certificate that was loaded when the client was set up
+    client_certificate: Certificate | None = None
     debug_info_entities: dict[str, EntityDebugInfo] = field(default_factory=dict)
     debug_info_triggers: dict[tuple[str, str], TriggerDebugInfo] = field(
         default_factory=dict
@@ -603,7 +609,7 @@ class MqttData:
     reload_schema: dict[str, VolSchemaType] = field(default_factory=dict)
     state_write_requests: EntityTopicState = field(default_factory=EntityTopicState)
     subscriptions_to_restore: set[Subscription] = field(default_factory=set)
-    tags: dict[str, dict[str, MQTTTagScanner]] = field(default_factory=dict)
+    tags: dict[str | None, dict[str, MQTTTagScanner]] = field(default_factory=dict)
     subscription_id_generator: SubscriptionID = field(default_factory=SubscriptionID)
 
 

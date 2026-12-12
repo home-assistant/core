@@ -24,13 +24,7 @@ from homeassistant.components.conversation.gazetteer import (
     join_speech,
 )
 from homeassistant.components.conversation.models import ConversationInput
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    STATE_CLOSED,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_CLOSED, STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -90,9 +84,9 @@ def home(
         entity_registry.async_update_entity(
             entity_id, name=name, area_id=area.id, aliases=[er.COMPUTED_NAME]
         )
-        attributes: dict[str, str] = {ATTR_FRIENDLY_NAME: name}
+        attributes: dict[str, str] = {EntityStateAttribute.FRIENDLY_NAME: name}
         if device_class:
-            attributes[ATTR_DEVICE_CLASS] = device_class
+            attributes[EntityStateAttribute.DEVICE_CLASS] = device_class
         hass.states.async_set(entity_id, state, attributes=attributes)
 
     return kitchen
@@ -114,8 +108,8 @@ async def test_recognizes_a_misheard_name(hass: HomeAssistant) -> None:
         language="en",
         agent_id=conversation.HOME_ASSISTANT_AGENT,
     )
-    hassil_result = await agent.async_recognize_intent(user_input)
-    assert hassil_result is None or hassil_result.unmatched_entities
+    hassil_results = await agent.async_recognize_intents(user_input)
+    assert not hassil_results or hassil_results[0].unmatched_entities
 
     result = await conversation.async_converse(
         hass, "turn on the kichen lights", None, Context(), None
@@ -442,7 +436,9 @@ async def test_unexposed_entities_are_not_targets(
         entry.entity_id, name="Wine Cellar Lamp", aliases=[er.COMPUTED_NAME]
     )
     hass.states.async_set(
-        entry.entity_id, STATE_ON, attributes={ATTR_FRIENDLY_NAME: "Wine Cellar Lamp"}
+        entry.entity_id,
+        STATE_ON,
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Wine Cellar Lamp"},
     )
     expose_entity(hass, entry.entity_id, False)
     await hass.async_block_till_done()
@@ -533,7 +529,9 @@ async def test_pronoun_follows_the_area_a_turn_named(
         second, name="Kitchen Lamp", area_id="kitchen_id", aliases=[er.COMPUTED_NAME]
     )
     hass.states.async_set(
-        second, STATE_OFF, attributes={ATTR_FRIENDLY_NAME: "Kitchen Lamp"}
+        second,
+        STATE_OFF,
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "Kitchen Lamp"},
     )
     await hass.async_block_till_done()
 

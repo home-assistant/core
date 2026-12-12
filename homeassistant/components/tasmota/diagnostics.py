@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, Any
 from hatasmota.const import CONF_HOSTNAME, CONF_IP, CONF_MAC, CONF_TOPIC
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
+from .coordinator import TasmotaConfigEntry
 from .discovery import DISCOVERY_DATA
 
 # The default topic contains part of the MAC address
@@ -16,7 +16,7 @@ TO_REDACT = {CONF_HOSTNAME, CONF_IP, CONF_MAC, CONF_TOPIC}
 
 
 async def async_get_device_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry, device: dr.AnyDeviceEntry
+    hass: HomeAssistant, entry: TasmotaConfigEntry, device: dr.AnyDeviceEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a device."""
     if TYPE_CHECKING:

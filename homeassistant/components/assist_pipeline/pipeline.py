@@ -1,11 +1,11 @@
 """Classes for voice assistant pipelines."""
 
 import logging
-from typing import Any, override
+from typing import Any, TypedDict, Unpack, override
 
 import probatio
 
-from homeassistant.components import conversation, stt, tts, websocket_api
+from homeassistant.components import conversation, stt, websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.collection import (
     CollectionError,
@@ -16,34 +16,14 @@ from homeassistant.helpers.collection import (
 )
 from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.typing import Undefined, VolDictType
+from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import language as language_util, ulid as ulid_util
 
-from . import error as _error, models as _models, run as _run, runtime as _runtime
+from . import response_audio as _response_audio
 from .const import DOMAIN
-
-PipelineError = _error.PipelineError
-PipelineNotFound = _error.PipelineNotFound
-
-PIPELINE_STAGE_ORDER = _models.PIPELINE_STAGE_ORDER
-AudioSettings = _models.AudioSettings
-Pipeline = _models.Pipeline
-PipelineEvent = _models.PipelineEvent
-PipelineEventCallback = _models.PipelineEventCallback
-PipelineEventType = _models.PipelineEventType
-PipelineStage = _models.PipelineStage
-WakeWordSettings = _models.WakeWordSettings
-
-STORED_PIPELINE_RUNS = _run.STORED_PIPELINE_RUNS
-PipelineInput = _run.PipelineInput
-PipelineRun = _run.PipelineRun
-
-KEY_ASSIST_PIPELINE = _runtime.KEY_ASSIST_PIPELINE
-AssistDevice = _runtime.AssistDevice
-DeviceAudioQueue = _runtime.DeviceAudioQueue
-PipelineData = _runtime.PipelineData
-PipelineRunDebug = _runtime.PipelineRunDebug
-PipelineRuns = _runtime.PipelineRuns
+from .error import PipelineNotFound
+from .models import Pipeline
+from .runtime import KEY_ASSIST_PIPELINE, PipelineData
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,7 +60,6 @@ PIPELINE_FIELDS: VolDictType = {
     probatio.Required("wake_word_entity"): probatio.Any(str, None),
     probatio.Required("wake_word_id"): probatio.Any(str, None),
     probatio.Optional("prefer_local_intents"): bool,
-    probatio.Optional("acknowledge_media_id"): str,
 }
 
 
@@ -102,7 +81,6 @@ def _async_resolve_default_pipeline_settings(
     pipeline_language = "en"
     stt_engine = None
     stt_language = None
-    tts_engine = None
     tts_language = None
     tts_voice = None
     wake_word_entity = None
@@ -145,32 +123,12 @@ def _async_resolve_default_pipeline_settings(
             )
             stt_engine_id = None
 
-    if tts_engine_id is None:
-        tts_engine_id = tts.async_default_engine(hass)
-
-    if tts_engine_id is not None:
-        tts_engine = tts.get_engine_instance(hass, tts_engine_id)
-        if tts_engine is None:
-            tts_engine_id = None
-
-    if tts_engine:
-        tts_languages = language_util.matches(
-            pipeline_language,
-            tts_engine.supported_languages,
-            country=hass.config.country,
-        )
-        if tts_languages:
-            tts_language = tts_languages[0]
-            tts_voices = tts_engine.async_get_supported_voices(tts_language)
-            if tts_voices:
-                tts_voice = tts_voices[0].voice_id
-        else:
-            _LOGGER.debug(
-                "Text-to-speech engine '%s' does not support language '%s'",
-                tts_engine_id,
-                pipeline_language,
-            )
-            tts_engine_id = None
+    if tts_settings := _response_audio.async_resolve_tts_engine_language_voice(
+        hass, pipeline_language, tts_engine_id
+    ):
+        tts_engine_id, tts_language, tts_voice = tts_settings
+    else:
+        tts_engine_id = None
 
     return {
         "conversation_engine": conversation_engine_id,
@@ -229,6 +187,18 @@ async def async_create_default_pipeline(
 
 
 @callback
+def _async_conversation_entity_handles_audio(
+    hass: HomeAssistant, entity_id: str
+) -> bool:
+    """Return whether the conversation entity hears and speaks itself."""
+    return (
+        (agent_info := conversation.async_get_agent_info(hass, entity_id)) is not None
+        and agent_info.supports_audio_input
+        and agent_info.supports_audio_output
+    )
+
+
+@callback
 def _async_get_pipeline_from_conversation_entity(
     hass: HomeAssistant, entity_id: str
 ) -> Pipeline:
@@ -240,6 +210,12 @@ def _async_get_pipeline_from_conversation_entity(
         conversation_engine_id=entity_id,
     )
     settings["id"] = entity_id
+
+    # An agent that hears and speaks handles both audio streams itself
+    if _async_conversation_entity_handles_audio(hass, entity_id):
+        settings["stt_engine"] = settings["stt_language"] = None
+        settings["tts_engine"] = settings["tts_language"] = None
+        settings["tts_voice"] = None
 
     return Pipeline.from_json(settings)
 
@@ -275,52 +251,49 @@ def async_get_pipelines(hass: HomeAssistant) -> list[Pipeline]:
     return list(pipeline_data.pipeline_store.data.values())
 
 
+@callback
+def async_get_conversation_entity_pipelines(hass: HomeAssistant) -> list[Pipeline]:
+    """Get a pipeline for each conversation entity that hears and speaks itself.
+
+    Such an entity is a complete voice assistant. Its pipeline is not stored,
+    and the ID of the pipeline is the entity ID.
+    """
+    pipelines = [
+        _async_get_pipeline_from_conversation_entity(hass, entity_id)
+        for entity_id in hass.states.async_entity_ids(conversation.DOMAIN)
+        if _async_conversation_entity_handles_audio(hass, entity_id)
+    ]
+    pipelines.sort(key=lambda pipeline: pipeline.name)
+    return pipelines
+
+
+class _PipelineUpdates(TypedDict, total=False):
+    """Fields of a pipeline that async_update_pipeline can change."""
+
+    conversation_engine: str
+    conversation_language: str
+    language: str
+    name: str
+    stt_engine: str | None
+    stt_language: str | None
+    tts_engine: str | None
+    tts_language: str | None
+    tts_voice: str | None
+    wake_word_entity: str | None
+    wake_word_id: str | None
+    prefer_local_intents: bool
+
+
 async def async_update_pipeline(
-    hass: HomeAssistant,
-    pipeline: Pipeline,
-    *,
-    conversation_engine: str | Undefined = Undefined,
-    conversation_language: str | Undefined = Undefined,
-    language: str | Undefined = Undefined,
-    name: str | Undefined = Undefined,
-    stt_engine: str | Undefined | None = Undefined,
-    stt_language: str | Undefined | None = Undefined,
-    tts_engine: str | Undefined | None = Undefined,
-    tts_language: str | Undefined | None = Undefined,
-    tts_voice: str | Undefined | None = Undefined,
-    wake_word_entity: str | Undefined | None = Undefined,
-    wake_word_id: str | Undefined | None = Undefined,
-    prefer_local_intents: bool | Undefined = Undefined,
+    hass: HomeAssistant, pipeline: Pipeline, **updates: Unpack[_PipelineUpdates]
 ) -> None:
     """Update a pipeline."""
     pipeline_data = hass.data[KEY_ASSIST_PIPELINE]
 
-    updates: dict[str, Any] = pipeline.to_json()
-    updates.pop("id")
-    # Refactor this once we bump to Python 3.12
-    # and have https://peps.python.org/pep-0692/
-    updates.update(
-        {
-            key: val
-            for key, val in (
-                ("conversation_engine", conversation_engine),
-                ("conversation_language", conversation_language),
-                ("language", language),
-                ("name", name),
-                ("stt_engine", stt_engine),
-                ("stt_language", stt_language),
-                ("tts_engine", tts_engine),
-                ("tts_language", tts_language),
-                ("tts_voice", tts_voice),
-                ("wake_word_entity", wake_word_entity),
-                ("wake_word_id", wake_word_id),
-                ("prefer_local_intents", prefer_local_intents),
-            )
-            if val is not Undefined
-        }
-    )
+    item: dict[str, Any] = pipeline.to_json()
+    item.pop("id")
 
-    await pipeline_data.pipeline_store.async_update_item(pipeline.id, updates)
+    await pipeline_data.pipeline_store.async_update_item(pipeline.id, item | updates)
 
 
 class PipelinePreferred(CollectionError):
@@ -502,7 +475,10 @@ class PipelineStorageCollectionWebsocket(
         connection.send_result(
             msg["id"],
             {
-                "pipelines": async_get_pipelines(hass),
+                "pipelines": [
+                    *async_get_pipelines(hass),
+                    *async_get_conversation_entity_pipelines(hass),
+                ],
                 "preferred_pipeline": (
                     self.storage_collection.async_get_preferred_item()
                 ),

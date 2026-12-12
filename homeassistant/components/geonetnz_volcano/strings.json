@@ -1,11 +1,16 @@
 {
   "config": {
-    "error": {
+    "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_location%]"
     },
     "step": {
       "user": {
-        "data": { "radius": "Radius" },
+        "data": {
+          "location": "[%key:common::config_flow::data::location%]"
+        },
+        "data_description": {
+          "location": "The location to monitor for volcanoes."
+        },
         "title": "Fill in your filter details."
       }
     }

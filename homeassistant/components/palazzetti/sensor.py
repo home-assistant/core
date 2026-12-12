@@ -144,7 +144,7 @@ class PalazzettiSensor(PalazzettiEntity, SensorEntity):
     def native_value(self) -> StateType:
         """Return the state value of the sensor."""
 
-        raw_value = getattr(
+        raw_value: StateType = getattr(
             self.coordinator.client, self.entity_description.client_property
         )
 

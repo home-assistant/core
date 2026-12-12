@@ -13,7 +13,11 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import (
+    PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -269,6 +273,22 @@ SENSORS: tuple[HpPrinterSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         value_fn=lambda data: (
             data.fax_usage.images_received_from_pc if data.fax_usage else None
+        ),
+    ),
+    HpPrinterSensorEntityDescription(
+        key="wifi_signal",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: next(
+            (
+                adapter.signal_dbm
+                for adapter in data.adapters
+                if adapter.signal_dbm is not None
+            ),
+            None,
         ),
     ),
     HpPrinterSensorEntityDescription(

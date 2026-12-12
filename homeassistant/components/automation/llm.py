@@ -26,8 +26,7 @@ from homeassistant.helpers.llm import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
 
-from . import ATTR_LAST_TRIGGERED
-from .const import DATA_COMPONENT, DOMAIN
+from .const import DATA_COMPONENT, DOMAIN, AutomationEntityStateAttribute
 
 _LIMIT = 50
 
@@ -79,7 +78,9 @@ class ListAutomationsTool(Tool):
 
         automations: list[JsonValueType] = []
         for state in states[offset : offset + _LIMIT]:
-            last_triggered = state.attributes.get(ATTR_LAST_TRIGGERED)
+            last_triggered = state.attributes.get(
+                AutomationEntityStateAttribute.LAST_TRIGGERED
+            )
             automation: JsonObjectType = {
                 "entity_id": state.entity_id,
                 "name": state.name,

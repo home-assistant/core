@@ -6,17 +6,13 @@ from pytest_homeassistant.common import async_fire_mqtt_message, async_fire_time
 from pytest_homeassistant.typing import MqttMockHAClient
 
 from homeassistant import config_entries
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -30,7 +26,7 @@ async def call_service(hass: HomeAssistant, entity_id, service, **kwargs):
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **kwargs},
+        {TargetKey.ENTITY_ID: entity_id, **kwargs},
         blocking=True,
     )
 
@@ -50,7 +46,7 @@ async def test_available_relay(
     for i in range(16):
         state = hass.states.get(f"switch.test_relay_{i}")
         assert state.state == STATE_UNKNOWN
-        assert not state.attributes.get(ATTR_ASSUMED_STATE)
+        assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 async def test_change_state_via_mqtt(
@@ -68,13 +64,13 @@ async def test_change_state_via_mqtt(
     # Simulate response from the device
     state = hass.states.get("switch.test_relay_0")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Turn relay OFF
     async_fire_mqtt_message(hass, "pglab/test/relay/0/state", "OFF")
     await hass.async_block_till_done()
     state = hass.states.get("switch.test_relay_0")
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.state == STATE_OFF
 
     # Turn relay ON
@@ -109,28 +105,28 @@ async def test_mqtt_state_by_calling_service(
     await send_discovery_message(hass, payload)
 
     # Turn relay ON
-    await call_service(hass, "switch.test_relay_0", SERVICE_TURN_ON)
+    await call_service(hass, "switch.test_relay_0", SwitchService.TURN_ON)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/relay/0/set", "ON", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     # Turn relay OFF
-    await call_service(hass, "switch.test_relay_0", SERVICE_TURN_OFF)
+    await call_service(hass, "switch.test_relay_0", SwitchService.TURN_OFF)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/relay/0/set", "OFF", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     # Turn relay ON
-    await call_service(hass, "switch.test_relay_3", SERVICE_TURN_ON)
+    await call_service(hass, "switch.test_relay_3", SwitchService.TURN_ON)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/relay/3/set", "ON", 0, False, message_expiry_interval=None
     )
     mqtt_mock.async_publish.reset_mock()
 
     # Turn relay OFF
-    await call_service(hass, "switch.test_relay_3", SERVICE_TURN_OFF)
+    await call_service(hass, "switch.test_relay_3", SwitchService.TURN_OFF)
     mqtt_mock.async_publish.assert_called_once_with(
         "pglab/test/relay/3/set", "OFF", 0, False, message_expiry_interval=None
     )
@@ -154,7 +150,7 @@ async def test_discovery_update(
     for i in range(8):
         state = hass.states.get(f"switch.first_test_relay_{i}")
         assert state.state == STATE_UNKNOWN
-        assert not state.attributes.get(ATTR_ASSUMED_STATE)
+        assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # prepare a new message ... the same device but renamed
     # and with different relay configuration
@@ -170,7 +166,7 @@ async def test_discovery_update(
     for i in range(8):
         state = hass.states.get(f"switch.first_test_relay_{i}")
         assert state.state == STATE_UNKNOWN
-        assert not state.attributes.get(ATTR_ASSUMED_STATE)
+        assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     for i in range(8):
         assert not hass.states.get(f"switch.second_test_relay_{i}")
 
@@ -178,7 +174,7 @@ async def test_discovery_update(
     for i in range(8, 16):
         state = hass.states.get(f"switch.second_test_relay_{i}")
         assert state.state == STATE_UNKNOWN
-        assert not state.attributes.get(ATTR_ASSUMED_STATE)
+        assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 async def test_disable_entity_state_change_via_mqtt(
@@ -199,7 +195,7 @@ async def test_disable_entity_state_change_via_mqtt(
     # Be sure that the entity relay_0 is available
     state = hass.states.get("switch.test_relay_0")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Disable entity relay_0
     new_status = entity_registry.async_update_entity(

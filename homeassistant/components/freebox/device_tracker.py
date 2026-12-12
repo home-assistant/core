@@ -70,6 +70,7 @@ class FreeboxDevice(ScannerEntity):
         )
         self._attr_icon = icon_for_freebox_device(device)
         self._active = False
+        self._attr_ip_address: str | None = None
         self._attr_extra_state_attributes: dict[str, Any] = {}
 
     @callback
@@ -78,6 +79,7 @@ class FreeboxDevice(ScannerEntity):
         device = self._router.devices[self._mac]
         self._active = device["active"]
         if device.get("attrs") is None:
+            self._attr_ip_address = ipv4_for_freebox_device(device)
             # device
             self._attr_extra_state_attributes = {
                 "last_time_reachable": datetime.fromtimestamp(
@@ -88,6 +90,12 @@ class FreeboxDevice(ScannerEntity):
         else:
             # router
             self._attr_extra_state_attributes = device["attrs"]
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True if the last update of the Freebox succeeded."""
+        return self._router.available and super().available
 
     @property
     @override
@@ -123,3 +131,22 @@ class FreeboxDevice(ScannerEntity):
 def icon_for_freebox_device(device: dict[str, Any]) -> str:
     """Return a device icon from its type."""
     return DEVICE_ICONS.get(device["host_type"], "mdi:help-network")
+
+
+def ipv4_for_freebox_device(device: dict[str, Any]) -> str | None:
+    """Return the most relevant IPv4 address for a Freebox device."""
+    connectivities = [
+        connectivity
+        for connectivity in device.get("l3connectivities", [])
+        if connectivity.get("af") == "ipv4" and connectivity.get("addr")
+    ]
+    if not connectivities:
+        return None
+
+    return max(
+        connectivities,
+        key=lambda connectivity: (
+            connectivity.get("active", False),
+            connectivity.get("last_time_reachable", 0),
+        ),
+    )["addr"]

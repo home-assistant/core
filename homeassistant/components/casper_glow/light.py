@@ -4,7 +4,7 @@ from typing import Any, override
 
 from pycasperglow import GlowState
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -82,8 +82,10 @@ class CasperGlowLight(CasperGlowEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
         brightness_pct: int | None = None
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness_pct = _ha_brightness_to_device_pct(kwargs[ATTR_BRIGHTNESS])
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness_pct = _ha_brightness_to_device_pct(
+                kwargs[LightServiceArgument.BRIGHTNESS]
+            )
 
         await self._async_command(self._device.turn_on())
         self._attr_is_on = True

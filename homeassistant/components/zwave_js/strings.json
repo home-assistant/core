@@ -118,7 +118,8 @@
       "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "reset_failed": "Failed to reset adapter.",
       "serial_proxy_not_supported": "Z-Wave JS can't use an ESPHome serial proxy. Use the ESPHome Z-Wave proxy instead.",
-      "usb_ports_failed": "Failed to get USB devices."
+      "usb_ports_failed": "Failed to get USB devices.",
+      "usb_supervisor_required": "This adapter can't be set up from the discovery because that needs the Home Assistant Supervisor to install and run the Z-Wave JS app. On this installation, run a Z-Wave JS server yourself ([instructions]({server_instructions})) and then [add the Z-Wave integration]({add_integration_url}) with the URL of the server. If you don't want to set up this adapter, ignore the discovery when it is shown again after a restart or when the adapter is plugged in again."
     },
     "error": {
       "addon_start_failed": "Failed to start the Z-Wave JS app. Check the configuration.",
@@ -267,6 +268,10 @@
       "start_addon": {
         "title": "Configuring app"
       },
+      "usb_supervisor_required": {
+        "description": "[%key:component::zwave_js::config::abort::usb_supervisor_required%]",
+        "title": "Supervisor required"
+      },
       "zeroconf_confirm": {
         "description": "Do you want to add the Z-Wave Server with home ID {home_id} found at {url} to Home Assistant?",
         "title": "Discovered Z-Wave Server"
@@ -396,8 +401,26 @@
     "access_control_not_supported": {
       "message": "Access control is not supported on this device"
     },
+    "addon_install_in_progress": {
+      "message": "The Z-Wave JS app is being installed. Home Assistant will set up the integration once the app is running."
+    },
+    "addon_invalid_server_version": {
+      "message": "Z-Wave JS Server version {server_version} in the Z-Wave JS app is not compatible with this version of Home Assistant. Home Assistant will update the app if an update is available, and set up the integration once the update has finished."
+    },
+    "addon_not_installed": {
+      "message": "The Z-Wave JS app is not installed. Home Assistant is installing and starting the app, and will set up the integration once the app is running."
+    },
+    "addon_not_running": {
+      "message": "The Z-Wave JS app is not running. Home Assistant is starting the app, and will set up the integration once the app is running."
+    },
     "addon_stop_failed": {
       "message": "Failed to stop the Z-Wave JS app"
+    },
+    "addon_task_in_progress": {
+      "message": "The Z-Wave JS app is being installed, updated or started. Home Assistant will set up the integration once this has finished."
+    },
+    "addon_update_in_progress": {
+      "message": "The Z-Wave JS app is being updated. Home Assistant will set up the integration once the update has finished."
     },
     "clear_lock_usercode_failed": {
       "message": "Unable to clear lock usercode on lock {entity_id} code_slot {code_slot}: {error}"
@@ -480,6 +503,9 @@
     "no_nodes_found": {
       "message": "No Z-Wave devices found for the given targets."
     },
+    "server_version_too_new": {
+      "message": "Z-Wave JS Server version {server_version} is too new for this version of Home Assistant. Update Home Assistant to fix this."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: {error}"
     },
@@ -506,6 +532,10 @@
     },
     "deprecated_legacy_door_tilt_state": {
       "description": "The binary sensor `{entity_id}` is deprecated because it has been replaced with the binary sensor `{replacement_entity_id}`.\n\nThe entity was found in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the binary sensor `{replacement_entity_id}` and disable the binary sensor `{entity_id}` and then restart Home Assistant, to fix this issue.\n\nNote that `{replacement_entity_id}` is on only when the door or window is tilted.",
+      "title": "Deprecation: {entity_name}"
+    },
+    "deprecated_mains_disconnected": {
+      "description": "The binary sensor `{entity_id}` is deprecated and will be removed in Home Assistant 2027.7. It has been replaced with the binary sensor `{replacement_entity_id}`.\n\nThe entity was found in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the binary sensor `{replacement_entity_id}` and disable the binary sensor `{entity_id}` and then restart Home Assistant, to fix this issue.\n\nNote that `{replacement_entity_id}` has the opposite state: it is on when AC mains power is connected and off when it is disconnected. Invert the triggers and conditions that use `{entity_id}` when you replace it.",
       "title": "Deprecation: {entity_name}"
     },
     "deprecated_ping_action": {
@@ -545,6 +575,10 @@
         }
       },
       "title": "An unknown adapter was detected"
+    },
+    "server_version_too_new": {
+      "description": "The Z-Wave JS Server version you are currently running ({server_version}) is too new for this version of Home Assistant. Please update Home Assistant to the latest version to fix this issue. If no update is available yet, go back to the previous version of the Z-Wave JS Server, or restore a backup of the Z-Wave JS app from before its update if you use the app.",
+      "title": "Newer version of Home Assistant needed"
     }
   },
   "selector": {

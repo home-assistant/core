@@ -15,14 +15,10 @@ from homeassistant.components.remember_the_milk.const import (
     SUBENTRY_TYPE_LIST,
 )
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
     TodoItemStatus,
-    TodoServices,
+    TodoService,
+    TodoServiceArgument,
 )
 from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.const import TargetKey
@@ -156,8 +152,8 @@ async def test_create_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Buy butter"},
+        TodoService.ADD_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Buy butter"},
         blocking=True,
     )
 
@@ -182,11 +178,11 @@ async def test_create_todo_item_with_due_date(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Buy butter",
-            ATTR_DUE_DATE: "2024-03-15",
+            TodoServiceArgument.ITEM: "Buy butter",
+            TodoServiceArgument.DUE_DATE: "2024-03-15",
         },
         blocking=True,
     )
@@ -214,11 +210,11 @@ async def test_create_todo_item_with_description(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Buy butter",
-            ATTR_DESCRIPTION: "Full fat please",
+            TodoServiceArgument.ITEM: "Buy butter",
+            TodoServiceArgument.DESCRIPTION: "Full fat please",
         },
         blocking=True,
     )
@@ -257,8 +253,12 @@ async def test_update_todo_item_rename(
     uid = f"{LIST_ID}_10_1"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: uid, ATTR_RENAME: new_name},
+        TodoService.UPDATE_ITEM,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: uid,
+            TodoServiceArgument.RENAME: new_name,
+        },
         blocking=True,
     )
 
@@ -325,8 +325,12 @@ async def test_update_todo_item_status(
     uid = f"{LIST_ID}_10_1"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: uid, ATTR_STATUS: target_status},
+        TodoService.UPDATE_ITEM,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: uid,
+            TodoServiceArgument.STATUS: target_status,
+        },
         blocking=True,
     )
 
@@ -359,8 +363,8 @@ async def test_delete_todo_items(
     uid2 = f"{LIST_ID}_20_2"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: [uid1, uid2]},
+        TodoService.REMOVE_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: [uid1, uid2]},
         blocking=True,
     )
 
@@ -407,8 +411,12 @@ async def test_update_todo_item_set_due_date(
     uid = f"{LIST_ID}_10_1"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: uid, ATTR_DUE_DATE: new_due_str},
+        TodoService.UPDATE_ITEM,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: uid,
+            TodoServiceArgument.DUE_DATE: new_due_str,
+        },
         blocking=True,
     )
 
@@ -437,11 +445,11 @@ async def test_update_todo_item_add_description(
     uid = f"{LIST_ID}_10_1"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: uid,
-            ATTR_DESCRIPTION: "Organic if possible",
+            TodoServiceArgument.ITEM: uid,
+            TodoServiceArgument.DESCRIPTION: "Organic if possible",
         },
         blocking=True,
     )
@@ -486,11 +494,11 @@ async def test_update_todo_item_edit_description(
     uid = f"{LIST_ID}_10_1"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: uid,
-            ATTR_DESCRIPTION: new_description,
+            TodoServiceArgument.ITEM: uid,
+            TodoServiceArgument.DESCRIPTION: new_description,
         },
         blocking=True,
     )
@@ -524,8 +532,12 @@ async def test_update_todo_item_delete_description(
     uid = f"{LIST_ID}_10_1"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: uid, ATTR_DESCRIPTION: ""},
+        TodoService.UPDATE_ITEM,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: uid,
+            TodoServiceArgument.DESCRIPTION: "",
+        },
         blocking=True,
     )
 
@@ -563,11 +575,11 @@ async def test_update_todo_item_empty_note_preserved(
     uid = f"{LIST_ID}_10_1"
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: uid,
-            ATTR_STATUS: TodoItemStatus.COMPLETED,
+            TodoServiceArgument.ITEM: uid,
+            TodoServiceArgument.STATUS: TodoItemStatus.COMPLETED,
         },
         blocking=True,
     )
@@ -631,8 +643,8 @@ async def test_todo_item_api_errors(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
-            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Buy butter"},
+            TodoService.ADD_ITEM,
+            {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Buy butter"},
             blocking=True,
         )
     assert exc_info.value.translation_key == translation_key

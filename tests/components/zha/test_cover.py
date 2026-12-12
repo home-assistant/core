@@ -10,10 +10,9 @@ from zigpy.zcl.clusters import closures
 import zigpy.zcl.foundation as zcl_f
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -109,8 +108,13 @@ async def test_cover(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100  # HA open %
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0  # HA closed %
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100  # HA open %
+    )
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION]
+        == 0  # HA closed %
+    )
 
     # test that the state has changed from open to closed
     await send_attributes_report(

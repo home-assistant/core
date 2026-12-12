@@ -157,4 +157,4 @@ class FritzBoxWOLButton(FritzDeviceBase, ButtonEntity):
     async def async_press(self) -> None:
         """Press the button."""
         if self.mac_address:
-            await self._avm_wrapper.async_wake_on_lan(self.mac_address)
+            await self.coordinator.async_wake_on_lan(self.mac_address)

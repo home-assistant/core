@@ -1,14 +1,22 @@
 """The tests for the lock component."""
 
+from enum import StrEnum
 import re
+from types import ModuleType
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+)
 
+from homeassistant.components import lock
 from homeassistant.components.lock import (
     CONF_DEFAULT_CODE,
     DOMAIN,
     LockEntityFeature,
+    LockEntityStateAttribute,
     LockService,
     LockServiceArgument,
     LockState,
@@ -380,3 +388,66 @@ async def test_lock_with_illegal_default_code(
         == rf"The code for lock.test_lock doesn't match pattern ^\d{{{4}}}$"
     )
     assert exc.value.translation_key == "add_default_code"
+
+
+@pytest.mark.parametrize("module", [lock, lock.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, LockEntityStateAttribute.CHANGED_BY, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "ATTR_CODE",
+            "LockServiceArgument.CODE",
+            LockServiceArgument.CODE,
+            id="ATTR_CODE",
+        ),
+        pytest.param(
+            "ATTR_CODE_FORMAT",
+            "LockEntityStateAttribute.CODE_FORMAT",
+            LockEntityStateAttribute.CODE_FORMAT,
+            id="ATTR_CODE_FORMAT",
+        ),
+        pytest.param(
+            "SERVICE_LOCK",
+            "LockService.LOCK",
+            LockService.LOCK,
+            id="SERVICE_LOCK",
+        ),
+        pytest.param(
+            "SERVICE_OPEN",
+            "LockService.OPEN",
+            LockService.OPEN,
+            id="SERVICE_OPEN",
+        ),
+        pytest.param(
+            "SERVICE_UNLOCK",
+            "LockService.UNLOCK",
+            LockService.UNLOCK,
+            id="SERVICE_UNLOCK",
+        ),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: StrEnum,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        lock,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
+    )

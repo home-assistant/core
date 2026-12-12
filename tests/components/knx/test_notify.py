@@ -3,6 +3,7 @@
 from homeassistant.components import notify
 from homeassistant.components.knx.const import KNX_ADDRESS
 from homeassistant.components.knx.schema import NotifySchema
+from homeassistant.components.notify import NotifyService, NotifyServiceArgument
 from homeassistant.const import CONF_NAME, CONF_TYPE, Platform
 from homeassistant.core import HomeAssistant
 
@@ -22,10 +23,10 @@ async def test_notify_simple(hass: HomeAssistant, knx: KNXTestKit) -> None:
     )
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
+        NotifyService.SEND_MESSAGE,
         {
             "entity_id": "notify.test",
-            notify.ATTR_MESSAGE: "I love KNX",
+            NotifyServiceArgument.MESSAGE: "I love KNX",
         },
     )
     await knx.assert_write(
@@ -35,10 +36,10 @@ async def test_notify_simple(hass: HomeAssistant, knx: KNXTestKit) -> None:
 
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
+        NotifyService.SEND_MESSAGE,
         {
             "entity_id": "notify.test",
-            notify.ATTR_MESSAGE: (
+            NotifyServiceArgument.MESSAGE: (
                 "I love KNX, but this text is too long for KNX, poor KNX"
             ),
         },
@@ -69,11 +70,11 @@ async def test_notify_multiple_sends_with_different_encodings(
             ]
         }
     )
-    message = {notify.ATTR_MESSAGE: "Gänsefüßchen"}
+    message = {NotifyServiceArgument.MESSAGE: "Gänsefüßchen"}
 
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
+        NotifyService.SEND_MESSAGE,
         {
             "entity_id": "notify.ascii",
             **message,
@@ -87,7 +88,7 @@ async def test_notify_multiple_sends_with_different_encodings(
 
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
+        NotifyService.SEND_MESSAGE,
         {
             "entity_id": "notify.latin_1",
             **message,
@@ -113,8 +114,8 @@ async def test_notify_ui_create(
     )
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
-        {"entity_id": "notify.test", notify.ATTR_MESSAGE: "Home Assistant"},
+        NotifyService.SEND_MESSAGE,
+        {"entity_id": "notify.test", NotifyServiceArgument.MESSAGE: "Home Assistant"},
         blocking=True,
     )
     await knx.assert_write(
@@ -134,8 +135,8 @@ async def test_notify_ui_load(
 
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
-        {"entity_id": "notify.test", notify.ATTR_MESSAGE: "Home Assistant"},
+        NotifyService.SEND_MESSAGE,
+        {"entity_id": "notify.test", NotifyServiceArgument.MESSAGE: "Home Assistant"},
         blocking=True,
     )
     await knx.assert_write(

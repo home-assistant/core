@@ -5,9 +5,9 @@ from pytest_homeassistant.common import mock_restore_cache
 
 from homeassistant.components.rfxtrx.const import ATTR_EVENT
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, State
@@ -41,7 +41,10 @@ async def test_one_sensor(hass: HomeAssistant, rfxtrx) -> None:
         state.attributes.get("friendly_name")
         == "WT260,WT260H,WT440H,WT450,WT450H 05:02 Temperature"
     )
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
 
 @pytest.mark.parametrize(
@@ -79,26 +82,29 @@ async def test_one_sensor_no_datatype(hass: HomeAssistant, rfxtrx) -> None:
     assert state
     assert state.state == "unknown"
     assert state.attributes.get("friendly_name") == f"{base_name} Temperature"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
     state = hass.states.get(f"{base_id}_humidity")
     assert state
     assert state.state == "unknown"
     assert state.attributes.get("friendly_name") == f"{base_name} Humidity"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
     state = hass.states.get(f"{base_id}_humidity_status")
     assert state
     assert state.state == "unknown"
     assert state.attributes.get("friendly_name") == f"{base_name} Humidity status"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     state = hass.states.get(f"{base_id}_signal_strength")
     assert state
     assert state.state == "unknown"
     assert state.attributes.get("friendly_name") == f"{base_name} Signal strength"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
 
@@ -106,7 +112,7 @@ async def test_one_sensor_no_datatype(hass: HomeAssistant, rfxtrx) -> None:
     assert state
     assert state.state == "unknown"
     assert state.attributes.get("friendly_name") == f"{base_name} Battery"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
 
 async def test_several_sensors(hass: HomeAssistant, rfxtrx) -> None:
@@ -130,7 +136,10 @@ async def test_several_sensors(hass: HomeAssistant, rfxtrx) -> None:
         state.attributes.get("friendly_name")
         == "WT260,WT260H,WT440H,WT450,WT450H 05:02 Temperature"
     )
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
     state = hass.states.get("sensor.wt260_wt260h_wt440h_wt450_wt450h_06_01_temperature")
     assert state
@@ -139,7 +148,10 @@ async def test_several_sensors(hass: HomeAssistant, rfxtrx) -> None:
         state.attributes.get("friendly_name")
         == "WT260,WT260H,WT440H,WT450,WT450H 06:01 Temperature"
     )
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
     state = hass.states.get("sensor.wt260_wt260h_wt440h_wt450_wt450h_06_01_humidity")
     assert state
@@ -148,7 +160,7 @@ async def test_several_sensors(hass: HomeAssistant, rfxtrx) -> None:
         state.attributes.get("friendly_name")
         == "WT260,WT260H,WT440H,WT450,WT450H 06:01 Humidity"
     )
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
 
 async def test_discover_sensor(hass: HomeAssistant, rfxtrx_automatic) -> None:
@@ -162,30 +174,33 @@ async def test_discover_sensor(hass: HomeAssistant, rfxtrx_automatic) -> None:
     state = hass.states.get(f"{base_id}_humidity")
     assert state
     assert state.state == "27"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
     state = hass.states.get(f"{base_id}_humidity_status")
     assert state
     assert state.state == "normal"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     state = hass.states.get(f"{base_id}_signal_strength")
     assert state
     assert state.state == "-64"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
 
     state = hass.states.get(f"{base_id}_temperature")
     assert state
     assert state.state == "18.4"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
     state = hass.states.get(f"{base_id}_battery")
     assert state
     assert state.state == "100"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
     # 2
     await rfxtrx.signal("0a52080405020095240279")
@@ -194,30 +209,33 @@ async def test_discover_sensor(hass: HomeAssistant, rfxtrx_automatic) -> None:
 
     assert state
     assert state.state == "36"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
     state = hass.states.get(f"{base_id}_humidity_status")
     assert state
     assert state.state == "normal"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     state = hass.states.get(f"{base_id}_signal_strength")
     assert state
     assert state.state == "-64"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
 
     state = hass.states.get(f"{base_id}_temperature")
     assert state
     assert state.state == "14.9"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
     state = hass.states.get(f"{base_id}_battery")
     assert state
     assert state.state == "100"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
     # 1 Update
     await rfxtrx.signal("0a52085e070100b31b0279")
@@ -226,30 +244,33 @@ async def test_discover_sensor(hass: HomeAssistant, rfxtrx_automatic) -> None:
     state = hass.states.get(f"{base_id}_humidity")
     assert state
     assert state.state == "27"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
     state = hass.states.get(f"{base_id}_humidity_status")
     assert state
     assert state.state == "normal"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     state = hass.states.get(f"{base_id}_signal_strength")
     assert state
     assert state.state == "-64"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
 
     state = hass.states.get(f"{base_id}_temperature")
     assert state
     assert state.state == "17.9"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
     state = hass.states.get(f"{base_id}_battery")
     assert state
     assert state.state == "100"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
     assert len(hass.states.async_all()) == 10
 
@@ -319,7 +340,7 @@ async def test_rssi_sensor(hass: HomeAssistant, rfxtrx) -> None:
     assert state.state == "unknown"
     assert state.attributes.get("friendly_name") == "PT2262 226700 Signal strength"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
 
@@ -328,7 +349,7 @@ async def test_rssi_sensor(hass: HomeAssistant, rfxtrx) -> None:
     assert state.state == "unknown"
     assert state.attributes.get("friendly_name") == "AC 213c7f2:48 Signal strength"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
 

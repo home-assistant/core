@@ -240,8 +240,6 @@ class AbstractConfig(ABC):
         self, agent_user_id: str, event_id: str, payload: dict[str, Any]
     ) -> HTTPStatus:
         """Sync notifications to Google."""
-        # Remove any pending sync
-        self._google_sync_unsub.pop(agent_user_id, lambda: None)()
         status = await self.async_report_state(payload, agent_user_id, event_id)
         assert status is not None
         if status == HTTPStatus.NOT_FOUND:
@@ -534,8 +532,9 @@ class GoogleEntity:
             return self._traits
         state = self.state
         self._traits = [
-            Trait(self.hass, state, self.config)
+            trait_
             for Trait in supported_traits_for_state(state)
+            if (trait_ := Trait(self.hass, state, self.config)).supported_by_entity()
         ]
         return self._traits
 
@@ -782,7 +781,10 @@ def async_get_google_entity_if_supported(
     features: int | None = state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
     entity = GoogleEntity(hass, config, state)
     is_supported = bool(entity.traits())
-    config.is_supported_cache[state.entity_id] = (features, is_supported)
+    # Support that depends on the entity, not just the state (e.g. a camera's
+    # HLS stream), can change without the features changing, so isn't cached
+    if not any(Trait.depends_on_entity for Trait in supported_traits_for_state(state)):
+        config.is_supported_cache[state.entity_id] = (features, is_supported)
     return entity if is_supported else None
 
 

@@ -1,8 +1,15 @@
 """Constants for calendar components."""
 
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -12,8 +19,6 @@ if TYPE_CHECKING:
 
 DOMAIN: Final = "calendar"
 
-CREATE_EVENT_SERVICE: Final = "create_event"
-SERVICE_GET_EVENTS: Final = "get_events"
 DATA_COMPONENT: HassKey[EntityComponent[CalendarEntity]] = HassKey(DOMAIN)
 
 EVENT_LISTENER_DEBOUNCE_COOLDOWN = 1.0  # seconds
@@ -67,22 +72,9 @@ EVENT_RRULE = "rrule"
 EVENT_STATUS = "status"
 
 # Service call fields
-EVENT_START_DATE = "start_date"
-EVENT_END_DATE = "end_date"
-EVENT_START_DATETIME = "start_date_time"
-EVENT_END_DATETIME = "end_date_time"
-EVENT_IN = "in"
 EVENT_IN_DAYS = "days"
 EVENT_IN_WEEKS = "weeks"
-EVENT_TIME_FIELDS = {
-    EVENT_START_DATE,
-    EVENT_END_DATE,
-    EVENT_START_DATETIME,
-    EVENT_END_DATETIME,
-    EVENT_IN,
-}
 EVENT_TYPES = "event_types"
-EVENT_DURATION = "duration"
 
 # Fields for the list events service
 LIST_EVENT_FIELDS = {
@@ -114,3 +106,41 @@ class CalendarServiceArgument(StrEnum):
     START_DATE = "start_date"
     START_DATE_TIME = "start_date_time"
     SUMMARY = "summary"
+
+
+EVENT_TIME_FIELDS = {
+    CalendarServiceArgument.START_DATE,
+    CalendarServiceArgument.END_DATE,
+    CalendarServiceArgument.START_DATE_TIME,
+    CalendarServiceArgument.END_DATE_TIME,
+    CalendarServiceArgument.IN,
+}
+
+_DEPRECATED_EVENT_DURATION = DeprecatedConstantEnum(
+    CalendarServiceArgument.DURATION, "2028.2.0"
+)
+_DEPRECATED_EVENT_END_DATE = DeprecatedConstantEnum(
+    CalendarServiceArgument.END_DATE, "2028.2.0"
+)
+_DEPRECATED_EVENT_END_DATETIME = DeprecatedConstantEnum(
+    CalendarServiceArgument.END_DATE_TIME, "2028.2.0"
+)
+_DEPRECATED_EVENT_IN = DeprecatedConstantEnum(CalendarServiceArgument.IN, "2028.2.0")
+_DEPRECATED_EVENT_START_DATE = DeprecatedConstantEnum(
+    CalendarServiceArgument.START_DATE, "2028.2.0"
+)
+_DEPRECATED_EVENT_START_DATETIME = DeprecatedConstantEnum(
+    CalendarServiceArgument.START_DATE_TIME, "2028.2.0"
+)
+_DEPRECATED_CREATE_EVENT_SERVICE = DeprecatedConstantEnum(
+    CalendarService.CREATE_EVENT, "2028.2.0"
+)
+_DEPRECATED_SERVICE_GET_EVENTS = DeprecatedConstantEnum(
+    CalendarService.GET_EVENTS, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

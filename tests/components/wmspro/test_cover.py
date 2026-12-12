@@ -8,9 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
 )
@@ -153,7 +152,7 @@ async def test_cover_open_and_close(
     entity = hass.states.get(entity_id)
     assert entity is not None
     assert entity.state == STATE_CLOSED
-    assert entity.attributes[ATTR_CURRENT_POSITION] == 0
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -173,7 +172,7 @@ async def test_cover_open_and_close(
         entity = hass.states.get(entity_id)
         assert entity is not None
         assert entity.state == STATE_OPEN
-        assert entity.attributes[ATTR_CURRENT_POSITION] == 100
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + num_action
         assert (
@@ -199,7 +198,7 @@ async def test_cover_open_and_close(
         entity = hass.states.get(entity_id)
         assert entity is not None
         assert entity.state == STATE_CLOSED
-        assert entity.attributes[ATTR_CURRENT_POSITION] == 0
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + num_action
         assert (
@@ -257,7 +256,7 @@ async def test_cover_open_to_pos(
     entity = hass.states.get(entity_id)
     assert entity is not None
     assert entity.state == STATE_CLOSED
-    assert entity.attributes[ATTR_CURRENT_POSITION] == 0
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -276,7 +275,7 @@ async def test_cover_open_to_pos(
         entity = hass.states.get(entity_id)
         assert entity is not None
         assert entity.state == STATE_OPEN
-        assert entity.attributes[ATTR_CURRENT_POSITION] == 50
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -330,7 +329,7 @@ async def test_cover_open_and_stop(
     entity = hass.states.get(entity_id)
     assert entity is not None
     assert entity.state == STATE_CLOSED
-    assert entity.attributes[ATTR_CURRENT_POSITION] == 0
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -349,7 +348,7 @@ async def test_cover_open_and_stop(
         entity = hass.states.get(entity_id)
         assert entity is not None
         assert entity.state == STATE_OPEN
-        assert entity.attributes[ATTR_CURRENT_POSITION] == 80
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 80
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -370,7 +369,7 @@ async def test_cover_open_and_stop(
         entity = hass.states.get(entity_id)
         assert entity is not None
         assert entity.state == STATE_OPEN
-        assert entity.attributes[ATTR_CURRENT_POSITION] == 80
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 80
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -405,7 +404,7 @@ async def test_cover_tilt_open_and_close(
 
     entity = hass.states.get(entity_id)
     assert entity is not None
-    assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -423,7 +422,7 @@ async def test_cover_tilt_open_and_close(
 
         entity = hass.states.get(entity_id)
         assert entity is not None
-        assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -443,7 +442,7 @@ async def test_cover_tilt_open_and_close(
 
         entity = hass.states.get(entity_id)
         assert entity is not None
-        assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -478,7 +477,7 @@ async def test_cover_tilt_to_pos(
 
     entity = hass.states.get(entity_id)
     assert entity is not None
-    assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -499,7 +498,7 @@ async def test_cover_tilt_to_pos(
 
         entity = hass.states.get(entity_id)
         assert entity is not None
-        assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + 1
 
@@ -546,8 +545,8 @@ async def test_cover_tilt_with_open_and_close_pos(
     entity = hass.states.get(entity_id)
     assert entity is not None
     assert entity.state == STATE_CLOSED
-    assert entity.attributes[ATTR_CURRENT_POSITION] == 0
-    assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
 
     with patch(
         "wmspro.destination.Destination.refresh",
@@ -567,8 +566,8 @@ async def test_cover_tilt_with_open_and_close_pos(
         entity = hass.states.get(entity_id)
         assert entity is not None
         assert entity.state == STATE_OPEN
-        assert entity.attributes[ATTR_CURRENT_POSITION] == 100
-        assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + num_action
         assert (
@@ -594,8 +593,8 @@ async def test_cover_tilt_with_open_and_close_pos(
         entity = hass.states.get(entity_id)
         assert entity is not None
         assert entity.state == STATE_CLOSED
-        assert entity.attributes[ATTR_CURRENT_POSITION] == 0
-        assert entity.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+        assert entity.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
         assert len(mock_hub_status.mock_calls) == before_status
         assert len(mock_action_call.mock_calls) == before_action + num_action
         assert (

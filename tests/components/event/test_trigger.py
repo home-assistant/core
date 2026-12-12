@@ -22,7 +22,7 @@ from homeassistant.components.event import (
     EventEntityStateAttribute,
 )
 from homeassistant.components.event.trigger import TRIGGERS
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -429,7 +429,7 @@ async def test_attribute_only_change_does_not_fire(hass: HomeAssistant) -> None:
     hass.states.async_set(
         entity.entity_id,
         current.state,
-        {**current.attributes, ATTR_FRIENDLY_NAME: "Renamed"},
+        {**current.attributes, EntityStateAttribute.FRIENDLY_NAME: "Renamed"},
     )
     await hass.async_block_till_done()
 

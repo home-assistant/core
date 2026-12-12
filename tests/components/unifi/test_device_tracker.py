@@ -542,6 +542,7 @@ async def test_option_ssid_filter(
     client_payload += [
         WIRELESS_CLIENT_1 | {"last_seen": dt_util.as_timestamp(dt_util.utcnow())},
         {
+            "ap_mac": "00:00:00:00:02:01",
             "essid": "ssid2",
             "hostname": "client_on_ssid2",
             "is_wired": False,
@@ -688,6 +689,57 @@ async def test_wireless_client_go_wired_issue(
     await hass.async_block_till_done()
 
     # Client is no longer affected by wired bug and can be marked online
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_wireless_client_without_access_point(
+    hass: HomeAssistant,
+    mock_websocket_message: WebsocketMessageMock,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+) -> None:
+    """Test a wireless client that is not associated with an access point is away.
+
+    UniFi Network can keep refreshing last_seen of a wireless client after it has
+    left, while the client data has no access point or SSID.
+    """
+    client_payload.append(
+        WIRELESS_CLIENT_1 | {"last_seen": dt_util.as_timestamp(dt_util.utcnow())}
+    )
+    await config_entry_factory()
+
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    # Client leaves
+    new_time = dt_util.utcnow() + timedelta(seconds=DEFAULT_DETECTION_TIME)
+    with freeze_time(new_time):
+        async_fire_time_changed(hass, new_time)
+        await hass.async_block_till_done()
+
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+    # last_seen is refreshed, but the client is not on any access point
+    ws_client_1 = {
+        key: value
+        for key, value in client_payload[0].items()
+        if key not in ("ap_mac", "essid")
+    }
+    ws_client_1["last_seen"] += 1
+    mock_websocket_message(message=MessageKey.CLIENT, data=ws_client_1)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+    # Client connects to an access point again
+    ws_client_1 |= {
+        "ap_mac": WIRELESS_CLIENT_1["ap_mac"],
+        "essid": WIRELESS_CLIENT_1["essid"],
+        "last_seen": ws_client_1["last_seen"] + 1,
+    }
+    mock_websocket_message(message=MessageKey.CLIENT, data=ws_client_1)
+    await hass.async_block_till_done()
+
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
 
 

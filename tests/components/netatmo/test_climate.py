@@ -11,11 +11,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_BOOST,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -774,7 +773,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
         NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
         {
             TargetKey.ENTITY_ID: climate_entity_livingroom,
-            ATTR_PRESET_MODE: PRESET_AWAY,
+            NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             NetatmoServiceArgument.END_DATETIME: (
                 dt_util.now() + timedelta(days=10)
             ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -805,7 +804,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
             NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
             {
                 TargetKey.ENTITY_ID: climate_entity_livingroom,
-                ATTR_PRESET_MODE: PRESET_BOOST,
+                NetatmoServiceArgument.PRESET_MODE: PRESET_BOOST,
                 NetatmoServiceArgument.END_DATETIME: (
                     dt_util.now() + timedelta(days=10)
                 ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -821,7 +820,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
             NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
             {
                 TargetKey.ENTITY_ID: climate_entity_livingroom,
-                ATTR_PRESET_MODE: PRESET_AWAY,
+                NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             },
             blocking=True,
         )
@@ -1216,7 +1215,7 @@ async def test_thermostat_hvac_action_boiler_and_cooler_status(
 
     state = hass.states.get("climate.corridor_corridor")
     assert state is not None
-    assert state.attributes[ATTR_HVAC_ACTION] == expected
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected
 
 
 @pytest.mark.parametrize(
@@ -1283,7 +1282,7 @@ async def test_thermostat_update_with_cooling_setpoint(
     state = hass.states.get("climate.livingroom_livingroom")
     assert state is not None
     assert state.state == hvac_mode
-    assert state.attributes[ATTR_PRESET_MODE] == preset_mode
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == preset_mode
     assert state.attributes["temperature"] == setpoint_temperature
 
 
@@ -1420,7 +1419,7 @@ async def test_thermostat_preset_follows_home_therm_mode(
 
     state = hass.states.get(CLIMATE_ENTITY_LIVINGROOM)
     assert state.state == HVACMode.AUTO
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_preset
 
 
 async def test_thermostat_preset_refreshes_home_mode(
@@ -1431,7 +1430,9 @@ async def test_thermostat_preset_refreshes_home_mode(
     """Test setting a preset refreshes the home mode without a webhook."""
     await _setup_with_room_in_home_mode(hass, config_entry, "schedule")
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_SCHEDULE
     )
 
@@ -1446,13 +1447,17 @@ async def test_thermostat_preset_refreshes_home_mode(
     )
     await _tick(hass, freezer)
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_AWAY
     )
 
     await _poll(hass, freezer)
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_AWAY
     )
 
@@ -1480,13 +1485,17 @@ async def test_thermostat_webhook_therm_mode_refreshes_home_mode(
         },
     )
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_AWAY
     )
 
     await _poll(hass, freezer)
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_AWAY
     )
 
@@ -1500,7 +1509,9 @@ async def test_thermostat_webhook_schedule_ends_away_immediately(
     home_mode = await _setup_with_room_in_home_mode(hass, config_entry, "away")
     webhook_id = config_entry.data[CONF_WEBHOOK_ID]
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_AWAY
     )
 
@@ -1518,13 +1529,17 @@ async def test_thermostat_webhook_schedule_ends_away_immediately(
         },
     )
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_SCHEDULE
     )
 
     await _tick(hass, freezer)
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_SCHEDULE
     )
 
@@ -1542,7 +1557,7 @@ async def test_thermostat_timed_preset_refreshes_after_end(
         NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
         {
             TargetKey.ENTITY_ID: CLIMATE_ENTITY_LIVINGROOM,
-            ATTR_PRESET_MODE: PRESET_AWAY,
+            NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             NetatmoServiceArgument.END_DATETIME: (
                 dt_util.utcnow() + timedelta(minutes=10)
             ).isoformat(),
@@ -1551,7 +1566,9 @@ async def test_thermostat_timed_preset_refreshes_after_end(
     )
     await _tick(hass, freezer)
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_AWAY
     )
 
@@ -1562,6 +1579,8 @@ async def test_thermostat_timed_preset_refreshes_after_end(
     await _poll(hass, freezer)
 
     assert (
-        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[ATTR_PRESET_MODE]
+        hass.states.get(CLIMATE_ENTITY_LIVINGROOM).attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == PRESET_SCHEDULE
     )

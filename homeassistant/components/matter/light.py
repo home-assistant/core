@@ -8,17 +8,13 @@ from chip.clusters.Objects import NullValue
 from matter_server.client.models import device_types
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.const import Platform
@@ -144,8 +140,8 @@ class MatterLight(MatterEntity, LightEntity):
 
         await self.send_device_command(
             clusters.ColorControl.Commands.MoveToHueAndSaturation(
-                hue=int(matter_hs[0]),
-                saturation=int(matter_hs[1]),
+                hue=round(matter_hs[0]),
+                saturation=round(matter_hs[1]),
                 # transition in matter is measured in tenths of a second
                 transitionTime=int(transition * 10),
                 # allow setting the color while the light is off,
@@ -311,11 +307,11 @@ class MatterLight(MatterEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn light on."""
 
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        xy_color = kwargs.get(ATTR_XY_COLOR)
-        color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        transition = kwargs.get(ATTR_TRANSITION, 0)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        xy_color = kwargs.get(LightServiceArgument.XY_COLOR)
+        color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        transition = kwargs.get(LightServiceArgument.TRANSITION, 0)
         if self._transitions_disabled:
             transition = 0
 

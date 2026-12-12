@@ -1,4 +1,38 @@
 # serializer version: 1
+# name: test_diagnostics[image]
+  dict({
+    'current_image': dict({
+      'entity_id': 'image.random_image',
+      'media_content_id': 'media-source://mymedia/photo',
+      'resolved': dict({
+        'mime_type': 'image/png',
+        'path': '/media/photo.png',
+        'url': None,
+      }),
+      'state': '2025-11-08T12:00:00+00:00',
+    }),
+    'entry': dict({
+      'options': dict({
+        'media': list([
+          dict({
+            'media_content_id': 'media-source://mymedia/photo',
+            'media_content_type': 'image/png',
+            'metadata': dict({
+              'a': 'b',
+            }),
+          }),
+        ]),
+      }),
+      'title': 'Random Image',
+    }),
+    'media_sources': list([
+      dict({
+        'media_content_id': 'media-source://mymedia/photo',
+        'media_content_type': 'image/png',
+      }),
+    ]),
+  })
+# ---
 # name: test_diagnostics[path]
   dict({
     'current_image': dict({
@@ -12,7 +46,7 @@
       'state': '2025-11-08T12:00:00+00:00',
     }),
     'entry': dict({
-      'data': dict({
+      'options': dict({
         'media': list([
           dict({
             'media_content_id': 'media-source://mymedia',
@@ -90,7 +124,7 @@
       'state': 'unavailable',
     }),
     'entry': dict({
-      'data': dict({
+      'options': dict({
         'media': list([
           dict({
             'media_content_id': 'media-source://mymedia_empty',
@@ -129,7 +163,7 @@
       'state': '2025-11-08T12:00:00+00:00',
     }),
     'entry': dict({
-      'data': dict({
+      'options': dict({
         'media': list([
           dict({
             'media_content_id': 'media-source://mymedia',
