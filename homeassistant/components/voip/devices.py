@@ -173,38 +173,32 @@ class VoIPDevices:
             host = call_info.caller_endpoint.host
 
         if voip_device is None:
-            # If we couldn't find the device based on SIP URI, see if we can
-            # find an old device based on just the host/IP and migrate it
-            old_id = (
-                call_info.peer_address[0]
-                if call_info.peer_address
-                else call_info.caller_endpoint.host
-            )
-            # A different source must not claim or shadow an account awaiting migration.
+            old_id = host
             for legacy in self.devices.values():
-                if (
-                    legacy.pending_registration_uri == voip_id
-                    and legacy.voip_id != old_id
-                ):
-                    return legacy
+                if legacy.pending_registration_uri == voip_id:
+                    # Only the original peer can change or migrate a reservation.
+                    if (
+                        not call_info.peer_address
+                        or legacy.voip_id != call_info.peer_address[0]
+                    ):
+                        return legacy
+                    old_id = legacy.voip_id
+                    break
             legacy_device = self.devices.get(old_id)
-            if (
-                legacy_device is not None
-                and legacy_device.pending_registration_uri is None
-            ):
+            if legacy_device is not None:
+                pending_uri = legacy_device.pending_registration_uri
                 if isinstance(call_info, RegistrationInfo):
-                    legacy_device.pending_registration_uri = voip_id
-                elif call_info.caller_endpoint.host == old_id:
+                    if call_info.expires == 0:
+                        if pending_uri == voip_id:
+                            legacy_device.pending_registration_uri = None
+                        return legacy_device
+                    if pending_uri in (None, voip_id):
+                        if call_info.contact_endpoint is not None:
+                            legacy_device.pending_registration_uri = voip_id
+                        return legacy_device
+                elif pending_uri in (None, voip_id):
                     voip_device = legacy_device
-            if (
-                legacy_device is not None
-                and legacy_device.pending_registration_uri == voip_id
-            ):
-                voip_device = legacy_device
             if voip_device is not None:
-                # REGISTER uses the existing switch. Only an INVITE migrates it.
-                if isinstance(call_info, RegistrationInfo):
-                    return voip_device
                 host = old_id
                 voip_device.pending_registration_uri = None
                 del self.devices[old_id]

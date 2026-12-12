@@ -257,3 +257,81 @@ async def test_device_registry_migration(
         entity_registry.async_get_entity_id("switch", DOMAIN, f"{new_id}-allow_calls")
         is not None
     )
+
+
+async def test_legacy_call_through_proxy(
+    hass: HomeAssistant,
+    legacy_dev_reg_entry: dr.DeviceEntry,
+    voip_devices: VoIPDevices,
+    call_info: CallInfo,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A first call through a proxy retains the phone's switch."""
+    host = call_info.caller_endpoint.host
+    switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{host}-allow_call")
+    assert switch is not None
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    call_info.peer_address = ("192.168.1.99", 5060)
+    assert HassVoipDatagramProtocol(hass, voip_devices).is_valid_call(call_info)
+    uri = call_info.caller_endpoint.uri
+    assert voip_devices.devices[uri].device_id == legacy_dev_reg_entry.id
+    assert (
+        entity_registry.async_get_entity_id("switch", DOMAIN, f"{uri}-allow_call")
+        == switch
+    )
+
+
+async def test_legacy_unregister_before_first_call(
+    hass: HomeAssistant,
+    legacy_dev_reg_entry: dr.DeviceEntry,
+    voip_devices: VoIPDevices,
+    call_info: CallInfo,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Only the registered account at its original source clears the reservation."""
+    host = call_info.caller_endpoint.host
+    switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{host}-allow_call")
+    assert switch is not None
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    old = RegistrationInfo(
+        caller_endpoint=SipEndpoint("<sip:old@home-assistant>"),
+        contact_endpoint=SipEndpoint(f"<sip:phone@{host}:5062>"),
+        headers={},
+        peer_address=(host, 5062),
+        expires=3600,
+    )
+    unregister = replace(old, contact_endpoint=None, expires=0)
+    new = replace(old, caller_endpoint=SipEndpoint("<sip:new@home-assistant>"))
+    legacy = voip_devices.devices[host]
+    assert protocol.is_valid_registration(unregister)
+    assert legacy.pending_registration_uri is None
+    assert protocol.is_valid_registration(old)
+    protocol.is_valid_registration(
+        replace(unregister, caller_endpoint=new.caller_endpoint)
+    )
+    assert not protocol.is_valid_registration(
+        replace(unregister, peer_address=("192.168.1.211", 5062))
+    )
+    assert legacy.pending_registration_uri == old.caller_endpoint.uri
+    assert protocol.is_valid_registration(unregister)
+    assert protocol.is_valid_registration(new)
+    assert protocol.is_valid_call(
+        replace(
+            call_info,
+            caller_endpoint=new.caller_endpoint,
+            peer_address=new.peer_address,
+        )
+    )
+    assert list(voip_devices) == [legacy]
+    assert legacy.device_id == legacy_dev_reg_entry.id
+    assert (
+        entity_registry.async_get_entity_id(
+            "switch", DOMAIN, f"{new.caller_endpoint.uri}-allow_call"
+        )
+        == switch
+    )
