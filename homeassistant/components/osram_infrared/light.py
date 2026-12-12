@@ -11,12 +11,11 @@ from homeassistant.components.infrared import (
     InfraredReceiverConsumerEntity,
 )
 from homeassistant.components.light import (
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -167,7 +166,7 @@ class OsramIrLight(OsramIrEmitterEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light and apply optional effect and color."""
-        effect = kwargs.get(ATTR_EFFECT)
+        effect = kwargs.get(LightServiceArgument.EFFECT)
 
         if effect is not None and effect not in EFFECT_LIST:
             raise ServiceValidationError(f"Unsupported OSRAM infrared effect: {effect}")
@@ -179,7 +178,7 @@ class OsramIrLight(OsramIrEmitterEntity, LightEntity):
 
         if effect is not None:
             await self._async_set_effect(effect)
-        elif (rgb_color := kwargs.get(ATTR_RGB_COLOR)) is not None:
+        elif (rgb_color := kwargs.get(LightServiceArgument.RGB_COLOR)) is not None:
             await self._async_set_rgb_color(rgb_color)
 
         self._attr_is_on = True
@@ -277,12 +276,12 @@ class OsramIrLightWithReceiver(OsramIrLight, InfraredReceiverConsumerEntity):
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update the assumed light state after receiving an OSRAM command."""
         nec_command = NECCommand.from_raw_timings(signal.timings)
 
         if nec_command is None or nec_command.address != OSRAM_ADDRESS:
-            return
+            return False
 
         try:
             code = OsramLightCode(nec_command.command)
@@ -291,7 +290,7 @@ class OsramIrLightWithReceiver(OsramIrLight, InfraredReceiverConsumerEntity):
                 "Ignoring unknown OSRAM infrared command: 0x%02X",
                 nec_command.command,
             )
-            return
+            return True
 
         _LOGGER.debug(
             "Received OSRAM infrared command: %s (0x%02X)",
@@ -301,6 +300,7 @@ class OsramIrLightWithReceiver(OsramIrLight, InfraredReceiverConsumerEntity):
 
         self._apply_received_code(code)
         self.async_write_ha_state()
+        return True
 
     @callback
     def _apply_received_code(self, code: OsramLightCode) -> None:

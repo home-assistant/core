@@ -16,16 +16,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_DIFFUSE,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -33,7 +26,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.lyric.const import DOMAIN
 from homeassistant.components.lyric.services import LyricService
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -92,9 +85,9 @@ async def test_hvac_action_idle(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get(LCC_ENTITY_ID).attributes[ATTR_HVAC_ACTION] == (
-        HVACAction.IDLE
-    )
+    assert hass.states.get(LCC_ENTITY_ID).attributes[
+        ClimateEntityStateAttribute.HVAC_ACTION
+    ] == (HVACAction.IDLE)
 
 
 async def test_emergency_heat_mode(
@@ -108,7 +101,7 @@ async def test_emergency_heat_mode(
 
     state = hass.states.get(LCC_ENTITY_ID)
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
 
 @pytest.mark.parametrize(
@@ -376,29 +369,29 @@ async def test_set_hold_time(hass: HomeAssistant, mock_lyric: MagicMock) -> None
     [
         pytest.param(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 21},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 21},
             "failed_to_set_temperature",
             id="temperature",
         ),
         pytest.param(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
             "failed_to_set_hvac_mode",
             id="hvac_mode",
         ),
         pytest.param(
             CLIMATE_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "PermanentHold"},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: "PermanentHold"},
             "failed_to_set_preset_mode",
             id="preset_mode",
         ),
         pytest.param(
             CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: FAN_DIFFUSE},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_DIFFUSE},
             "failed_to_set_fan_mode",
             id="fan_mode",
         ),
@@ -428,7 +421,7 @@ async def test_action_error(
         await hass.services.async_call(
             domain,
             service,
-            {ATTR_ENTITY_ID: LCC_ENTITY_ID, **data},
+            {TargetKey.ENTITY_ID: LCC_ENTITY_ID, **data},
             blocking=True,
         )
 

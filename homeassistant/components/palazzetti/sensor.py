@@ -63,8 +63,6 @@ PROPERTY_SENSOR_DESCRIPTIONS: list[PropertySensorEntityDescription] = [
         translation_key="pellet_level",
         presence_flag="has_pellet_level",
         client_property="pellet_level",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
     ),
 ]
 
@@ -146,7 +144,7 @@ class PalazzettiSensor(PalazzettiEntity, SensorEntity):
     def native_value(self) -> StateType:
         """Return the state value of the sensor."""
 
-        raw_value = getattr(
+        raw_value: StateType = getattr(
             self.coordinator.client, self.entity_description.client_property
         )
 

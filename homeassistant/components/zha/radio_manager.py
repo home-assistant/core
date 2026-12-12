@@ -437,7 +437,17 @@ class ZhaMultiPANMigrationHelper:
                 break
             except (OSError, HomeAssistantError) as err:
                 if retry >= BACKUP_RETRIES - 1:
-                    raise
+                    # The old radio is unreachable, e.g. because the
+                    # multiprotocol app is gone: use the last stored backup
+                    await old_radio_mgr.async_read_backups_from_database()
+                    if not old_radio_mgr.backups:
+                        raise
+                    _LOGGER.warning(
+                        "Failed to create backup %r, using the most recent backup",
+                        err,
+                    )
+                    backup = old_radio_mgr.backups[0]
+                    break
 
                 _LOGGER.debug(
                     "Failed to create backup %r, retrying in %s seconds",

@@ -9,22 +9,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
 from homeassistant.components.smartthings import MAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -59,8 +50,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (FanService.TURN_ON, Command.ON),
+        (FanService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_turn_on_off(
@@ -78,7 +69,7 @@ async def test_turn_on_off(
     await hass.services.async_call(
         FAN_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -298,8 +289,8 @@ async def test_updating_hood_preset_mode(
 
     state = hass.states.get("fan.range_hood")
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] is None
-    assert state.attributes[ATTR_PERCENTAGE] == 25
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 25
 
     await trigger_update(
         hass,
@@ -312,5 +303,5 @@ async def test_updating_hood_preset_mode(
 
     state = hass.states.get("fan.range_hood")
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == "smart"
-    assert state.attributes[ATTR_PERCENTAGE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == "smart"
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] is None

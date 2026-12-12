@@ -17,12 +17,11 @@ from tuya_device_handlers.helpers.homeassistant import TuyaCoverAction
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityDescription,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -285,7 +284,7 @@ class TuyaCoverEntity(TuyaEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self._async_send_wrapper_updates(
-            self._set_position, kwargs[ATTR_POSITION]
+            self._set_position, kwargs[CoverServiceArgument.POSITION]
         )
 
     @override
@@ -303,5 +302,5 @@ class TuyaCoverEntity(TuyaEntity, CoverEntity):
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
         await self._async_send_wrapper_updates(
-            self._tilt_position, kwargs[ATTR_TILT_POSITION]
+            self._tilt_position, kwargs[CoverServiceArgument.TILT_POSITION]
         )

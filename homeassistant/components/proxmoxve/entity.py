@@ -11,14 +11,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import (
-    ProxmoxCoordinator,
     ProxmoxNodeData,
+    ProxmoxStatusCoordinator,
     node_device_info,
     proxmox_base_url,
 )
 
 
-class ProxmoxCoordinatorEntity(CoordinatorEntity[ProxmoxCoordinator]):
+class ProxmoxCoordinatorEntity(CoordinatorEntity[ProxmoxStatusCoordinator]):
     """Base class for Proxmox entities."""
 
     _attr_has_entity_name = True
@@ -29,7 +29,7 @@ class ProxmoxNodeEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         node_data: ProxmoxNodeData,
     ) -> None:
@@ -59,7 +59,7 @@ class ProxmoxStorageEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         storage_data: NodeStorageResource,
         node_data: ProxmoxNodeData,
@@ -108,6 +108,7 @@ class ProxmoxStorageEntity(ProxmoxCoordinatorEntity):
         return (
             super().available
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].storages
         )
 
@@ -122,7 +123,7 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         vm_data: QemuResource,
         node_data: ProxmoxNodeData,
@@ -167,6 +168,7 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
         return (
             super().available
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].vms
         )
 
@@ -181,7 +183,7 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         container_data: ContainerResource,
         node_data: ProxmoxNodeData,
@@ -229,6 +231,7 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
         return (
             super().available
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].containers
         )
 

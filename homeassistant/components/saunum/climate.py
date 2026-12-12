@@ -20,10 +20,11 @@ from homeassistant.components.climate import (
     FAN_OFF,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.const import PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -198,13 +199,15 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         """Set new target temperature."""
         try:
             await self.coordinator.client.async_set_target_temperature(
-                int(kwargs[ATTR_TEMPERATURE])
+                int(kwargs[ClimateServiceArgument.TEMPERATURE])
             )
         except SaunumException as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="set_temperature_failed",
-                translation_placeholders={"temperature": str(kwargs[ATTR_TEMPERATURE])},
+                translation_placeholders={
+                    "temperature": str(kwargs[ClimateServiceArgument.TEMPERATURE])
+                },
             ) from err
 
         await self.coordinator.async_request_refresh()

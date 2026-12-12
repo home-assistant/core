@@ -50,9 +50,12 @@ from homeassistant.components.homekit.const import (
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
     TYPE_OUTLET,
+    TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
     TYPE_SPRINKLER,
+    TYPE_STREAMING_STICK,
     TYPE_SWITCH,
+    TYPE_TELEVISION,
     TYPE_THERMOSTAT,
     TYPE_VALVE,
 )
@@ -77,11 +80,11 @@ from homeassistant.components.homekit.util import (
 from homeassistant.components.persistent_notification import async_create, async_dismiss
 from homeassistant.const import (
     ATTR_CODE,
-    ATTR_SUPPORTED_FEATURES,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, State
@@ -130,6 +133,8 @@ def test_validate_entity_config() -> None:
                 ]
             }
         },
+        {"media_player.test": {CONF_TYPE: "invalid_type"}},
+        {"media_player.test": {CONF_TYPE: TYPE_OUTLET}},
         {"switch.test": {CONF_TYPE: "invalid_type"}},
         {
             "switch.test": {
@@ -224,6 +229,19 @@ def test_validate_entity_config() -> None:
             CONF_LOW_BATTERY_THRESHOLD: 20,
         }
     }
+
+    for media_player_type in (
+        TYPE_SET_TOP_BOX,
+        TYPE_STREAMING_STICK,
+        TYPE_TELEVISION,
+    ):
+        assert vec({"media_player.demo": {CONF_TYPE: media_player_type}}) == {
+            "media_player.demo": {
+                CONF_FEATURE_LIST: {},
+                CONF_LOW_BATTERY_THRESHOLD: 20,
+                CONF_TYPE: media_player_type,
+            }
+        }
 
     assert vec({"switch.demo": {CONF_TYPE: TYPE_FAUCET}}) == {
         "switch.demo": {CONF_TYPE: TYPE_FAUCET, CONF_LOW_BATTERY_THRESHOLD: 20}
@@ -336,7 +354,7 @@ def test_validate_entity_config() -> None:
 def test_validate_media_player_features() -> None:
     """Test validate modes for media players."""
     config = {}
-    attrs = {ATTR_SUPPORTED_FEATURES: 20873}
+    attrs = {EntityStateAttribute.SUPPORTED_FEATURES: 20873}
     entity_state = State("media_player.demo", "on", attrs)
     assert validate_media_player_features(entity_state, config) is True
 

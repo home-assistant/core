@@ -5,21 +5,21 @@ from typing import Any, Final, override
 from intesis_gw_modbus import FanSpeed, Mode, VanePosition
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONF_HAS_VANE
-from .coordinator import IntesisConfigEntry, IntesisCoordinator
+from .coordinator import IntesisConfigEntry, IntesisUnitCoordinator
 from .entity import IntesisEntity
 
 PARALLEL_UPDATES = 1
@@ -53,7 +53,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the climate entity of the air conditioner behind the gateway."""
     async_add_entities(
-        [IntesisClimate(entry.runtime_data, has_vane=entry.options[CONF_HAS_VANE])]
+        [IntesisClimate(entry.runtime_data.unit, has_vane=entry.options[CONF_HAS_VANE])]
     )
 
 
@@ -64,7 +64,7 @@ class IntesisClimate(IntesisEntity, ClimateEntity):
     _attr_translation_key = "air_conditioner"
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
-    def __init__(self, coordinator: IntesisCoordinator, *, has_vane: bool) -> None:
+    def __init__(self, coordinator: IntesisUnitCoordinator, *, has_vane: bool) -> None:
         """Bind to the air conditioner the gateway controls."""
         super().__init__(coordinator, "air_conditioner", "control")
         self._ac = coordinator.device
@@ -169,8 +169,8 @@ class IntesisClimate(IntesisEntity, ClimateEntity):
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        temperature: float = kwargs[ATTR_TEMPERATURE]
-        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        temperature: float = kwargs[ClimateServiceArgument.TEMPERATURE]
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         if hvac_mode is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
 

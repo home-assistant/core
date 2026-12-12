@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import suppress
+import copy
 import itertools
 import logging
 from typing import Any
@@ -13,6 +14,8 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.blueprint import (
+    CONF_USE_BLUEPRINT,
+    BlueprintException,
     is_blueprint_instance_config,
     schemas as blueprint_schemas,
 )
@@ -50,6 +53,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.condition import async_validate_conditions_config
 from homeassistant.helpers.issue_registry import IssueSeverity
@@ -57,6 +61,7 @@ from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_notify_setup_error
 from homeassistant.util import yaml as yaml_util
+from homeassistant.util.yaml import UndefinedSubstitution
 
 from . import (
     alarm_control_panel as alarm_control_panel_platform,
@@ -80,8 +85,15 @@ from . import (
     water_heater as water_heater_platform,
     weather as weather_platform,
 )
-from .const import CONF_TRIGGER_VARIABLES, DOMAIN, PLATFORMS, TemplateConfig
-from .helpers import async_get_blueprints
+from .const import (
+    CONF_TRIGGER_VARIABLES,
+    DEPRECATED_TEMPLATE_OPTIONS,
+    DOMAIN,
+    PLATFORMS,
+    TemplateConfig,
+    TemplateConfigSections,
+)
+from .helpers import async_get_blueprints, async_validate_block
 from .validators import entity_config_identifier
 
 _LOGGER = logging.getLogger(__name__)
@@ -310,12 +322,28 @@ TEMPLATE_BLUEPRINT_SCHEMA = probatio.All(
 )
 
 
-def _merge_section_variables(config: ConfigType, section_variables: ConfigType) -> None:
-    """Merges a template entity configuration's variables with the section variables."""
-    if (variables := config.pop(CONF_VARIABLES, None)) and isinstance(variables, dict):
-        config[CONF_VARIABLES] = {**section_variables, **variables}
+def _merge_section_variables(config: Any, section_variables: ConfigType) -> Any:
+    """Return a template entity configuration merged with the section variables."""
+    if not isinstance(config, dict):
+        return config
+    merged = copy.copy(config)
+    if (variables := config.get(CONF_VARIABLES)) and isinstance(variables, dict):
+        merged[CONF_VARIABLES] = {**section_variables, **variables}
     else:
-        config[CONF_VARIABLES] = section_variables
+        merged[CONF_VARIABLES] = section_variables
+    return merged
+
+
+def _merge_platform_section_variables(
+    platform_config: Any, section_variables: ConfigType
+) -> Any:
+    """Return a platform configuration merged with the section variables."""
+    if isinstance(platform_config, list):
+        return [
+            _merge_section_variables(entity_config, section_variables)
+            for entity_config in platform_config
+        ]
+    return _merge_section_variables(platform_config, section_variables)
 
 
 async def _async_resolve_template_config(
@@ -334,10 +362,16 @@ async def _async_resolve_template_config(
     if is_blueprint_instance_config(config):
         blueprints = async_get_blueprints(hass)
 
-        blueprint_inputs = await blueprints.async_inputs_from_config(config)
+        try:
+            blueprint_inputs = await blueprints.async_inputs_from_config(config)
+        except BlueprintException as err:
+            raise probatio.Invalid(str(err), path=[CONF_USE_BLUEPRINT]) from err
         raw_blueprint_inputs = blueprint_inputs.config_with_inputs
 
-        config = blueprint_inputs.async_substitute()
+        try:
+            config = blueprint_inputs.async_substitute()
+        except UndefinedSubstitution as err:
+            raise probatio.Invalid(str(err), path=[CONF_USE_BLUEPRINT]) from err
 
         platforms = [platform for platform in PLATFORMS if platform in config]
         platform_config: list[ConfigType] | ConfigType
@@ -364,11 +398,9 @@ async def _async_resolve_template_config(
             # the trigger and action.
             if CONF_TRIGGERS not in config and CONF_VARIABLES in config:
                 section_variables = config.pop(CONF_VARIABLES)
-                platform_config = config[platform]
-                if isinstance(platform_config, dict):
-                    platform_config = [platform_config]
-                for entity_config in platform_config:
-                    _merge_section_variables(entity_config, section_variables)
+                config[platform] = _merge_platform_section_variables(
+                    config[platform], section_variables
+                )
 
         raw_config = dict(config)
 
@@ -379,16 +411,13 @@ async def _async_resolve_template_config(
         # variables. Variables at the section level and
         # variables at the entity level should be merged
         # together at the entity level.
+        config = copy.copy(config)
         section_variables = config.pop(CONF_VARIABLES)
-        platforms = [platform for platform in PLATFORMS if platform in config]
-        for platform in platforms:
-            platform_config = config[platform]
-            if platform in PLATFORMS:
-                if isinstance(platform_config, dict):
-                    platform_config = [platform_config]
-
-                for entity_config in platform_config:
-                    _merge_section_variables(entity_config, section_variables)
+        for platform in PLATFORMS:
+            if platform in config:
+                config[platform] = _merge_platform_section_variables(
+                    config[platform], section_variables
+                )
 
     validate_trigger_format(hass, config, original_config)
     template_config = TemplateConfig(CONFIG_SECTION_SCHEMA(config))
@@ -404,31 +433,53 @@ async def _async_validate_triggers_and_conditions(
     """Validate the triggers and conditions of a resolved config section."""
     if CONF_TRIGGERS in config:
         try:
-            config[CONF_TRIGGERS] = await async_validate_trigger_config(
-                hass, config[CONF_TRIGGERS]
+            config[CONF_TRIGGERS] = await async_validate_block(
+                hass, async_validate_trigger_config, config[CONF_TRIGGERS]
             )
         except probatio.Invalid as err:
             err.prepend([CONF_TRIGGERS])
             raise
+        except HomeAssistantError as err:
+            # The error does not tell which trigger it is about
+            raise probatio.Invalid(str(err), path=[CONF_TRIGGERS]) from err
 
     if CONF_CONDITIONS in config:
         try:
-            config[CONF_CONDITIONS] = await async_validate_conditions_config(
-                hass, config[CONF_CONDITIONS]
+            config[CONF_CONDITIONS] = await async_validate_block(
+                hass, async_validate_conditions_config, config[CONF_CONDITIONS]
             )
         except probatio.Invalid as err:
             err.prepend([CONF_CONDITIONS])
             raise
+        except HomeAssistantError as err:
+            # The error does not tell which condition it is about
+            raise probatio.Invalid(str(err), path=[CONF_CONDITIONS]) from err
 
 
-async def async_validate_config_section(
-    hass: HomeAssistant, config: ConfigType
-) -> TemplateConfig:
-    """Validate an entire config section for the template integration."""
-
-    validated_config = await _async_resolve_template_config(hass, config)
-    await _async_validate_triggers_and_conditions(hass, validated_config)
-    return validated_config
+def _get_option_locations(
+    config: TemplateConfig,
+) -> dict[str, list[dict[str, tuple[str, int]]]]:
+    """Return the file and line of the deprecated entity options loaded from YAML."""
+    locations: dict[str, list[dict[str, tuple[str, int]]]] = {}
+    for deprecation in DEPRECATED_TEMPLATE_OPTIONS:
+        if (platform := deprecation.platform) not in config:
+            continue
+        # A platform can have several deprecations, keep the locations of all
+        platform_locations = locations.setdefault(
+            platform, [{} for _ in config[platform]]
+        )
+        for entity_locations, entity_config in zip(
+            platform_locations, config[platform], strict=True
+        ):
+            entity_locations.update(
+                {
+                    # Nested options can share their name with top-level options
+                    deprecation.option_name(key): (key.__config_file__, key.__line__)
+                    for key in deprecation.options_config(entity_config)
+                    if key in deprecation.options and hasattr(key, "__config_file__")
+                }
+            )
+    return locations
 
 
 async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> ConfigType:
@@ -445,7 +496,7 @@ async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> Conf
     if not configs:
         return config
 
-    config_sections = []
+    config_sections = TemplateConfigSections()
 
     for cfg in itertools.chain(*configs):
         try:
@@ -453,6 +504,7 @@ async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> Conf
         except probatio.Invalid as err:
             async_log_schema_error(err, DOMAIN, cfg, hass)
             async_notify_setup_error(hass, DOMAIN)
+            config_sections.has_invalid_sections = True
             continue
 
         try:
@@ -461,8 +513,10 @@ async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> Conf
             # The path of a trigger or condition error indexes the resolved section
             async_log_schema_error(err, DOMAIN, template_config, hass)
             async_notify_setup_error(hass, DOMAIN)
+            config_sections.has_invalid_sections = True
             continue
 
+        template_config.option_locations = _get_option_locations(template_config)
         config_sections.append(template_config)
 
     # Create a copy of the configuration with all config for current

@@ -4,13 +4,11 @@ from collections.abc import Callable
 
 from mysensors.sensor import Sensor
 
-from homeassistant.components.device_tracker import ATTR_SOURCE_TYPE, SourceType
-from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
-    STATE_NOT_HOME,
+from homeassistant.components.device_tracker import (
+    DeviceTrackerEntityStateAttribute,
+    SourceType,
 )
+from homeassistant.const import ATTR_BATTERY_LEVEL, STATE_NOT_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 
@@ -33,9 +31,12 @@ async def test_gps_sensor(
 
     assert state
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_SOURCE_TYPE] == SourceType.GPS
-    assert state.attributes[ATTR_LATITUDE] == float(latitude)
-    assert state.attributes[ATTR_LONGITUDE] == float(longitude)
+    assert (
+        state.attributes[DeviceTrackerEntityStateAttribute.SOURCE_TYPE]
+        == SourceType.GPS
+    )
+    assert state.attributes[EntityStateAttribute.LATITUDE] == float(latitude)
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == float(longitude)
     assert state.attributes[ATTR_BATTERY_LEVEL] == 0
 
     latitude = "40.782"
@@ -49,6 +50,9 @@ async def test_gps_sensor(
 
     assert state
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_SOURCE_TYPE] == SourceType.GPS
-    assert state.attributes[ATTR_LATITUDE] == float(latitude)
-    assert state.attributes[ATTR_LONGITUDE] == float(longitude)
+    assert (
+        state.attributes[DeviceTrackerEntityStateAttribute.SOURCE_TYPE]
+        == SourceType.GPS
+    )
+    assert state.attributes[EntityStateAttribute.LATITUDE] == float(latitude)
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == float(longitude)

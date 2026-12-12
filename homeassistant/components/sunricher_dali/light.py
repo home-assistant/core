@@ -7,18 +7,11 @@ from PySrDaliGateway import CallbackEventType, Device
 from PySrDaliGateway.helper import is_light_device
 from PySrDaliGateway.types import LightStatus
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGBW_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .entity import DaliDeviceEntity
+from .entity import DaliDeviceEntity, exception_handler
 from .types import DaliCenterConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,27 +63,29 @@ class DaliCenterLight(DaliDeviceEntity, LightEntity):
         supported_modes.add(self._attr_color_mode)
         self._attr_supported_color_modes = supported_modes
 
+    @exception_handler
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
         _LOGGER.debug(
             "Turning on light %s with kwargs: %s", self._attr_unique_id, kwargs
         )
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        rgbw_color = kwargs.get(ATTR_RGBW_COLOR)
-        self._light.turn_on(
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        rgbw_color = kwargs.get(LightServiceArgument.RGBW_COLOR)
+        await self._light.async_turn_on(
             brightness=brightness,
             color_temp_kelvin=color_temp_kelvin,
             hs_color=hs_color,
             rgbw_color=rgbw_color,
         )
 
+    @exception_handler
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
-        self._light.turn_off()
+        await self._light.async_turn_off()
 
     @override
     async def async_added_to_hass(self) -> None:

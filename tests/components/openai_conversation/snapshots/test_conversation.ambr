@@ -617,7 +617,7 @@
     'reasoning': dict({
       'effort': 'high',
     }),
-    'service_tier': 'auto',
+    'service_tier': 'ultrafast',
     'store': False,
     'stream': True,
     'text': dict({

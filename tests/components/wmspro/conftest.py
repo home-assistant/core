@@ -47,7 +47,6 @@ async def mock_setup_entry() -> AsyncGenerator[AsyncMock]:
         nonlocal hass, config_entry
         hass = local_hass
         config_entry = local_entry
-        return True
 
     with patch(
         "homeassistant.components.wmspro.async_setup_entry",

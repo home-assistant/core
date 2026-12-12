@@ -8,10 +8,10 @@ from enocean_async.protocol.esp3.packet import ESP3PacketType
 import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_ID, CONF_NAME
 from homeassistant.core import HomeAssistant
@@ -70,7 +70,7 @@ class EnOceanLight(EnOceanEntity, LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the light source on or sets a specific dimmer value."""
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             self._attr_brightness = brightness
 
         bval = math.floor(self._attr_brightness / 256.0 * 100.0)

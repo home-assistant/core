@@ -9,5 +9,5 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "loggers": ["python_picnic_api2"],
-  "requirements": ["python-picnic-api2==2.0.1"]
+  "requirements": ["python-picnic-api2==2.0.4"]
 }

@@ -1,7 +1,5 @@
 """Tests for the Matter integration BLE proxy adapter."""
 
-from __future__ import annotations
-
 from unittest.mock import MagicMock, patch
 
 from bleak.backends.device import BLEDevice

@@ -1,17 +1,21 @@
 """Repairs for the Slide Local integration."""
 
-from homeassistant.config_entries import ConfigEntry
+from typing import TYPE_CHECKING
+
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from .coordinator import SlideConfigEntry
 
 ISSUE_ID = "device_mismatch"
 
 
 def create_device_mismatch_issue(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: SlideConfigEntry,
     host: str,
     expected_mac: str,
     actual_mac: str,
@@ -35,7 +39,7 @@ def create_device_mismatch_issue(
 
 
 def delete_device_mismatch_issue(
-    hass: HomeAssistant, config_entry: ConfigEntry
+    hass: HomeAssistant, config_entry: SlideConfigEntry
 ) -> None:
     """Delete the device mismatch issue after the expected device responds."""
     ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_ID}_{config_entry.entry_id}")
