@@ -911,15 +911,19 @@ async def test_water_valve_notification_sensor(
     assert entity_entry
     assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
 
-    valve_operation_entity_id = "binary_sensor.titan_water_valve_actuator_on_open"
+    valve_operation_entity_id = "binary_sensor.titan_water_valve_actuator_valve"
     state = hass.states.get(valve_operation_entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.OPENING
+    )
 
     entity_entry = entity_registry.async_get(valve_operation_entity_id)
     assert entity_entry
     assert entity_entry.entity_category is None
+    assert entity_entry.original_name == "Valve"
 
     # Only the non-idle states of the two Water Valve values get an entity.
     water_valve_entries = [
@@ -959,6 +963,113 @@ async def test_water_valve_notification_sensor(
 
 
 @pytest.mark.parametrize(
+    ("property_key", "entity_id", "name"),
+    [
+        pytest.param(
+            "Valve operation status",
+            "binary_sensor.titan_water_valve_actuator_valve",
+            "Valve",
+            id="valve",
+        ),
+        pytest.param(
+            "Master valve operation status",
+            "binary_sensor.titan_water_valve_actuator_main_valve",
+            "Main valve",
+            id="master_valve",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("initial_value", "initial_state", "new_value", "expected_state"),
+    [
+        pytest.param(0, STATE_OFF, 1, STATE_ON, id="open"),
+        pytest.param(1, STATE_ON, 0, STATE_OFF, id="closed"),
+        # A value outside the metadata states, e.g. after a re-interview.
+        pytest.param(1, STATE_ON, 204, STATE_UNKNOWN, id="invalid"),
+        pytest.param(204, STATE_UNKNOWN, 1, STATE_ON, id="valid_after_invalid"),
+    ],
+)
+async def test_water_valve_operation_sensor_state(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    zooz_zac36_titan_valve_actuator_state: NodeDataType,
+    property_key: str,
+    entity_id: str,
+    name: str,
+    initial_value: int,
+    initial_state: str,
+    new_value: int,
+    expected_state: str,
+) -> None:
+    """Test the Water Valve operation sensor states."""
+    node = Node(
+        client,
+        _add_water_valve_notification_values(zooz_zac36_titan_valve_actuator_state),
+    )
+    client.driver.controller.nodes[node.node_id] = node
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.original_name == name
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Notification",
+                "commandClass": 113,
+                "endpoint": 0,
+                "property": "Water Valve",
+                "propertyKey": property_key,
+                "newValue": initial_value,
+                "prevValue": 0,
+                "propertyName": "Water Valve",
+                "propertyKeyName": property_key,
+            },
+        },
+    )
+    node.receive_event(event)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_state
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Notification",
+                "commandClass": 113,
+                "endpoint": 0,
+                "property": "Water Valve",
+                "propertyKey": property_key,
+                "newValue": new_value,
+                "prevValue": initial_value,
+                "propertyName": "Water Valve",
+                "propertyKeyName": property_key,
+            },
+        },
+    )
+    node.receive_event(event)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
     ("entity_id", "device_class", "entity_category"),
     [
         pytest.param(
@@ -974,8 +1085,8 @@ async def test_water_valve_notification_sensor(
             id="master_short_circuit",
         ),
         pytest.param(
-            "binary_sensor.titan_water_valve_actuator_on_open_2",
-            None,
+            "binary_sensor.titan_water_valve_actuator_main_valve",
+            BinarySensorDeviceClass.OPENING,
             None,
             id="master_valve_operation",
         ),
