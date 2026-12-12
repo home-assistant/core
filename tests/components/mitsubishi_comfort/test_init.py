@@ -12,15 +12,18 @@ from mitsubishi_comfort.exceptions import AuthenticationError, DeviceConnectionE
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant import config_entries
 from homeassistant.components.mitsubishi_comfort.const import (
     CONF_ADDRESSES,
     CONF_CREDENTIALS,
     DEFAULT_SCAN_INTERVAL,
+    DISCOVERED_DEVICES,
     DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -769,6 +772,57 @@ async def test_reload_keeps_ignored_missing_address_issue(
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue
     assert issue.dismissed_version is not None
+
+
+async def test_first_setup_reuses_config_flow_discovery(
+    hass: HomeAssistant,
+    mock_setup_integration: tuple[AsyncMock, MagicMock],
+    mock_device_info: DeviceInfo,
+) -> None:
+    """Test the first setup reuses the flow's discovery instead of fetching again.
+
+    The request that finishes the config flow waits for the entry's first
+    setup. A device still missing its password would make a fresh discovery
+    retry the minute-long Socket.IO fetch inside that request, so the first
+    setup must use the devices the flow already discovered.
+    """
+    mock_account, _ = mock_setup_integration
+    mock_account.discover_devices.return_value = {
+        MOCK_SERIAL: mock_device_info,
+        "SERIAL002": DeviceInfo(
+            serial="SERIAL002",
+            label="Bedroom",
+            address="",
+            mac="11:22:33:44:55:66",
+            unit_type="ductless",
+            password="",
+            crypto_serial="",
+        ),
+    }
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["description_placeholders"] == {"devices": "Bedroom"}
+    assert result["result"].state is ConfigEntryState.LOADED
+    # Only the flow reached the cloud; setup reused its discovery.
+    assert mock_account.login.call_count == 1
+    assert mock_account.discover_devices.call_count == 1
+    assert not hass.data[DISCOVERED_DEVICES]
+
+    # Later setups discover afresh.
+    assert await hass.config_entries.async_reload(result["result"].entry_id)
+    await hass.async_block_till_done()
+    assert mock_account.discover_devices.call_count == 2
 
 
 REMOTE_SERIAL = "REMOTE001"

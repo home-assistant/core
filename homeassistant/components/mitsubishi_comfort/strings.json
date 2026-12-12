@@ -3,12 +3,19 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     },
+    "create_entry": {
+      "missing_credentials": "Some devices were set up, but the Mitsubishi cloud did not return the local-control credentials (device password and crypto serial) for: {devices}. These devices will not be added until the cloud returns them."
+    },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "missing_credentials": "Signed in, but the Mitsubishi cloud did not return the local-control credentials (device password and crypto serial) for: {devices}. This integration needs them to control devices on your local network. The cloud no longer returns them for some accounts, so trying again may not help.",
       "no_devices": "No devices were found on this account",
       "no_usable_devices": "The cloud did not return complete local-control information for any device on this account. Wait a few minutes and try again.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "progress": {
+      "discover": "Signing in and retrieving device credentials from the Mitsubishi cloud. This can take up to a minute."
     },
     "step": {
       "user": {
