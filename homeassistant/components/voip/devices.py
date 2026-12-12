@@ -31,8 +31,6 @@ class VoIPDevice:
     update_listeners: list[Callable[[VoIPDevice], None]] = field(default_factory=list)
     protocol: VoipDatagramProtocol | None = None
     contact: SipEndpoint | None = None
-    # Account seen from a legacy device, until its first INVITE migrates the ID.
-    pending_registration_uri: str | None = None
 
     @callback
     def set_is_active(self, active: bool) -> None:
@@ -167,40 +165,21 @@ class VoIPDevices:
             # change the metadata or outbound contact of an existing device.
             if voip_device is not None:
                 return voip_device
+            # A host-only identity can refer to a legacy device. Named accounts
+            # need individual approval, including those behind the same proxy.
+            if call_info.caller_endpoint.username is None and (
+                legacy := self.devices.get(call_info.caller_endpoint.host)
+            ):
+                return legacy
             host = call_info.peer_address[0]
         else:
             # Calls can arrive through a proxy.
             host = call_info.caller_endpoint.host
 
-        if voip_device is None:
-            old_id = host
-            for legacy in self.devices.values():
-                if legacy.pending_registration_uri == voip_id:
-                    # Only the original peer can change or migrate a reservation.
-                    if (
-                        not call_info.peer_address
-                        or legacy.voip_id != call_info.peer_address[0]
-                    ):
-                        return legacy
-                    old_id = legacy.voip_id
-                    break
-            legacy_device = self.devices.get(old_id)
-            if legacy_device is not None:
-                pending_uri = legacy_device.pending_registration_uri
-                if isinstance(call_info, RegistrationInfo):
-                    if call_info.expires == 0:
-                        if pending_uri == voip_id:
-                            legacy_device.pending_registration_uri = None
-                        return legacy_device
-                    if pending_uri in (None, voip_id):
-                        if call_info.contact_endpoint is not None:
-                            legacy_device.pending_registration_uri = voip_id
-                        return legacy_device
-                elif pending_uri in (None, voip_id):
-                    voip_device = legacy_device
+        if voip_device is None and isinstance(call_info, CallInfo):
+            old_id = call_info.caller_endpoint.host
+            voip_device = self.devices.get(old_id)
             if voip_device is not None:
-                host = old_id
-                voip_device.pending_registration_uri = None
                 del self.devices[old_id]
                 voip_device.voip_id = voip_id
                 self.devices[voip_id] = voip_device

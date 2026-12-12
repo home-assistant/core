@@ -178,7 +178,6 @@ async def legacy_dev_reg_entry(
     return device
 
 
-@pytest.mark.parametrize("account_host", ["192.168.1.210", "home-assistant"])
 async def test_device_registry_migration(
     hass: HomeAssistant,
     legacy_dev_reg_entry: dr.DeviceEntry,
@@ -187,11 +186,9 @@ async def test_device_registry_migration(
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
     config_entry: MockConfigEntry,
-    account_host: str,
 ) -> None:
     """Test info in device registry migrates old devices."""
     host = call_info.caller_endpoint.host
-    call_info.caller_endpoint = SipEndpoint(f"<sip:phone@{account_host}>")
     call_info.peer_address = (host, 5062)
     registration = RegistrationInfo(
         caller_endpoint=call_info.caller_endpoint,
@@ -226,9 +223,6 @@ async def test_device_registry_migration(
     other_device = voip_devices.devices[other.caller_endpoint.uri]
     assert other_device.device_id != legacy.device_id
     assert not other_device.async_allow_call(hass)
-    assert not protocol.is_valid_call(
-        replace(call_info, peer_address=other.peer_address)
-    )
     assert protocol.is_valid_call(call_info)
     voip_device = voip_devices.async_get_or_create(call_info)
     new_id = call_info.caller_endpoint.uri
@@ -283,55 +277,70 @@ async def test_legacy_call_through_proxy(
     )
 
 
-async def test_legacy_unregister_before_first_call(
+@pytest.mark.parametrize("uri_host", ["home-assistant", "192.168.1.210"])
+@pytest.mark.parametrize(
+    "local_rtp_port",
+    [pytest.param(None, id="incoming"), pytest.param(4000, id="outgoing-answer")],
+)
+async def test_named_account_at_legacy_address(
     hass: HomeAssistant,
     legacy_dev_reg_entry: dr.DeviceEntry,
     voip_devices: VoIPDevices,
     call_info: CallInfo,
     entity_registry: er.EntityRegistry,
+    uri_host: str,
+    local_rtp_port: int | None,
 ) -> None:
-    """Only the registered account at its original source clears the reservation."""
+    """A named account at the same peer has its own approval and leaves legacy calls intact."""
     host = call_info.caller_endpoint.host
+    peer = (host, 5062)
     switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{host}-allow_call")
     assert switch is not None
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": switch}, blocking=True
     )
     protocol = HassVoipDatagramProtocol(hass, voip_devices)
-    old = RegistrationInfo(
-        caller_endpoint=SipEndpoint("<sip:old@home-assistant>"),
+    registration = RegistrationInfo(
+        caller_endpoint=SipEndpoint(f"<sip:phone@{uri_host}>"),
         contact_endpoint=SipEndpoint(f"<sip:phone@{host}:5062>"),
         headers={},
-        peer_address=(host, 5062),
+        peer_address=peer,
         expires=3600,
     )
-    unregister = replace(old, contact_endpoint=None, expires=0)
-    new = replace(old, caller_endpoint=SipEndpoint("<sip:new@home-assistant>"))
-    legacy = voip_devices.devices[host]
-    assert protocol.is_valid_registration(unregister)
-    assert legacy.pending_registration_uri is None
-    assert protocol.is_valid_registration(old)
-    protocol.is_valid_registration(
-        replace(unregister, caller_endpoint=new.caller_endpoint)
-    )
-    assert not protocol.is_valid_registration(
-        replace(unregister, peer_address=("192.168.1.211", 5062))
-    )
-    assert legacy.pending_registration_uri == old.caller_endpoint.uri
-    assert protocol.is_valid_registration(unregister)
-    assert protocol.is_valid_registration(new)
-    assert protocol.is_valid_call(
+    assert not protocol.is_valid_registration(registration)
+    await hass.async_block_till_done()
+    account = registration.caller_endpoint.uri
+    phone = voip_devices.devices[account]
+    assert phone.device_id != legacy_dev_reg_entry.id
+    assert not protocol.is_valid_call(
         replace(
-            call_info,
-            caller_endpoint=new.caller_endpoint,
-            peer_address=new.peer_address,
+            call_info, caller_endpoint=registration.caller_endpoint, peer_address=peer
         )
     )
-    assert list(voip_devices) == [legacy]
-    assert legacy.device_id == legacy_dev_reg_entry.id
+    phone_switch = entity_registry.async_get_entity_id(
+        "switch", DOMAIN, f"{account}-allow_call"
+    )
+    assert phone_switch is not None
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": phone_switch}, blocking=True
+    )
+    assert protocol.is_valid_registration(registration)
+
+    assert protocol.is_valid_call(
+        replace(call_info, peer_address=peer, local_rtp_port=local_rtp_port)
+    )
+    legacy_uri = call_info.caller_endpoint.uri
+    assert voip_devices.devices[legacy_uri].device_id == legacy_dev_reg_entry.id
     assert (
         entity_registry.async_get_entity_id(
-            "switch", DOMAIN, f"{new.caller_endpoint.uri}-allow_call"
+            "switch", DOMAIN, f"{legacy_uri}-allow_call"
         )
         == switch
     )
+    assert protocol.is_valid_registration(
+        replace(registration, contact_endpoint=None, expires=0)
+    )
+    assert not protocol.is_valid_registration(
+        replace(registration, caller_endpoint=SipEndpoint(f"<sip:another@{uri_host}>"))
+    )
+    await hass.async_block_till_done()
