@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN, LOGGER
 
@@ -83,6 +84,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         await services[UnifiService(service_call.service)](hass, service_call.data)
 
     for service in UnifiService:
+        if service is UnifiService.CREATE_BACKUP:
+            # The backup uses the integration's own credentials, so it must not
+            # be callable by non-admin Home Assistant users.
+            async_register_admin_service(
+                hass, DOMAIN, service, async_call_unifi_service
+            )
+            continue
         hass.services.async_register(
             DOMAIN,
             service,
@@ -176,6 +184,7 @@ async def async_create_backup(hass: HomeAssistant, data: Mapping[str, Any]) -> N
     is not possible, or the controller is a stand-alone UniFi Network
     application, a UniFi Network backup is created instead.
     """
+    failures: list[aiounifi.AiounifiException] = []
     for config_entry in hass.config_entries.async_loaded_entries(DOMAIN):
         if not (hub := config_entry.runtime_data).available:
             continue
@@ -209,7 +218,10 @@ async def async_create_backup(hass: HomeAssistant, data: Mapping[str, Any]) -> N
         try:
             await hub.api.request(NetworkBackupRequest.create())
         except aiounifi.AiounifiException as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="create_backup_request_failed",
-            ) from err
+            failures.append(err)
+
+    if failures:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="create_backup_request_failed",
+        ) from failures[0]
