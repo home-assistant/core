@@ -128,6 +128,8 @@ class RefreshToken:
 
     credential: Credentials | None = attr.ib(default=None)
 
+    impersonator_user_id: str | None = attr.ib(default=None)
+
     version: str | None = attr.ib(default=__version__)
 
 

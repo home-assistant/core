@@ -12,7 +12,11 @@ import probatio
 
 from homeassistant.auth.models import User
 from homeassistant.components import cloud
-from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.components.http import (
+    KEY_HASS,
+    KEY_HASS_REFRESH_TOKEN_ID,
+    HomeAssistantView,
+)
 from homeassistant.components.http.data_validator import RequestDataValidator
 from homeassistant.const import ATTR_DEVICE_ID, CONF_WEBHOOK_ID
 from homeassistant.core import HomeAssistant
@@ -75,6 +79,15 @@ class RegistrationsView(HomeAssistantView):
         """Handle the POST request for registration."""
         hass = request.app[KEY_HASS]
         user = request["hass_user"]
+
+        if (refresh_token_id := request.get(KEY_HASS_REFRESH_TOKEN_ID)) and (
+            (refresh_token := hass.auth.async_get_refresh_token(refresh_token_id))
+            is None
+            or refresh_token.impersonator_user_id
+        ):
+            return self.json_message(
+                "Unable to register an app with this session", HTTPStatus.FORBIDDEN
+            )
 
         # Shield so the registration is completed or rolled back, even if the
         # app hangs up

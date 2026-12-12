@@ -195,6 +195,22 @@ async def test_system_groups_store_id_and_name(
     ]
 
 
+async def test_impersonation_tokens_not_stored(hass: HomeAssistant) -> None:
+    """Test impersonation refresh tokens are kept in memory only."""
+    store = auth_store.AuthStore(hass)
+    await store.async_load()
+    admin = await store.async_create_user("Admin")
+    user = await store.async_create_user("User")
+    token = await store.async_create_refresh_token(user, "https://example.com/")
+    await store.async_create_refresh_token(
+        user, "https://example.com/", impersonator_user_id=admin.id
+    )
+
+    assert [stored["id"] for stored in store._data_to_save()["refresh_tokens"]] == [
+        token.id
+    ]
+
+
 async def test_loading_only_once(hass: HomeAssistant) -> None:
     """Test only one storage load is allowed."""
     store = auth_store.AuthStore(hass)

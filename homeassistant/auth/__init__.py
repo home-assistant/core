@@ -28,7 +28,12 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from . import auth_store, jwt_wrapper, models
-from .const import ACCESS_TOKEN_EXPIRATION, GROUP_ID_ADMIN, REFRESH_TOKEN_EXPIRATION
+from .const import (
+    ACCESS_TOKEN_EXPIRATION,
+    GROUP_ID_ADMIN,
+    IMPERSONATION_REFRESH_TOKEN_EXPIRATION,
+    REFRESH_TOKEN_EXPIRATION,
+)
 from .mfa_modules import MultiFactorAuthModule, auth_mfa_module_from_config
 from .models import AuthFlowContext, AuthFlowResult
 from .providers import AuthProvider, LoginFlow, auth_provider_from_config
@@ -201,11 +206,17 @@ class AuthManager:
         """Set up the auth manager."""
         hass = self.hass
         hass.async_add_shutdown_job(
-            HassJob(
-                self._async_cancel_expiration_schedule, job_type=HassJobType.Callback
-            )
+            HassJob(self._async_shutdown, job_type=HassJobType.Callback)
         )
         self._async_track_next_refresh_token_expiration()
+
+    @callback
+    def _async_shutdown(self) -> None:
+        """Stop tracking expirations and end impersonation sessions."""
+        self._async_cancel_expiration_schedule()
+        for refresh_token in self._store.async_get_refresh_tokens():
+            if refresh_token.impersonator_user_id is not None:
+                self.async_remove_refresh_token(refresh_token)
 
     @property
     def auth_providers(self) -> list[AuthProvider]:
@@ -372,6 +383,7 @@ class AuthManager:
         # Revoking runs the callbacks, which close connections using the tokens.
         for refresh_token in list(user.refresh_tokens.values()):
             self.async_remove_refresh_token(refresh_token)
+        self._async_remove_impersonation_tokens(user)
 
         await self._store.async_remove_user(user)
 
@@ -396,6 +408,19 @@ class AuthManager:
             if value is not None
         }
         await self._store.async_update_user(user, **kwargs)
+
+        if not user.is_admin or user.local_only:
+            self._async_remove_impersonation_tokens(user)
+
+        if local_only is False:
+            for refresh_token in list(user.refresh_tokens.values()):
+                if refresh_token.impersonator_user_id is None:
+                    continue
+                impersonator = await self.async_get_user(
+                    refresh_token.impersonator_user_id
+                )
+                if impersonator is None or impersonator.local_only:
+                    self.async_remove_refresh_token(refresh_token)
 
         if is_active is not None:
             if is_active is True:
@@ -423,6 +448,7 @@ class AuthManager:
         await self._store.async_deactivate_user(user)
         for refresh_token in list(user.refresh_tokens.values()):
             self.async_remove_refresh_token(refresh_token)
+        self._async_remove_impersonation_tokens(user)
 
     async def async_remove_credentials(self, credentials: models.Credentials) -> None:
         """Remove credentials and end the sessions that signed in with them."""
@@ -486,6 +512,7 @@ class AuthManager:
         token_type: str | None = None,
         access_token_expiration: timedelta = ACCESS_TOKEN_EXPIRATION,
         credential: models.Credentials | None = None,
+        impersonator: models.User | None = None,
     ) -> models.RefreshToken:
         """Create a new refresh token for a user."""
         if not user.is_active:
@@ -503,7 +530,9 @@ class AuthManager:
             else:
                 token_type = models.TOKEN_TYPE_NORMAL
 
-        if token_type is models.TOKEN_TYPE_NORMAL:
+        if impersonator is not None:
+            expire_at = time.time() + IMPERSONATION_REFRESH_TOKEN_EXPIRATION
+        elif token_type is models.TOKEN_TYPE_NORMAL:
             expire_at = time.time() + REFRESH_TOKEN_EXPIRATION
         else:
             expire_at = None
@@ -532,7 +561,7 @@ class AuthManager:
                     # long_lived_access_token type of refresh token
                     raise ValueError(f"{client_name} already exists")
 
-        return await self._store.async_create_refresh_token(
+        refresh_token = await self._store.async_create_refresh_token(
             user,
             client_id,
             client_name,
@@ -541,19 +570,43 @@ class AuthManager:
             access_token_expiration,
             expire_at,
             credential,
+            impersonator.id if impersonator else None,
         )
+        if impersonator is not None:
+            self._async_cancel_expiration_schedule()
+            self._async_track_next_refresh_token_expiration()
+        return refresh_token
 
     @callback
     def async_get_refresh_token(self, token_id: str) -> models.RefreshToken | None:
         """Get refresh token by id."""
-        return self._store.async_get_refresh_token(token_id)
+        return self._async_drop_expired_impersonation(
+            self._store.async_get_refresh_token(token_id)
+        )
 
     @callback
     def async_get_refresh_token_by_token(
         self, token: str
     ) -> models.RefreshToken | None:
         """Get refresh token by token."""
-        return self._store.async_get_refresh_token_by_token(token)
+        return self._async_drop_expired_impersonation(
+            self._store.async_get_refresh_token_by_token(token)
+        )
+
+    @callback
+    def _async_drop_expired_impersonation(
+        self, refresh_token: models.RefreshToken | None
+    ) -> models.RefreshToken | None:
+        """Remove an impersonation refresh token that is past its expiry."""
+        if (
+            refresh_token is not None
+            and refresh_token.impersonator_user_id is not None
+            and refresh_token.expire_at is not None
+            and refresh_token.expire_at <= time.time()
+        ):
+            self.async_remove_refresh_token(refresh_token)
+            return None
+        return refresh_token
 
     @callback
     def async_remove_refresh_token(self, refresh_token: models.RefreshToken) -> None:
@@ -563,6 +616,20 @@ class AuthManager:
         callbacks = self._revoke_callbacks.pop(refresh_token.id, ())
         for revoke_callback in callbacks:
             revoke_callback()
+
+    @callback
+    def async_renew_impersonation(self, refresh_token: models.RefreshToken) -> None:
+        """Restart the expiration of an impersonation refresh token."""
+        self._store.async_renew_impersonation(refresh_token)
+        self._async_cancel_expiration_schedule()
+        self._async_track_next_refresh_token_expiration()
+
+    @callback
+    def _async_remove_impersonation_tokens(self, impersonator: models.User) -> None:
+        """Remove the refresh tokens a user created to impersonate others."""
+        for refresh_token in self._store.async_get_refresh_tokens():
+            if refresh_token.impersonator_user_id == impersonator.id:
+                self.async_remove_refresh_token(refresh_token)
 
     @callback
     def async_set_expiry(

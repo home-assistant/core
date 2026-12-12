@@ -97,6 +97,48 @@ async def test_link_user(
     assert len(info["user"].credentials) == 1
 
 
+async def test_link_user_impersonated(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
+    """Test linking credentials is refused in an impersonation session."""
+    info = await async_get_code(hass, aiohttp_client)
+    admin = await hass.auth.async_create_user(name="Admin")
+    refresh_token = await hass.auth.async_create_refresh_token(
+        info["user"], CLIENT_ID, impersonator=admin
+    )
+
+    resp = await info["client"].post(
+        "/auth/link_user",
+        json={"client_id": CLIENT_ID, "code": info["code"]},
+        headers={
+            "authorization": f"Bearer {hass.auth.async_create_access_token(refresh_token)}"
+        },
+    )
+
+    assert resp.status == HTTPStatus.FORBIDDEN
+    assert len(info["user"].credentials) == 0
+
+
+async def test_link_user_revoked_session(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
+    """Test linking credentials is refused when the session was revoked meanwhile."""
+    info = await async_get_code(hass, aiohttp_client)
+    refresh_token = hass.auth.async_validate_access_token(info["access_token"])
+
+    with patch.object(
+        hass.auth, "async_get_refresh_token", side_effect=[refresh_token, None]
+    ):
+        resp = await info["client"].post(
+            "/auth/link_user",
+            json={"client_id": CLIENT_ID, "code": info["code"]},
+            headers={"authorization": f"Bearer {info['access_token']}"},
+        )
+
+    assert resp.status == HTTPStatus.FORBIDDEN
+    assert len(info["user"].credentials) == 0
+
+
 async def test_link_user_invalid_client_id(
     hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
 ) -> None:
