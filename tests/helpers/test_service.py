@@ -1169,7 +1169,7 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
                         "selector": {
                             "number": {
                                 "mode": "box",
-                                "step": 1.0,
+                                "step": "any",
                             }
                         },
                     },
@@ -1197,7 +1197,7 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
                 "selector": {
                     "number": {
                         "mode": "box",
-                        "step": 1.0,
+                        "step": "any",
                     }
                 },
             },

@@ -148,7 +148,7 @@ async def test_fetch_blueprint_from_github_url(
         "trigger_event": {
             "selector": {"text": {"multiline": False, "multiple": False}}
         },
-        "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+        "a_number": {"selector": {"number": {"mode": "box", "step": "any"}}},
     }
     assert imported_blueprint.suggested_filename == "balloob/motion_light"
     assert imported_blueprint.blueprint.metadata["source_url"] == url
