@@ -533,6 +533,30 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
 
         await self._async_handle_write_data(save_data)
 
+    async def async_save_immediately(self, data: _T) -> None:
+        """Write data before returning, even during the STOP phase.
+
+        Callers must drain the write during shutdown and serialize their updates.
+        A failed write leaves any scheduled save in place.
+        """
+        async with self._write_lock:
+            if self._read_only:
+                raise WriteError(f"Storage {self.key} is read-only")
+            pending = self._data
+            self._io.async_invalidate_cache()
+            await self._async_write_data(
+                {
+                    "version": self.version,
+                    "minor_version": self.minor_version,
+                    "key": self.key,
+                    "data": data,
+                }
+            )
+            if self._data is pending:
+                self._data = None
+                self._async_cleanup_delay_listener()
+                self._async_cleanup_final_write_listener()
+
     @callback
     def async_delay_save(
         self,

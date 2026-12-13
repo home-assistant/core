@@ -706,6 +706,12 @@ async def test_thermal_quarantine_rechecks_disk(tmp_path: Path, restore: bool) -
                 manager = await data.async_get_manager(hass)
             with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
                 await manager.async_get_thermal_systems()
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            registry = ir.async_get(hass)
+            issue = registry.async_get_issue(DOMAIN, "thermal_storage_unavailable")
+            assert issue is not None
+            assert not issue.is_fixable
+            assert not await manager.async_recover_thermal_storage()
             assert thermal_file.read_bytes() == (valid if restore else invalid)
             assert not list(directory.glob(f"{thermal_file.name}.corrupt.*"))
         finally:
@@ -770,11 +776,34 @@ async def test_newer_thermal_minor_version(tmp_path: Path) -> None:
             manager = await data.async_get_manager(hass)
             with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
                 await manager.async_get_thermal_systems()
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            registry = ir.async_get(hass)
+            issue = registry.async_get_issue(DOMAIN, "thermal_storage_unavailable")
+            assert issue is not None
+            assert not issue.is_fixable
+            assert issue.severity is ir.IssueSeverity.WARNING
+            assert not await manager.async_recover_thermal_storage()
         finally:
             await hass.async_stop(force=True)
 
     assert thermal_file.read_bytes() == original
     assert not list(directory.glob(f"{thermal_file.name}.corrupt.*"))
+
+    for raw, unavailable in ((original, True), (b'{"version":1,"data":{}}', False)):
+        thermal_file.write_bytes(raw)
+        async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+            try:
+                await ir.async_load(hass)
+                await data.async_get_manager(hass)
+                # pylint: disable-next=home-assistant-tests-registry-fixtures
+                registry = ir.async_get(hass)
+                issue = registry.async_get_issue(DOMAIN, "thermal_storage_unavailable")
+                assert (issue is not None) is unavailable
+                assert (
+                    registry.async_get_issue(DOMAIN, "thermal_storage_corrupt") is None
+                )
+            finally:
+                await hass.async_stop(force=True)
 
 
 @pytest.mark.parametrize(

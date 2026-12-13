@@ -127,6 +127,10 @@
     "thermal_storage_restart_required": {
       "description": "The thermal storage files changed while the reset was pending. Restart Home Assistant to load the current storage before editing your Heat sources or their electrical input links.",
       "title": "Restart Home Assistant to reload thermal system storage"
+    },
+    "thermal_storage_unavailable": {
+      "description": "Energy could not read the file containing electrical input links for your Heat sources. Check the Home Assistant logs for details. If the file was saved by a newer Home Assistant version, upgrade to that version or later. If the file is unreadable, restore it from a compatible backup or correct the storage access problem. Restart Home Assistant to load the file before editing Heat sources or their electrical input links.",
+      "title": "Thermal system storage is unavailable"
     }
   },
   "title": "Energy"

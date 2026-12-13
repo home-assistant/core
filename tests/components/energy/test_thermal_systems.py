@@ -13,6 +13,7 @@ from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerato
 from homeassistant.components.energy import DOMAIN, data
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
@@ -55,6 +56,7 @@ NO_METADATA = "sensor.no_metadata"
 POWER = "sensor.power"
 NO_SUM = "sensor.no_sum"
 ENERGY_ATTRIBUTES = {
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.ENERGY,
     EntityStateAttribute.UNIT_OF_MEASUREMENT: "kWh",
     SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
 }

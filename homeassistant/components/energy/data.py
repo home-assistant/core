@@ -42,6 +42,8 @@ from .const import (
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
     THERMAL_STORAGE_CORRUPT,
+    THERMAL_STORAGE_RESTART_REQUIRED,
+    THERMAL_STORAGE_UNAVAILABLE,
 )
 from .helpers import power_transform_sensors
 
@@ -1097,6 +1099,20 @@ def _is_legacy_grid_format(source: dict[str, Any]) -> bool:
 class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
     """Energy preferences store with migration support."""
 
+    persisted: EnergyPreferences | None = None
+
+    @override
+    async def async_load(self) -> EnergyPreferences | None:
+        """Remember the native snapshot loaded from disk."""
+        self.persisted = await super().async_load()
+        return self.persisted
+
+    @override
+    async def _async_write_data(self, data: dict) -> None:
+        """Record the snapshot only after the writer succeeds."""
+        await super()._async_write_data(data)
+        self.persisted = data["data"]
+
     @override
     async def _async_migrate_func(
         self,
@@ -1205,6 +1221,11 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
     """Store versioned thermal attachments separately from native preferences."""
 
     @override
+    async def async_save(self, data: dict[str, ThermalSystem]) -> None:
+        """Finish a commit admitted before STOP without deferring its write."""
+        await self.async_save_immediately(data)
+
+    @override
     async def _async_migrate_func(
         self, old_major_version: int, old_minor_version: int, old_data: Any
     ) -> dict[str, ThermalSystem]:
@@ -1239,7 +1260,11 @@ class EnergyManager:
         """Initialize energy manager."""
         self._hass = hass
         self._store = _EnergyPreferencesStore(
-            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_MINOR_VERSION
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            minor_version=STORAGE_MINOR_VERSION,
+            atomic_writes=True,
         )
         self._thermal_store = _ThermalSystemsStore(
             hass, THERMAL_STORAGE_VERSION, THERMAL_STORAGE_KEY, atomic_writes=True
@@ -1285,6 +1310,18 @@ class EnergyManager:
             )
         else:
             ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
+        ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_RESTART_REQUIRED)
+        if not self._thermal_storage_available and not self._thermal_quarantined:
+            ir.async_create_issue(
+                self._hass,
+                DOMAIN,
+                THERMAL_STORAGE_UNAVAILABLE,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=THERMAL_STORAGE_UNAVAILABLE,
+            )
+        else:
+            ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_UNAVAILABLE)
         # A missing native store does not establish that its outputs were removed.
         # We can only detect removals on older Core if the output is still absent.
         if (
@@ -1403,10 +1440,10 @@ class EnergyManager:
             ir.async_create_issue(
                 self._hass,
                 DOMAIN,
-                "thermal_storage_restart_required",
+                THERMAL_STORAGE_RESTART_REQUIRED,
                 is_fixable=False,
                 severity=ir.IssueSeverity.ERROR,
-                translation_key="thermal_storage_restart_required",
+                translation_key=THERMAL_STORAGE_RESTART_REQUIRED,
             )
             return False
 
@@ -1578,11 +1615,15 @@ class EnergyManager:
         self,
         changes: dict[str, ThermalSystem],
         preferences: EnergyPreferences | None = None,
+        *,
+        flush_preferences: EnergyPreferences | None = None,
     ) -> None:
         """Persist thermal changes before publishing them."""
         self._require_thermal_storage()
         await self._async_commit_thermal_systems(
-            {**self._thermal_systems, **changes}, preferences
+            {**self._thermal_systems, **changes},
+            preferences,
+            flush_preferences=flush_preferences,
         )
 
     async def _async_commit_thermal_systems(
@@ -1591,6 +1632,7 @@ class EnergyManager:
         preferences: EnergyPreferences | None = None,
         *,
         recovering: bool = False,
+        flush_preferences: EnergyPreferences | None = None,
     ) -> None:
         """Track the save through completion before publishing its results."""
 
@@ -1605,6 +1647,16 @@ class EnergyManager:
                 )
             unsubscribe = self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, drain)
             try:
+                if (
+                    flush_preferences is not None
+                    and self._store.persisted is not flush_preferences
+                ):
+                    try:
+                        await self._store.async_save_immediately(flush_preferences)
+                    except OSError, WriteError:
+                        # A timer may already have consumed the pending save.
+                        self._async_save(flush_preferences)
+                        raise
                 if recovering:
                     await self._thermal_store.async_save_recovery(systems)
                 else:
@@ -1659,7 +1711,7 @@ class EnergyManager:
             any(
                 (
                     source["type"] in ("heat", "gas", "grid", "solar", "water")
-                    and source["stat_energy_from"] == stat
+                    and source.get("stat_energy_from") == stat
                 )
                 or (
                     source["type"] in ("grid", "home")
@@ -1743,7 +1795,12 @@ class EnergyManager:
         if not math.isfinite(value):
             return "invalid"
         attributes = state.attributes
-        if attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) not in UnitOfEnergy:
+        if (
+            attributes.get(EntityStateAttribute.DEVICE_CLASS)
+            != sensor.SensorDeviceClass.ENERGY
+            or attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+            not in UnitOfEnergy
+        ):
             return "invalid"
         state_class = attributes.get(sensor.SensorEntityCapabilityAttribute.STATE_CLASS)
         if state_class not in (
@@ -1842,7 +1899,9 @@ class EnergyManager:
                 }
 
             # A restart before the delayed native save can orphan a newly added link.
-            await self._async_save_thermal_systems({output: system})
+            await self._async_save_thermal_systems(
+                {output: system}, flush_preferences=data if thermal_input else None
+            )
         return result
 
     def _power_sensor_entity_id(self, source_type: str, config: PowerConfig) -> str:
