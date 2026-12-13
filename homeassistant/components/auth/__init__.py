@@ -42,11 +42,13 @@ Request a new access token using a refresh token.
 }
 
 Return value will be a new access token. The access token will have
-a limited expiration.
+a limited expiration. The response also has the refresh token to use for the
+next request. Clients must store it.
 
 {
     "access_token": "ABCDEFGH",
     "expires_in": 1800,
+    "refresh_token": "IJKLMNOPQRST",
     "token_type": "Bearer"
 }
 
@@ -151,6 +153,7 @@ from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.http.auth_util import async_user_not_allowed_do_auth
 from homeassistant.components.http.ban import log_invalid_auth
+from homeassistant.components.http.const import MAX_UNAUTHENTICATED_BODY_SIZE
 from homeassistant.components.http.data_validator import RequestDataValidator
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
@@ -238,6 +241,7 @@ class RevokeTokenView(HomeAssistantView):
     name = "api:auth:revocation"
     requires_auth = False
     cors_allowed = True
+    max_body_size = MAX_UNAUTHENTICATED_BODY_SIZE
 
     async def post(self, request: web.Request) -> web.Response:
         """Revoke a token."""
@@ -280,6 +284,7 @@ class TokenView(HomeAssistantView):
     name = "api:auth:token"
     requires_auth = False
     cors_allowed = True
+    max_body_size = MAX_UNAUTHENTICATED_BODY_SIZE
 
     def __init__(self, retrieve_auth: RetrieveResultType) -> None:
         """Initialize the token view."""
@@ -483,6 +488,9 @@ class TokenView(HomeAssistantView):
             {
                 "access_token": access_token,
                 "token_type": "Bearer",
+                # RFC 6749 section 6 lets the server name the refresh token
+                # to use for the next request.
+                "refresh_token": refresh_token.token,
                 "expires_in": int(
                     refresh_token.access_token_expiration.total_seconds()
                 ),

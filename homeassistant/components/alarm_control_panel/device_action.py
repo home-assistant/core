@@ -1,17 +1,17 @@
 """Provides device automations for Alarm control panel."""
 
-from typing import Final
+from typing import Any, Final
 
 import probatio
 
 from homeassistant.components.device_automation import async_validate_entity_schema
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_CODE,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_TYPE,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
@@ -94,22 +94,22 @@ async def async_call_action_from_config(
     context: Context | None,
 ) -> None:
     """Execute a device action."""
-    service_data = {ATTR_ENTITY_ID: config[CONF_ENTITY_ID]}
+    service_data: dict[str, Any] = {TargetKey.ENTITY_ID: config[CONF_ENTITY_ID]}
     if CONF_CODE in config:
         service_data[AlarmControlPanelServiceArgument.CODE] = config[CONF_CODE]
 
     if config[CONF_TYPE] == "arm_away":
-        service = AlarmControlPanelService.ALARM_ARM_AWAY
+        service = AlarmControlPanelService.ARM_AWAY
     elif config[CONF_TYPE] == "arm_home":
-        service = AlarmControlPanelService.ALARM_ARM_HOME
+        service = AlarmControlPanelService.ARM_HOME
     elif config[CONF_TYPE] == "arm_night":
-        service = AlarmControlPanelService.ALARM_ARM_NIGHT
+        service = AlarmControlPanelService.ARM_NIGHT
     elif config[CONF_TYPE] == "arm_vacation":
-        service = AlarmControlPanelService.ALARM_ARM_VACATION
+        service = AlarmControlPanelService.ARM_VACATION
     elif config[CONF_TYPE] == "disarm":
-        service = AlarmControlPanelService.ALARM_DISARM
+        service = AlarmControlPanelService.DISARM
     elif config[CONF_TYPE] == "trigger":
-        service = AlarmControlPanelService.ALARM_TRIGGER
+        service = AlarmControlPanelService.TRIGGER
 
     await hass.services.async_call(
         DOMAIN, service, service_data, blocking=True, context=context

@@ -1,23 +1,38 @@
 """Data update coordinator for Sofar devices."""
 
 from collections.abc import Awaitable, Callable
+import contextlib
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
 from typing import override
 
-from modbus_connection import ModbusError
-from propcache.api import cached_property
-from sofar_modbus.model import UpdateReport
-from sofar_modbus.modern.device import SofarInverter
+from modbus_connection import (
+    ModbusConnectionError,
+    ModbusError,
+    ModbusTimeoutError,
+    ModbusUnit,
+)
+from sofar_modbus import (
+    BATTERY_PACKS,
+    READING_COMPONENTS,
+    BatteryTowerSilentError,
+    InverterSilentError,
+    SofarInverter,
+    UpdateReport,
+)
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
-from .const import ATTR_MANUFACTURER, DOMAIN
+from .const import ATTR_MANUFACTURER, DOMAIN, SILENT_POLLS_BEFORE_RECONNECT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,48 +47,84 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         self,
         hass: HomeAssistant,
         entry: SofarConfigEntry,
+        name: str,
         device: SofarInverter,
         poll: Callable[[], Awaitable[UpdateReport]],
         interval: timedelta,
+        *,
+        link: ModbusUnit | None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
-            name=entry.title,
+            name=name,
             update_interval=interval,
         )
         self.device = device
         self._poll = poll
+        self._link = link
+        self._silent_polls = 0
+        if link is not None:
+            entry.async_on_unload(link.on_connection_lost(self._reset_silent_polls))
         self._failing: set[str] = set()
 
-    @cached_property
+    @callback
+    def _reset_silent_polls(self) -> None:
+        """Reset the silent poll count."""
+        self._silent_polls = 0
+
+    @property
     def device_info(self) -> dr.DeviceInfo:
         """Return device information."""
-        serial = self.device.serial_number
-        identity = self.device.identity
         info = dr.DeviceInfo(
-            identifiers={(DOMAIN, serial)},
+            identifiers={(DOMAIN, self.device.serial_number)},
             manufacturer=ATTR_MANUFACTURER,
             model=self.device.model or None,
-            serial_number=serial,
+            serial_number=self.device.serial_number,
         )
-        if identity.hardware_version:
-            info.hw_version = identity.hardware_version
-        if identity.software_version:
-            info.sw_version = identity.software_version
+        if self.device.identity.hardware_version:
+            info.hw_version = self.device.identity.hardware_version
+        if self.device.identity.software_version:
+            info.sw_version = self.device.identity.software_version
         return info
 
     @override
     async def _async_update_data(self) -> UpdateReport:
         try:
             report = await self._poll()
+        except BatteryTowerSilentError as err:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="battery_tower_unreachable",
+            ) from err
+        except InverterSilentError as err:
+            self._silent_polls += 1
+            if (
+                self._link is not None
+                and self._silent_polls >= SILENT_POLLS_BEFORE_RECONNECT
+            ):
+                _LOGGER.debug("%s: reconnecting a silent link", self.name)
+                self._silent_polls = 0
+                with contextlib.suppress(ModbusConnectionError):
+                    await self._link.disconnect()
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="inverter_unreachable",
+            ) from err
+        except (ModbusConnectionError, ModbusTimeoutError) as err:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="inverter_unreachable",
+            ) from err
         except ModbusError as err:
+            self._silent_polls = 0
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
             ) from err
+        self._silent_polls = 0
         if self.device.unrecognized:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
@@ -111,17 +162,17 @@ class SofarRuntimeData:
 
     readings: SofarDataUpdateCoordinator
     settings: SofarDataUpdateCoordinator
+    packs: SofarDataUpdateCoordinator
     inverter_device_id: str
-    wired_packs: set[int] = field(default_factory=set)
-
-    @property
-    def served_components(self) -> frozenset[str]:
-        """Component names this inverter polls, answered or not."""
-        return self.readings.device.expected_components
+    served_components: frozenset[str]
+    added_battery_strings: set[int] = field(default_factory=set)
+    added_battery_packs: set[tuple[int, int]] = field(default_factory=set)
 
     def coordinator_for(self, component: str) -> SofarDataUpdateCoordinator:
         """Which coordinator owns a given component's data."""
-        if component in self.readings.device.expected_readings_components:
+        if component == BATTERY_PACKS:
+            return self.packs
+        if component in READING_COMPONENTS:
             return self.readings
         return self.settings
 

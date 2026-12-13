@@ -15,21 +15,15 @@ from switchbot import NightLightState
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectService,
+    SelectServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    EVENT_HOMEASSISTANT_STARTED,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_UNKNOWN, TargetKey
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import (
-    DOMAIN,
     STANDING_FAN_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO_NOT_CONNECTABLE,
@@ -62,7 +56,6 @@ async def test_time_format_select_initial_state(
     expected_state: str,
 ) -> None:
     """Test the time format select entity initial state."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -93,7 +86,6 @@ async def test_time_format_select_disabled_by_default(
     mock_entry_factory: Callable[[str], MockConfigEntry],
 ) -> None:
     """Test the time format entity does not connect while it is disabled."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -115,7 +107,6 @@ async def test_time_format_select_waits_for_start(
 ) -> None:
     """Test the time format is only read once Home Assistant has started."""
     hass.set_state(CoreState.not_running)
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -165,7 +156,6 @@ async def test_time_format_select_unreachable(
     expected_await_count: int,
 ) -> None:
     """Test an unreachable device leaves the entity added and unknown."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info_bleak(hass, service_info)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -189,7 +179,6 @@ async def test_time_format_select_recovers_on_next_poll(
     mock_entry_factory: Callable[[str], MockConfigEntry],
 ) -> None:
     """Test a failed first read of the time format is retried on the next poll."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -236,7 +225,6 @@ async def test_set_time_format(
     expected_state: str,
 ) -> None:
     """Test changing time format to 12h."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -270,10 +258,10 @@ async def test_set_time_format(
 
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: TIME_FORMAT_ENTITY_ID,
-                ATTR_OPTION: expected_state,
+                TargetKey.ENTITY_ID: TIME_FORMAT_ENTITY_ID,
+                SelectServiceArgument.OPTION: expected_state,
             },
             blocking=True,
         )
@@ -303,7 +291,6 @@ async def test_standing_fan_night_light_select(
     expected_state: NightLightState,
 ) -> None:
     """Test night light select translates options to device commands."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, STANDING_FAN_SERVICE_INFO)
 
     entry = mock_entry_factory(sensor_type="standing_fan")
@@ -321,8 +308,11 @@ async def test_standing_fan_night_light_select(
 
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: "select.test_name_night_light", ATTR_OPTION: option},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: "select.test_name_night_light",
+                SelectServiceArgument.OPTION: option,
+            },
             blocking=True,
         )
 

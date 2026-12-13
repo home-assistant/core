@@ -38,7 +38,6 @@ class OMIEPriceSensor(CoordinatorEntity[OMIECoordinator], SensorEntity):
     """OMIE price sensor."""
 
     _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_attribution = _ATTRIBUTION
 
     def __init__(
@@ -80,12 +79,14 @@ class OMIEPriceSensor(CoordinatorEntity[OMIECoordinator], SensorEntity):
         current_quarter_hour_cet = util.current_quarter_hour_cet(dt_util.now())
 
         pyomie_results = self.coordinator.data
-        pyomie_quarter_hours = util.pick_series_cet(
+        pyomie_quarter_hours = util.pick_series_utc(
             pyomie_results, self._pyomie_series_name
         )
 
         # Convert to €/kWh
-        value_mwh = pyomie_quarter_hours.get(current_quarter_hour_cet)
+        value_mwh = pyomie_quarter_hours.get(
+            current_quarter_hour_cet.astimezone(dt_util.UTC)
+        )
         return value_mwh / 1000 if value_mwh is not None else None
 
 

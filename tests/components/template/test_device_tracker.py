@@ -12,12 +12,11 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import device_tracker, template, zone
 from homeassistant.components.template.device_tracker import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -296,28 +295,32 @@ async def test_in_zones(
             "{{ ['sensor.something'] }}",
             STATE_NOT_HOME,
             "Received invalid device_tracker in_zones: "
-            "['sensor.something'] for entity device_tracker.template_device_tracker, "
+            "['sensor.something'] for entity device_tracker.template_device_tracker"
+            " from template '{{ ['sensor.something'] }}', "
             "expected a list of zone entity_ids",
         ),
         (
             "{{ ['not_an_entity_id'] }}",
             STATE_NOT_HOME,
             "Received invalid device_tracker in_zones: "
-            "['not_an_entity_id'] for entity device_tracker.template_device_tracker, "
+            "['not_an_entity_id'] for entity device_tracker.template_device_tracker"
+            " from template '{{ ['not_an_entity_id'] }}', "
             "expected a list of zone entity_ids",
         ),
         (
             "{{ -110 }}",
             STATE_UNKNOWN,
             "Received invalid device_tracker in_zones: "
-            "-110 for entity device_tracker.template_device_tracker, "
+            "-110 for entity device_tracker.template_device_tracker"
+            " from template '{{ -110 }}', "
             "expected a list of zone entity_ids",
         ),
         (
             "{{ 'on' }}",
             STATE_UNKNOWN,
             "Received invalid device_tracker in_zones: "
-            "on for entity device_tracker.template_device_tracker, "
+            "on for entity device_tracker.template_device_tracker"
+            " from template '{{ 'on' }}', "
             "expected a list of zone entity_ids",
         ),
     ],
@@ -463,13 +466,13 @@ async def test_location_accuracy(
         (
             "picture",
             "{% if is_state('sensor.test_state', 'on') %}something{% endif %}",
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "something",
         ),
         (
             "icon",
             "{% if is_state('sensor.test_state', 'on') %}mdi:something{% endif %}",
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:something",
         ),
     ],
@@ -632,6 +635,36 @@ async def test_flow_preview(
     assert state["state"] == STATE_NOT_HOME
     assert state["attributes"]["latitude"] == 10.0
     assert state["attributes"]["longitude"] == 40.0
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(
+            {
+                "latitude": "{{ state_attr('zone.home', 'latitude') }}",
+                "longitude": "{{ state_attr('zone.home', 'longitude') }}",
+            },
+            id="coordinates",
+        ),
+        pytest.param({"in_zones": "{{ ['zone.home'] }}"}, id="in_zones"),
+    ],
+)
+async def test_flow_preview_home_zone(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    config: ConfigType,
+) -> None:
+    """Preview calculates the home zone from coordinates or explicit zones."""
+    assert await async_setup_component(hass, "zone", {})
+    state = await async_get_flow_preview_state(
+        hass,
+        hass_ws_client,
+        device_tracker.DOMAIN,
+        {"name": "My template", **config},
+    )
+    assert state["state"] == STATE_HOME
+    assert state["attributes"]["in_zones"] == ["zone.home"]
 
 
 @pytest.mark.parametrize(

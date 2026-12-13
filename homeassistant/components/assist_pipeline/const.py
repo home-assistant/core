@@ -14,6 +14,7 @@ CONF_DEBUG_RECORDING_DIR = "debug_recording_dir"
 
 DATA_LAST_WAKE_UP = f"{DOMAIN}.last_wake_up"
 WAKE_WORD_COOLDOWN = 2  # seconds
+SATELLITE_ABORT = "satellite_abort"
 
 EVENT_RECORDING = f"{DOMAIN}_recording"
 

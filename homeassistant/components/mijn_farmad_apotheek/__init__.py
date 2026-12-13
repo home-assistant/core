@@ -8,7 +8,7 @@ from aiofarmad import FarmadAuthenticationError, FarmadClient, FarmadError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
@@ -57,7 +57,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FarmadConfigEntry) -> No
     client = FarmadClient(
         session=async_get_clientsession(hass),
         access_token=entry.data[CONF_ACCESS_TOKEN],
-        refresh_token=entry.data.get(CONF_REFRESH_TOKEN),
+        refresh_token=entry.data[CONF_REFRESH_TOKEN],
         on_token_refresh=persist_tokens,
     )
     products: dict[str, dict[str, str]] = {}
@@ -77,7 +77,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FarmadConfigEntry) -> No
                 skip += BASKET_PAGE_SIZE
     except FarmadAuthenticationError as err:
         await client.async_close()
-        raise ConfigEntryError(
+        raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="authentication_failed"
         ) from err
     except FarmadError as err:
@@ -85,7 +85,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: FarmadConfigEntry) -> No
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="setup_failed",
-            translation_placeholders={"error": str(err)},
         ) from err
 
     entry.runtime_data = FarmadData(client=client, products=products)

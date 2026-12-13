@@ -12,8 +12,6 @@ from homeassistant.components import (
     cover,
     event,
     fan,
-    input_button,
-    input_select,
     lawn_mower,
     light,
     media_player,
@@ -66,8 +64,15 @@ from homeassistant.components.humidifier import (
     HumidifierServiceArgument,
 )
 from homeassistant.components.input_boolean import DOMAIN as INPUT_BOOLEAN_DOMAIN
-from homeassistant.components.input_button import DOMAIN as INPUT_BUTTON_DOMAIN
-from homeassistant.components.input_select import DOMAIN as INPUT_SELECT_DOMAIN
+from homeassistant.components.input_button import (
+    DOMAIN as INPUT_BUTTON_DOMAIN,
+    InputButtonService,
+)
+from homeassistant.components.input_select import (
+    DOMAIN as INPUT_SELECT_DOMAIN,
+    InputSelectService,
+    InputSelectServiceArgument,
+)
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
     LawnMowerEntityFeature,
@@ -122,7 +127,6 @@ from homeassistant.components.water_heater import (
     WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CAST_APP_ID_HOMEASSISTANT_MEDIA,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
@@ -135,10 +139,12 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.network import get_url
 from homeassistant.util import color as color_util, dt as dt_util
 from homeassistant.util.dt import utcnow
@@ -182,6 +188,7 @@ TRAIT_LOCK_UNLOCK = f"{PREFIX_TRAITS}LockUnlock"
 TRAIT_MEDIA_STATE = f"{PREFIX_TRAITS}MediaState"
 TRAIT_MODES = f"{PREFIX_TRAITS}Modes"
 TRAIT_OBJECT_DETECTION = f"{PREFIX_TRAITS}ObjectDetection"
+TRAIT_OCCUPANCY_SENSING = f"{PREFIX_TRAITS}OccupancySensing"
 TRAIT_ON_OFF = f"{PREFIX_TRAITS}OnOff"
 TRAIT_OPEN_CLOSE = f"{PREFIX_TRAITS}OpenClose"
 TRAIT_SCENE = f"{PREFIX_TRAITS}Scene"
@@ -256,24 +263,24 @@ COVER_VALVE_STATES = {
 }
 
 SERVICE_STOP_COVER_VALVE = {
-    COVER_DOMAIN: CoverService.STOP_COVER,
-    VALVE_DOMAIN: ValveService.STOP_VALVE,
+    COVER_DOMAIN: CoverService.STOP,
+    VALVE_DOMAIN: ValveService.STOP,
 }
 SERVICE_OPEN_COVER_VALVE = {
-    COVER_DOMAIN: CoverService.OPEN_COVER,
-    VALVE_DOMAIN: ValveService.OPEN_VALVE,
+    COVER_DOMAIN: CoverService.OPEN,
+    VALVE_DOMAIN: ValveService.OPEN,
 }
 SERVICE_CLOSE_COVER_VALVE = {
-    COVER_DOMAIN: CoverService.CLOSE_COVER,
-    VALVE_DOMAIN: ValveService.CLOSE_VALVE,
+    COVER_DOMAIN: CoverService.CLOSE,
+    VALVE_DOMAIN: ValveService.CLOSE,
 }
 SERVICE_TOGGLE_COVER_VALVE = {
     COVER_DOMAIN: CoverService.TOGGLE,
     VALVE_DOMAIN: ValveService.TOGGLE,
 }
 SERVICE_SET_POSITION_COVER_VALVE = {
-    COVER_DOMAIN: CoverService.SET_COVER_POSITION,
-    VALVE_DOMAIN: ValveService.SET_VALVE_POSITION,
+    COVER_DOMAIN: CoverService.SET_POSITION,
+    VALVE_DOMAIN: ValveService.SET_POSITION,
 }
 
 COVER_VALVE_CURRENT_POSITION = {
@@ -351,6 +358,16 @@ class _Trait(ABC):
         self.state = state
         self.config = config
 
+    # Set when supported_by_entity checks more than the state
+    depends_on_entity = False
+
+    def supported_by_entity(self) -> bool:
+        """Return if the entity behind the state supports the trait.
+
+        For checks that need more than the state, e.g. the entity itself.
+        """
+        return True
+
     def sync_attributes(self) -> dict[str, Any]:
         """Return attributes for a sync request."""
         raise NotImplementedError
@@ -423,7 +440,7 @@ class BrightnessTrait(_Trait):
                 LIGHT_DOMAIN,
                 LightService.TURN_ON,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     LightServiceArgument.BRIGHTNESS_PCT: params["brightness"],
                 },
                 blocking=not self.config.should_report_state,
@@ -451,6 +468,27 @@ class CameraStreamTrait(_Trait):
             return features & CameraEntityFeature.STREAM
 
         return False
+
+    depends_on_entity = True
+
+    @override
+    def supported_by_entity(self) -> bool:
+        """Return if the camera can play an HLS stream.
+
+        A camera that only streams over WebRTC has no HLS stream. The camera
+        is looked up whether or not it's on, as discovery doesn't depend on it.
+        """
+        if (
+            component := self.hass.data.get(DATA_INSTANCES, {}).get(CAMERA_DOMAIN)
+        ) is None or not isinstance(
+            camera_entity := component.get_entity(self.state.entity_id),
+            camera.Camera,
+        ):
+            return False
+        return (
+            camera.StreamType.HLS
+            in camera_entity.camera_capabilities.frontend_stream_types
+        )
 
     @override
     def sync_attributes(self) -> dict[str, Any]:
@@ -598,7 +636,7 @@ class OnOffTrait(_Trait):
         await self.hass.services.async_call(
             service_domain,
             service,
-            {ATTR_ENTITY_ID: self.state.entity_id},
+            {TargetKey.ENTITY_ID: self.state.entity_id},
             blocking=not self.config.should_report_state,
             context=data.context,
         )
@@ -712,7 +750,7 @@ class ColorSettingTrait(_Trait):
                 LIGHT_DOMAIN,
                 LightService.TURN_ON,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     LightServiceArgument.COLOR_TEMP_KELVIN: temp,
                 },
                 blocking=not self.config.should_report_state,
@@ -730,7 +768,7 @@ class ColorSettingTrait(_Trait):
                 LIGHT_DOMAIN,
                 LightService.TURN_ON,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     LightServiceArgument.HS_COLOR: color,
                 },
                 blocking=not self.config.should_report_state,
@@ -746,7 +784,7 @@ class ColorSettingTrait(_Trait):
                 LIGHT_DOMAIN,
                 LightService.TURN_ON,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     LightServiceArgument.HS_COLOR: [color["hue"], saturation],
                     LightServiceArgument.BRIGHTNESS: brightness,
                 },
@@ -794,13 +832,13 @@ class SceneTrait(_Trait):
         if self.state.domain == BUTTON_DOMAIN:
             service = ButtonService.PRESS
         elif self.state.domain == INPUT_BUTTON_DOMAIN:
-            service = input_button.SERVICE_PRESS
+            service = InputButtonService.PRESS
 
         # Don't block for scripts or buttons, as they can be slow.
         await self.hass.services.async_call(
             self.state.domain,
             service,
-            {ATTR_ENTITY_ID: self.state.entity_id},
+            {TargetKey.ENTITY_ID: self.state.entity_id},
             blocking=(not self.config.should_report_state)
             and self.state.domain
             not in (BUTTON_DOMAIN, INPUT_BUTTON_DOMAIN, SCRIPT_DOMAIN),
@@ -855,7 +893,7 @@ class DockTrait(_Trait):
             await self.hass.services.async_call(
                 self.state.domain,
                 service,
-                {ATTR_ENTITY_ID: self.state.entity_id},
+                {TargetKey.ENTITY_ID: self.state.entity_id},
                 blocking=not self.config.should_report_state,
                 context=data.context,
             )
@@ -899,7 +937,7 @@ class LocatorTrait(_Trait):
         await self.hass.services.async_call(
             self.state.domain,
             VacuumService.LOCATE,
-            {ATTR_ENTITY_ID: self.state.entity_id},
+            {TargetKey.ENTITY_ID: self.state.entity_id},
             blocking=not self.config.should_report_state,
             context=data.context,
         )
@@ -1031,7 +1069,7 @@ class StartStopTrait(_Trait):
     async def _execute_vacuum(self, command, data, params, challenge):
         """Execute a StartStop command."""
         service: str | None = None
-        service_data: dict[str, Any] = {ATTR_ENTITY_ID: self.state.entity_id}
+        service_data: dict[str, Any] = {TargetKey.ENTITY_ID: self.state.entity_id}
         if command == COMMAND_START_STOP:
             service = VacuumService.START if params["start"] else VacuumService.STOP
             if params["start"]:
@@ -1097,7 +1135,7 @@ class StartStopTrait(_Trait):
             await self.hass.services.async_call(
                 self.state.domain,
                 service,
-                {ATTR_ENTITY_ID: self.state.entity_id},
+                {TargetKey.ENTITY_ID: self.state.entity_id},
                 blocking=not self.config.should_report_state,
                 context=data.context,
             )
@@ -1128,7 +1166,7 @@ class StartStopTrait(_Trait):
                     await self.hass.services.async_call(
                         domain,
                         SERVICE_STOP_COVER_VALVE[domain],
-                        {ATTR_ENTITY_ID: self.state.entity_id},
+                        {TargetKey.ENTITY_ID: self.state.entity_id},
                         blocking=not self.config.should_report_state,
                         context=data.context,
                     )
@@ -1148,7 +1186,7 @@ class StartStopTrait(_Trait):
                 await self.hass.services.async_call(
                     domain,
                     SERVICE_TOGGLE_COVER_VALVE[domain],
-                    {ATTR_ENTITY_ID: self.state.entity_id},
+                    {TargetKey.ENTITY_ID: self.state.entity_id},
                     blocking=not self.config.should_report_state,
                     context=data.context,
                 )
@@ -1190,13 +1228,13 @@ class TemperatureControlTrait(_Trait):
     @override
     def sync_attributes(self) -> dict[str, Any]:
         """Return temperature attributes for a sync request."""
-        response = {}
+        response: dict[str, Any] = {}
         domain = self.state.domain
         attrs = self.state.attributes
-        unit = self.hass.config.units.temperature_unit
-        response["temperatureUnitForUX"] = _google_temp_unit(unit)
 
         if domain == WATER_HEATER_DOMAIN:
+            unit = attrs[WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT]
+            response["temperatureUnitForUX"] = _google_temp_unit(unit)
             min_temp = round(
                 TemperatureConverter.convert(
                     float(attrs[WaterHeaterCapabilityAttribute.MIN_TEMP]),
@@ -1218,6 +1256,9 @@ class TemperatureControlTrait(_Trait):
                 "maxThresholdCelsius": max_temp,
             }
         else:
+            response["temperatureUnitForUX"] = _google_temp_unit(
+                self.hass.config.units.temperature_unit
+            )
             response["queryOnlyTemperatureControl"] = True
             response["temperatureRange"] = {
                 "minThresholdCelsius": -100,
@@ -1231,9 +1272,13 @@ class TemperatureControlTrait(_Trait):
         """Return temperature states."""
         response = {}
         domain = self.state.domain
-        unit = self.hass.config.units.temperature_unit
         if domain == WATER_HEATER_DOMAIN:
-            target_temp = self.state.attributes[WaterHeaterStateAttribute.TEMPERATURE]
+            unit = self.state.attributes[
+                WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT
+            ]
+            target_temp = self.state.attributes[
+                WaterHeaterStateAttribute.TARGET_TEMPERATURE
+            ]
             current_temp = self.state.attributes[
                 WaterHeaterStateAttribute.CURRENT_TEMPERATURE
             ]
@@ -1262,7 +1307,9 @@ class TemperatureControlTrait(_Trait):
         if current_temp not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             temp = round(
                 TemperatureConverter.convert(
-                    float(current_temp), unit, UnitOfTemperature.CELSIUS
+                    float(current_temp),
+                    self.hass.config.units.temperature_unit,
+                    UnitOfTemperature.CELSIUS,
                 ),
                 1,
             )
@@ -1276,9 +1323,11 @@ class TemperatureControlTrait(_Trait):
         """Execute a temperature point or mode command."""
         # All sent in temperatures are always in Celsius
         domain = self.state.domain
-        unit = self.hass.config.units.temperature_unit
 
         if domain == WATER_HEATER_DOMAIN and command == COMMAND_SET_TEMPERATURE:
+            unit = self.state.attributes[
+                WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT
+            ]
             min_temp = self.state.attributes[WaterHeaterCapabilityAttribute.MIN_TEMP]
             max_temp = self.state.attributes[WaterHeaterCapabilityAttribute.MAX_TEMP]
             temp = TemperatureConverter.convert(
@@ -1296,7 +1345,7 @@ class TemperatureControlTrait(_Trait):
                 WATER_HEATER_DOMAIN,
                 WaterHeaterService.SET_TEMPERATURE,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     WaterHeaterServiceArgument.TEMPERATURE: temp,
                 },
                 blocking=not self.config.should_report_state,
@@ -1376,7 +1425,7 @@ class TemperatureSettingTrait(_Trait):
         """Return temperature point and modes attributes for a sync request."""
         response = {}
         attrs = self.state.attributes
-        unit = self.hass.config.units.temperature_unit
+        unit = attrs[ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT]
         response["thermostatTemperatureUnit"] = _google_temp_unit(unit)
 
         min_temp = round(
@@ -1434,7 +1483,7 @@ class TemperatureSettingTrait(_Trait):
         """Return temperature point and modes query attributes."""
         response: dict[str, Any] = {}
         attrs = self.state.attributes
-        unit = self.hass.config.units.temperature_unit
+        unit = attrs[ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT]
 
         operation = self.state.state
         preset = attrs.get(ClimateEntityStateAttribute.PRESET_MODE)
@@ -1510,7 +1559,7 @@ class TemperatureSettingTrait(_Trait):
     async def execute(self, command, data, params, challenge):
         """Execute a temperature point or mode command."""
         # All sent in temperatures are always in Celsius
-        unit = self.hass.config.units.temperature_unit
+        unit = self.state.attributes[ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT]
         min_temp = self.state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP]
         max_temp = self.state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP]
 
@@ -1531,7 +1580,7 @@ class TemperatureSettingTrait(_Trait):
                 CLIMATE_DOMAIN,
                 ClimateService.SET_TEMPERATURE,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     ClimateServiceArgument.TEMPERATURE: temp,
                 },
                 blocking=not self.config.should_report_state,
@@ -1576,7 +1625,7 @@ class TemperatureSettingTrait(_Trait):
             supported = self.state.attributes.get(
                 EntityStateAttribute.SUPPORTED_FEATURES
             )
-            svc_data = {ATTR_ENTITY_ID: self.state.entity_id}
+            svc_data: dict[str, Any] = {TargetKey.ENTITY_ID: self.state.entity_id}
 
             if supported & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE:
                 svc_data[ClimateServiceArgument.TARGET_TEMP_HIGH] = temp_high
@@ -1604,7 +1653,7 @@ class TemperatureSettingTrait(_Trait):
                 await self.hass.services.async_call(
                     CLIMATE_DOMAIN,
                     ClimateService.TURN_ON,
-                    {ATTR_ENTITY_ID: self.state.entity_id},
+                    {TargetKey.ENTITY_ID: self.state.entity_id},
                     blocking=not self.config.should_report_state,
                     context=data.context,
                 )
@@ -1614,7 +1663,7 @@ class TemperatureSettingTrait(_Trait):
                 await self.hass.services.async_call(
                     CLIMATE_DOMAIN,
                     ClimateService.TURN_OFF,
-                    {ATTR_ENTITY_ID: self.state.entity_id},
+                    {TargetKey.ENTITY_ID: self.state.entity_id},
                     blocking=not self.config.should_report_state,
                     context=data.context,
                 )
@@ -1628,7 +1677,7 @@ class TemperatureSettingTrait(_Trait):
                         ClimateServiceArgument.PRESET_MODE: self.google_to_preset[
                             target_mode
                         ],
-                        ATTR_ENTITY_ID: self.state.entity_id,
+                        TargetKey.ENTITY_ID: self.state.entity_id,
                     },
                     blocking=not self.config.should_report_state,
                     context=data.context,
@@ -1639,7 +1688,7 @@ class TemperatureSettingTrait(_Trait):
                 CLIMATE_DOMAIN,
                 ClimateService.SET_HVAC_MODE,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     ClimateServiceArgument.HVAC_MODE: self.google_to_hvac[target_mode],
                 },
                 blocking=not self.config.should_report_state,
@@ -1742,7 +1791,7 @@ class HumiditySettingTrait(_Trait):
                 HUMIDIFIER_DOMAIN,
                 HumidifierService.SET_HUMIDITY,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     HumidifierServiceArgument.HUMIDITY: params["humidity"],
                 },
                 blocking=not self.config.should_report_state,
@@ -1798,7 +1847,7 @@ class LockUnlockTrait(_Trait):
         await self.hass.services.async_call(
             LOCK_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: self.state.entity_id},
+            {TargetKey.ENTITY_ID: self.state.entity_id},
             blocking=not self.config.should_report_state,
             context=data.context,
         )
@@ -1815,11 +1864,11 @@ class ArmDisArmTrait(_Trait):
     commands = [COMMAND_ARM_DISARM]
 
     state_to_service = {
-        AlarmControlPanelState.ARMED_HOME: AlarmControlPanelService.ALARM_ARM_HOME,
-        AlarmControlPanelState.ARMED_NIGHT: AlarmControlPanelService.ALARM_ARM_NIGHT,
-        AlarmControlPanelState.ARMED_AWAY: AlarmControlPanelService.ALARM_ARM_AWAY,
-        AlarmControlPanelState.ARMED_CUSTOM_BYPASS: AlarmControlPanelService.ALARM_ARM_CUSTOM_BYPASS,
-        AlarmControlPanelState.TRIGGERED: AlarmControlPanelService.ALARM_TRIGGER,
+        AlarmControlPanelState.ARMED_HOME: AlarmControlPanelService.ARM_HOME,
+        AlarmControlPanelState.ARMED_NIGHT: AlarmControlPanelService.ARM_NIGHT,
+        AlarmControlPanelState.ARMED_AWAY: AlarmControlPanelService.ARM_AWAY,
+        AlarmControlPanelState.ARMED_CUSTOM_BYPASS: AlarmControlPanelService.ARM_CUSTOM_BYPASS,
+        AlarmControlPanelState.TRIGGERED: AlarmControlPanelService.TRIGGER,
     }
 
     state_to_support = {
@@ -1921,18 +1970,18 @@ class ArmDisArmTrait(_Trait):
             and params.get("cancel")
             and self.state.state == AlarmControlPanelState.PENDING
         ):
-            service = AlarmControlPanelService.ALARM_DISARM
+            service = AlarmControlPanelService.DISARM
         else:
             if self.state.state == AlarmControlPanelState.DISARMED:
                 raise SmartHomeError(ERR_ALREADY_DISARMED, "System is already disarmed")
             _verify_pin_challenge(data, self.state, challenge)
-            service = AlarmControlPanelService.ALARM_DISARM
+            service = AlarmControlPanelService.DISARM
 
         await self.hass.services.async_call(
             ALARM_CONTROL_PANEL_DOMAIN,
             service,
             {
-                ATTR_ENTITY_ID: self.state.entity_id,
+                TargetKey.ENTITY_ID: self.state.entity_id,
                 AlarmControlPanelServiceArgument.CODE: data.config.secure_devices_pin,
             },
             blocking=not self.config.should_report_state,
@@ -2079,7 +2128,7 @@ class FanSpeedTrait(_Trait):
                 CLIMATE_DOMAIN,
                 ClimateService.SET_FAN_MODE,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     ClimateServiceArgument.FAN_MODE: params["fanSpeed"],
                 },
                 blocking=not self.config.should_report_state,
@@ -2098,7 +2147,7 @@ class FanSpeedTrait(_Trait):
                 FAN_DOMAIN,
                 FanService.SET_PERCENTAGE,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     FanServiceArgument.PERCENTAGE: fan_speed_percent,
                 },
                 blocking=not self.config.should_report_state,
@@ -2120,7 +2169,7 @@ class FanSpeedTrait(_Trait):
                 FAN_DOMAIN,
                 FanService.SET_DIRECTION,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     FanServiceArgument.DIRECTION: direction,
                 },
                 blocking=not self.config.should_report_state,
@@ -2292,7 +2341,7 @@ class ModesTrait(_Trait):
                 FAN_DOMAIN,
                 FanService.SET_PRESET_MODE,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     FanServiceArgument.PRESET_MODE: preset_mode,
                 },
                 blocking=not self.config.should_report_state,
@@ -2304,10 +2353,10 @@ class ModesTrait(_Trait):
             option = settings["option"]
             await self.hass.services.async_call(
                 INPUT_SELECT_DOMAIN,
-                input_select.SERVICE_SELECT_OPTION,
+                InputSelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
-                    input_select.ATTR_OPTION: option,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
+                    InputSelectServiceArgument.OPTION: option,
                 },
                 blocking=not self.config.should_report_state,
                 context=data.context,
@@ -2320,7 +2369,7 @@ class ModesTrait(_Trait):
                 SELECT_DOMAIN,
                 SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     SelectServiceArgument.OPTION: option,
                 },
                 blocking=not self.config.should_report_state,
@@ -2335,7 +2384,7 @@ class ModesTrait(_Trait):
                 HumidifierService.SET_MODE,
                 {
                     HumidifierServiceArgument.MODE: requested_mode,
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                 },
                 blocking=not self.config.should_report_state,
                 context=data.context,
@@ -2349,7 +2398,7 @@ class ModesTrait(_Trait):
                 WaterHeaterService.SET_OPERATION_MODE,
                 {
                     WaterHeaterServiceArgument.OPERATION_MODE: requested_mode,
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                 },
                 blocking=not self.config.should_report_state,
                 context=data.context,
@@ -2360,9 +2409,9 @@ class ModesTrait(_Trait):
             requested_effect = settings["effect"]
             await self.hass.services.async_call(
                 LIGHT_DOMAIN,
-                SERVICE_TURN_ON,
+                LightService.TURN_ON,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     LightServiceArgument.EFFECT: requested_effect,
                 },
                 blocking=not self.config.should_report_state,
@@ -2377,7 +2426,7 @@ class ModesTrait(_Trait):
                 MEDIA_PLAYER_DOMAIN,
                 MediaPlayerService.SELECT_SOUND_MODE,
                 {
-                    ATTR_ENTITY_ID: self.state.entity_id,
+                    TargetKey.ENTITY_ID: self.state.entity_id,
                     MediaPlayerServiceArgument.SOUND_MODE: sound_mode,
                 },
                 blocking=not self.config.should_report_state,
@@ -2463,7 +2512,7 @@ class InputSelectorTrait(_Trait):
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.SELECT_SOURCE,
             {
-                ATTR_ENTITY_ID: self.state.entity_id,
+                TargetKey.ENTITY_ID: self.state.entity_id,
                 MediaPlayerServiceArgument.SOURCE: requested_source,
             },
             blocking=not self.config.should_report_state,
@@ -2589,7 +2638,7 @@ class OpenCloseTrait(_Trait):
         features = self.state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
 
         if domain in COVER_VALVE_DOMAINS:
-            svc_params = {ATTR_ENTITY_ID: self.state.entity_id}
+            svc_params: dict[str, Any] = {TargetKey.ENTITY_ID: self.state.entity_id}
             should_verify = False
             if command == COMMAND_OPEN_CLOSE_RELATIVE:
                 position = self.state.attributes.get(
@@ -2703,7 +2752,7 @@ class VolumeTrait(_Trait):
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.VOLUME_SET,
             {
-                ATTR_ENTITY_ID: self.state.entity_id,
+                TargetKey.ENTITY_ID: self.state.entity_id,
                 MediaPlayerServiceArgument.VOLUME_LEVEL: level,
             },
             blocking=not self.config.should_report_state,
@@ -2743,7 +2792,7 @@ class VolumeTrait(_Trait):
                 await self.hass.services.async_call(
                     MEDIA_PLAYER_DOMAIN,
                     svc,
-                    {ATTR_ENTITY_ID: self.state.entity_id},
+                    {TargetKey.ENTITY_ID: self.state.entity_id},
                     blocking=not self.config.should_report_state,
                     context=data.context,
                 )
@@ -2763,7 +2812,7 @@ class VolumeTrait(_Trait):
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.VOLUME_MUTE,
             {
-                ATTR_ENTITY_ID: self.state.entity_id,
+                TargetKey.ENTITY_ID: self.state.entity_id,
                 MediaPlayerServiceArgument.IS_VOLUME_MUTED: mute,
             },
             blocking=not self.config.should_report_state,
@@ -2876,7 +2925,7 @@ class TransportControlTrait(_Trait):
     @override
     async def execute(self, command, data, params, challenge):
         """Execute a media command."""
-        service_attrs = {ATTR_ENTITY_ID: self.state.entity_id}
+        service_attrs: dict[str, Any] = {TargetKey.ENTITY_ID: self.state.entity_id}
 
         if command == COMMAND_MEDIA_SEEK_RELATIVE:
             service = MediaPlayerService.MEDIA_SEEK
@@ -3041,7 +3090,7 @@ class ChannelTrait(_Trait):
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: self.state.entity_id,
+                TargetKey.ENTITY_ID: self.state.entity_id,
                 MediaPlayerServiceArgument.MEDIA_CONTENT_ID: channel_number,
                 MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
             },
@@ -3197,3 +3246,38 @@ class SensorStateTrait(_Trait):
         return create_sensor_state(
             binary_sensor_data[0], current_state=binary_sensor_data[1][value]
         )
+
+
+@register_trait
+class OccupancySensingTrait(_Trait):
+    """Trait to report occupancy.
+
+    https://developers.home.google.com/cloud-to-cloud/traits/occupancysensing
+    """
+
+    name = TRAIT_OCCUPANCY_SENSING
+    commands: list[str] = []
+
+    @staticmethod
+    @override
+    def supported(domain, features, device_class, _) -> bool:
+        """Test if state is supported."""
+        return domain == BINARY_SENSOR_DOMAIN and device_class in (
+            binary_sensor.BinarySensorDeviceClass.MOTION,
+            binary_sensor.BinarySensorDeviceClass.OCCUPANCY,
+        )
+
+    @override
+    def sync_attributes(self) -> dict[str, Any]:
+        """Return OccupancySensing attributes for a sync request."""
+        # The detection method is unknown, so no sensor configuration is sent.
+        return {}
+
+    @override
+    def query_attributes(self) -> dict[str, Any]:
+        """Return OccupancySensing query attributes."""
+        occupancy = {
+            STATE_ON: "OCCUPIED",
+            STATE_OFF: "UNOCCUPIED",
+        }.get(self.state.state, "UNKNOWN_OCCUPANCY_STATE")
+        return {"occupancy": occupancy}

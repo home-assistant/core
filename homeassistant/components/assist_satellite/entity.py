@@ -4,7 +4,7 @@ from abc import abstractmethod
 import asyncio
 from collections.abc import AsyncIterable
 import contextlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 import logging
 from typing import Any, Literal, final, override
@@ -15,17 +15,17 @@ from hassil.intents import WildcardSlotList
 
 from homeassistant.components import conversation, media_source, stt, tts
 from homeassistant.components.assist_pipeline import (
-    OPTION_PREFERRED,
     AudioSettings,
     PipelineEvent,
     PipelineEventType,
     PipelineStage,
     async_get_pipeline,
-    async_get_pipelines,
+    async_get_selected_pipeline_id,
     async_pipeline_from_audio_stream,
     vad,
 )
 from homeassistant.components.media_player import async_process_play_media_url
+from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.core import Context, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import chat_session, entity
@@ -35,6 +35,9 @@ from .const import DOMAIN, PREANNOUNCE_URL, AssistSatelliteEntityFeature
 from .errors import AssistSatelliteError, SatelliteBusyError
 
 _LOGGER = logging.getLogger(__name__)
+
+# Time that the user has to answer a question, in seconds
+ANSWER_TIMEOUT = 60
 
 
 class AssistSatelliteState(StrEnum):
@@ -130,10 +133,12 @@ class AssistSatelliteEntity(entity.Entity):
     _attr_supported_features = AssistSatelliteEntityFeature(0)
     _attr_pipeline_entity_id: str | None = None
     _attr_vad_sensitivity_entity_id: str | None = None
+    _attr_timer_list_entity_id: str | None = None
 
     _conversation_id: str | None = None
 
     _run_has_tts: bool = False
+    _run_streams_tts: bool = False
     _is_announcing = False
     _extra_system_prompt: str | None = None
     _wake_word_intercept_future: asyncio.Future[str | None] | None = None
@@ -159,6 +164,11 @@ class AssistSatelliteEntity(entity.Entity):
     def vad_sensitivity_entity_id(self) -> str | None:
         """Entity ID of the VAD sensitivity to use for the next conversation."""
         return self._attr_vad_sensitivity_entity_id
+
+    @property
+    def timer_list_entity_id(self) -> str | None:
+        """Entity ID of the timer list that holds the satellite's timers."""
+        return self._attr_timer_list_entity_id
 
     @property
     def tts_options(self) -> dict[str, Any] | None:
@@ -215,6 +225,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_announce with message and media id.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         if message is None:
@@ -267,6 +281,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_start_conversation.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         # The Home Assistant built-in agent doesn't support conversations.
@@ -301,7 +319,7 @@ class AssistSatelliteEntity(entity.Entity):
 
         with (
             # Not passing in a conversation ID will force a new one to be created
-            chat_session.async_get_chat_session(self.hass) as session,
+            chat_session.async_get_chat_session(self.hass, context=None) as session,
             conversation.async_get_chat_log(self.hass, session) as chat_log,
         ):
             self._conversation_id = session.conversation_id
@@ -337,7 +355,7 @@ class AssistSatelliteEntity(entity.Entity):
         preannounce: bool = True,
         preannounce_media_id: str = PREANNOUNCE_URL,
         answers: list[dict[str, Any]] | None = None,
-    ) -> AssistSatelliteAnswer | None:
+    ) -> AssistSatelliteAnswer:
         """Ask a question and get a user's response from the satellite.
 
         If question_media_id is not provided, question is synthesized to audio
@@ -351,6 +369,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_start_conversation.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         if question is None:
@@ -374,7 +396,14 @@ class AssistSatelliteEntity(entity.Entity):
             await self.async_start_conversation(announcement)
 
             # Wait for response text
-            response_text = await self._ask_question_future
+            response_text: str | None = None
+            try:
+                async with asyncio.timeout(ANSWER_TIMEOUT):
+                    response_text = await self._ask_question_future
+            except TimeoutError:
+                # A run for the answer can still wait for audio
+                await self._cancel_running_pipeline()
+
             if response_text is None:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
@@ -447,8 +476,14 @@ class AssistSatelliteEntity(entity.Entity):
         wake_word_phrase: str | None = None,
         *,
         context: Context | None = None,
+        audio_settings: AudioSettings | None = None,
+        wake_word_audio_ms: int | None = None,
     ) -> None:
-        """Triggers an Assist pipeline in Home Assistant from a satellite."""
+        """Triggers an Assist pipeline in Home Assistant from a satellite.
+
+        silence_seconds in audio_settings is always taken from the satellite's
+        VAD sensitivity.
+        """
         await self._cancel_running_pipeline()
 
         # Consume system prompt in first pipeline
@@ -495,11 +530,13 @@ class AssistSatelliteEntity(entity.Entity):
 
         # Set entity state based on pipeline events
         self._run_has_tts = False
+        self._run_streams_tts = False
 
         assert self.platform.config_entry is not None
 
+        # The pipeline checks the owner with the input of the user.
         with chat_session.async_get_chat_session(
-            self.hass, self._conversation_id
+            self.hass, self._conversation_id, context=None
         ) as session:
             # Store the conversation ID. If it is no longer valid,
             # get_chat_session will reset it
@@ -526,8 +563,10 @@ class AssistSatelliteEntity(entity.Entity):
                         satellite_id=self.entity_id,
                         tts_audio_output=self.tts_options,
                         wake_word_phrase=wake_word_phrase,
-                        audio_settings=AudioSettings(
-                            silence_seconds=self._resolve_vad_sensitivity()
+                        wake_word_audio_ms=wake_word_audio_ms,
+                        audio_settings=replace(
+                            audio_settings or AudioSettings(),
+                            silence_seconds=self._resolve_vad_sensitivity(),
                         ),
                         start_stage=start_stage,
                         end_stage=end_stage,
@@ -577,10 +616,16 @@ class AssistSatelliteEntity(entity.Entity):
                 )
         elif event.type is PipelineEventType.INTENT_START:
             self._set_state(AssistSatelliteState.PROCESSING)
+        elif event.type is PipelineEventType.INTENT_PROGRESS:
+            # The response can play, and even finish, before the TTS stage
+            if event.data and event.data.get("tts_start_streaming"):
+                self._run_streams_tts = True
+                self._set_state(AssistSatelliteState.RESPONDING)
         elif event.type is PipelineEventType.TTS_START:
             # Wait until tts_response_finished is called to return to waiting state
             self._run_has_tts = True
-            self._set_state(AssistSatelliteState.RESPONDING)
+            if not self._run_streams_tts:
+                self._set_state(AssistSatelliteState.RESPONDING)
         elif event.type is PipelineEventType.RUN_END:
             if not self._run_has_tts:
                 self._set_state(AssistSatelliteState.IDLE)
@@ -613,28 +658,17 @@ class AssistSatelliteEntity(entity.Entity):
         if not (pipeline_entity_id := self.pipeline_entity_id):
             return None
 
-        if (pipeline_entity_state := self.hass.states.get(pipeline_entity_id)) is None:
-            raise RuntimeError("Pipeline entity not found")
-
-        if pipeline_entity_state.state != OPTION_PREFERRED:
-            # Resolve pipeline by name
-            for pipeline in async_get_pipelines(self.hass):
-                if pipeline.name == pipeline_entity_state.state:
-                    return pipeline.id
-
-        return None
+        return async_get_selected_pipeline_id(self.hass, pipeline_entity_id)
 
     @callback
     def _resolve_vad_sensitivity(self) -> float:
         """Resolve VAD sensitivity from select entity to enum."""
         vad_sensitivity = vad.VadSensitivity.DEFAULT
 
-        if vad_sensitivity_entity_id := self.vad_sensitivity_entity_id:
-            if (
-                vad_sensitivity_state := self.hass.states.get(vad_sensitivity_entity_id)
-            ) is None:
-                raise RuntimeError("VAD sensitivity entity not found")
-
+        # A disabled select entity has no state
+        if (vad_sensitivity_entity_id := self.vad_sensitivity_entity_id) and (
+            vad_sensitivity_state := self.hass.states.get(vad_sensitivity_entity_id)
+        ):
             vad_sensitivity = vad.VadSensitivity(vad_sensitivity_state.state)
 
         return vad.VadSensitivity.to_seconds(vad_sensitivity)
@@ -667,7 +701,7 @@ class AssistSatelliteEntity(entity.Entity):
 
             tts_options: dict[str, Any] = {}
             if pipeline.tts_voice is not None:
-                tts_options[tts.ATTR_VOICE] = pipeline.tts_voice
+                tts_options[TextToSpeechCommonOption.VOICE] = pipeline.tts_voice
 
             if self.tts_options is not None:
                 tts_options.update(self.tts_options)

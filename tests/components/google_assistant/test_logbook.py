@@ -6,7 +6,7 @@ from homeassistant.components.google_assistant.const import (
     SOURCE_CLOUD,
     SOURCE_LOCAL,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -22,7 +22,9 @@ async def test_humanify_command_received(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     hass.states.async_set(
-        "light.kitchen", "on", {ATTR_FRIENDLY_NAME: "The Kitchen Lights"}
+        "light.kitchen",
+        "on",
+        {EntityStateAttribute.FRIENDLY_NAME: "The Kitchen Lights"},
     )
 
     events = mock_humanify(
@@ -62,10 +64,10 @@ async def test_humanify_command_received(hass: HomeAssistant) -> None:
     assert len(events) == 2
     event1, event2 = events
 
-    assert event1["name"] == "Google Assistant"
+    assert event1["name"] == "Google Home"
     assert event1["domain"] == DOMAIN
     assert event1["message"] == "sent command OnOff (via local)"
 
-    assert event2["name"] == "Google Assistant"
+    assert event2["name"] == "Google Home"
     assert event2["domain"] == DOMAIN
     assert event2["message"] == "sent command OnOff"

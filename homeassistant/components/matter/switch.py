@@ -10,6 +10,7 @@ from chip.clusters import Objects as clusters
 from chip.clusters.Objects import ClusterCommand, NullValue
 from matter_server.client.models import device_types
 from matter_server.client.models.node import MatterEndpoint
+from matter_server.common import custom_clusters
 
 from homeassistant.components.switch import (
     SwitchDeviceClass,
@@ -23,7 +24,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import MatterConfigEntry
+from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
 
 EVSE_SUPPLY_STATE_MAP = {
@@ -181,21 +182,6 @@ class MatterBitmapSwitchEntityDescription(MatterSwitchEntityDescription):
     bitmask: int
 
 
-def _write_error_status(result: Any) -> int | None:
-    """Return the first unsuccessful Matter status of a write response, if any.
-
-    A write is answered with a list of per-path results rather than an error, so
-    a device rejecting the write otherwise looks like a successful service call.
-    """
-    if not isinstance(result, list):
-        return None
-    for item in result:
-        status: int | None = item.get("Status") if isinstance(item, dict) else None
-        if status:
-            return status
-    return None
-
-
 class MatterBitmapSwitch(MatterSwitch):
     """Representation of a single bit of a Matter bitmap attribute as a Switch entity.
 
@@ -219,7 +205,7 @@ class MatterBitmapSwitch(MatterSwitch):
         bitmask = int(self.entity_description.bitmask)
         new_value = current_value | bitmask if value else current_value & ~bitmask
         result = await self.write_attribute(value=new_value)
-        if status := _write_error_status(result):
+        if status := write_error_status(result):
             # the spec answers an unsupported mode bit with CONSTRAINT_ERROR
             unsupported = status == clusters.Globals.Enums.status.kConstraintError
             raise HomeAssistantError(
@@ -470,13 +456,13 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SWITCH,
         entity_description=MatterNumericSwitchEntityDescription(
+            # Key kept as EveTrvChildLock for backwards compatibility: it is
+            # part of the existing unique_id of entities created before the
+            # vendor ID filter was removed.
             key="EveTrvChildLock",
             entity_category=EntityCategory.CONFIG,
             translation_key="child_lock",
-            device_to_ha={
-                0: False,
-                1: True,
-            }.get,
+            device_to_ha=lambda value: None if value is None else value != 0,
             ha_to_device={
                 False: 0,
                 True: 1,
@@ -486,7 +472,6 @@ DISCOVERY_SCHEMAS = [
         required_attributes=(
             clusters.ThermostatUserInterfaceConfiguration.Attributes.KeypadLockout,
         ),
-        vendor_id=(4874,),
     ),
     MatterDiscoverySchema(
         platform=Platform.SWITCH,
@@ -595,5 +580,30 @@ DISCOVERY_SCHEMAS = [
         # Mode is mandatory on every covering, but the bit reverses the lift
         # direction, so a tilt-only covering has nothing to configure
         featuremap_contains=clusters.WindowCovering.Bitmaps.Feature.kLift,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterNumericSwitchEntityDescription(
+            key="AqaraLedStripMusicSyncEnabled",
+            translation_key="music_sync",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        entity_class=MatterNumericSwitch,
+        required_attributes=(
+            custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEnabled,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterNumericSwitchEntityDescription(
+            key="HeimanIndicatorEnable",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_indicator",
+            device_to_ha=bool,
+            ha_to_device=int,
+        ),
+        entity_class=MatterNumericSwitch,
+        required_attributes=(custom_clusters.HeimanCluster.Attributes.IndicatorEnable,),
     ),
 ]

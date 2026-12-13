@@ -7,11 +7,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import SwitchService
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -39,15 +35,15 @@ async def test_all_entities(
     ("service", "parameter_value"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             True,
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             False,
         ),
         (
-            SERVICE_TOGGLE,
+            SwitchService.TOGGLE,
             False,  # Mock switch is on after setup, toggle will turn off
         ),
     ],
@@ -80,13 +76,13 @@ async def test_set_switch(
     ("service", "exception", "user_error"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             LetPotConnectionException("Connection failed"),
             "An error occurred while communicating with the LetPot"
             " device: Connection failed",
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             LetPotException("Random thing failed"),
             "An unknown error occurred while communicating with"
             " the LetPot device: Random thing failed",

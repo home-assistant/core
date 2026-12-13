@@ -9,6 +9,7 @@ import probatio
 
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
+    EFFECT_OFF,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
@@ -21,7 +22,6 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ENTITIES,
     CONF_NAME,
     CONF_UNIQUE_ID,
@@ -29,6 +29,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
@@ -38,6 +39,7 @@ from homeassistant.helpers.entity_platform import (
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
+from .const import GroupEntityStateAttribute
 from .entity import GroupEntity
 from .util import find_state_attributes, mean_circle, mean_tuple, reduce_attribute
 
@@ -145,7 +147,9 @@ class LightGroup(GroupEntity, LightEntity):
         self._entity_ids = entity_ids
 
         self._attr_name = name
-        self._attr_extra_state_attributes = {ATTR_ENTITY_ID: entity_ids}
+        self._attr_extra_state_attributes = {
+            GroupEntityStateAttribute.ENTITY_ID: entity_ids
+        }
         self._attr_unique_id = unique_id
         self.mode = any
         if mode:
@@ -160,7 +164,7 @@ class LightGroup(GroupEntity, LightEntity):
         data = {
             key: value for key, value in kwargs.items() if key in FORWARDED_ATTRIBUTES
         }
-        data[ATTR_ENTITY_ID] = self._entity_ids
+        data[TargetKey.ENTITY_ID] = self._entity_ids
 
         _LOGGER.debug("Forwarded turn_on command: %s", data)
 
@@ -175,7 +179,7 @@ class LightGroup(GroupEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Forward the turn_off command to all lights in the light group."""
-        data = {ATTR_ENTITY_ID: self._entity_ids}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._entity_ids}
 
         if LightServiceArgument.TRANSITION in kwargs:
             data[LightServiceArgument.TRANSITION] = kwargs[
@@ -259,9 +263,12 @@ class LightGroup(GroupEntity, LightEntity):
             # Merge all effects from all effect_lists with a union merge.
             self._attr_effect_list = list(set().union(*all_effect_lists))
             self._attr_effect_list.sort()
-            if "None" in self._attr_effect_list:
-                self._attr_effect_list.remove("None")
-                self._attr_effect_list.insert(0, "None")
+            # Each insert lands at the front. Pin "None" first, then "off",
+            # so "off" is first and "None" is second when both are present.
+            for effect_name in ("None", EFFECT_OFF):
+                if effect_name in self._attr_effect_list:
+                    self._attr_effect_list.remove(effect_name)
+                    self._attr_effect_list.insert(0, effect_name)
 
         self._attr_effect = None
         all_effects = list(

@@ -15,6 +15,7 @@ from switchbot_api import (
     SwitchBotConnectionError,
     SwitchBotDeviceOfflineError,
 )
+from switchbot_api.vacuum import ROBOT_VACUUM_K11_PRO
 
 from homeassistant.components import cloud, webhook
 from homeassistant.config_entries import ConfigEntry
@@ -81,6 +82,7 @@ class SwitchbotCloudData:
 
     api: SwitchBotAPI
     devices: SwitchbotDevices
+    webhook_registered: bool = False
 
 
 type SwitchbotCloudConfigEntry = ConfigEntry[SwitchbotCloudData]
@@ -140,39 +142,6 @@ async def make_device_data(
             hass, entry, api, device, coordinators_by_id
         )
         devices_data.climates.append((device, coordinator))
-
-    if (
-        isinstance(device, Remote | Device)
-        and device.device_type == "Smart Radiator Thermostat"
-    ):
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.climates.append((device, coordinator))
-        devices_data.sensors.append((device, coordinator))
-
-    if (
-        isinstance(device, Device)
-        and (
-            device.device_type.startswith("Plug")
-            or device.device_type in ["Relay Switch 1PM", "Relay Switch 1"]
-        )
-    ) or isinstance(device, Remote):
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.switches.append((device, coordinator))
-
-    if isinstance(device, Device) and device.device_type in [
-        "Relay Switch 1PM",
-        "Plug Mini (US)",
-        "Plug Mini (JP)",
-        "Plug Mini (EU)",
-    ]:
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.sensors.append((device, coordinator))
     if isinstance(device, Device) and device.device_type in [
         "K10+",
         "K10+ Pro",
@@ -196,16 +165,14 @@ async def make_device_data(
         )
         devices_data.sensors.append((device, coordinator))
         if coordinator.data is not None:
-            if coordinator.data.get("deviceMode") == "pressMode":
-                devices_data.buttons.append((device, coordinator))
-            else:
-                devices_data.switches.append((device, coordinator))
-    if isinstance(device, Device) and device.device_type == "Relay Switch 2PM":
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.sensors.append((device, coordinator))
-        devices_data.switches.append((device, coordinator))
+            device_mode = coordinator.data.get("deviceMode")
+            match device_mode:
+                case "pressMode":
+                    devices_data.buttons.append((device, coordinator))
+                case "switchMode":
+                    devices_data.switches.append((device, coordinator))
+                case _:
+                    pass
 
     if isinstance(device, Device) and device.device_type.startswith("Air Purifier"):
         coordinator = await coordinator_for_device(
@@ -213,18 +180,11 @@ async def make_device_data(
         )
         devices_data.fans.append((device, coordinator))
 
-    if isinstance(device, Device) and device.device_type == "Humidifier2":
+    if isinstance(device, Remote):
         coordinator = await coordinator_for_device(
             hass, entry, api, device, coordinators_by_id
         )
-        devices_data.humidifiers.append((device, coordinator))
-
-    if isinstance(device, Device) and device.device_type == "Humidifier":
-        coordinator = await coordinator_for_device(
-            hass, entry, api, device, coordinators_by_id
-        )
-        devices_data.humidifiers.append((device, coordinator))
-        devices_data.sensors.append((device, coordinator))
+        devices_data.switches.append((device, coordinator))
 
     await make_new_device_data(
         hass, entry, api, device, devices_data, coordinators_by_id
@@ -395,6 +355,7 @@ async def _initialize_webhook(
 
         # check if webhook is configured in switchbot cloud
 
+        entry.runtime_data.webhook_registered = False
         try:
             check_webhook_result = None
             with contextlib.suppress(Exception):
@@ -429,6 +390,7 @@ async def _initialize_webhook(
                 )
 
             _LOGGER.debug("Registered Switchbot cloud webhook at: %s", webhook_url)
+            entry.runtime_data.webhook_registered = True
         except SwitchBotDeviceOfflineError as e:
             _LOGGER.error("Failed to connect Switchbot cloud device: %s", e)
         except SwitchBotConnectionError as e:
@@ -528,6 +490,10 @@ def _create_handle_webhook(
             return
         coordinator = coordinators_by_id[device_mac]
         coordinator.webhook_subscription_listener(True)
-        coordinator.async_set_updated_data(data["context"])
+        context = data["context"]
+        if context["deviceType"] == ROBOT_VACUUM_K11_PRO:
+            # Keep the last battery reading when an event only reports activity.
+            context = (coordinator.data or {}) | context
+        coordinator.async_set_updated_data(context)
 
     return _internal_handle_webhook

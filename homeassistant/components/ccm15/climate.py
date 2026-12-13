@@ -6,7 +6,6 @@ from typing import Any, override
 from ccm15 import CCM15DeviceState, CCM15SlaveDevice
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -15,9 +14,10 @@ from homeassistant.components.climate import (
     SWING_ON,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.const import PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -158,11 +158,14 @@ class CCM15Climate(CoordinatorEntity[CCM15Coordinator], ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             data = self.data
             assert data is not None
             await self.coordinator.async_set_temperature(
-                self._ac_index, data, temperature, kwargs.get(ATTR_HVAC_MODE)
+                self._ac_index,
+                data,
+                temperature,
+                kwargs.get(ClimateServiceArgument.HVAC_MODE),
             )
 
     @override

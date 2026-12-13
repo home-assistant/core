@@ -1,6 +1,7 @@
 """Support to set a numeric value from a slider or text box."""
 
 from dataclasses import dataclass
+from functools import partial
 import logging
 from typing import override
 
@@ -14,28 +15,38 @@ from homeassistant.const import (
     CONF_MODE,
     CONF_NAME,
     CONF_UNIT_OF_MEASUREMENT,
-    SERVICE_RELOAD,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
 
 from .const import (
-    ATTR_VALUE,
+    _DEPRECATED_ATTR_VALUE as _DEPRECATED_ATTR_VALUE,
+    _DEPRECATED_SERVICE_DECREMENT as _DEPRECATED_SERVICE_DECREMENT,
+    _DEPRECATED_SERVICE_INCREMENT as _DEPRECATED_SERVICE_INCREMENT,
+    _DEPRECATED_SERVICE_SET_VALUE as _DEPRECATED_SERVICE_SET_VALUE,
     CONF_INITIAL,
     CONF_MAX,
     CONF_MIN,
     CONF_STEP,
     DATA_INPUT_NUMBER,
     DOMAIN,
-    SERVICE_DECREMENT,
-    SERVICE_INCREMENT,
-    SERVICE_SET_VALUE,
+    InputNumberService,
+    InputNumberServiceArgument,
 )
 from .entity import InputNumber
 from .services import async_setup_services
+
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(
+    InputNumberService.RELOAD, "2028.2.0"
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,7 +54,6 @@ _LOGGER = logging.getLogger(__name__)
 MODE_SLIDER = "slider"
 MODE_BOX = "box"
 
-ATTR_INITIAL = "initial"
 ATTR_MIN = "min"
 ATTR_MAX = "max"
 ATTR_STEP = "step"
@@ -67,6 +77,8 @@ __all__ = [
     "SERVICE_SET_VALUE",
     "STORAGE_FIELDS",
     "InputNumber",
+    "InputNumberService",
+    "InputNumberServiceArgument",
 ]
 
 
@@ -224,3 +236,9 @@ class NumberStorageCollection(collection.DictStorageCollection):
         """Return a new updated data object."""
         update_data = self.SCHEMA(update_data)
         return {CONF_ID: item[CONF_ID]} | update_data
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

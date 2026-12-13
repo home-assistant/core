@@ -24,16 +24,16 @@ class FritzDeviceBase(CoordinatorEntity[AvmWrapper]):
     def __init__(self, avm_wrapper: AvmWrapper, device: FritzDevice) -> None:
         """Initialize a FRITZ!Box device."""
         super().__init__(avm_wrapper)
-        self._avm_wrapper = avm_wrapper
         self._mac: str = device.mac_address
         self._attr_device_info = DeviceInfo(
-            connections={(dr.CONNECTION_NETWORK_MAC, device.mac_address)}
+            connections={(dr.CONNECTION_NETWORK_MAC, device.mac_address)},
+            name=device.hostname,
         )
 
     @property
     def ip_address(self) -> str:
         """Return the primary ip address of the device."""
-        return self._avm_wrapper.devices[self._mac].ip_address
+        return self.coordinator.devices[self._mac].ip_address
 
     @property
     def mac_address(self) -> str:
@@ -43,7 +43,7 @@ class FritzDeviceBase(CoordinatorEntity[AvmWrapper]):
     @property
     def hostname(self) -> str:
         """Return hostname of the device."""
-        return self._avm_wrapper.devices[self._mac].hostname
+        return self.coordinator.devices[self._mac].hostname
 
     async def async_process_update(self) -> None:
         """Update device."""

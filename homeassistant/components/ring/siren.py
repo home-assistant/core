@@ -14,24 +14,17 @@ from ring_doorbell import (
 )
 
 from homeassistant.components.siren import (
-    ATTR_TONE,
     SirenEntity,
     SirenEntityDescription,
     SirenEntityFeature,
+    SirenServiceArgument,
     SirenTurnOnServiceParameters,
 )
-from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import RingConfigEntry, RingDataCoordinator
-from .entity import (
-    RingDeviceT,
-    RingEntity,
-    RingEntityDescription,
-    async_check_create_deprecated,
-    refresh_after,
-)
+from .entity import RingDeviceT, RingEntity, refresh_after
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,7 +36,6 @@ PARALLEL_UPDATES = 1
 @dataclass(frozen=True, kw_only=True)
 class RingSirenEntityDescription(
     SirenEntityDescription,
-    RingEntityDescription,
     Generic[RingDeviceT],  # noqa: UP046
 ):
     """Describes a Ring siren entity."""
@@ -69,7 +61,8 @@ SIRENS: tuple[RingSirenEntityDescription[Any], ...] = (
         unique_id_fn=lambda device: f"{device.device_api_id}-siren",
         exists_fn=lambda device: isinstance(device, RingChime),
         turn_on_fn=lambda device, kwargs: device.async_test_sound(
-            kind=str(kwargs.get(ATTR_TONE) or "") or RingEventKind.DING.value
+            kind=str(kwargs.get(SirenServiceArgument.TONE) or "")
+            or RingEventKind.DING.value
         ),
     ),
     RingSirenEntityDescription[RingStickUpCam](
@@ -97,12 +90,6 @@ async def async_setup_entry(
         for device in ring_data.devices.all_devices
         for description in SIRENS
         if description.exists_fn(device)
-        and async_check_create_deprecated(
-            hass,
-            Platform.SIREN,
-            description.unique_id_fn(device),
-            description,
-        )
     )
 
 

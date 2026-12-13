@@ -1,8 +1,15 @@
 """Constants for the timer integration."""
 
 from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -17,7 +24,6 @@ DATA_TIMER: HassKey[TimerData] = HassKey(DOMAIN)
 DEFAULT_DURATION: Final = 0
 DEFAULT_RESTORE = False
 
-ATTR_DURATION: Final = "duration"
 ATTR_FINISHED_AT = "finished_at"
 
 CONF_DURATION = "duration"
@@ -34,12 +40,6 @@ EVENT_TIMER_STARTED = "timer.started"
 EVENT_TIMER_RESTARTED = "timer.restarted"
 EVENT_TIMER_PAUSED = "timer.paused"
 
-SERVICE_START: Final = "start"
-SERVICE_PAUSE: Final = "pause"
-SERVICE_CANCEL: Final = "cancel"
-SERVICE_CHANGE: Final = "change"
-SERVICE_FINISH: Final = "finish"
-
 
 class TimerEntityStateAttribute(StrEnum):
     """State attributes for timer entities."""
@@ -50,3 +50,33 @@ class TimerEntityStateAttribute(StrEnum):
     FINISHES_AT = "finishes_at"
     REMAINING = "remaining"
     RESTORE = "restore"
+
+
+class TimerService(StrEnum):
+    """Store keys for timer services."""
+
+    CANCEL = "cancel"
+    CHANGE = "change"
+    FINISH = "finish"
+    PAUSE = "pause"
+    RELOAD = "reload"
+    START = "start"
+
+
+class TimerServiceArgument(StrEnum):
+    """Store keys for timer service arguments."""
+
+    DURATION = "duration"
+
+
+_DEPRECATED_SERVICE_CANCEL = DeprecatedConstantEnum(TimerService.CANCEL, "2028.2.0")
+_DEPRECATED_SERVICE_CHANGE = DeprecatedConstantEnum(TimerService.CHANGE, "2028.2.0")
+_DEPRECATED_SERVICE_FINISH = DeprecatedConstantEnum(TimerService.FINISH, "2028.2.0")
+_DEPRECATED_SERVICE_PAUSE = DeprecatedConstantEnum(TimerService.PAUSE, "2028.2.0")
+_DEPRECATED_SERVICE_START = DeprecatedConstantEnum(TimerService.START, "2028.2.0")
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

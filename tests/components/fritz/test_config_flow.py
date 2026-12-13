@@ -20,8 +20,10 @@ from homeassistant.components.device_tracker import (
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.fritz.const import (
+    CONF_ALLOW_MESH_INFO_NON_ADMIN,
     CONF_FEATURE_DEVICE_TRACKING,
     CONF_OLD_DISCOVERY,
+    DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
     DOMAIN,
     ERROR_AUTH_INVALID,
     ERROR_CANNOT_CONNECT,
@@ -90,6 +92,7 @@ def _patch_fritz_connection(fc_class_mock: MagicMock) -> Generator[None]:
                 CONF_OLD_DISCOVERY: False,
                 CONF_CONSIDER_HOME: DEFAULT_CONSIDER_HOME.total_seconds(),
                 CONF_FEATURE_DEVICE_TRACKING: True,
+                CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
             },
         ),
         (
@@ -105,6 +108,7 @@ def _patch_fritz_connection(fc_class_mock: MagicMock) -> Generator[None]:
                 CONF_OLD_DISCOVERY: False,
                 CONF_CONSIDER_HOME: DEFAULT_CONSIDER_HOME.total_seconds(),
                 CONF_FEATURE_DEVICE_TRACKING: True,
+                CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
             },
         ),
         (
@@ -124,6 +128,7 @@ def _patch_fritz_connection(fc_class_mock: MagicMock) -> Generator[None]:
                 CONF_OLD_DISCOVERY: False,
                 CONF_CONSIDER_HOME: DEFAULT_CONSIDER_HOME.total_seconds(),
                 CONF_FEATURE_DEVICE_TRACKING: False,
+                CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
             },
         ),
     ],
@@ -145,7 +150,9 @@ async def test_user(
             "homeassistant.components.fritz.coordinator.FritzBoxTools._update_device_info",
             return_value=MOCK_FIRMWARE_INFO,
         ),
-        patch("homeassistant.components.fritz.async_setup_entry") as mock_setup_entry,
+        patch(
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
         patch(
             "requests.get",
         ) as mock_request_get,
@@ -284,6 +291,47 @@ async def test_exception_security(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+CALL_ACTION_ERRORS = [
+    pytest.param(FritzAuthorizationError, ERROR_AUTH_INVALID, id="authorization"),
+    pytest.param(FritzSecurityError, ERROR_AUTH_INVALID, id="security"),
+    pytest.param(FritzConnectionException, ERROR_CANNOT_CONNECT, id="connection"),
+]
+
+
+@pytest.mark.parametrize(("error", "expected_error"), CALL_ACTION_ERRORS)
+async def test_user_call_action_exception(
+    hass: HomeAssistant,
+    fc_class_mock: MagicMock,
+    error: type[Exception],
+    expected_error: str,
+) -> None:
+    """Test the user flow when the first TR-064 call fails.
+
+    FritzConnection does not authenticate on init; invalid credentials are
+    only reported by the first call_action.
+    """
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_USER},
+    )
+
+    with _patch_fritz_connection(fc_class_mock):
+        fc_class_mock.return_value.call_action_side_effect(error())
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=MOCK_USER_INPUT_SIMPLE
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "user"
+        assert result["errors"]["base"] == expected_error
+
+        fc_class_mock.return_value.call_action_side_effect(None)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=MOCK_USER_INPUT_SIMPLE
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 @pytest.mark.parametrize(
     ("user_input"),
     [(MOCK_USER_DATA), (MOCK_USER_INPUT_SIMPLE)],
@@ -378,7 +426,7 @@ async def test_reauth_successful(
             return_value=MOCK_FIRMWARE_INFO,
         ),
         patch(
-            "homeassistant.components.fritz.async_setup_entry",
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "requests.get",
@@ -530,7 +578,7 @@ async def test_reconfigure_successful(
             return_value=MOCK_FIRMWARE_INFO,
         ),
         patch(
-            "homeassistant.components.fritz.async_setup_entry",
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "requests.get",
@@ -583,9 +631,7 @@ async def test_reconfigure_not_successful(
             "homeassistant.components.fritz.coordinator.FritzBoxTools._update_device_info",
             return_value=MOCK_FIRMWARE_INFO,
         ),
-        patch(
-            "homeassistant.components.fritz.async_setup_entry",
-        ),
+        patch("homeassistant.components.fritz.async_setup_entry", return_value=None),
         patch(
             "requests.get",
         ) as mock_request_get,
@@ -762,7 +808,9 @@ async def test_ssdp(hass: HomeAssistant, fc_class_mock) -> None:
             "homeassistant.components.fritz.config_flow.socket.gethostbyname",
             return_value=MOCK_IPS["fritz.box"],
         ),
-        patch("homeassistant.components.fritz.async_setup_entry") as mock_setup_entry,
+        patch(
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
         patch("requests.get") as mock_request_get,
         patch("requests.post") as mock_request_post,
     ):
@@ -823,6 +871,39 @@ async def test_ssdp_exception(hass: HomeAssistant) -> None:
         assert result["step_id"] == "confirm"
 
 
+@pytest.mark.parametrize(("error", "expected_error"), CALL_ACTION_ERRORS)
+async def test_ssdp_call_action_exception(
+    hass: HomeAssistant,
+    fc_class_mock: MagicMock,
+    error: type[Exception],
+    expected_error: str,
+) -> None:
+    """Test confirming a discovered device when the first TR-064 call fails."""
+    with _patch_fritz_connection(fc_class_mock):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_SSDP}, data=MOCK_SSDP_DATA
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "confirm"
+
+        fc_class_mock.return_value.call_action_side_effect(error())
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={CONF_USERNAME: "fake_user", CONF_PASSWORD: "fake_pass"},
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "confirm"
+        assert result["errors"]["base"] == expected_error
+
+        fc_class_mock.return_value.call_action_side_effect(None)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={CONF_USERNAME: "fake_user", CONF_PASSWORD: "fake_pass"},
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_ssdp_not_supported(hass: HomeAssistant) -> None:
     """Test discovery is aborted when the router does not provide TR-064."""
     with (
@@ -862,6 +943,7 @@ async def test_options_flow(hass: HomeAssistant, fc_class_mock) -> None:
         CONF_OLD_DISCOVERY: False,
         CONF_CONSIDER_HOME: 37,
         CONF_FEATURE_DEVICE_TRACKING: True,
+        CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
     }
 
 

@@ -1,55 +1,44 @@
 """Test the SmartTub climate platform."""
 
+from collections.abc import Generator
+from unittest.mock import patch
+
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 import smarttub
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_ECO,
-    PRESET_NONE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
-    ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
-    HVACMode,
 )
-from homeassistant.components.smarttub.const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import trigger_update
 
 
+@pytest.fixture(autouse=True)
+def platforms() -> Generator[None]:
+    """Limit the loaded platforms to climate."""
+    with patch("homeassistant.components.smarttub.PLATFORMS", [Platform.CLIMATE]):
+        yield
+
+
 async def test_thermostat_state(
-    spa, spa_state, setup_entry, hass: HomeAssistant
+    setup_entry,
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
 ) -> None:
     """Test the thermostat entity initial state and attributes."""
-    entity_id = f"climate.{spa.brand}_{spa.model}_thermostat"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == HVACMode.HEAT
-    assert set(state.attributes[ATTR_HVAC_MODES]) == {HVACMode.HEAT}
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
-    assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
-        == ClimateEntityFeature.PRESET_MODE | ClimateEntityFeature.TARGET_TEMPERATURE
-    )
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 38
-    assert state.attributes[ATTR_TEMPERATURE] == 39
-    assert state.attributes[ATTR_MAX_TEMP] == DEFAULT_MAX_TEMP
-    assert state.attributes[ATTR_MIN_TEMP] == DEFAULT_MIN_TEMP
-    assert state.attributes[ATTR_PRESET_MODES] == ["none", "eco", "day", "ready"]
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_NONE
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_thermostat_hvac_action_update(
@@ -58,12 +47,14 @@ async def test_thermostat_hvac_action_update(
     """Test the thermostat HVAC action transitions from heating to idle."""
     entity_id = f"climate.{spa.brand}_{spa.model}_thermostat"
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
 
     spa_state.heater = "OFF"
     await trigger_update(hass)
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
 
 
 async def test_thermostat_set_temperature(
@@ -73,8 +64,8 @@ async def test_thermostat_set_temperature(
     entity_id = f"climate.{spa.brand}_{spa.model}_thermostat"
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 37},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 37},
         blocking=True,
     )
     spa.set_temperature.assert_called_with(37)
@@ -87,8 +78,11 @@ async def test_thermostat_set_preset_mode(
     entity_id = f"climate.{spa.brand}_{spa.model}_thermostat"
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_PRESET_MODE: PRESET_ECO},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.PRESET_MODE: PRESET_ECO,
+        },
         blocking=True,
     )
     spa.set_heat_mode.assert_called_with(smarttub.Spa.HeatMode.ECONOMY)
@@ -96,7 +90,7 @@ async def test_thermostat_set_preset_mode(
     spa_state.heat_mode = smarttub.Spa.HeatMode.ECONOMY
     await trigger_update(hass)
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_PRESET_MODE) == PRESET_ECO
+    assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_ECO
 
 
 async def test_thermostat_api_error(spa, setup_entry, hass: HomeAssistant) -> None:

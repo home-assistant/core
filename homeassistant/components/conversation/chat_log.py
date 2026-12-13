@@ -1,10 +1,10 @@
 """Conversation chat log."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 import logging
 from pathlib import Path
@@ -77,6 +77,8 @@ def async_get_chat_log(
     chat_log_delta_listener: Callable[[ChatLog, dict], None] | None = None,
 ) -> Generator[ChatLog]:
     """Return chat log for a specific chat session."""
+    agent_id = (user_input.agent_id if user_input else None) or DOMAIN
+
     # If a chat log is already active and it's the requested conversation ID,
     # return that. We won't update the last updated time in this case.
     if (
@@ -86,13 +88,20 @@ def async_get_chat_log(
             raise RuntimeError(
                 "Cannot attach chat log delta listener unless initial caller"
             )
-        if user_input is not None and (
-            (content := chat_log.content[-1]).role != "user"
-            or content.content != user_input.text
+        if (
+            user_input is not None
+            and user_input.audio is None
+            and (
+                (content := chat_log.content[-1]).role != "user"
+                or content.content != user_input.text
+            )
         ):
             chat_log.async_add_user_content(UserContent(content=user_input.text))
 
-        yield chat_log
+        try:
+            yield chat_log
+        finally:
+            chat_log.async_trace_turn()
         return
 
     all_chat_logs = hass.data.get(DATA_CHAT_LOGS)
@@ -100,17 +109,27 @@ def async_get_chat_log(
         all_chat_logs = {}
         hass.data[DATA_CHAT_LOGS] = all_chat_logs
 
-    is_new_log = session.conversation_id not in all_chat_logs
-
     if chat_log := all_chat_logs.get(session.conversation_id):
-        chat_log = replace(chat_log, content=chat_log.content.copy())
+        if chat_log.turn_active:
+            raise ConversationBusyError(session.conversation_id)
+        is_new_log = False
     else:
         chat_log = ChatLog(hass, session.conversation_id)
+        is_new_log = True
+        all_chat_logs[session.conversation_id] = chat_log
 
-    if chat_log_delta_listener:
-        chat_log.delta_listener = chat_log_delta_listener
+    chat_log.turn_start = len(chat_log.content)
+    if user_input is not None and user_input.audio is not None:
+        # The agent adds the transcript, which may come after its response
+        chat_log.transcript_index = chat_log.turn_start
+        chat_log.end_audio_input = user_input.audio.async_end_input
+    elif user_input is not None:
+        user_content = UserContent(content=user_input.text)
+        if is_new_log:
+            chat_log.content.append(user_content)
+        else:
+            chat_log.async_add_user_content(user_content)
 
-    # Fire CREATED event for new chat logs before any content is added
     if is_new_log:
         _async_notify_subscribers(
             hass,
@@ -119,34 +138,39 @@ def async_get_chat_log(
             {"chat_log": chat_log.as_dict()},
         )
 
-    if user_input is not None:
-        chat_log.async_add_user_content(UserContent(content=user_input.text))
+    if chat_log_delta_listener:
+        chat_log.delta_listener = chat_log_delta_listener
 
     last_message = chat_log.content[-1]
 
     token = current_chat_log.set(chat_log)
-    yield chat_log
-    current_chat_log.reset(token)
+    chat_log.turn_active = True
+    try:
+        yield chat_log
+    except (Exception, asyncio.CancelledError) as err:
+        chat_log.async_add_error(agent_id, err)
+        raise
+    finally:
+        chat_log.transcript_index = None
+        chat_log._async_end_audio_input()  # noqa: SLF001
+        chat_log.turn_active = False
+        current_chat_log.reset(token)
+        chat_log.delta_listener = None
 
-    if chat_log.content[-1] is last_message:
-        LOGGER.debug(
-            "Chat Log opened but no assistant message was added, ignoring update"
-        )
-        # If this was a new log but nothing was added, fire DELETED to clean up
-        if is_new_log:
+        if chat_log.content[-1] is last_message and user_input is not None:
+            chat_log.async_add_assistant_content_without_tools(
+                AssistantContent(agent_id=agent_id, content="(no response)")
+            )
+        chat_log.async_trace_turn()
+
+        if not is_new_log:
             _async_notify_subscribers(
                 hass,
                 session.conversation_id,
-                ChatLogEventType.DELETED,
-                {},
+                ChatLogEventType.UPDATED,
+                {"chat_log": chat_log.as_dict()},
             )
-        return
-
-    if is_new_log:
-
-        @callback
-        def do_cleanup() -> None:
-            """Handle cleanup."""
+        elif chat_log.content[-1] is last_message:
             all_chat_logs.pop(session.conversation_id)
             _async_notify_subscribers(
                 hass,
@@ -154,29 +178,26 @@ def async_get_chat_log(
                 ChatLogEventType.DELETED,
                 {},
             )
+        else:
 
-        session.async_on_cleanup(do_cleanup)
+            @callback
+            def do_cleanup() -> None:
+                """Handle cleanup."""
+                all_chat_logs.pop(session.conversation_id)
+                _async_notify_subscribers(
+                    hass,
+                    session.conversation_id,
+                    ChatLogEventType.DELETED,
+                    {},
+                )
 
-    if chat_log_delta_listener:
-        chat_log.delta_listener = None
-
-    all_chat_logs[session.conversation_id] = chat_log
-
-    # For new logs, CREATED was already fired before content was added
-    # For existing logs, fire UPDATED
-    if not is_new_log:
-        _async_notify_subscribers(
-            hass,
-            session.conversation_id,
-            ChatLogEventType.UPDATED,
-            {"chat_log": chat_log.as_dict()},
-        )
+            session.async_on_cleanup(do_cleanup)
 
 
 class ConverseError(HomeAssistantError):
     """Error during initialization of conversation.
 
-    Will not be stored in the history.
+    The chat log stores the underlying error.
     """
 
     def __init__(
@@ -193,6 +214,15 @@ class ConverseError(HomeAssistantError):
             response=self.response,
             conversation_id=self.conversation_id,
         )
+
+
+class ConversationBusyError(HomeAssistantError):
+    """Error when another turn of the conversation is in progress."""
+
+    def __init__(self, conversation_id: str) -> None:
+        """Initialize the error."""
+        super().__init__("This conversation is busy with another message")
+        self.conversation_id = conversation_id
 
 
 @dataclass(frozen=True)
@@ -360,9 +390,18 @@ class ChatLog:
     content: list[Content] = field(default_factory=lambda: [SystemContent(content="")])
     extra_system_prompt: str | None = None
     llm_api: llm.APIInstance | None = None
+    _llm_api_key: tuple[Any, ...] | None = None
     delta_listener: Callable[[ChatLog, dict], None] | None = None
     llm_input_provided_index = 0
     created: datetime = field(init=False, default_factory=utcnow)
+    turn_active: bool = field(default=False, init=False, repr=False)
+    turn_start: int = field(default=0, init=False, repr=False)
+    transcript_index: int | None = field(default=None, init=False, repr=False)
+    """Where the transcript of the spoken audio of this turn goes."""
+    end_audio_input: Callable[[], None] | None = field(
+        default=None, init=False, repr=False
+    )
+    """Ends the spoken input of this turn once the agent responds."""
 
     def as_dict(self) -> dict[str, Any]:
         """Return a dictionary representation of the chat log."""
@@ -389,6 +428,7 @@ class ChatLog:
                     "?",
                     ";",  # Greek question mark
                     "？",  # Chinese question mark
+                    "؟",  # Arabic question mark
                 )
             )
         )
@@ -400,15 +440,77 @@ class ChatLog:
 
     @callback
     def async_add_user_content(self, content: UserContent) -> None:
-        """Add user content to the log."""
+        """Add user content to the log.
+
+        The transcript of spoken audio goes to the start of its turn, also when
+        the agent only has it after it started to answer.
+        """
         LOGGER.debug("Adding user content: %s", content)
-        self.content.append(content)
+        index = self.transcript_index
+        self.transcript_index = None
+        if (index is None) or (index == len(self.content)):
+            self.content.append(content)
+            event_type = ChatLogEventType.CONTENT_ADDED
+            event_data: dict[str, Any] = {"content": content.as_dict()}
+        else:
+            self.content.insert(index, content)
+            if index <= self.llm_input_provided_index:
+                self.llm_input_provided_index += 1
+            # Subscribers only append added content
+            event_type = ChatLogEventType.UPDATED
+            event_data = {"chat_log": self.as_dict()}
+        if self.delta_listener:
+            self.delta_listener(self, content.as_dict())
         _async_notify_subscribers(
-            self.hass,
-            self.conversation_id,
-            ChatLogEventType.CONTENT_ADDED,
-            {"content": content.as_dict()},
+            self.hass, self.conversation_id, event_type, event_data
         )
+
+    @callback
+    def async_add_error(self, agent_id: str, error: BaseException) -> None:
+        """Add the error that ended a turn as assistant content."""
+        # The chat log adds the cause before it raises ConverseError.
+        if isinstance(error, ConverseError):
+            return
+        error_text = str(error) or type(error).__name__
+        # LLM providers refuse a tool call without a result.
+        answered: set[str] = set()
+        index = len(self.content) - 1
+        while isinstance(content := self.content[index], ToolResultContent):
+            answered.add(content.tool_call_id)
+            index -= 1
+        if isinstance(content, AssistantContent) and content.tool_calls:
+            for tool_call in content.tool_calls:
+                if tool_call.id in answered or (
+                    # The provider handles its own tools, but sentence
+                    # triggers are sent to it as a regular tool call.
+                    tool_call.external and tool_call.tool_name != "trigger_sentence"
+                ):
+                    continue
+                self.async_add_assistant_content_without_tools(
+                    ToolResultContent(
+                        agent_id=content.agent_id,
+                        tool_call_id=tool_call.id,
+                        tool_name=tool_call.tool_name,
+                        result=llm.ToolResult(
+                            data={
+                                "error": type(error).__name__,
+                                "error_text": error_text,
+                            },
+                            error=True,
+                        ),
+                    )
+                )
+
+        self.async_add_assistant_content_without_tools(
+            AssistantContent(agent_id=agent_id, content=f"Error: {error_text}")
+        )
+
+    @callback
+    def _async_end_audio_input(self) -> None:
+        """End the spoken input of the turn, as the agent heard the user."""
+        if (end_audio_input := self.end_audio_input) is not None:
+            self.end_audio_input = None
+            end_audio_input()
 
     @callback
     def async_add_assistant_content_without_tools(
@@ -426,6 +528,7 @@ class ChatLog:
             and any(not tool_call.external for tool_call in content.tool_calls)
         ):
             raise ValueError("Non-external tool calls not allowed")
+        self._async_end_audio_input()
         self.content.append(content)
         _async_notify_subscribers(
             self.hass,
@@ -449,7 +552,14 @@ class ChatLog:
         the tool results as they come in.
         """
         LOGGER.debug("Adding assistant content: %s", content)
+        self._async_end_audio_input()
         self.content.append(content)
+        _async_notify_subscribers(
+            self.hass,
+            self.conversation_id,
+            ChatLogEventType.CONTENT_ADDED,
+            {"content": content.as_dict()},
+        )
 
         if (
             not isinstance(content, AssistantContent)
@@ -504,6 +614,42 @@ class ChatLog:
             )
             yield response_content
 
+    async def _async_read_delta_stream(
+        self,
+        stream: AsyncIterable[AssistantContentDeltaDict | ToolResultContentDeltaDict],
+        deltas: asyncio.Queue[
+            AssistantContentDeltaDict | ToolResultContentDeltaDict | None
+        ],
+        tool_call_tasks: dict[str, asyncio.Task],
+    ) -> None:
+        """Read the stream into the queue and start its tool calls.
+
+        The stream is also read while the results of a message are awaited,
+        so the tool calls of later messages start right away.
+        """
+        try:
+            async for delta in stream:
+                self._async_end_audio_input()
+                # ToolResultContentDeltaDict will always have a role
+                if delta.get("role", "assistant") != "assistant":
+                    deltas.put_nowait(delta)
+                    continue
+
+                tool_calls = cast(AssistantContentDeltaDict, delta).get("tool_calls")
+                for tool_call in tool_calls or ():
+                    if tool_call.external:
+                        continue
+                    if self.llm_api is None:
+                        raise ValueError("No LLM API configured")
+
+                    tool_call_tasks[tool_call.id] = self.hass.async_create_task(
+                        self.llm_api.async_call_tool(tool_call),
+                        name=f"llm_tool_{tool_call.id}",
+                    )
+                deltas.put_nowait(delta)
+        finally:
+            deltas.put_nowait(None)
+
     async def async_add_delta_content_stream(
         self,
         agent_id: str,
@@ -531,54 +677,121 @@ class ChatLog:
         current_tool_calls: list[llm.ToolInput] = []
         tool_call_tasks: dict[str, asyncio.Task] = {}
 
-        async for delta in stream:
-            LOGGER.debug("Received delta: %s", delta)
+        deltas: asyncio.Queue[
+            AssistantContentDeltaDict | ToolResultContentDeltaDict | None
+        ] = asyncio.Queue()
 
-            # Indicates update to current message
-            if "role" not in delta:
-                # ToolResultContentDeltaDict will always have a role
-                assistant_delta = cast(AssistantContentDeltaDict, delta)
-                if (delta_content := assistant_delta.get("content")) is not None:
-                    current_content = (current_content or "") + delta_content
-                if delta_thinking_content := assistant_delta.get("thinking_content"):
-                    current_thinking_content += delta_thinking_content
-                if delta_native := assistant_delta.get("native"):
-                    if current_native is not None:
-                        raise RuntimeError(
-                            "Native content already set, cannot overwrite"
-                        )
-                    current_native = delta_native
-                if delta_tool_calls := assistant_delta.get("tool_calls"):
-                    current_tool_calls += delta_tool_calls
+        read_task = self.hass.async_create_task(
+            self._async_read_delta_stream(stream, deltas, tool_call_tasks),
+            name=f"chat_log_stream_{self.conversation_id}",
+        )
+        try:
+            while (delta := await deltas.get()) is not None:
+                LOGGER.debug("Received delta: %s", delta)
 
-                    # Start processing the tool calls as soon as we know about them
-                    for tool_call in delta_tool_calls:
-                        if not tool_call.external:
-                            if self.llm_api is None:
-                                raise ValueError("No LLM API configured")
-
-                            tool_call_tasks[tool_call.id] = self.hass.async_create_task(
-                                self.llm_api.async_call_tool(tool_call),
-                                name=f"llm_tool_{tool_call.id}",
+                # Indicates update to current message
+                if "role" not in delta:
+                    # ToolResultContentDeltaDict will always have a role
+                    assistant_delta = cast(AssistantContentDeltaDict, delta)
+                    if (delta_content := assistant_delta.get("content")) is not None:
+                        current_content = (current_content or "") + delta_content
+                    if delta_thinking_content := assistant_delta.get(
+                        "thinking_content"
+                    ):
+                        current_thinking_content += delta_thinking_content
+                    if delta_native := assistant_delta.get("native"):
+                        if current_native is not None:
+                            raise RuntimeError(
+                                "Native content already set, cannot overwrite"
                             )
-                if self.delta_listener:
-                    if filtered_delta := {
-                        k: v for k, v in assistant_delta.items() if k != "native"
-                    }:
-                        # We do not want to send the native content to the listener
-                        # as it is not JSON serializable
-                        self.delta_listener(self, filtered_delta)
-                continue
+                        current_native = delta_native
+                    if delta_tool_calls := assistant_delta.get("tool_calls"):
+                        current_tool_calls += delta_tool_calls
+                    if self.delta_listener:
+                        if filtered_delta := {
+                            k: v for k, v in assistant_delta.items() if k != "native"
+                        }:
+                            # We do not want to send the native content to the listener
+                            # as it is not JSON serializable
+                            self.delta_listener(self, filtered_delta)
+                    continue
 
-            # Starting a new message
-            # Yield the previous message if it has content
+                # Starting a new message
+                # Yield the previous message if it has content
+                if (
+                    current_content is not None
+                    or current_thinking_content
+                    or current_tool_calls
+                    or current_native
+                ):
+                    content: AssistantContent | ToolResultContent = AssistantContent(
+                        agent_id=agent_id,
+                        content=current_content,
+                        thinking_content=current_thinking_content or None,
+                        tool_calls=current_tool_calls or None,
+                        native=current_native,
+                    )
+                    yield content
+                    async for tool_result in self.async_add_assistant_content(
+                        content, tool_call_tasks=tool_call_tasks
+                    ):
+                        yield tool_result
+                        if self.delta_listener:
+                            self.delta_listener(self, tool_result.as_dict())
+                    current_content = None
+                    current_thinking_content = ""
+                    current_native = None
+                    current_tool_calls = []
+
+                if delta["role"] == "assistant":
+                    current_content = delta.get("content")
+                    current_thinking_content = delta.get("thinking_content") or ""
+                    current_tool_calls = delta.get("tool_calls") or []
+                    current_native = delta.get("native")
+
+                    if self.delta_listener:
+                        if filtered_delta := {
+                            k: v for k, v in delta.items() if k != "native"
+                        }:
+                            self.delta_listener(self, filtered_delta)
+                elif delta["role"] == "tool_result":
+                    if (result := delta.get("result")) is None:
+                        frame.report_usage(
+                            "sets `tool_result` on a tool result delta, which is "
+                            "deprecated; set `result` to a ToolResult instead",
+                            breaks_in_ha_version="2027.11.0",
+                            core_behavior=frame.ReportBehavior.ERROR,
+                            core_integration_behavior=frame.ReportBehavior.ERROR,
+                            custom_integration_behavior=frame.ReportBehavior.LOG,
+                            exclude_integrations={DOMAIN},
+                        )
+                        result = llm.ToolResult(data=delta["tool_result"])
+                    content = ToolResultContent(
+                        agent_id=agent_id,
+                        tool_call_id=delta["tool_call_id"],
+                        tool_name=delta["tool_name"],
+                        result=result,
+                    )
+                    yield content
+                    if self.delta_listener:
+                        self.delta_listener(self, content.as_dict())
+                    self.async_add_assistant_content_without_tools(content)
+                else:
+                    raise ValueError(
+                        "Only assistant and tool_result roles expected."
+                        f" Got {delta['role']}"
+                    )
+
+            # Raises the error that ended the stream
+            await read_task
+
             if (
                 current_content is not None
                 or current_thinking_content
                 or current_tool_calls
                 or current_native
             ):
-                content: AssistantContent | ToolResultContent = AssistantContent(
+                content = AssistantContent(
                     agent_id=agent_id,
                     content=current_content,
                     thinking_content=current_thinking_content or None,
@@ -592,70 +805,14 @@ class ChatLog:
                     yield tool_result
                     if self.delta_listener:
                         self.delta_listener(self, tool_result.as_dict())
-                current_content = None
-                current_thinking_content = ""
-                current_native = None
-                current_tool_calls = []
-
-            if delta["role"] == "assistant":
-                current_content = delta.get("content")
-                current_thinking_content = delta.get("thinking_content") or ""
-                current_tool_calls = delta.get("tool_calls") or []
-                current_native = delta.get("native")
-
-                if self.delta_listener:
-                    if filtered_delta := {
-                        k: v for k, v in delta.items() if k != "native"
-                    }:
-                        self.delta_listener(self, filtered_delta)
-            elif delta["role"] == "tool_result":
-                if (result := delta.get("result")) is None:
-                    frame.report_usage(
-                        "sets `tool_result` on a tool result delta, which is "
-                        "deprecated; set `result` to a ToolResult instead",
-                        breaks_in_ha_version="2027.11.0",
-                        core_behavior=frame.ReportBehavior.ERROR,
-                        core_integration_behavior=frame.ReportBehavior.ERROR,
-                        custom_integration_behavior=frame.ReportBehavior.LOG,
-                        exclude_integrations={DOMAIN},
-                    )
-                    result = llm.ToolResult(data=delta["tool_result"])
-                content = ToolResultContent(
-                    agent_id=agent_id,
-                    tool_call_id=delta["tool_call_id"],
-                    tool_name=delta["tool_name"],
-                    result=result,
-                )
-                yield content
-                if self.delta_listener:
-                    self.delta_listener(self, content.as_dict())
-                self.async_add_assistant_content_without_tools(content)
-            else:
-                raise ValueError(
-                    "Only assistant and tool_result roles expected."
-                    f" Got {delta['role']}"
-                )
-
-        if (
-            current_content is not None
-            or current_thinking_content
-            or current_tool_calls
-            or current_native
-        ):
-            content = AssistantContent(
-                agent_id=agent_id,
-                content=current_content,
-                thinking_content=current_thinking_content or None,
-                tool_calls=current_tool_calls or None,
-                native=current_native,
-            )
-            yield content
-            async for tool_result in self.async_add_assistant_content(
-                content, tool_call_tasks=tool_call_tasks
-            ):
-                yield tool_result
-                if self.delta_listener:
-                    self.delta_listener(self, tool_result.as_dict())
+        finally:
+            # Stop the reader first, so it starts no more tool calls
+            read_task.cancel()
+            await asyncio.gather(read_task, return_exceptions=True)
+            # No tool call keeps running for a turn that ended early
+            for task in tool_call_tasks.values():
+                task.cancel()
+            await asyncio.gather(*tool_call_tasks.values(), return_exceptions=True)
 
     async def _async_expand_prompt_template(
         self,
@@ -680,6 +837,7 @@ class ChatLog:
                 intent.IntentResponseErrorCode.UNKNOWN,
                 "Sorry, I had a problem with my template",
             )
+            self.async_add_error(llm_context.agent_id or DOMAIN, err)
             raise ConverseError(
                 "Error rendering prompt",
                 conversation_id=self.conversation_id,
@@ -708,12 +866,47 @@ class ChatLog:
     async def async_provide_llm_data(
         self,
         llm_context: llm.LLMContext,
-        user_llm_hass_api: str | list[str] | llm.API | None = None,
+        user_llm_hass_api: str | Sequence[str | llm.API] | llm.API | None = None,
         user_llm_prompt: str | None = None,
         user_extra_system_prompt: str | None = None,
     ) -> None:
-        """Set the LLM system prompt."""
+        """Set the LLM system prompt.
+
+        The LLM API can be given as ids of registered APIs, API objects, or a
+        list that mixes both.
+        """
         llm_api: llm.APIInstance | None = None
+        if isinstance(user_llm_hass_api, llm.API):
+            api_ids: tuple[str, ...] = (user_llm_hass_api.id,)
+        elif isinstance(user_llm_hass_api, str):
+            api_ids = (user_llm_hass_api,)
+        else:
+            api_ids = tuple(
+                api.id if isinstance(api, llm.API) else api
+                for api in user_llm_hass_api or ()
+            )
+        llm_api_key = (
+            llm_context.agent_id,
+            llm_context.context.user_id if llm_context.context else None,
+            llm_context.device_id,
+            api_ids,
+        )
+
+        if (
+            user_llm_hass_api
+            and self.llm_api is not None
+            and llm_context.agent_id is not None
+            and llm_api_key == self._llm_api_key
+            and user_extra_system_prompt in (None, self.extra_system_prompt)
+        ):
+            # Keep the system prompt and tools static between turns, so LLM
+            # providers can cache them. Tool calls use the context of this turn.
+            self.llm_api.llm_context = llm_context
+            self.llm_input_provided_index = len(self.content)
+            self.async_trace(
+                {"messages": list(self.content), "tools": self.llm_api.tools}
+            )
+            return
 
         if not user_llm_hass_api:
             pass
@@ -742,6 +935,7 @@ class ChatLog:
                     intent.IntentResponseErrorCode.UNKNOWN,
                     "Error preparing LLM API",
                 )
+                self.async_add_error(llm_context.agent_id or DOMAIN, err)
                 raise ConverseError(
                     f"Error getting LLM API {user_llm_hass_api}",
                     conversation_id=self.conversation_id,
@@ -795,6 +989,7 @@ class ChatLog:
 
         self.llm_input_provided_index = len(self.content)
         self.llm_api = llm_api
+        self._llm_api_key = llm_api_key
         self.extra_system_prompt = extra_system_prompt
         self.content[0] = SystemContent(content=prompt)
         _async_notify_subscribers(
@@ -809,9 +1004,16 @@ class ChatLog:
 
         self.async_trace(
             {
-                "messages": self.content,
+                "messages": list(self.content),
                 "tools": self.llm_api.tools if self.llm_api else None,
             }
+        )
+
+    def async_trace_turn(self) -> None:
+        """Add the content of the current turn to the conversation trace."""
+        trace.async_conversation_trace_append(
+            trace.ConversationTraceEventType.TURN_CONTENT,
+            {"content": self.content[self.turn_start :]},
         )
 
     def async_trace(self, agent_details: dict[str, Any]) -> None:

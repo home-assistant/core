@@ -4,6 +4,7 @@
   "categories": ["security_safety.cameras"],
   "codeowners": ["@jterrace"],
   "config_flow": true,
+  "connectivity": ["network"],
   "dependencies": ["ffmpeg"],
   "dhcp": [
     {
@@ -16,7 +17,7 @@
   "loggers": ["onvif", "wsdiscovery", "zeep"],
   "requirements": [
     "onvif-zeep-async==4.3.0",
-    "onvif_parsers==2.5.0",
+    "onvif_parsers==3.3.1",
     "WSDiscovery==2.1.2"
   ]
 }
