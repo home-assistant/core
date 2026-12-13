@@ -21,6 +21,7 @@ from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STOR
 from homeassistant.components.knx.storage.config_store import (
     STORAGE_KEY as KNX_CONFIG_STORAGE_KEY,
     KNXConfigStore,
+    _async_get_or_create_area,
     to_storage_dict,
 )
 from homeassistant.components.knx.storage.const import CONF_DATA
@@ -49,6 +50,7 @@ from homeassistant.components.knx.storage.entity_store_validation import (
     EntityStoreValidationException,
     validate_entity_data,
 )
+from homeassistant.components.knx.storage.entity_suggestions.const import SuggestedArea
 from homeassistant.components.knx.storage.expose_controller import validate_expose_data
 from homeassistant.components.knx.storage.serialize import get_serialized_schema
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
@@ -230,7 +232,16 @@ def areas(
                         _space("Room", "R-6", "Bedroom"),
                     ),
                     _space("Room", "R-4", "Garden"),
-                )
+                ),
+                # its floor is told apart as "Garage / Ground floor"
+                "B-2": _space(
+                    "Building",
+                    "B-2",
+                    "Garage",
+                    _space(
+                        "Floor", "F-3", "Ground floor", _space("Room", "R-7", "Carport")
+                    ),
+                ),
             }
         ),
     }
@@ -253,6 +264,11 @@ def areas(
         ),
         pytest.param(
             {"area_from_space": "S-1"}, ("Bath", "ground_floor"), id="area_of_segment"
+        ),
+        pytest.param(
+            {"area_from_space": "R-7"},
+            ("Carport", "ground_floor"),
+            id="new_area_on_floor_by_its_own_name",
         ),
         pytest.param(
             {"area_from_space": "R-3"},
@@ -304,6 +320,22 @@ async def test_create_entity_area(
         "First floor",
         "Ground floor",
     ]
+
+
+async def test_create_area_on_deleted_floor(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    floor_registry: fr.FloorRegistry,
+) -> None:
+    """Test a new area is created without a floor deleted since the suggestion."""
+    floor = floor_registry.async_create("Ground floor")
+    suggested_area = SuggestedArea(
+        name="Bath", floor="Ground floor", area_id=None, floor_id=floor.floor_id
+    )
+    floor_registry.async_delete(floor.floor_id)
+
+    area_id = _async_get_or_create_area(hass, suggested_area)
+    assert area_registry.async_get_area(area_id).floor_id is None
 
 
 async def test_create_entity_area_after_project_update(
@@ -646,24 +678,52 @@ async def test_ws_get_suggested_areas(
         {
             "space_id": "R-1",
             "name": "kitchen",
-            "floor": "Ground floor",
+            "floor": "House / Ground floor",
             "area_id": "kitchen",
+            "floor_id": "ground_floor",
         },
-        {"space_id": "R-2", "name": "Bath", "floor": "Ground floor", "area_id": None},
+        {
+            "space_id": "R-2",
+            "name": "Bath",
+            "floor": "House / Ground floor",
+            "area_id": None,
+            "floor_id": "ground_floor",
+        },
         {
             "space_id": "R-5",
             "name": "Living room",
-            "floor": "Ground floor",
+            "floor": "House / Ground floor",
             "area_id": "living_room",
+            "floor_id": "ground_floor",
         },
-        {"space_id": "R-3", "name": "Attic", "floor": "Second floor", "area_id": None},
+        {
+            "space_id": "R-3",
+            "name": "Attic",
+            "floor": "Second floor",
+            "area_id": None,
+            "floor_id": None,
+        },
         {
             "space_id": "R-6",
             "name": "Bedroom",
             "floor": "Second floor",
             "area_id": "bedroom",
+            "floor_id": None,
         },
-        {"space_id": "R-4", "name": "Garden", "floor": None, "area_id": None},
+        {
+            "space_id": "R-4",
+            "name": "Garden",
+            "floor": None,
+            "area_id": None,
+            "floor_id": None,
+        },
+        {
+            "space_id": "R-7",
+            "name": "Carport",
+            "floor": "Garage / Ground floor",
+            "area_id": None,
+            "floor_id": "ground_floor",
+        },
     ]
 
 

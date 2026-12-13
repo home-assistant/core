@@ -225,6 +225,92 @@
     }),
   })
 # ---
+# name: test_validate_config_invalid[condition_options]
+  dict({
+    'actions': dict({
+      'error': "required key not provided at '[0].if[0].options.value_template'",
+      'errors': list([
+        dict({
+          'code': 'required',
+          'message': 'required key not provided',
+          'path': list([
+            0,
+            'if',
+            0,
+            'options',
+            'value_template',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'required',
+          'translation_placeholders': dict({
+          }),
+        }),
+        dict({
+          'code': None,
+          'message': 'Invalid time specified: invalid',
+          'path': list([
+            0,
+            'then',
+            0,
+            'options',
+            'after',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+    'conditions': dict({
+      'error': "required key not provided at '[0].options.entity_id'",
+      'errors': list([
+        dict({
+          'code': 'required',
+          'message': 'required key not provided',
+          'path': list([
+            0,
+            'options',
+            'entity_id',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'required',
+          'translation_placeholders': dict({
+          }),
+        }),
+        dict({
+          'code': 'coerce',
+          'message': 'expected float',
+          'path': list([
+            1,
+            'and',
+            0,
+            'options',
+            'above',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'expected_type',
+          'translation_placeholders': dict({
+            'expected': 'float',
+          }),
+        }),
+        dict({
+          'code': None,
+          'message': 'Unknown entity registry entry 7d18a157b7c00adbf2982ea7de0d0362',
+          'path': list([
+            2,
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
 # name: test_validate_config_invalid[condition_shorthand]
   dict({
     'conditions': dict({

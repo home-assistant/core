@@ -59,14 +59,14 @@ rules:
     status: exempt
     comment: AnyList is a cloud service and does not discover devices.
   docs-data-update: done
-  docs-examples: todo
+  docs-examples: done
   docs-known-limitations: done
   docs-supported-devices:
     status: exempt
     comment: AnyList is a service integration and does not expose devices.
   docs-supported-functions: done
-  docs-troubleshooting: todo
-  docs-use-cases: todo
+  docs-troubleshooting: done
+  docs-use-cases: done
   dynamic-devices:
     status: exempt
     comment: AnyList exposes lists, not devices.
@@ -75,11 +75,19 @@ rules:
   entity-disabled-by-default:
     status: done
     comment: All exposed entities are primary user shopping lists; there are no noisy or secondary entities to disable by default.
-  entity-translations: todo
+  entity-translations:
+    status: exempt
+    comment: The integration only exposes user-named shopping lists, which cannot be translated.
   exception-translations: done
-  icon-translations: todo
-  reconfiguration-flow: todo
-  repair-issues: todo
+  icon-translations:
+    status: exempt
+    comment: Shopping lists use the standard to-do entity icon and do not define custom icons.
+  reconfiguration-flow:
+    status: exempt
+    comment: The only configurable values are account credentials, which the reauthentication flow can update.
+  repair-issues:
+    status: exempt
+    comment: Authentication can be fixed through reauthentication; cloud outages are not user-actionable.
   stale-devices:
     status: exempt
     comment: AnyList exposes lists, not devices.

@@ -24,6 +24,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.setup import async_setup_component
 
 from .conftest import ALERT
@@ -60,10 +61,14 @@ async def test_active_alert(
     await _setup(hass, mock_config_entry)
 
     mock_meteoalert.assert_called_once_with(
-        "netherlands", "Test province", "en-GB", partial=True
+        "netherlands",
+        "Test province",
+        "en-GB",
+        session=async_get_clientsession(hass),
+        partial=True,
     )
     # The sensor starts from the alert fetched during setup, without a second fetch.
-    mock_meteoalert.return_value.get_alert.assert_called_once()
+    mock_meteoalert.return_value.async_get_alert.assert_called_once()
     assert hass.states.get(ENTITY_ID) == snapshot
     assert entity_registry.async_get(ENTITY_ID).unique_id == (
         mock_config_entry.entry_id
@@ -88,7 +93,7 @@ async def test_no_active_alert(
     alert: dict[str, Any],
 ) -> None:
     """Test the sensor is off, without alert attributes, if no alert is valid."""
-    mock_meteoalert.return_value.get_alert.return_value = alert
+    mock_meteoalert.return_value.async_get_alert.return_value = alert
 
     await _setup(hass, mock_config_entry)
 
@@ -104,7 +109,7 @@ async def test_alert_without_expires(
     """Test an alert without an expiration time is active until the feed drops it."""
     alert = dict(ALERT)
     del alert["expires"]
-    mock_meteoalert.return_value.get_alert.return_value = alert
+    mock_meteoalert.return_value.async_get_alert.return_value = alert
 
     await _setup(hass, mock_config_entry)
 
@@ -113,7 +118,7 @@ async def test_alert_without_expires(
     assert state.attributes["event"] == ALERT["event"]
     assert "expires" not in state.attributes
 
-    mock_meteoalert.return_value.get_alert.return_value = {}
+    mock_meteoalert.return_value.async_get_alert.return_value = {}
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -153,7 +158,7 @@ async def test_alert_withdrawn(
 
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
-    mock_meteoalert.return_value.get_alert.return_value = {}
+    mock_meteoalert.return_value.async_get_alert.return_value = {}
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -181,7 +186,7 @@ async def test_unavailable_when_update_fails(
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
     caplog.set_level(logging.INFO)
-    mock_meteoalert.return_value.get_alert.side_effect = exception
+    mock_meteoalert.return_value.async_get_alert.side_effect = exception
     for _ in range(2):
         freezer.tick(SCAN_INTERVAL)
         async_fire_time_changed(hass)
@@ -204,7 +209,7 @@ async def test_unavailable_when_update_fails(
     ]
     assert "Traceback" not in caplog.text
 
-    mock_meteoalert.return_value.get_alert.side_effect = None
+    mock_meteoalert.return_value.async_get_alert.side_effect = None
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -247,7 +252,11 @@ async def test_yaml_import_defaults(
     await hass.async_block_till_done()
 
     mock_meteoalert.assert_called_with(
-        "netherlands", "Test province", "en", partial=True
+        "netherlands",
+        "Test province",
+        "en",
+        session=async_get_clientsession(hass),
+        partial=True,
     )
     assert hass.states.get("binary_sensor.meteoalarm") is not None
 
@@ -285,7 +294,7 @@ async def test_yaml_import_failed(
     reason: str,
 ) -> None:
     """Test each failed import raises its own issue saying why, and no entry."""
-    mock_meteoalert.return_value.get_alert.side_effect = side_effect
+    mock_meteoalert.return_value.async_get_alert.side_effect = side_effect
     config = {
         BINARY_SENSOR_DOMAIN: [
             YAML_CONFIG[BINARY_SENSOR_DOMAIN],
