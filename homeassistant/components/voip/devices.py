@@ -164,10 +164,24 @@ class VoIPDevices:
 
         peer = request.peer_address[0]
         peer_id = f"via/{peer}/{uri}"
-        if peer_id in self.devices:
+        known = self.devices.get(uri)
+        if known and known.call_peer_host == peer:
+            return uri, peer
+
+        if scoped := self.devices.get(peer_id):
+            # A pending registration must not interrupt an approved phone's
+            # first call after upgrading from storage without a peer address.
+            if (
+                isinstance(request, CallInfo)
+                and known is not None
+                and not known.incoming_only
+                and known.call_peer_host is None
+                and known.async_allow_call(self.hass)
+                and not scoped.async_allow_call(self.hass)
+            ):
+                return uri, peer
             return peer_id, peer
 
-        known = self.devices.get(uri)
         if known and known.incoming_only:
             # A host-only registration without a stored peer is bound to its URI host.
             approved_peer = known.call_peer_host
@@ -175,11 +189,9 @@ class VoIPDevices:
                 approved_peer = endpoint.host
             return (uri if peer == approved_peer else peer_id), peer
 
-        if endpoint.username is not None:
-            # Existing call-discovered accounts retain their URI-based routes.
-            return uri, peer if isinstance(request, RegistrationInfo) else None
-
         if isinstance(request, RegistrationInfo):
+            if endpoint.username is not None:
+                return (peer_id if known else uri), peer
             if endpoint.host == peer and endpoint.host in self.devices:
                 return endpoint.host, peer
             if peer != (
