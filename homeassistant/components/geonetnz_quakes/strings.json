@@ -5,7 +5,14 @@
     },
     "step": {
       "user": {
-        "data": { "mmi": "MMI", "radius": "Radius" },
+        "data": {
+          "location": "[%key:common::config_flow::data::location%]",
+          "mmi": "MMI"
+        },
+        "data_description": {
+          "location": "The location to monitor for earthquakes.",
+          "mmi": "The minimum MMI (Modified Mercalli Intensity) to filter earthquakes."
+        },
         "title": "Fill in your filter details."
       }
     }

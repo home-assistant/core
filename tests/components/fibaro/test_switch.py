@@ -30,10 +30,10 @@ async def test_switch_setup(
         # Act
         await init_integration(hass, mock_config_entry)
         # Assert
-        entry = entity_registry.async_get("switch.test_switch_room_1_test_switch")
+        entry = entity_registry.async_get("switch.test_switch")
         assert entry
         assert entry.unique_id == "hc2_111111.9"
-        assert entry.original_name == "Room 1 Test switch"
+        assert entry.original_name is None
 
 
 async def test_switch_state_update(
@@ -51,7 +51,7 @@ async def test_switch_state_update(
     with patch("homeassistant.components.fibaro.PLATFORMS", [Platform.SWITCH]):
         await init_integration(hass, mock_config_entry)
 
-    entity_id = "switch.test_switch_room_1_test_switch"
+    entity_id = "switch.test_switch"
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "on"
@@ -84,7 +84,7 @@ async def test_switch_turn_on(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
-            {TargetKey.ENTITY_ID: "switch.test_switch_room_1_test_switch"},
+            {TargetKey.ENTITY_ID: "switch.test_switch"},
             blocking=True,
         )
         # Assert
@@ -109,7 +109,7 @@ async def test_switch_turn_off(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_OFF,
-            {TargetKey.ENTITY_ID: "switch.test_switch_room_1_test_switch"},
+            {TargetKey.ENTITY_ID: "switch.test_switch"},
             blocking=True,
         )
         # Assert

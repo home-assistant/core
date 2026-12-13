@@ -13228,3 +13228,283 @@ async def test_remove_subentry_cleans_registries_before_update_listener(
     assert hass.config_entries.async_remove_subentry(entry, "removed")
     await hass.async_block_till_done()
     assert observed == [(False, False, False)]
+
+
+class _Unserializable:
+    """Object which can't be serialized to JSON."""
+
+    def __repr__(self) -> str:
+        return "<Unserializable>"
+
+
+def _add_unserializable_entries(
+    hass: HomeAssistant,
+) -> tuple[MockConfigEntry, MockConfigEntry]:
+    """Add a serializable and an unserializable entry."""
+    good_entry = MockConfigEntry(domain="test", entry_id="good_entry_id")
+    good_entry.add_to_hass(hass)
+    bad_entry = MockConfigEntry(
+        domain="test",
+        entry_id="bad_entry_id",
+        title="Bad entry",
+        data={
+            "password": "very_secret",
+            "delay": timedelta(seconds=5),
+            "nested": [{"value": _Unserializable()}],
+        },
+    )
+    bad_entry.add_to_hass(hass)
+    return good_entry, bad_entry
+
+
+def _stored_entry_ids(hass_storage: dict[str, Any]) -> list[str]:
+    """Return the ids of the stored config entries."""
+    return [
+        entry["entry_id"]
+        for entry in hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    ]
+
+
+UNSERIALIZABLE_BACKUP_NAME = (
+    "core.config_entries.unserializable.20261103123456000000.json"
+)
+UNSERIALIZABLE_ISSUE_ID = "config_entry_unserializable_removed_20261103123456000000"
+
+
+def _expected_unserializable_backup(bad_entry_dict: dict[str, Any]) -> dict[str, Any]:
+    """Return the expected backup of the unserializable entry."""
+    return {
+        "entries": [
+            bad_entry_dict
+            | {
+                "data": {
+                    "password": "very_secret",
+                    "delay": "datetime.timedelta(seconds=5)",
+                    "nested": [{"value": "<Unserializable>"}],
+                }
+            }
+        ]
+    }
+
+
+@pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
+async def test_unserializable_entry_removed(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test an entry which can't be serialized is backed up and removed."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    _, bad_entry = _add_unserializable_entries(hass)
+    bad_entry_dict = bad_entry.as_dict()
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert _removed_entries(remove_entry) == [
+        ("bad_entry_id", "test", dict(bad_entry.data))
+    ]
+
+    backup_path = tmp_path / ".storage" / UNSERIALIZABLE_BACKUP_NAME
+    assert json_loads(backup_path.read_text()) == _expected_unserializable_backup(
+        bad_entry_dict
+    )
+    assert backup_path.stat().st_mode & 0o777 == 0o600
+
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, UNSERIALIZABLE_ISSUE_ID
+    )
+    assert issue is not None
+    assert issue.is_fixable
+    assert issue.is_persistent
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.translation_key == "config_entry_unserializable_removed"
+    assert issue.translation_placeholders == {
+        "backup_path": str(backup_path),
+        "entries": "- 'Bad entry' (test)",
+    }
+
+    assert [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if "Bad entry" in record.getMessage()
+    ] == [
+        (
+            logging.WARNING,
+            "Config entry 'Bad entry' (bad_entry_id) of integration test contains"
+            " data which can't be serialized to JSON: $.data.delay (timedelta),"
+            " $.data.nested[0].value (_Unserializable). It is not saved, it is"
+            f" backed up to {backup_path} and will be removed when Home Assistant"
+            " has started, please create a bug report at https://github.com/"
+            "home-assistant/core/issues?q=is%3Aopen+is%3Aissue+label%3A%22"
+            "integration%3A+test%22",
+        )
+    ]
+    assert "very_secret" not in caplog.text
+
+    await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+
+
+@pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
+async def test_unserializable_entry_removed_when_started(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test an entry left out while starting is backed up at once, removed on started."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    hass.set_state(CoreState.starting)
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    _, bad_entry = _add_unserializable_entries(hass)
+    bad_entry_dict = bad_entry.as_dict()
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+    backup_path = tmp_path / ".storage" / UNSERIALIZABLE_BACKUP_NAME
+    assert json_loads(backup_path.read_text()) == _expected_unserializable_backup(
+        bad_entry_dict
+    )
+    assert hass.config_entries.async_get_entry("bad_entry_id") is bad_entry
+    remove_entry.assert_not_called()
+    assert not issue_registry.issues
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert _removed_entries(remove_entry) == [
+        ("bad_entry_id", "test", dict(bad_entry.data))
+    ]
+    assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, UNSERIALIZABLE_ISSUE_ID)
+
+
+async def test_unserializable_entry_backup_fails(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test an entry which can't be serialized is removed when the backup fails."""
+    # There is no .storage directory to write the backup to
+    hass.config.config_dir = str(tmp_path)
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    _, bad_entry = _add_unserializable_entries(hass)
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert _removed_entries(remove_entry) == [
+        ("bad_entry_id", "test", dict(bad_entry.data))
+    ]
+    assert not issue_registry.issues
+    assert [
+        record.levelno
+        for record in caplog.records
+        if "could not be backed up" in record.getMessage()
+    ] == [logging.ERROR]
+    assert (
+        "Config entry 'Bad entry' (bad_entry_id) of integration test could not be"
+        f" backed up to {tmp_path}/.storage/core.config_entries.unserializable."
+    ) in caplog.text
+    assert ": Saving file " in caplog.text
+    assert "very_secret" not in caplog.text
+
+    await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+
+
+async def test_unserializable_entry_removed_before_started(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test an entry removed before Home Assistant has started is not removed again."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    hass.set_state(CoreState.starting)
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    _add_unserializable_entries(hass)
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+    assert len(list((tmp_path / ".storage").iterdir())) == 1
+
+    await hass.config_entries.async_remove("bad_entry_id")
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert remove_entry.call_count == 1
+    assert not issue_registry.issues
+    await flush_store(hass.config_entries._store)
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]
+
+
+async def test_unserializable_entry_saved_during_removal(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    """Test a save while the entry is being removed doesn't remove it again."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    unload_started = asyncio.Event()
+    finish_unload = asyncio.Event()
+
+    async def _async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        unload_started.set()
+        await finish_unload.wait()
+
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=_async_unload_entry,
+        ),
+    )
+    mock_platform(hass, "test.config_flow", None)
+    _, bad_entry = _add_unserializable_entries(hass)
+    assert await hass.config_entries.async_setup(bad_entry.entry_id)
+
+    with patch.object(
+        hass.config_entries,
+        "_async_remove_unserializable_entries",
+        wraps=hass.config_entries._async_remove_unserializable_entries,
+    ) as remove_unserializable:
+        hass.config_entries._async_schedule_save()
+        await flush_store(hass.config_entries._store)
+        await unload_started.wait()
+
+        hass.config_entries._async_schedule_save()
+        await flush_store(hass.config_entries._store)
+        finish_unload.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert remove_unserializable.call_count == 1
+    assert hass.config_entries.async_get_entry("bad_entry_id") is None
+    assert caplog.text.count("can't be serialized") == 1
+    assert _stored_entry_ids(hass_storage) == ["good_entry_id"]

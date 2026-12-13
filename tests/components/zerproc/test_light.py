@@ -3,18 +3,19 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 import pyzerproc
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_XY_COLOR,
     SCAN_INTERVAL,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightServiceArgument,
 )
 from homeassistant.components.zerproc.const import (
@@ -23,14 +24,14 @@ from homeassistant.components.zerproc.const import (
     DOMAIN,
 )
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 
@@ -69,7 +70,12 @@ async def mock_light(hass: HomeAssistant, mock_entry: MockConfigEntry) -> MagicM
     return light
 
 
-async def test_init(hass: HomeAssistant, mock_entry) -> None:
+async def test_init(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_entry: MockConfigEntry,
+) -> None:
     """Test platform setup."""
 
     mock_entry.add_to_hass(hass)
@@ -97,31 +103,7 @@ async def test_init(hass: HomeAssistant, mock_entry) -> None:
         await hass.config_entries.async_setup(mock_entry.entry_id)
         await hass.async_block_till_done()
 
-    state = hass.states.get("light.ledblue_ccddeeff")
-    assert state.state == STATE_OFF
-    assert state.attributes == {
-        ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: None,
-        ATTR_BRIGHTNESS: None,
-        ATTR_HS_COLOR: None,
-        ATTR_RGB_COLOR: None,
-        ATTR_XY_COLOR: None,
-    }
-
-    state = hass.states.get("light.ledblue_33445566")
-    assert state.state == STATE_ON
-    assert state.attributes == {
-        ATTR_FRIENDLY_NAME: "LEDBlue-33445566",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: ColorMode.HS,
-        ATTR_BRIGHTNESS: 255,
-        ATTR_HS_COLOR: (221.176, 100.0),
-        ATTR_RGB_COLOR: (0, 80, 255),
-        ATTR_XY_COLOR: (0.138, 0.08),
-    }
+    await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
 
     with patch.object(hass.loop, "stop"):
         await hass.async_stop()
@@ -296,14 +278,14 @@ async def test_light_update(hass: HomeAssistant, mock_light) -> None:
     state = hass.states.get("light.ledblue_ccddeeff")
     assert state.state == STATE_OFF
     assert state.attributes == {
-        ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-        ATTR_SUPPORTED_FEATURES: 0,
-        ATTR_COLOR_MODE: None,
-        ATTR_BRIGHTNESS: None,
-        ATTR_HS_COLOR: None,
-        ATTR_RGB_COLOR: None,
-        ATTR_XY_COLOR: None,
+        EntityStateAttribute.FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+        EntityStateAttribute.SUPPORTED_FEATURES: 0,
+        LightEntityStateAttribute.COLOR_MODE: None,
+        LightEntityStateAttribute.BRIGHTNESS: None,
+        LightEntityStateAttribute.HS_COLOR: None,
+        LightEntityStateAttribute.RGB_COLOR: None,
+        LightEntityStateAttribute.XY_COLOR: None,
     }
 
     # Make sure no discovery calls are made while we emulate time passing
@@ -319,9 +301,9 @@ async def test_light_update(hass: HomeAssistant, mock_light) -> None:
         state = hass.states.get("light.ledblue_ccddeeff")
         assert state.state == STATE_UNAVAILABLE
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-            ATTR_SUPPORTED_FEATURES: 0,
+            EntityStateAttribute.FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            EntityStateAttribute.SUPPORTED_FEATURES: 0,
         }
 
         with patch.object(
@@ -336,14 +318,14 @@ async def test_light_update(hass: HomeAssistant, mock_light) -> None:
         state = hass.states.get("light.ledblue_ccddeeff")
         assert state.state == STATE_OFF
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-            ATTR_SUPPORTED_FEATURES: 0,
-            ATTR_COLOR_MODE: None,
-            ATTR_BRIGHTNESS: None,
-            ATTR_HS_COLOR: None,
-            ATTR_RGB_COLOR: None,
-            ATTR_XY_COLOR: None,
+            EntityStateAttribute.FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            EntityStateAttribute.SUPPORTED_FEATURES: 0,
+            LightEntityStateAttribute.COLOR_MODE: None,
+            LightEntityStateAttribute.BRIGHTNESS: None,
+            LightEntityStateAttribute.HS_COLOR: None,
+            LightEntityStateAttribute.RGB_COLOR: None,
+            LightEntityStateAttribute.XY_COLOR: None,
         }
 
         with patch.object(
@@ -358,12 +340,12 @@ async def test_light_update(hass: HomeAssistant, mock_light) -> None:
         state = hass.states.get("light.ledblue_ccddeeff")
         assert state.state == STATE_ON
         assert state.attributes == {
-            ATTR_FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
-            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-            ATTR_SUPPORTED_FEATURES: 0,
-            ATTR_COLOR_MODE: ColorMode.HS,
-            ATTR_BRIGHTNESS: 220,
-            ATTR_HS_COLOR: (261.429, 31.818),
-            ATTR_RGB_COLOR: (203, 174, 255),
-            ATTR_XY_COLOR: (0.292, 0.234),
+            EntityStateAttribute.FRIENDLY_NAME: "LEDBlue-CCDDEEFF",
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            EntityStateAttribute.SUPPORTED_FEATURES: 0,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.HS,
+            LightEntityStateAttribute.BRIGHTNESS: 220,
+            LightEntityStateAttribute.HS_COLOR: (261.429, 31.818),
+            LightEntityStateAttribute.RGB_COLOR: (203, 174, 255),
+            LightEntityStateAttribute.XY_COLOR: (0.292, 0.234),
         }

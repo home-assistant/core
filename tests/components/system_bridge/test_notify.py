@@ -18,8 +18,6 @@ from systembridgeconnector.models.notification import (
 from systembridgeconnector.models.response import Response
 
 from homeassistant.components.notify import (
-    ATTR_MESSAGE,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
@@ -27,9 +25,9 @@ from homeassistant.components.notify import (
 )
 from homeassistant.components.system_bridge.const import DOMAIN
 from homeassistant.components.system_bridge.notify import async_get_service
+from homeassistant.components.system_bridge.services import SystemBridgeServiceArgument
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ENTITY_ID,
     CONF_NAME,
     STATE_UNKNOWN,
@@ -149,7 +147,7 @@ async def test_legacy_notify_service(
                 "icon": "mdi:test",
                 "image": "https://example.com/image.png",
                 "timeout": 10,
-                ATTR_TITLE: "Hello",
+                "title": "Hello",
             },
         },
         blocking=True,
@@ -180,7 +178,7 @@ async def test_legacy_notify_service(
     ("data", "notification", "response_data", "response"),
     [
         pytest.param(
-            {ATTR_MESSAGE: "World"},
+            {SystemBridgeServiceArgument.MESSAGE: "World"},
             Notification(title=ATTR_TITLE_DEFAULT, message="World"),
             {"id": 1},
             {"id": 1},
@@ -188,8 +186,8 @@ async def test_legacy_notify_service(
         ),
         pytest.param(
             {
-                ATTR_MESSAGE: "World",
-                ATTR_TITLE: "Hello",
+                SystemBridgeServiceArgument.MESSAGE: "World",
+                SystemBridgeServiceArgument.TITLE: "Hello",
                 "icon": "dialog-information",
                 "urgency": "critical",
                 "duration": {"seconds": 10},
@@ -218,7 +216,10 @@ async def test_legacy_notify_service(
             id="all_fields",
         ),
         pytest.param(
-            {ATTR_MESSAGE: "World", "path": "/home/user/Documents"},
+            {
+                SystemBridgeServiceArgument.MESSAGE: "World",
+                "path": "/home/user/Documents",
+            },
             Notification(
                 title=ATTR_TITLE_DEFAULT,
                 message="World",
@@ -229,7 +230,7 @@ async def test_legacy_notify_service(
             id="path",
         ),
         pytest.param(
-            {ATTR_MESSAGE: "World"},
+            {SystemBridgeServiceArgument.MESSAGE: "World"},
             Notification(title=ATTR_TITLE_DEFAULT, message="World"),
             {"title": ATTR_TITLE_DEFAULT, "message": "World"},
             {"id": None},
@@ -261,7 +262,7 @@ async def test_system_bridge_send_message(
     result = await hass.services.async_call(
         DOMAIN,
         "send_message",
-        {ATTR_ENTITY_ID: "notify.hostname", **data},
+        {TargetKey.ENTITY_ID: "notify.hostname", **data},
         blocking=True,
         return_response=True,
     )
@@ -278,28 +279,31 @@ async def test_system_bridge_send_message(
     "data",
     [
         pytest.param({}, id="no_message"),
-        pytest.param({ATTR_MESSAGE: "World", "urgency": "urgent"}, id="urgency"),
+        pytest.param(
+            {SystemBridgeServiceArgument.MESSAGE: "World", "urgency": "urgent"},
+            id="urgency",
+        ),
         pytest.param(
             {
-                ATTR_MESSAGE: "World",
+                SystemBridgeServiceArgument.MESSAGE: "World",
                 "buttons": [{"id": str(i), "label": str(i)} for i in range(4)],
             },
             id="too_many_buttons",
         ),
         pytest.param(
             {
-                ATTR_MESSAGE: "World",
+                SystemBridgeServiceArgument.MESSAGE: "World",
                 "buttons": [{"id": "default", "label": "Default"}],
             },
             id="default_button_id",
         ),
         pytest.param(
-            {ATTR_MESSAGE: "World", "buttons": [{"id": "yes"}]},
+            {SystemBridgeServiceArgument.MESSAGE: "World", "buttons": [{"id": "yes"}]},
             id="button_without_label",
         ),
         pytest.param(
             {
-                ATTR_MESSAGE: "World",
+                SystemBridgeServiceArgument.MESSAGE: "World",
                 "url": "https://www.home-assistant.io",
                 "path": "/home/user/Documents",
             },
@@ -322,7 +326,7 @@ async def test_system_bridge_send_message_invalid(
         await hass.services.async_call(
             DOMAIN,
             "send_message",
-            {ATTR_ENTITY_ID: "notify.hostname", **data},
+            {TargetKey.ENTITY_ID: "notify.hostname", **data},
             blocking=True,
             return_response=True,
         )
@@ -348,7 +352,10 @@ async def test_system_bridge_send_message_requires_admin(
         await hass.services.async_call(
             DOMAIN,
             "send_message",
-            {ATTR_ENTITY_ID: "notify.hostname", ATTR_MESSAGE: "World"},
+            {
+                TargetKey.ENTITY_ID: "notify.hostname",
+                SystemBridgeServiceArgument.MESSAGE: "World",
+            },
             blocking=True,
             context=Context(user_id=hass_read_only_user.id),
         )
@@ -501,7 +508,7 @@ async def test_dismiss_message(
     await hass.services.async_call(
         DOMAIN,
         "dismiss_message",
-        {ATTR_ENTITY_ID: "notify.hostname", "id": 12},
+        {TargetKey.ENTITY_ID: "notify.hostname", "id": 12},
         blocking=True,
     )
 
@@ -558,7 +565,7 @@ async def test_dismiss_message_exception(
         await hass.services.async_call(
             DOMAIN,
             "dismiss_message",
-            {ATTR_ENTITY_ID: "notify.hostname", "id": 12},
+            {TargetKey.ENTITY_ID: "notify.hostname", "id": 12},
             blocking=True,
         )
 
@@ -592,7 +599,7 @@ async def test_dismiss_message_invalid(
         await hass.services.async_call(
             DOMAIN,
             "dismiss_message",
-            {ATTR_ENTITY_ID: "notify.hostname", **data},
+            {TargetKey.ENTITY_ID: "notify.hostname", **data},
             blocking=True,
         )
 
