@@ -15,7 +15,7 @@ from pyicloud.exceptions import (
     PyiCloudConnectionException,
     PyiCloudFailedLoginException,
 )
-from pyicloud.services.findmyiphone import AppleDevice
+from pyicloud.services.find_my import AppleDevice
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from requests import Response
