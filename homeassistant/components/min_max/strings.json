@@ -20,7 +20,7 @@
         },
         "step": {
           "migrate": {
-            "description": "The Min/Max helper has been deprecated and {title} will be migrated to a Group sensor when you click submit to fix this repair.",
+            "description": "The Min/Max helper has been deprecated and {title} will be migrated to a Group sensor when you click submit to fix this repair.\n\n**Note:**\n- The Group sensor does not round its value. Set the display precision in the entity settings after migrating.\n- The Group sensor takes its state class from its input entities. If they do not share a state class, it has none and stops recording long-term statistics.",
             "title": "[%key:component::min_max::issues::migrate_to_group_sensor::title%]"
           }
         }

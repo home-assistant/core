@@ -1,5 +1,6 @@
 """Provide the functionality to group entities."""
 
+import asyncio
 from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any
@@ -16,6 +17,7 @@ from homeassistant.helpers.deprecation import (
     check_if_deprecated_constant,
     dir_with_deprecated_constants,
 )
+from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.helpers.group import (
     expand_entity_ids as _expand_entity_ids,
     get_entity_ids as _get_entity_ids,
@@ -238,12 +240,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # Keep the Min/Max helper until the group platform has been set up
     try:
         await hass.config_entries.async_forward_entry_setups(entry, platforms)
-    except Exception:
+    except Exception, asyncio.CancelledError:
         await _async_rollback_import(hass, old_entity_entry)
         raise
+    # A failing platform setup is logged, not raised
+    if not any(
+        old_entity_entry.entity_id in platform.entities
+        for platform in async_get_platforms(hass, DOMAIN)
+        if platform.config_entry is entry
+    ):
+        await _async_rollback_import(hass, old_entity_entry)
+        raise ConfigEntryError(
+            "Failed to set up the group sensor during migration from Min/Max helper"
+        )
     if TYPE_CHECKING:
         assert old_entity_entry.config_entry_id
-    await hass.config_entries.async_remove(old_entity_entry.config_entry_id)
+    # The user can remove the Min/Max helper while the group platform is set up
+    if hass.config_entries.async_get_entry(old_entity_entry.config_entry_id):
+        await hass.config_entries.async_remove(old_entity_entry.config_entry_id)
     _async_finish_import(hass, entry)
 
 

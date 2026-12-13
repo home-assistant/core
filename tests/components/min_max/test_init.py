@@ -1,5 +1,7 @@
 """Test the Min/Max integration."""
 
+import asyncio
+from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -13,7 +15,10 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
-from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
+from homeassistant.components.group import (
+    DOMAIN as GROUP_DOMAIN,
+    sensor as group_sensor,
+)
 from homeassistant.components.min_max.const import DOMAIN
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
@@ -423,8 +428,10 @@ async def test_issue_is_aborted_on_could_not_start_group(
     assert not hass.config_entries.async_has_entries(GROUP_DOMAIN)
 
 
+@pytest.mark.parametrize("exception", [ValueError, asyncio.CancelledError])
 async def test_min_max_restored_when_group_setup_fails(
     hass: HomeAssistant,
+    exception: type[BaseException],
     entity_registry: er.EntityRegistry,
     issue_registry: ir.IssueRegistry,
     hass_client: ClientSessionGenerator,
@@ -483,7 +490,7 @@ async def test_min_max_restored_when_group_setup_fails(
 
     async def fail_group_setup(entry: ConfigEntry, platforms: list[Platform]) -> None:
         if entry.domain == GROUP_DOMAIN:
-            raise ValueError
+            raise exception
         await forward_entry_setups(entry, platforms)
 
     with (
@@ -555,4 +562,88 @@ async def test_min_max_restored_when_entity_migration_fails(
     assert not hass.config_entries.async_entries(GROUP_DOMAIN)
     entity = entity_registry.async_get("sensor.my_min_max")
     assert entity.platform == DOMAIN
+    assert hass.states.get("sensor.my_min_max").state == "20.0"
+
+
+async def _setup_min_max_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """Set up a Min/Max entry with two input sensors."""
+    assert await async_setup_component(hass, "repairs", {})
+    hass.states.async_set("sensor.input_one", "10")
+    hass.states.async_set("sensor.input_two", "20")
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "entity_ids": ["sensor.input_one", "sensor.input_two"],
+            "name": "My min_max",
+            "round_digits": 2.0,
+            "type": "max",
+        },
+        title="My min_max",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    return config_entry
+
+
+async def test_min_max_restored_when_group_platform_fails(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the Min/Max entry is restored if the group sensor platform fails."""
+    config_entry = await _setup_min_max_entry(hass)
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(
+        client, DOMAIN, f"migrate_to_group_sensor-{config_entry.entry_id}"
+    )
+    with patch(
+        "homeassistant.components.group.sensor.async_setup_entry",
+        side_effect=ValueError,
+    ):
+        data = await process_repair_fix_flow(client, data["flow_id"], json={})
+        await hass.async_block_till_done()
+
+    assert data["type"] == FlowResultType.ABORT
+    assert data["reason"] == "could_not_start_group_entity"
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert not hass.config_entries.async_entries(GROUP_DOMAIN)
+    entity = entity_registry.async_get("sensor.my_min_max")
+    assert entity.platform == DOMAIN
+    assert hass.states.get("sensor.my_min_max").state == "20.0"
+
+
+async def test_min_max_removed_during_group_setup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the migration completes if the Min/Max entry is removed meanwhile."""
+    config_entry = await _setup_min_max_entry(hass)
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(
+        client, DOMAIN, f"migrate_to_group_sensor-{config_entry.entry_id}"
+    )
+    setup_sensor = group_sensor.async_setup_entry
+
+    async def remove_min_max_entry(*args: Any) -> None:
+        await hass.config_entries.async_remove(config_entry.entry_id)
+        await setup_sensor(*args)
+
+    with patch(
+        "homeassistant.components.group.sensor.async_setup_entry",
+        side_effect=remove_min_max_entry,
+    ):
+        data = await process_repair_fix_flow(client, data["flow_id"], json={})
+        await hass.async_block_till_done()
+
+    assert data["type"] == FlowResultType.CREATE_ENTRY
+    assert not hass.config_entries.async_entries(DOMAIN)
+    group_entry = hass.config_entries.async_entries(GROUP_DOMAIN)[0]
+    assert group_entry.state is ConfigEntryState.LOADED
+    entity = entity_registry.async_get("sensor.my_min_max")
+    assert entity.platform == GROUP_DOMAIN
     assert hass.states.get("sensor.my_min_max").state == "20.0"
