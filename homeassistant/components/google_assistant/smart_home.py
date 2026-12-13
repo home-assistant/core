@@ -204,10 +204,8 @@ async def async_devices_query_response(hass, config, payload_devices):
     return {"devices": devices}
 
 
-def _state_signature(state: State | None) -> tuple[str, dict[str, Any]] | None:
+def _state_signature(state: State) -> tuple[str, dict[str, Any]]:
     """Return the parts of a state that end up in an EXECUTE response."""
-    if state is None:
-        return None
     return (state.state, state.attributes)
 
 
@@ -514,7 +512,9 @@ async def handle_devices_execute(
     try:
         async with asyncio.timeout(EXECUTE_LIMIT):
             # Shielded, so commands that outlive the deadline still complete.
-            await asyncio.shield(asyncio.gather(*tasks.values()))
+            await asyncio.shield(
+                asyncio.gather(*tasks.values(), return_exceptions=True)
+            )
     except TimeoutError:
         pass
 

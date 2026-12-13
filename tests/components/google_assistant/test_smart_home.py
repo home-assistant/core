@@ -2,6 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
@@ -1007,6 +1008,64 @@ async def test_execute_keeps_error_when_confirmation_hits_deadline(
     ("state", "execution", "expected"),
     [
         pytest.param(
+            State("light.test", "off"),
+            {
+                "command": "action.devices.commands.OnOff",
+                "params": {"on": True},
+            },
+            [("on_off", True)],
+            id="on_off",
+        ),
+        pytest.param(
+            State("light.test", "off"),
+            {
+                "command": "action.devices.commands.BrightnessAbsolute",
+                "params": {"brightness": 50},
+            },
+            [("brightness", 50), ("on_off", True)],
+            id="brightness",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 255}),
+            {
+                "command": "action.devices.commands.ColorAbsolute",
+                "params": {"color": {"temperature": 2700}},
+            },
+            [("color_temp", 2700), ("on_off", True)],
+            id="color_temperature",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 255}),
+            {
+                "command": "action.devices.commands.ColorAbsolute",
+                "params": {"color": {"spectrumRGB": 0xFF0000}},
+            },
+            [("color_hs", (0.0, 100.0)), ("on_off", True)],
+            id="color_rgb",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 255}),
+            {
+                "command": "action.devices.commands.ColorAbsolute",
+                "params": {
+                    "color": {
+                        "spectrumHSV": {"hue": 120, "saturation": 0.25, "value": 0.5}
+                    }
+                },
+            },
+            [("color_hs", (120, 25.0)), ("brightness", 50), ("on_off", True)],
+            id="color_hsv",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 255}),
+            {
+                "command": "action.devices.commands.ColorAbsolute",
+                "params": {"color": {}},
+            },
+            None,
+            id="color_without_a_model",
+        ),
+        pytest.param(
             State("light.test", "on", {"brightness": 255}),
             {
                 "command": "action.devices.commands.ColorAbsolute",
@@ -1027,6 +1086,24 @@ async def test_execute_keeps_error_when_confirmation_hits_deadline(
             id="brightness_zero_turns_off",
         ),
         pytest.param(
+            State("lock.test", "unlocked"),
+            {
+                "command": "action.devices.commands.LockUnlock",
+                "params": {"lock": True},
+            },
+            [("locked", True)],
+            id="lock_unlock",
+        ),
+        pytest.param(
+            State("cover.test", "closed"),
+            {
+                "command": "action.devices.commands.OpenClose",
+                "params": {"openPercent": 100},
+            },
+            [("position", 100)],
+            id="open_close",
+        ),
+        pytest.param(
             State("climate.test", "off"),
             {
                 "command": "action.devices.commands.ThermostatSetMode",
@@ -1043,6 +1120,42 @@ async def test_execute_keeps_error_when_confirmation_hits_deadline(
             },
             [("preset", "eco")],
             id="thermostat_eco_preset",
+        ),
+        pytest.param(
+            State("climate.test", "off"),
+            {
+                "command": "action.devices.commands.ThermostatSetMode",
+                "params": {"thermostatMode": "on"},
+            },
+            [("on_off", True)],
+            id="thermostat_on",
+        ),
+        pytest.param(
+            State("climate.test", "heat"),
+            {
+                "command": "action.devices.commands.ThermostatSetMode",
+                "params": {"thermostatMode": "off"},
+            },
+            [("on_off", False)],
+            id="thermostat_off",
+        ),
+        pytest.param(
+            State("climate.test", "heat"),
+            {
+                "command": "action.devices.commands.ThermostatSetMode",
+                "params": {"thermostatMode": "not-a-mode"},
+            },
+            None,
+            id="thermostat_unknown_mode_is_unmapped",
+        ),
+        pytest.param(
+            State("climate.test", "heat"),
+            {
+                "command": "action.devices.commands.ThermostatTemperatureSetpoint",
+                "params": {"thermostatTemperatureSetpoint": 21.5},
+            },
+            [("setpoint", 21.5)],
+            id="thermostat_setpoint",
         ),
         pytest.param(
             State("climate.test", "off", {"fan_mode": "low"}),
@@ -1073,9 +1186,228 @@ async def test_execute_keeps_error_when_confirmation_hits_deadline(
         ),
     ],
 )
-def test_expected_state(state, execution, expected) -> None:
+def test_expected_state(
+    state: State, execution: dict[str, Any], expected: list[tuple[str, Any]] | None
+) -> None:
     """Test the state attributes a command is expected to produce."""
     assert sh._expected_state(execution, state) == expected
+
+
+@pytest.mark.parametrize(
+    ("state", "expected", "matches"),
+    [
+        pytest.param(
+            State("light.test", "on"), ("on_off", True), True, id="on_off_matches"
+        ),
+        pytest.param(
+            State("light.test", "off"), ("on_off", True), False, id="on_off_differs"
+        ),
+        pytest.param(
+            State("climate.test", "heat"),
+            ("on_off", True),
+            True,
+            id="on_off_reports_a_powered_state",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 128}),
+            ("brightness", 50),
+            True,
+            id="brightness_matches",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 128}),
+            ("brightness", 80),
+            False,
+            id="brightness_differs",
+        ),
+        pytest.param(
+            State("light.test", "on", {"color_temp_kelvin": 2700}),
+            ("color_temp", 2700),
+            True,
+            id="color_temp_matches",
+        ),
+        pytest.param(
+            State("light.test", "on", {"color_temp_kelvin": 2700}),
+            ("color_temp", 3000),
+            False,
+            id="color_temp_differs",
+        ),
+        pytest.param(
+            State("light.test", "on", {"color_mode": "hs", "hs_color": (30, 80)}),
+            ("color_hs", (32, 82)),
+            True,
+            id="hs_matches",
+        ),
+        pytest.param(
+            State("light.test", "on", {"color_mode": "hs"}),
+            ("color_hs", (30, 80)),
+            False,
+            id="hs_without_a_color",
+        ),
+        pytest.param(
+            State(
+                "light.test",
+                "on",
+                {"color_mode": "color_temp", "hs_color": (30, 80)},
+            ),
+            ("color_hs", (30, 80)),
+            False,
+            id="hs_is_ignored_in_color_temp_mode",
+        ),
+        pytest.param(
+            State("lock.test", "locked"), ("locked", True), True, id="locked_matches"
+        ),
+        pytest.param(
+            State("lock.test", "unlocked"),
+            ("locked", True),
+            False,
+            id="locked_differs",
+        ),
+        pytest.param(
+            State("cover.test", "open", {"current_position": 60}),
+            ("position", 60),
+            True,
+            id="position_matches",
+        ),
+        pytest.param(
+            State("cover.test", "open", {"current_position": 60}),
+            ("position", 70),
+            False,
+            id="position_differs",
+        ),
+        pytest.param(
+            State("cover.test", "closing"), ("position", 0), False, id="still_closing"
+        ),
+        pytest.param(State("cover.test", "closed"), ("position", 0), True, id="closed"),
+        pytest.param(
+            State("cover.test", "opening"), ("position", 100), True, id="opening"
+        ),
+        pytest.param(
+            State("cover.test", "open"), ("position", 40), False, id="no_position"
+        ),
+        pytest.param(
+            State("climate.test", "heat_cool"),
+            ("hvac_mode", "heat_cool"),
+            True,
+            id="hvac_mode_matches",
+        ),
+        pytest.param(
+            State("climate.test", "heat", {"preset_mode": "away"}),
+            ("preset", "eco"),
+            False,
+            id="preset_differs",
+        ),
+        pytest.param(
+            State("climate.test", "heat"),
+            ("setpoint", 21.5),
+            False,
+            id="setpoint_without_a_target",
+        ),
+        pytest.param(
+            State("climate.test", "heat", {"temperature": 21.5}),
+            ("setpoint", 21.5),
+            True,
+            id="setpoint_matches",
+        ),
+        pytest.param(
+            State("climate.test", "heat", {"temperature": 20.0}),
+            ("setpoint", 21.5),
+            False,
+            id="setpoint_differs",
+        ),
+        pytest.param(
+            State(
+                "climate.test",
+                "heat",
+                {"temperature": 71, "temperature_unit": "°F"},
+            ),
+            ("setpoint", 21.5),
+            True,
+            id="setpoint_in_fahrenheit",
+        ),
+        pytest.param(
+            State("climate.test", "heat", {"fan_mode": "high"}),
+            ("fan_mode", "high"),
+            True,
+            id="fan_mode_matches",
+        ),
+        pytest.param(
+            State("fan.test", "on", {"percentage": 66}),
+            ("fan_percentage", 66),
+            True,
+            id="fan_percentage_matches",
+        ),
+        pytest.param(
+            State("fan.test", "on", {"percentage": 33}),
+            ("fan_percentage", 66),
+            False,
+            id="fan_percentage_differs",
+        ),
+        pytest.param(
+            State("light.test", "on"), ("not-a-dimension", 1), False, id="unknown_kind"
+        ),
+    ],
+)
+def test_state_matches(state: State, expected: tuple[str, Any], matches: bool) -> None:
+    """Test whether a state reflects an expected attribute value."""
+    assert sh._state_matches(state, expected) is matches
+
+
+async def test_confirm_state_skips_used_up_deadline(
+    hass: HomeAssistant,
+) -> None:
+    """Test the confirmation does not wait when the EXECUTE budget is used up."""
+    hass.states.async_set("light.test", "off")
+    state = hass.states.get("light.test")
+    assert state is not None
+    entity = sh.GoogleEntity(hass, MockConfig(), state)
+
+    await sh._async_confirm_state(
+        entity,
+        [{"command": "action.devices.commands.OnOff", "params": {"on": True}}],
+        asyncio.get_running_loop().time(),
+    )
+
+
+async def test_execute_propagates_unexpected_error(
+    hass: HomeAssistant, ceiling_light_off
+) -> None:
+    """Test an unexpected error while executing is not reported as success."""
+
+    async def _raise_error(*args, **kwargs) -> None:
+        raise ValueError("boom")
+
+    with patch.object(sh, "_entity_execute", _raise_error):
+        result = await sh.async_handle_message(
+            hass,
+            MockConfig(should_report_state=False),
+            None,
+            None,
+            {
+                "requestId": REQ_ID,
+                "inputs": [
+                    {
+                        "intent": "action.devices.EXECUTE",
+                        "payload": {
+                            "commands": [
+                                {
+                                    "devices": [{"id": "light.ceiling_lights"}],
+                                    "execution": [
+                                        {
+                                            "command": "action.devices.commands.OnOff",
+                                            "params": {"on": True},
+                                        }
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            const.SOURCE_CLOUD,
+        )
+
+    assert result["payload"] == {"errorCode": "unknownError"}
 
 
 async def test_raising_error_trait(hass: HomeAssistant) -> None:
