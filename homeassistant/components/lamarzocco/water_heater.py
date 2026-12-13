@@ -131,12 +131,6 @@ class LaMarzoccoWaterHeaterEntity(LaMarzoccoEntity, WaterHeaterEntity):
 
     @property
     @override
-    def available(self) -> bool:
-        """Return True if the machine is connected over Bluetooth."""
-        return super().available and self.coordinator.device.bluetooth_connected
-
-    @property
-    @override
     def current_operation(self) -> str:
         """Return the operation of the boiler."""
         if not self._boiler.enabled:

@@ -17,7 +17,7 @@ from homeassistant.components.water_heater import (
     WaterHeaterServiceArgument,
     WaterHeaterStateAttribute,
 )
-from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -75,30 +75,27 @@ async def test_no_steam_water_heater_without_steam_temperature(
     assert hass.states.get(f"water_heater.{serial_number}_steam_boiler") is None
 
 
-async def test_water_heater_follows_bluetooth_connection(
+async def test_water_heater_bluetooth_disconnected(
     hass: HomeAssistant,
     mock_lamarzocco: MagicMock,
     mock_config_entry_bluetooth: MockConfigEntry,
 ) -> None:
-    """Test the water heater is only available while Bluetooth is connected."""
+    """Test the water heater stays available without a current temperature."""
     await async_init_integration(hass, mock_config_entry_bluetooth)
     connection_callback = (
         mock_lamarzocco.register_bluetooth_connection_callback.call_args.args[0]
     )
 
+    # the library clears the telemetry when the connection drops
     mock_lamarzocco.bluetooth_connected = False
+    mock_lamarzocco.bluetooth_telemetry = BluetoothMachineTelemetry()
     connection_callback(False)
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.state == STATE_UNAVAILABLE
-
-    mock_lamarzocco.bluetooth_connected = True
-    connection_callback(True)
-    await hass.async_block_till_done()
-
-    assert (state := hass.states.get(ENTITY_ID))
-    assert state.state != STATE_UNAVAILABLE
+    assert state.state == STATE_ELECTRIC
+    assert state.attributes[WaterHeaterStateAttribute.CURRENT_TEMPERATURE] is None
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 95
 
 
 @pytest.mark.parametrize(
