@@ -3599,7 +3599,7 @@ xknxproject==3.12.0
 # homeassistant.components.rest
 # homeassistant.components.startca
 # homeassistant.components.ted5000
-xmltodict==1.0.5
+xmltodict==1.0.6
 
 # homeassistant.components.xs1
 xs1-api-client==3.0.0
