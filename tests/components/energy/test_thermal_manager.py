@@ -16,7 +16,11 @@ from homeassistant.components.sensor import (
     SensorEntityStateAttribute,
     SensorStateClass,
 )
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EntityStateAttribute
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_FINAL_WRITE,
+    EVENT_HOMEASSISTANT_STOP,
+    EntityStateAttribute,
+)
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.file import WriteError
@@ -811,6 +815,37 @@ async def test_lazy_thermal_save_during_shutdown(
 
     assert hass_storage[data.STORAGE_KEY]["data"] == native
     assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == persisted
+
+
+async def test_thermal_save_during_final_write(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+) -> None:
+    """Do not start a thermal commit after native final writes have been scheduled."""
+    native = linked_manager.data
+    systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_final_write(event: Event) -> None:
+        started.set()
+        await release.wait()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_FINAL_WRITE, hold_final_write)
+    stop = asyncio.create_task(hass.async_stop(force=True))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert hass.state is CoreState.final_write
+        with pytest.raises(data.ThermalSystemError) as err:
+            await linked_manager.async_update({"energy_sources": []})
+        assert err.value.code == "storage_unavailable"
+        assert linked_manager.data == native
+    finally:
+        release.set()
+        await stop
+    assert hass_storage[data.STORAGE_KEY]["data"] == native
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == systems
 
 
 async def test_reject_aggregate_electricity_meter(

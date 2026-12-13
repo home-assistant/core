@@ -20,13 +20,7 @@ from homeassistant.const import (
     Platform,
     UnitOfEnergy,
 )
-from homeassistant.core import (
-    CoreState,
-    Event,
-    HomeAssistant,
-    callback,
-    valid_entity_id,
-)
+from homeassistant.core import Event, HomeAssistant, callback, valid_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     config_validation as cv,
@@ -1448,8 +1442,9 @@ class EnergyManager:
         """Track the save through completion before publishing its results."""
 
         async def save() -> None:
-            # Store would otherwise defer the write and return during this phase.
-            if self._hass.state is CoreState.stopping:
+            # During shutdown Store may defer the thermal write, or the native
+            # preferences store may already have run its final write.
+            if self._hass.is_stopping:
                 raise ThermalSystemError(
                     "storage_unavailable",
                     "Thermal system storage cannot save during shutdown",
