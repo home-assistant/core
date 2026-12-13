@@ -3,6 +3,7 @@
 from asyncio import Event as AsyncioEvent
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+import math
 import statistics
 from threading import Event as ThreadingEvent
 from typing import Any
@@ -2875,6 +2876,8 @@ async def test_restore_source_changed(
         pytest.param(_stored_data(states=[10.0]), id="length_mismatch"),
         # NaN and infinity are stored as null
         pytest.param(_stored_data(states=[10.0, None]), id="non_finite_sample"),
+        # A reload keeps the stored data in memory, without serializing it
+        pytest.param(_stored_data(states=[10.0, math.nan]), id="nan_sample_in_memory"),
     ],
 )
 async def test_restore_invalid_stored_data(

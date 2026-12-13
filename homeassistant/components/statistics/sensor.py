@@ -642,9 +642,10 @@ class StatisticsSensorExtraStoredData(SensorExtraStoredData):
             source_attributes = restored["source_attributes"]
         except KeyError:
             return None
-        # Non-finite samples are stored as null
+        # Non-finite samples are stored as null, a reload keeps them in memory
         if len(states) != len(ages) or not all(
-            isinstance(value, (int, float)) for value in (*states, *ages)
+            isinstance(value, (int, float)) and math.isfinite(value)
+            for value in (*states, *ages)
         ):
             return None
 
@@ -744,6 +745,7 @@ class StatisticsSensor(RestoreSensor):
         self._attr_name: str = name
         self._attr_unique_id: str | None = unique_id
         self._source_entity_id: str = source_entity_id
+        self._source_identity: str = source_entity_id
         self.device_entry = device
         self.is_binary: bool = (
             split_entity_id(self._source_entity_id)[0] == BINARY_SENSOR_DOMAIN
@@ -867,6 +869,8 @@ class StatisticsSensor(RestoreSensor):
     @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
+        # A rename of the source reloads the helper, its old entity ID is gone by then
+        self._source_identity = self._async_source_identity()
         await self._async_stats_sensor_startup()
 
     def _add_state_to_queue(
@@ -1276,7 +1280,7 @@ class StatisticsSensor(RestoreSensor):
         return StatisticsSensorExtraStoredData(
             self.native_value,
             self.native_unit_of_measurement,
-            self._async_source_identity(),
+            self._source_identity,
             list(self.states),
             list(self.ages),
             self._attr_extra_state_attributes.get(
