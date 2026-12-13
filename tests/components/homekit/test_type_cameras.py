@@ -1798,6 +1798,13 @@ def test_with_input_flag_preserves_quoted_source_arguments() -> None:
         == "-user_agent 'camera-i client' -probesize 131072 "
         "-i http://camera/stream"
     )
+    assert (
+        with_input_flag(
+            '-user_agent "-i" -i http://camera/stream',
+            "-probesize 131072",
+        )
+        == "-user_agent -i -probesize 131072 -i http://camera/stream"
+    )
 
 
 MOTION_SENSOR = "binary_sensor.motion"

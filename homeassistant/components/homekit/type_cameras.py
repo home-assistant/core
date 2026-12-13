@@ -198,12 +198,53 @@ def ffmpeg_input_args(config: dict[str, Any]) -> str:
     return " ".join(args)
 
 
+# Common ffmpeg input options that consume the following token as a value.
+# This lets us tell a real -i option apart from an -i string used as a value,
+# such as -user_agent "-i".
+_INPUT_OPTIONS_WITH_VALUE = frozenset(
+    {
+        "-analyzeduration",
+        "-avioflags",
+        "-buffer_size",
+        "-cookies",
+        "-f",
+        "-fflags",
+        "-flags",
+        "-formatprobesize",
+        "-fpsprobesize",
+        "-headers",
+        "-http_proxy",
+        "-max_delay",
+        "-probesize",
+        "-reorder_queue_size",
+        "-rtsp_flags",
+        "-rtsp_transport",
+        "-rw_timeout",
+        "-scan_all_pmts",
+        "-stimeout",
+        "-stream_loop",
+        "-thread_queue_size",
+        "-timeout",
+        "-user_agent",
+    }
+)
+
+
+def _find_input_option(tokens: list[str]) -> int | None:
+    """Find the actual -i option, skipping option values."""
+    index = 0
+    while index < len(tokens):
+        if tokens[index] == "-i":
+            return index
+        index += 2 if tokens[index] in _INPUT_OPTIONS_WITH_VALUE else 1
+    return None
+
+
 def with_input_flag(input_source: str, input_args: str = "") -> str:
     """Return the ffmpeg input arguments for a stream source."""
     source_tokens = shlex.split(input_source)
     input_tokens = shlex.split(input_args)
-    if "-i" in source_tokens:
-        index = source_tokens.index("-i")
+    if (index := _find_input_option(source_tokens)) is not None:
         source_tokens[index:index] = input_tokens
     else:
         source_tokens = [*input_tokens, "-i", *source_tokens]
