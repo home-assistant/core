@@ -196,6 +196,7 @@ PLATFORMS_BY_TYPE = {
         Platform.BINARY_SENSOR,
         Platform.BUTTON,
     ],
+    SupportedModels.KEYPAD.value: [Platform.SENSOR, Platform.BINARY_SENSOR],
     SupportedModels.KEYPAD_VISION.value: [
         Platform.SENSOR,
         Platform.BINARY_SENSOR,

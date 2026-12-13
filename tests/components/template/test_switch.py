@@ -16,7 +16,6 @@ from homeassistant.components import switch, template
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.template.switch import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -731,8 +730,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
     """Test configuration with empty script."""
     await hass.services.async_call(
         switch.DOMAIN,
-        switch.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_SWITCH.entity_id},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -741,8 +740,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         switch.DOMAIN,
-        switch.SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: TEST_SWITCH.entity_id},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 

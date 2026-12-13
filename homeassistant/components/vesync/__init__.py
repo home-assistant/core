@@ -1,24 +1,28 @@
 """VeSync integration."""
 
+from datetime import datetime, timedelta
 import logging
 
 from pyvesync import VeSync
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
+    VeSyncError,
     VeSyncLoginError,
     VeSyncServerError,
 )
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
-from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
+from .const import DOMAIN, UPDATE_INTERVAL_DEVICES
+from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator, async_add_new_devices
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -91,6 +95,35 @@ async def async_setup_entry(
         )
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+
+    async def _async_check_devices() -> None:
+        """Add devices that are new in the VeSync account."""
+        try:
+            await async_add_new_devices(hass, config_entry)
+        except VeSyncLoginError:
+            if config_entry.state is ConfigEntryState.LOADED:
+                config_entry.async_start_reauth(hass)
+        except VeSyncError as err:
+            _LOGGER.debug("Error fetching the VeSync device list: %s", err)
+
+    @callback
+    def _async_schedule_device_check(_now: datetime) -> None:
+        """Check the device list, unless polling is disabled for the entry."""
+        if config_entry.pref_disable_polling:
+            return
+        # A background task of the entry is cancelled when the entry unloads
+        config_entry.async_create_background_task(
+            hass, _async_check_devices(), "vesync device list"
+        )
+
+    # Its own timer: the coordinator only polls while entities listen to it
+    config_entry.async_on_unload(
+        async_track_time_interval(
+            hass,
+            _async_schedule_device_check,
+            timedelta(seconds=UPDATE_INTERVAL_DEVICES),
+        )
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VesyncConfigEntry) -> None:

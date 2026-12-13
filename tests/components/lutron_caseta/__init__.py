@@ -66,6 +66,7 @@ _LEAP_DEVICE_TYPES = {
         "RightDrawDrape",
         "Shade",
         "SerenaTiltOnlyWoodBlind",
+        "TriathlonTiltOnlyWoodBlind",
         "OpenCloseStop",
     ],
     "sensor": [
@@ -544,6 +545,28 @@ class MockBridgeWithTiltOnlyBlind(MockBridge):
             "button_groups": None,
             "type": "SerenaTiltOnlyWoodBlind",
             "model": None,
+            "serial": 5442326,
+            "tilt": 100,
+            "area": "822",
+        }
+        return devices
+
+
+class MockBridgeWithTriathlonTiltOnlyBlind(MockBridge):
+    """Mock bridge that also exposes a Triathlon tilt only blind."""
+
+    def load_devices(self):
+        """Add a Triathlon tilt only blind to the mock devices."""
+        devices = super().load_devices()
+        devices["806"] = {
+            "device_id": "806",
+            "current_state": -1,
+            "fan_speed": None,
+            "zone": "806",
+            "name": "Basement Bedroom_Wood Blind",
+            "button_groups": None,
+            "type": "TriathlonTiltOnlyWoodBlind",
+            "model": "QSFC-EDU-B-J",
             "serial": 5442326,
             "tilt": 100,
             "area": "822",

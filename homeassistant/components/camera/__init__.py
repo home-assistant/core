@@ -4,6 +4,7 @@ import asyncio
 from contextlib import suppress
 from dataclasses import asdict
 from datetime import datetime, timedelta
+from functools import partial
 import logging
 from typing import Any, Final, override
 
@@ -16,13 +17,7 @@ from homeassistant.components.http import KEY_AUTHENTICATED, HomeAssistantView
 from homeassistant.components.stream import OUTPUT_FORMATS, Orientation
 from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_FILENAME,
-    EVENT_HOMEASSISTANT_STARTED,
-    EVENT_HOMEASSISTANT_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     Event,
@@ -31,17 +26,27 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_FILENAME,
-    ATTR_FORMAT,
-    ATTR_MEDIA_PLAYER,
+    _DEPRECATED_ATTR_FILENAME as _DEPRECATED_ATTR_FILENAME,
+    _DEPRECATED_ATTR_FORMAT as _DEPRECATED_ATTR_FORMAT,
+    _DEPRECATED_ATTR_MEDIA_PLAYER as _DEPRECATED_ATTR_MEDIA_PLAYER,
+    _DEPRECATED_CONF_DURATION as _DEPRECATED_CONF_DURATION,
+    _DEPRECATED_CONF_LOOKBACK as _DEPRECATED_CONF_LOOKBACK,
+    _DEPRECATED_SERVICE_DISABLE_MOTION as _DEPRECATED_SERVICE_DISABLE_MOTION,
+    _DEPRECATED_SERVICE_ENABLE_MOTION as _DEPRECATED_SERVICE_ENABLE_MOTION,
+    _DEPRECATED_SERVICE_PLAY_STREAM as _DEPRECATED_SERVICE_PLAY_STREAM,
+    _DEPRECATED_SERVICE_RECORD as _DEPRECATED_SERVICE_RECORD,
+    _DEPRECATED_SERVICE_SNAPSHOT as _DEPRECATED_SERVICE_SNAPSHOT,
     CAMERA_IMAGE_TIMEOUT,
-    CONF_DURATION,
-    CONF_LOOKBACK,
     DATA_CAMERA_PREFS,
     DATA_COMPONENT,
     DEFAULT_CONTENT_TYPE,
@@ -49,11 +54,6 @@ from .const import (
     MIN_STREAM_INTERVAL,
     PREF_ORIENTATION,
     PREF_PRELOAD_STREAM,
-    SERVICE_DISABLE_MOTION,
-    SERVICE_ENABLE_MOTION,
-    SERVICE_PLAY_STREAM,
-    SERVICE_RECORD,
-    SERVICE_SNAPSHOT,
     CameraEntityFeature,
     CameraEntityStateAttribute,
     CameraService,
@@ -92,6 +92,14 @@ from .webrtc import (
     async_register_webrtc_provider,
     async_register_ws,
 )
+
+_DEPRECATED_CONF_FILENAME = DeprecatedConstantEnum(
+    CameraServiceArgument.FILENAME, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(
+    CameraService.TURN_OFF, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(CameraService.TURN_ON, "2028.2.0")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -528,3 +536,9 @@ async def websocket_update_prefs(
                 entity_id,
             )
         connection.send_result(msg["id"], entity_prefs)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

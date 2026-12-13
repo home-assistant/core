@@ -21,11 +21,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.smlight.const import DOMAIN, SCAN_FIRMWARE_INTERVAL
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
     UpdateServiceArgument,
 )
@@ -111,6 +108,63 @@ async def test_update_setup(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+@pytest.mark.parametrize(
+    ("entity_id", "catalog_mode", "dev_firmware", "release_firmware"),
+    [
+        pytest.param(
+            "update.mock_title_core_firmware",
+            "esp32",
+            Firmware(ver="v2.8.0-dev", mode="ESP"),
+            Firmware(ver="v2.7.5", mode="ESP"),
+            id="core",
+        ),
+        pytest.param(
+            "update.mock_title_zigbee_firmware",
+            "zigbee",
+            Firmware(ver="20250202", mode="ZB"),
+            Firmware(ver="20250201", mode="ZB"),
+            id="zigbee",
+        ),
+    ],
+)
+async def test_firmware_catalog_channel_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    entity_id: str,
+    catalog_mode: str,
+    dev_firmware: Firmware,
+    release_firmware: Firmware,
+) -> None:
+    """Test the latest firmware version follows the device's channel on refresh."""
+    info = await async_load_json_object_fixture(hass, "info.json", DOMAIN)
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info.from_dict(
+        {**info, "fw_channel": "dev", "sel_fw_channel": None}
+    )
+    catalogs = {
+        ("dev", catalog_mode): [dev_firmware],
+        ("release", catalog_mode): [release_firmware],
+    }
+    mock_smlight_client.get_firmware_version.side_effect = (
+        lambda channel, *, mode="esp32", **kwargs: catalogs.get((channel, mode), [])
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    latest = UpdateEntityStateAttribute.LATEST_VERSION
+    assert hass.states.get(entity_id).attributes[latest] == dev_firmware.ver
+
+    mock_smlight_client.get_info.return_value = Info.from_dict(
+        {**info, "fw_channel": "dev", "sel_fw_channel": "release"}
+    )
+    freezer.tick(SCAN_FIRMWARE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).attributes[latest] == release_firmware.ver
+
+
 @pytest.mark.parametrize("platforms", [[Platform.SENSOR, Platform.UPDATE]])
 @pytest.mark.parametrize("error", [TimeoutError, ValueError])
 @pytest.mark.parametrize(
@@ -175,8 +229,8 @@ async def test_installed_version_updates_without_firmware_catalog(
     entity_id = "update.mock_title_core_firmware"
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.3.6"
-    assert state.attributes[ATTR_LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.3.6"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
 
     info = Info.from_dict(
         await async_load_json_object_fixture(hass, "info.json", DOMAIN)
@@ -191,8 +245,8 @@ async def test_installed_version_updates_without_firmware_catalog(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.7.5"
-    assert state.attributes[ATTR_LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
 
 
 @pytest.mark.parametrize(
@@ -323,13 +377,13 @@ async def test_unsupported_radio_catalog(
     }
     state = hass.states.get("update.mock_title_zigbee_firmware")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "20240314"
-    assert state.attributes[ATTR_LATEST_VERSION] == latest_version
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20240314"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
 
     state = hass.states.get("update.mock_title_z_wave_firmware")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "20240716"
-    assert state.attributes[ATTR_LATEST_VERSION] == "20240716"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20240716"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "20240716"
 
 
 @pytest.mark.parametrize(
@@ -359,8 +413,8 @@ async def test_update_firmware(
     entity_id = "update.mock_title_core_firmware"
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.3.6"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.3.6"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v2.7.5"
 
     install_task = hass.async_create_task(
         hass.services.async_call(
@@ -377,8 +431,8 @@ async def test_update_firmware(
 
     event_function(MOCK_FIRMWARE_PROGRESS)
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 50
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 50
 
     event_function = get_mock_event_function(
         mock_smlight_client, SmEvents[message.type]
@@ -398,8 +452,8 @@ async def test_update_firmware(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.7.5"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v2.7.5"
     mock_smlight_client.get_firmware_version.assert_not_called()
 
 
@@ -419,8 +473,8 @@ async def test_update_zigbee2_firmware(
     entity_id = "update.mock_title_zigbee_firmware_2"
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "20240314"
-    assert state.attributes[ATTR_LATEST_VERSION] == "20240716"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20240314"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "20240716"
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -443,8 +497,8 @@ async def test_update_zigbee2_firmware(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "20240716"
-    assert state.attributes[ATTR_LATEST_VERSION] == "20240716"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20240716"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "20240716"
 
 
 async def test_update_legacy_firmware_v2(
@@ -464,8 +518,8 @@ async def test_update_legacy_firmware_v2(
     entity_id = "update.mock_title_core_firmware"
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.0.18"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.0.18"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v2.7.5"
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -491,8 +545,8 @@ async def test_update_legacy_firmware_v2(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.7.5"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v2.7.5"
 
 
 @patch("homeassistant.components.smlight.update.asyncio.sleep", return_value=None)
@@ -507,8 +561,8 @@ async def test_update_firmware_failed(
     entity_id = "update.mock_title_core_firmware"
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.3.6"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.3.6"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v2.7.5"
 
     install_task = hass.async_create_task(
         hass.services.async_call(
@@ -525,8 +579,8 @@ async def test_update_firmware_failed(
     with pytest.raises(HomeAssistantError, match="Firmware update failed"):
         await install_task
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     # Only callbacks registered by the retry may complete it.
     mock_smlight_client.sse.register_callback.reset_mock()
@@ -546,7 +600,7 @@ async def test_update_firmware_failed(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.7.5"
 
 
 @pytest.mark.parametrize(
@@ -635,8 +689,8 @@ async def test_update_install_command_error(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
     assert mock_config_entry.runtime_data.firmware.in_progress is False
     # All 3 SSE callbacks (progress, finished, failed) are unregistered on cleanup
     assert mock_smlight_client.sse.register_callback.return_value.call_count == 3
@@ -678,8 +732,8 @@ async def test_update_timeout(
     entity_id = "update.mock_title_core_firmware"
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.3.6"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v2.7.5"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.3.6"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v2.7.5"
 
     install_task = hass.async_create_task(
         hass.services.async_call(
@@ -710,8 +764,8 @@ async def test_update_timeout(
         await install_task
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
     assert mock_smlight_client.sse.register_callback.return_value.call_count == 3
 
 
@@ -762,7 +816,12 @@ async def test_update_version_seen_at_deadline(
     freezer.tick(timedelta(minutes=2, seconds=59))
     async_fire_time_changed(hass)
     await asyncio.sleep(0)
-    assert hass.states.get(entity_id).attributes[ATTR_INSTALLED_VERSION] == "v2.7.5"
+    assert (
+        hass.states.get(entity_id).attributes[
+            UpdateEntityStateAttribute.INSTALLED_VERSION
+        ]
+        == "v2.7.5"
+    )
     assert mock_config_entry.runtime_data.firmware.in_progress is True
 
     # The deadline expires during the sleep after the poll that saw the new version.
@@ -773,7 +832,7 @@ async def test_update_version_seen_at_deadline(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 @pytest.mark.parametrize(
@@ -918,8 +977,11 @@ async def test_update_firmware_specific_version(
     """Test installing a specific firmware version, older than the latest."""
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_INSTALLED_VERSION] == installed_version
-    assert state.attributes[ATTR_LATEST_VERSION] == latest_version
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == installed_version
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -945,9 +1007,9 @@ async def test_update_firmware_specific_version(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_INSTALLED_VERSION] == version
-    assert state.attributes[ATTR_LATEST_VERSION] == latest_version
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == version
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
 
 
 @pytest.mark.parametrize(
