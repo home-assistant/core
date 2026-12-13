@@ -102,13 +102,29 @@ async def test_token_request_passes_headers(
     }
 
 
+@pytest.mark.parametrize(
+    ("use_token_helper", "expected_headers", "expected_cookie"),
+    [
+        pytest.param(
+            False,
+            ["session=existing", "session=from-token-endpoint"],
+            "from-token-endpoint",
+            id="ordinary-session",
+        ),
+        pytest.param(True, [None, None], "existing", id="oauth-token-helper"),
+    ],
+)
 @pytest.mark.usefixtures(
     "socket_enabled", "disable_mock_zeroconf_resolver", "mock_async_zeroconf"
 )
 async def test_token_request_cookie_isolation(
-    hass: HomeAssistant, aiohttp_server: Callable[[], TestServer]
+    hass: HomeAssistant,
+    aiohttp_server: Callable[[], TestServer],
+    use_token_helper: bool,
+    expected_headers: list[str | None],
+    expected_cookie: str,
 ) -> None:
-    """Token requests ignore both existing cookies and cookies set by the endpoint."""
+    """Compare OAuth token requests with ordinary requests to the same endpoint."""
     received_cookies: list[str | None] = []
 
     async def token_endpoint(request: web.Request) -> web.Response:
@@ -121,16 +137,20 @@ async def test_token_request_cookie_isolation(
     app.router.add_post("/token", token_endpoint)
     server = await aiohttp_server(app)
     token_url = server.make_url("/token").with_host("localhost")
-    jar = async_get_clientsession(hass).cookie_jar
+    session = async_get_clientsession(hass)
+    jar = session.cookie_jar
     jar.update_cookies({"session": "existing"}, token_url)
 
+    data = {"grant_type": "refresh_token"}
     for _ in range(2):
-        await oauth2.async_token_request(
-            hass, str(token_url), {"grant_type": "refresh_token"}, domain="test"
-        )
+        if use_token_helper:
+            await oauth2.async_token_request(hass, str(token_url), data, domain="test")
+        else:
+            async with session.post(token_url, data=data) as response:
+                response.raise_for_status()
 
-    assert received_cookies == [None, None]
-    assert jar.filter_cookies(token_url)["session"].value == "existing"
+    assert received_cookies == expected_headers
+    assert jar.filter_cookies(token_url)["session"].value == expected_cookie
 
 
 async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:
