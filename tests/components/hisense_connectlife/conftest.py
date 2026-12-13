@@ -1,7 +1,5 @@
 """Test helpers for Hisense ConnectLife."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
