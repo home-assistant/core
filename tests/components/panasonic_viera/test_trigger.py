@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 from urllib.error import URLError
 
+import attr
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -13,6 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant.components import automation
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.components.panasonic_viera.const import (
+    ATTR_DEVICE_INFO,
     ATTR_UDN,
     CONF_ON_ACTION,
     DOMAIN,
@@ -23,6 +25,7 @@ from homeassistant.const import (
     ATTR_DEVICE_ID,
     ATTR_ENTITY_ID,
     SERVICE_RELOAD,
+    SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_UNAVAILABLE,
@@ -261,6 +264,112 @@ async def test_trigger_after_entry_reload(
     await _async_turn_on(hass, MEDIA_PLAYER_ENTITY_ID)
 
     assert len(_automation_calls(service_calls)) == 1
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(lambda old_id: {ATTR_DEVICE_ID: old_id}, id="legacy_device"),
+        pytest.param(
+            lambda old_id: {
+                ATTR_DEVICE_ID: old_id,
+                ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            },
+            id="legacy_device_and_entity",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_remote")
+async def test_trigger_legacy_composite_device_id(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    service_calls: list[ServiceCall],
+    options: Callable[[str], dict[str, Any]],
+) -> None:
+    """Test the id of the device the TV was split from still reaches the TV, once."""
+    device = _tv_device(device_registry, init_integration)
+    old_id = "composite00000000000000000000ab"
+    device_registry._devices[device.id] = attr.evolve(
+        device, composite_device_id=old_id
+    )
+    assert await async_setup_component(
+        hass, automation.DOMAIN, _automation_config(options(old_id))
+    )
+
+    await _async_turn_on(hass, MEDIA_PLAYER_ENTITY_ID)
+
+    calls = _automation_calls(service_calls)
+    assert len(calls) == 1
+    assert calls[0]["device_id"] == device.id
+
+
+def _add_unreachable_tv(hass: HomeAssistant) -> MockConfigEntry:
+    """Add a config entry for a TV that does not answer, without polling."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MOCK_DEVICE_INFO[ATTR_UDN],
+        data={**MOCK_CONFIG_DATA, ATTR_DEVICE_INFO: MOCK_DEVICE_INFO},
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+def _assert_tv_state(hass: HomeAssistant, state: str) -> None:
+    """Assert the state of both TV entities."""
+    for entity_id in (MEDIA_PLAYER_ENTITY_ID, REMOTE_ENTITY_ID):
+        assert hass.states.get(entity_id).state == state, entity_id
+
+
+async def test_trigger_attach_updates_availability(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test attaching to and detaching from an unreachable TV updates its entities at once."""
+    entry = _add_unreachable_tv(hass)
+    with patch(
+        "homeassistant.components.panasonic_viera.RemoteControl",
+        side_effect=URLError(None, None),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        _assert_tv_state(hass, STATE_UNAVAILABLE)
+
+        device = _tv_device(device_registry, entry)
+        assert await async_setup_component(
+            hass, automation.DOMAIN, _automation_config({ATTR_DEVICE_ID: device.id})
+        )
+        await hass.async_block_till_done()
+        _assert_tv_state(hass, STATE_OFF)
+
+        await hass.services.async_call(
+            automation.DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: hass.states.async_entity_ids(automation.DOMAIN)},
+            blocking=True,
+        )
+        _assert_tv_state(hass, STATE_UNAVAILABLE)
+
+
+async def test_trigger_before_unreachable_tv_loaded(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test an automation loaded first keeps an unreachable TV available from setup on."""
+    entry = _add_unreachable_tv(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, MOCK_DEVICE_INFO[ATTR_UDN])},
+    )
+    assert await async_setup_component(
+        hass, automation.DOMAIN, _automation_config({ATTR_DEVICE_ID: device.id})
+    )
+    with patch(
+        "homeassistant.components.panasonic_viera.RemoteControl",
+        side_effect=URLError(None, None),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        _assert_tv_state(hass, STATE_OFF)
 
 
 @pytest.mark.parametrize(
