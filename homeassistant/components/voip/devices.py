@@ -165,40 +165,23 @@ class VoIPDevices:
         peer = request.peer_address[0]
         peer_id = f"via/{peer}/{uri}"
         known = self.devices.get(uri)
-        if known and known.call_peer_host == peer:
-            return uri, peer
+        if known:
+            expected = known.call_peer_host
+            if expected is None and endpoint.username is None:
+                # A host-only device also identifies the source by its stored URI.
+                expected = endpoint.host
+            return (uri if peer == expected else peer_id), peer
 
-        if scoped := self.devices.get(peer_id):
-            # A pending registration must not interrupt an approved phone's
-            # first call after upgrading from storage without a peer address.
-            if (
-                isinstance(request, CallInfo)
-                and known is not None
-                and not known.incoming_only
-                and known.call_peer_host is None
-                and known.async_allow_call(self.hass)
-                and not scoped.async_allow_call(self.hass)
-            ):
-                return uri, peer
+        if peer_id in self.devices:
             return peer_id, peer
 
-        if known and known.incoming_only:
-            # A host-only registration without a stored peer is bound to its URI host.
-            approved_peer = known.call_peer_host
-            if approved_peer is None and endpoint.username is None:
-                approved_peer = endpoint.host
-            return (uri if peer == approved_peer else peer_id), peer
-
-        if isinstance(request, RegistrationInfo):
-            if endpoint.username is not None:
-                return (peer_id if known else uri), peer
-            if endpoint.host == peer and endpoint.host in self.devices:
-                return endpoint.host, peer
-            if peer != (
-                known.call_peer_host
-                if known and known.call_peer_host
-                else endpoint.host
-            ):
+        if endpoint.username is None:
+            if endpoint.host in self.devices:
+                if peer != endpoint.host:
+                    return peer_id, peer
+                if isinstance(request, RegistrationInfo):
+                    return endpoint.host, peer
+            elif isinstance(request, RegistrationInfo) and peer != endpoint.host:
                 return peer_id, peer
         return uri, peer
 
@@ -236,7 +219,12 @@ class VoIPDevices:
         elif peer_scoped and peer_host:
             host = peer_host
 
-        if voip_device is None and isinstance(call_info, CallInfo) and not peer_scoped:
+        if (
+            voip_device is None
+            and isinstance(call_info, CallInfo)
+            and call_info.caller_endpoint.username is None
+            and not peer_scoped
+        ):
             old_id = call_info.caller_endpoint.host
             voip_device = self.devices.get(old_id)
             if voip_device is not None:

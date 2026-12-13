@@ -333,6 +333,13 @@ async def test_named_call_device_registration_peer(
     registration = RegistrationInfo(caller, None, {}, (peer[0], 5062), 3600)
     assert protocol.is_valid_registration(registration)
     other = ("192.168.1.99", 5060)
+    other_call = replace(
+        call,
+        peer_address=other,
+        contact_endpoint=SipEndpoint("<sip:phone@192.168.1.99>"),
+    )
+    assert not protocol.is_valid_call(other_call)
+    assert devices.devices[caller.uri].contact == contact
     other_registration = replace(registration, peer_address=other)
     assert not protocol.is_valid_registration(other_registration)
     await hass.async_block_till_done()
@@ -344,7 +351,7 @@ async def test_named_call_device_registration_peer(
     assert devices.devices[caller.uri].contact == contact
 
 
-async def test_restore_call_peer_from_existing_phone(
+async def test_restored_phone_requires_separate_proxy_approval(
     hass: HomeAssistant,
     voip_devices: VoIPDevices,
     voip_device: VoIPDevice,
@@ -352,7 +359,7 @@ async def test_restore_call_peer_from_existing_phone(
     entity_registry: er.EntityRegistry,
     config_entry: MockConfigEntry,
 ) -> None:
-    """An approved call supplies the missing peer for a pre-upgrade contact."""
+    """Approving a proxy for incoming calls preserves the original phone and route."""
     uri = voip_device.voip_id
     contact = SipEndpoint("<sip:phone@192.168.1.210>")
     await voip_devices.device_store.async_save({uri: {"contact": contact.sip_header}})
@@ -360,9 +367,11 @@ async def test_restore_call_peer_from_existing_phone(
     devices = config_entry.runtime_data.domain_data.devices
     protocol = HassVoipDatagramProtocol(hass, devices)
     proxy = ("192.168.1.99", 5060)
-    call = replace(call_info, peer_address=proxy, contact_endpoint=contact)
-    assert not protocol.is_valid_call(call)
-    assert devices.devices[uri].call_peer_host is None
+    call = replace(
+        call_info,
+        peer_address=proxy,
+        contact_endpoint=SipEndpoint("<sip:phone@192.168.1.99>"),
+    )
     switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{uri}-allow_call")
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": switch}, blocking=True
@@ -370,16 +379,29 @@ async def test_restore_call_peer_from_existing_phone(
     registration = RegistrationInfo(call.caller_endpoint, None, {}, proxy, 3600)
     assert not protocol.is_valid_registration(registration)
     await hass.async_block_till_done()
-    assert protocol.is_valid_call(call)
-    assert devices.async_get_or_create(call).device_id == voip_device.device_id
+    assert not protocol.is_valid_call(call)
+    scoped = devices.async_get_or_create(registration)
+    assert scoped.device_id != voip_device.device_id
+    scoped_switch = entity_registry.async_get_entity_id(
+        "switch", DOMAIN, f"{scoped.voip_id}-allow_call"
+    )
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": scoped_switch}, blocking=True
+    )
     await hass.config_entries.async_reload(config_entry.entry_id)
     devices = config_entry.runtime_data.domain_data.devices
     protocol = HassVoipDatagramProtocol(hass, devices)
     assert protocol.is_valid_registration(registration)
-    assert devices.async_get_or_create(registration).device_id == voip_device.device_id
+    assert protocol.is_valid_call(call)
+    assert devices.async_get_or_create(call).device_id == scoped.device_id
     assert devices.devices[uri].contact == contact
-    devices.async_get_or_create(replace(call, peer_address=("192.168.1.98", 5060)))
-    assert devices.devices[uri].call_peer_host == proxy[0]
+    assert devices.devices[uri].call_peer_host is None
+    assert devices.devices[scoped.voip_id].incoming_only
+    direct = (call_info.caller_endpoint.host, 5060)
+    assert protocol.is_valid_call(
+        replace(call_info, peer_address=direct, contact_endpoint=contact)
+    )
+    assert devices.devices[uri].call_peer_host == direct[0]
 
 
 async def test_host_only_registration_through_proxy(
@@ -461,7 +483,7 @@ async def test_legacy_call_through_proxy(
     entity_registry: er.EntityRegistry,
     config_entry: MockConfigEntry,
 ) -> None:
-    """A first call through a proxy retains the phone's switch."""
+    """A first call through a proxy needs approval separate from a host-keyed phone."""
     host = call_info.caller_endpoint.host
     switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{host}-allow_call")
     assert switch is not None
@@ -469,28 +491,25 @@ async def test_legacy_call_through_proxy(
         "switch", "turn_on", {"entity_id": switch}, blocking=True
     )
     call_info.peer_address = ("192.168.1.99", 5060)
-    assert HassVoipDatagramProtocol(hass, voip_devices).is_valid_call(call_info)
-    uri = call_info.caller_endpoint.uri
-    assert voip_devices.devices[uri].device_id == legacy_dev_reg_entry.id
-    assert (
-        entity_registry.async_get_entity_id("switch", DOMAIN, f"{uri}-allow_call")
-        == switch
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    assert not protocol.is_valid_call(call_info)
+    scoped = voip_devices.async_get_or_create(call_info)
+    await hass.async_block_till_done()
+    assert scoped.device_id != legacy_dev_reg_entry.id
+    scoped_switch = entity_registry.async_get_entity_id(
+        "switch", DOMAIN, f"{scoped.voip_id}-allow_call"
     )
-
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": scoped_switch}, blocking=True
+    )
     await hass.config_entries.async_reload(config_entry.entry_id)
     devices = config_entry.runtime_data.domain_data.devices
     protocol = HassVoipDatagramProtocol(hass, devices)
-    registration = RegistrationInfo(
-        call_info.caller_endpoint, None, {}, call_info.peer_address, 3600
-    )
-    assert protocol.is_valid_registration(registration)
-    assert (
-        devices.async_get_or_create(registration).device_id == legacy_dev_reg_entry.id
-    )
-    assert not protocol.is_valid_registration(
-        replace(registration, peer_address=(host, 5060))
-    )
     assert protocol.is_valid_call(call_info)
+    assert devices.async_get_or_create(call_info).device_id == scoped.device_id
+    assert devices.devices[host].device_id == legacy_dev_reg_entry.id
+    assert devices.devices[host].call_peer_host is None
+    assert devices.devices[host].contact is None
 
 
 @pytest.mark.parametrize("uri_host", ["home-assistant", "192.168.1.210"])
