@@ -504,7 +504,7 @@ async def hub_with_children(
         CHILD_2_TEMPERATURE,
         HUB_LED,
     }
-    assert not [s for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE]
+    assert not any(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
 
     return hub, children
 
@@ -519,7 +519,7 @@ async def test_hub_child_offline(
 
     children[0].is_available = False
 
-    freezer.tick(5)
+    freezer.tick(tplink.UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -529,11 +529,11 @@ async def test_hub_child_offline(
 
     children[0].is_available = True
 
-    freezer.tick(5)
+    freezer.tick(tplink.UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert not [s for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE]
+    assert not any(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
 
 
 async def test_hub_unreachable(
@@ -545,20 +545,18 @@ async def test_hub_unreachable(
     hub, _ = hub_with_children
 
     hub.update.side_effect = KasaException
-    freezer.tick(5)
+    freezer.tick(tplink.UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert {
-        s.entity_id for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE
-    } == {CHILD_1_TEMPERATURE, CHILD_2_TEMPERATURE, HUB_LED}
+    assert all(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
 
     hub.update.side_effect = None
-    freezer.tick(5)
+    freezer.tick(tplink.UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert not [s for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE]
+    assert not any(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
 
 
 async def test_feature_no_category(
